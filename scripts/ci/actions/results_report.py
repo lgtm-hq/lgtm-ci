@@ -37,10 +37,10 @@ view: Any = import_module("report.view")
 write: Any = import_module("report.write")
 escape: Any = import_module("workflow_command").escape_command_data
 MOST_WARNINGS = 10
-PREVIEW = """\
-**Preview of the new test report (#2123).** The comment on the pull request counts.
-
-"""
+PREVIEW = (
+    "**Preview of the new test report (#2123).** "
+    "A comment on the pull request is still today's.\n\n"
+)
 
 
 def say(kind: str, title: str, message: str) -> None:

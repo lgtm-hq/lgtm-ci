@@ -147,6 +147,14 @@ def test_differences_of_the_document(folder: Path) -> None:
     assert_that(_lines(folder, None)[0]).contains("no artifact sample-results")
 
 
+def test_today_s_artifact_can_have_another_name(folder: Path) -> None:
+    """Playwright and the coverage-only workflow name it in their own way."""
+    (folder / "sample-results").rename(folder / "playwright-results-42")
+    assert_that(tool.compare(folder, "", None)[2]).contains("there is no artifact")
+    found = tool.compare(folder, "", None, results="playwright-results-42")
+    assert_that(found[2]).is_equal_to("- equal")
+
+
 def test_shards_are_compared_as_one(tmp_path: Path) -> None:
     """Today has one document for all shards, and so has the comparison."""
     folder = tmp_path / "artifacts"

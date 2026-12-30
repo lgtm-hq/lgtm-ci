@@ -303,6 +303,8 @@ jobs:
 
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
       tests-passed: ${{ steps.parse.outputs.tests-passed }}
       tests-failed: ${{ steps.parse.outputs.tests-failed }}
       tests-total: ${{ steps.parse.outputs.tests-total }}
@@ -811,6 +813,7 @@ jobs:
             schemas/
             scripts/ci/
       - name: Setup Node.js
+        id: node-setup
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -838,6 +841,7 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Install dependencies
+        id: deps
         shell: bash
         env:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
@@ -921,6 +925,14 @@ jobs:
         with:
           path: ${{ steps.playwright-cache.outputs.cache-path }}
           key: ${{ steps.playwright-cache.outputs.cache-key }}
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run Playwright
         id: run
         shell: bash
@@ -1017,6 +1029,58 @@ jobs:
         shell: bash
         run: |
           echo "::warning::Playwright report upload failed; the test result is unaffected."
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: playwright-tests
+          REPORT_CALL_ID: ${{ job.check_run_id }}
+          RESULTS_RUNNER: run-playwright-tests
+          TOOL: playwright
+          RUNTIME: Node.js
+          RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
+          INSTALLER: ${{ inputs.package-manager }}
+          TESTS_FORMAT: playwright-json
+          TESTS_FILES: ${{ inputs.working-directory }}/playwright-results.json
+          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+          STEPS: |
+            before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Install Playwright browsers | ${{ steps.install-browsers.outcome }}
+            tests | Run Playwright | ${{ steps.run.outcome }}
+          ARTIFACTS: >-
+            report | ${{ inputs.report-artifact-name != '' && inputs.report-artifact-name
+            || format('playwright-report-{0}', github.run_id) }}
+            | ${{ steps.upload-report.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.test-record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-tests-report-${{ job.check_run_id }}-tests
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
+          overwrite: true
       - name: Fail on Playwright errors
         # always(): re-raise even if a prior always() step (report upload) failed.
         # A run step that failed before publishing exit-code (pre-run
@@ -1164,6 +1228,11 @@ jobs:
         || (inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)
         || format('playwright-results-{0}', github.run_id)) }}
       results-expected-count: "1"
+      # Preview of the new report (#2123); read only with the variable set.
+      report-call: ${{ needs.test.outputs.call-id != '' && 'playwright-tests' || '' }}
+      report-tool: playwright
+      report-job-result: ${{ needs.test.result }}
+      report-call-id: ${{ needs.test.outputs.call-id }}
       # The producer's own result (#1787): a cancelled or never-started test
       # job stays cancelled or skipped, so a comment without results says
       # what happened instead of FAILED.

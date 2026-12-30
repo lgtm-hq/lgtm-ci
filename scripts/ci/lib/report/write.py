@@ -164,6 +164,10 @@ def place(given: Given) -> Leg:
         return leg
     name = "MATRIX_VALUE" if leg.key else "SHARD_INDEX"
     value = given.need(name, "which of the jobs this is")
+    keys = given.name("MATRIX_KEY") if leg.key else None
+    if keys and "," in keys:
+        own = tuple(part.strip() for part in value.split(","))
+        value = given.matrix(keys)[0].get(own, value)
     if value not in leg.members:
         raise Misuse(
             f"{name} is {value[:40]!r}, but the jobs are {', '.join(leg.members)}"

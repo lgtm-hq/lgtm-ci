@@ -177,7 +177,11 @@ def _words(commits: set[str | None]) -> str:
 
 
 def compare(
-    folder: Path, call: str, comment: str | None, threshold: str = ""
+    folder: Path,
+    call: str,
+    comment: str | None,
+    threshold: str = "",
+    results: str = "",
 ) -> list[str]:
     """Return the comparison of one call as lines of Markdown."""
     calls, parts = _records(folder)
@@ -192,7 +196,7 @@ def compare(
             records = [_together(calls[name], threshold)]
         for record in records:
             job = f"job {record.leg.leg_id}" if record.leg else "all shards"
-            found = list(_beside(record, name.partition("#")[0], folder))
+            found = list(_beside(record, name.partition("#")[0], folder, results))
             parts[f"{name}, {job}"] = found
         if comment is not None:
             parts[f"{name}, comment"] = list(with_comment(records, comment))
@@ -233,11 +237,12 @@ def _together(records: dict[Path, Any], threshold: str) -> Any:
     return replace(publish.whole(publish.Given(env), arrived, first), leg=None)
 
 
-def _beside(record: Any, prefix: str, folder: Path) -> Iterator[str]:
+def _beside(record: Any, prefix: str, folder: Path, results: str) -> Iterator[str]:
     """Yield the differences from the ``results.json`` of the same job."""
     artifact = f"{prefix}-results"  # of a call with a single job, or of all shards
     if record.leg and record.leg.group:
         artifact = f"{artifact}-{record.leg.leg_id}"
+    artifact = results or artifact
     path = next(folder.glob(f"{artifact}/**/results.json"), None)
     if path is None:
         yield f"results.json: there is no artifact {artifact}"
@@ -288,6 +293,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--folder", type=Path, help="downloaded artifacts")
     parser.add_argument("--comment", type=Path, help="the text of the comment")
     parser.add_argument("--call", default="", help="artifact-prefix of the call")
+    parser.add_argument("--results", default="", help="artifact of results.json")
     parser.add_argument("--threshold", default="", help="coverage-threshold of shards")
     given = parser.parse_args(argv)
     if not given.folder and not (given.repo and given.run and given.marker):
@@ -298,7 +304,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             comment = given.comment.read_text("utf-8") if given.comment else None
             if not given.folder:
                 comment = fetch(given.repo, given.run, given.marker, folder)
-            print("\n".join(compare(folder, given.call, comment, given.threshold)))
+            print(
+                "\n".join(
+                    compare(folder, given.call, comment, given.threshold, given.results)
+                )
+            )
     except NothingToCompare as error:
         print(f"nothing to compare: {error}", file=sys.stderr)
         return 1

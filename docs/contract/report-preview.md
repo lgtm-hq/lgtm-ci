@@ -31,6 +31,11 @@ report. The record is also written on other events and for forks, and by the rea
 post nothing. When a job before the tests could not prepare the matrix, there is no preview.
 `reusable-test-node-custom.yml` has none yet.
 
+`reusable-test-e2e-playwright.yml` has the preview too. `reusable-test-e2e-matrix.yml` posts no
+comment, so its report goes to the summary of the merge job, on every event, unless
+`upload-report: false` turns that job off. Every job of the matrix has a row of its own, and the
+shards of one browser are not added up yet.
+
 ## Compare a run
 
 ```bash
@@ -40,8 +45,9 @@ uv run python scripts/ci/maintenance/compare_test_reports.py \
 
 It lists every difference between the record, `results.json` and the comment that was posted.
 Shards of the shell tests are compared as one; give their `coverage-threshold` as `--threshold`.
-Compare the latest run of a pull request, because each run replaces the comment. A difference
-that [is explained already](results-v2-v1.md#differences-to-today) ends in "(known)".
+Where the artifact of `results.json` has a name of its own, as with Playwright, give that name as
+`--results`. Compare the latest run of a pull request, because each run replaces the comment.
+A difference that [is explained already](results-v2-v1.md#differences-to-today) ends in "(known)".
 
 ## When it ends
 
@@ -66,6 +72,8 @@ needs.
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
 - [`reusable-rust-test`](../reference/reusable-rust-test.md)
 - [`reusable-rust-test-run`](../reference/reusable-rust-test-run.md)
+- [`reusable-test-e2e-matrix`](../reference/reusable-test-e2e-matrix.md)
+- [`reusable-test-e2e-playwright`](../reference/reusable-test-e2e-playwright.md)
 - [`reusable-test-node`](../reference/reusable-test-node.md)
 - [`reusable-test-node-custom`](../reference/reusable-test-node-custom.md)
 - [`reusable-test-node-run`](../reference/reusable-test-node-run.md)

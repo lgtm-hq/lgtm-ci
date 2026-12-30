@@ -30,6 +30,8 @@ with its reason.
 - `REPORT_CALL_ID`: `job.check_run_id` of a job that each call has once. It tells two calls apart.
 - `MATRIX_KEY` and `MATRIX_JSON`: the matrix, as `include`, as the key with its values, or as the
   values alone.
+  Several keys have commas between them, and `MATRIX_VALUE` their values in the same order. Only
+  keys with more than one value are part of a job's name, as in `chromium / shard 2`.
 - `SHARDS`: `true` when the jobs of the matrix are shards of one run. Without a matrix,
   `SHARD_TOTAL` gives their number; they are called 1, 2 and so on.
 - `TOOL`, needed: the test tool, such as `pytest`.

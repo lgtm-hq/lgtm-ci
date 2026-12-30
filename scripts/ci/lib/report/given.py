@@ -15,6 +15,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import product
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -168,6 +169,22 @@ class Given:
         number = self.whole("REPORT_CALL_ID", 10**18 - 1)
         return name if number is None else f"{name}#{number}"
 
+    def matrix(self, key: str) -> tuple[dict[tuple[str, ...], str], str]:
+        """Return the name of each job by its values, and the keys that tell them apart.
+
+        Of several keys, with commas between them, only those with more than one value
+        are part of a name: "chromium / shard 2".
+        """
+        keys = [part.strip() for part in key.split(",")]
+        rows = _rows(self.need("MATRIX_JSON", "the matrix"), keys)
+        telling = [
+            place for place in range(len(keys)) if len({row[place] for row in rows}) > 1
+        ] or [0]
+        names = {
+            row: " / ".join(_part(keys, row, at) for at in telling) for row in rows
+        }
+        return names, ", ".join(keys[place] for place in telling)
+
     def jobs(self) -> Leg:
         """Return the jobs this call has, as the place of its first one."""
         call, shards = self.call(), self.whole("SHARD_TOTAL", MAX_MEMBERS, least=1)
@@ -178,7 +195,8 @@ class Given:
         if shards:
             members = tuple(str(number) for number in range(1, shards + 1))
         elif key:
-            members = _members(self.need("MATRIX_JSON", "the matrix"), key)
+            names, key = self.matrix(key)
+            members = tuple(names.values())
         elif group is Group.SHARDS:
             raise Misuse("SHARDS: true needs MATRIX_KEY and MATRIX_JSON")
         else:
@@ -188,30 +206,42 @@ class Given:
         )
 
 
-def _members(text: str, key: str) -> tuple[str, ...]:
-    """Return the value of the key in every job of a matrix.
+def _part(keys: list[str], row: tuple[str, ...], place: int) -> str:
+    """Return one part of a job's name; the number of a shard says that it is one."""
+    shard = keys[place] == "shard" and len(keys) > 1
+    return f"shard {row[place]}" if shard else row[place]
 
-    The matrix is what ``fromJson`` gets in the workflow: ``include`` with one
-    entry for each job, the key with its values, or only the list of values.
+
+def _rows(text: str, keys: list[str]) -> list[tuple[str, ...]]:
+    """Return the values of the keys in every job of a matrix.
+
+    The matrix is what ``fromJson`` gets in the workflow: ``include`` with one entry
+    for each job, each key with its values, or only the list of values of one key.
     """
     try:
         matrix: Any = json.loads(text, parse_float=str, parse_int=str)
     except (ValueError, RecursionError) as error:
         raise Misuse("MATRIX_JSON is not JSON") from error
-    if isinstance(matrix, dict):
-        include = matrix.get("include")
-        matrix = (
-            [item.get(key) if isinstance(item, dict) else None for item in include]
-            if isinstance(include, list)
-            else matrix.get(key)
-        )
-    usable = isinstance(matrix, list) and all(
-        isinstance(item, str) and 0 < len(item) <= SHORT for item in matrix
-    )
-    if not usable or not 0 < len(matrix) <= MAX_MEMBERS:
-        raise Misuse(f"MATRIX_JSON must give each job a text or number for {key!r}")
-    if len(set(matrix)) < len(matrix):
+    shown = ", ".join(map(repr, keys))
+    wrong = Misuse(f"MATRIX_JSON must give each job a text or number for {shown}")
+    rows: list[tuple[Any, ...]]
+    if isinstance(matrix, dict) and isinstance(matrix.get("include"), list):
+        entries = [item if isinstance(item, dict) else {} for item in matrix["include"]]
+        rows = [tuple(item.get(key) for key in keys) for item in entries]
+    else:
+        lists: list[Any] = [matrix] if isinstance(matrix, list) else []
+        if isinstance(matrix, dict):
+            lists = [matrix.get(key) for key in keys]
+        if len(lists) != len(keys) or not all(isinstance(one, list) for one in lists):
+            raise wrong
+        rows = list(product(*lists))
+    values = [value for row in rows for value in row]
+    if not all(isinstance(one, str) and 0 < len(one) <= SHORT for one in values):
+        raise wrong
+    if not 0 < len(rows) <= MAX_MEMBERS:
+        raise wrong
+    if len(set(rows)) < len(rows):
         raise Misuse(
-            f"two jobs have the same {key!r}; choose a key that tells them apart"
+            f"two jobs have the same {shown}; choose a key that tells them apart"
         )
-    return tuple(matrix)
+    return rows

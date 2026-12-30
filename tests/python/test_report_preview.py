@@ -25,6 +25,7 @@ from assertpy import assert_that
 
 PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
 RUST, SHELL = "reusable-rust-test.yml", "reusable-test-shell.yml"
+E2E, E2E_MATRIX = "reusable-test-e2e-playwright.yml", "reusable-test-e2e-matrix.yml"
 VARIABLE = "vars.LGTM_CI_REPORT_SHADOW"
 RUNNERS = {
     PYTHON: "test",
@@ -32,16 +33,19 @@ RUNNERS = {
     "reusable-test-node-run.yml": "test-vitest",
     SHELL: "test",
     "reusable-test-shell-run.yml": "test",
+    E2E: "test",
     RUST: "test",
     "reusable-rust-test-run.yml": "test",
 }
 JOBS = (
     *RUNNERS.items(),
     (SHELL, "test-sharded"),
+    (E2E_MATRIX, "test"),
+    (E2E_MATRIX, "merge"),
     ("reusable-test-shell-run.yml", "test-sharded"),
     (publisher.PUBLISHER, "publish-test-summary"),
 )
-OURS = ("results_report.py", "-report-")
+OURS = ("results_report.py", "-report-", "test record-")
 CASE = report_run.samples.RUNNERS / "pytest" / "failed"
 
 
@@ -71,6 +75,8 @@ class Language:
     @property
     def results(self) -> str:
         """Return the name of today's artifact."""
+        if self.workflow == E2E:
+            return f"playwright-results-{publisher.RUN_ID}"
         return "-".join(filter(None, (self.prefix, "results", self.matrix.version)))
 
     @property
@@ -120,6 +126,19 @@ LANGUAGES = {
         {"results.tap": "bats-report.tap"},
         ("adds wrongly", "tests/mixed.bats:15", "/job/99", "bats"),
     ),
+    "playwright": Language(
+        E2E,
+        Matrix(first="test"),
+        "playwright",
+        report_run.samples.RUNNERS / "playwright" / "failed",
+        {"playwright-report.json": "playwright-results.json"},
+        (
+            "adds wrongly",
+            "1 test passed on a retry, which does not count as a failure here",
+            "/job/99",
+            "playwright",
+        ),
+    ),
 }
 
 
@@ -135,6 +154,7 @@ def _preview(name: str, job: str) -> list[dict[str, Any]]:
         step
         for step in _steps(name, job)
         if any(word in f"{step.get('run')} {step.get('with')}" for word in OURS)
+        and step.get("name") != "Upload Playwright report"
     ]
 
 
@@ -337,10 +357,11 @@ def test_a_broken_preview_leaves_the_posting_job_as_it_was(
     tmp_path: Path, language: str
 ) -> None:
     """The step fails, today's comment is posted, and the job has its result."""
+    own = LANGUAGES[language]
     wrong = {"needs.prepare.outputs.matrix": "{"}, "MATRIX_JSON is not JSON"
-    if language == "shell":
-        wrong = {"needs.test.result": "odd"}, "JOB_RESULT must be one of"
-    own, context = LANGUAGES[language], _context("true", language)
+    if not own.matrix.key:
+        wrong = {f"needs.{own.job}.result": "odd"}, "JOB_RESULT must be one of"
+    context = _context("true", language)
     before, _ = _published(tmp_path / "good", context, language)
     after = publisher.run_caller(
         tmp_path / "broken",
@@ -372,13 +393,12 @@ def test_a_post_test_command_that_failed_is_named(tmp_path: Path) -> None:
     assert_that(summary).contains("the step “Run post-test command” failed")
 
 
-def _shard_matrix(root: Path) -> str:
-    """Return the matrix the workflow's own script makes for two shards."""
-    root.mkdir(parents=True)
-    env = {"STEP": "coverage-shards", "SHARD_TOTAL": "2", "PATH": os.environ["PATH"]}
+def _matrix(root: Path, env: dict[str, str]) -> str:
+    """Return the matrix the workflow's own script makes."""
     subprocess.run(
         ["bash", str(report_run.ACTIONS / "generate-matrix.sh")],
-        env=env | {"GITHUB_OUTPUT": str(root / "matrix.out")},
+        env=env
+        | {"GITHUB_OUTPUT": str(root / "matrix.out"), "PATH": os.environ["PATH"]},
         capture_output=True,
         check=True,
     )
@@ -393,6 +413,7 @@ def sharded(root: Path, variable: str | None = "true") -> dict[str, Any]:
     both, as if both had run the same lines.
     """
     bats = report_run.samples.RUNNERS / "bats"
+    root.mkdir(parents=True)
     context = _context(variable, "shell") | {
         "inputs.coverage": True,
         "inputs.coverage-shards": 2.0,
@@ -401,7 +422,9 @@ def sharded(root: Path, variable: str | None = "true") -> dict[str, Any]:
         "needs.test.outputs.call-id": "",
         "needs.shard-setup.result": "success",
         "needs.shard-setup.outputs.call-id": "7",
-        "needs.shard-setup.outputs.matrix": _shard_matrix(root),
+        "needs.shard-setup.outputs.matrix": _matrix(
+            root, {"STEP": "coverage-shards", "SHARD_TOTAL": "2"}
+        ),
         "needs.test-sharded.result": "failure",
     }
     artifacts: dict[str, dict[str, Path]] = {}
@@ -473,6 +496,108 @@ def test_a_kcov_run_that_was_stopped_is_not_complete(
         env = publisher.step(SHELL, job, "Write test record")["env"]
         found = publisher.string(publisher.render(env["INTERRUPTED"], context))
         assert_that(found).is_equal_to(str(stopped).lower())
+
+
+def _e2e_matrix(root: Path) -> str:
+    """Return the matrix the workflow's own script makes."""
+    env = {"STEP": "e2e-matrix", "SUITES": "smoke", "BROWSERS": "chromium,firefox"}
+    return _matrix(root, env | {"SHARDS": "2"})
+
+
+def _merge_job(root: Path, context: dict[str, Any]) -> str:
+    """Run the preview step of the merge job; return the summary, empty without it."""
+    step = publisher.step(E2E_MATRIX, "merge", "Preview the new report")
+    if not publisher.admitted(step["if"], context):
+        return ""
+    env = {
+        key: publisher.string(publisher.render(value, context))
+        for key, value in step["env"].items()
+    }
+    summary = root / "summary.md"
+    subprocess.run(
+        [sys.executable, "-I", str(report_run.ACTIONS / "results_report.py"), "report"],
+        env=env
+        | publisher.github_environment(root, root / "report.out")
+        | {"GITHUB_STEP_SUMMARY": str(summary)},
+        capture_output=True,
+        check=True,
+    )
+    return summary.read_text("utf-8")
+
+
+def e2e_matrix(root: Path, variable: str | None = "true") -> tuple[str, list[str]]:
+    """Run three of four Playwright jobs and the merge job's preview."""
+    root.mkdir(parents=True)
+    playwright = report_run.samples.RUNNERS / "playwright"
+    setup = {
+        VARIABLE: variable,
+        "inputs.artifact-prefix": "playwright",
+        "inputs.working-directory": ".",
+        "inputs.package-manager": "npm",
+        "needs.setup.outputs.call-id": "7",
+        "needs.setup.outputs.json-results": "true",
+        "needs.setup.outputs.matrix": _e2e_matrix(root),
+        "needs.test.result": "failure",
+        "job.check_run_id": 99.0,
+        "job.status": "success",
+        "steps.egress.outcome": "success",
+        "steps.tests-start.outputs.started-at": "1",
+    }
+    jobs = (
+        ("chromium", "1", "failed"),
+        ("chromium", "2", "flaky"),
+        ("firefox", "1", "flaky"),
+    )
+    names = []
+    for index, (browser, shard, state) in enumerate(jobs):
+        job = root / str(index)
+        (job / "job-temp").mkdir(parents=True)
+        (job / "job").mkdir()
+        report = job / "job" / "playwright-results.json"
+        shutil.copy(playwright / state / "playwright-report.json", report)
+        own = setup | {
+            VARIABLE: "true",
+            "matrix.suite": "smoke",
+            "matrix.browser": browser,
+            "matrix.shard": shard,
+            "strategy.job-index": float(index),
+            "steps.test.outcome": "failure" if state == "failed" else "success",
+            "steps.test.outputs.exit-code": "1" if state == "failed" else "0",
+        }
+        record = _write(job, E2E_MATRIX, "test", own)
+        names.append(
+            publisher.upload_name(E2E_MATRIX, "test", "Upload test record", own)
+        )
+        (root / "job-temp" / "lgtm-ci-records" / names[-1]).mkdir(parents=True)
+        shutil.copy(record, root / "job-temp" / "lgtm-ci-records" / names[-1])
+    setup |= {"steps.records.outcome": "success", "runner.temp": str(root / "job-temp")}
+    return _merge_job(root, setup), names
+
+
+def test_the_playwright_matrix_has_its_report_in_the_summary(tmp_path: Path) -> None:
+    """Each job has its row, also the one that did not report."""
+    report, names = e2e_matrix(tmp_path / "on")
+    assert_that(report).starts_with("**Preview of the new test report")
+    for name in ("chromium / shard 1", "chromium / shard 2", "firefox / shard 1"):
+        assert_that(report).contains(f"**{name}**")
+    assert_that(report).contains("**firefox / shard 2** | ⚠️ No report", "adds wrongly")
+    assert_that(names).is_length(len(set(names)))
+    assert_that(e2e_matrix(tmp_path / "off", None)[0]).is_empty()
+
+
+def test_the_merge_job_never_takes_a_record_for_a_report() -> None:
+    """It downloads what begins with the caller's prefix, which holds no space."""
+    script = report_run.ACTIONS / "validate-artifact-prefix.sh"
+    for prefix, code in (("playwright", 0), ("test record", 1)):
+        env = {"ARTIFACT_PREFIX": prefix, "PATH": os.environ["PATH"]}
+        done = subprocess.run(
+            ["bash", str(script)], env=env, capture_output=True, check=False
+        )
+        assert_that(done.returncode == 0).is_equal_to(code == 0)
+    pattern = publisher.step(E2E_MATRIX, "merge", "Download all reports")["with"][
+        "pattern"
+    ]
+    assert_that(pattern).is_equal_to("${{ inputs.artifact-prefix }}-*")
 
 
 def test_without_a_matrix_there_is_no_preview() -> None:

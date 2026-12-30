@@ -401,6 +401,21 @@ def test_a_run_that_was_stopped_is_not_complete(tmp_path: Path) -> None:
     assert_that(report).does_not_contain("57.14%")
 
 
+def test_a_matrix_over_several_keys(tmp_path: Path) -> None:
+    """Only the keys that differ are in a name; a record says its place by values."""
+    matrix = json.dumps(
+        {"suite": ["smoke"], "browser": ["a", "b"], "shard": ["1", "2"]}
+    )
+    names = {"MATRIX_KEY": "suite, browser, shard", "MATRIX_JSON": matrix}
+    workflow = run.Workflow(tmp_path, **names)
+    record = workflow.write_case(PYTEST / "passed", MATRIX_VALUE="smoke, b, 2")
+    assert_that(record.leg.leg_id).is_equal_to("b / shard 2")
+    assert_that(record.leg.members).is_length(4)
+    assert_that(workflow.report()).contains("No test report in 3 of 4 jobs")
+    given = {"MATRIX_VALUE": "smoke, c, 2", "RESULTS_V2_OUTPUT": "r.json"}
+    assert_that(workflow.run("write", **READ, **given)).is_equal_to(2)
+
+
 def test_shards_have_the_names_of_the_matrix(tmp_path: Path) -> None:
     """Some tools count from 0, others from 1."""
     names = {
