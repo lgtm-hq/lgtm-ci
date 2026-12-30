@@ -394,6 +394,20 @@ def text(form_name: str, content: Any, root: str | None = None) -> Any:
     return readers.read(readers.Format(form_name), files, root)
 
 
+def why_open(form_name: str, content: Any) -> str:
+    """Return why a result is not complete, or that it is."""
+    tests = text(form_name, content).tests
+    unfinished = str(tests.state) in ("partial", "unreadable")
+    return str(tests.reason) if unfinished else f"complete: {tests.state}"
+
+
+def failures(form_name: str, content: Any) -> tuple[int, int]:
+    """Return how many tests failed and how many errors were outside one."""
+    tests = text(form_name, content).tests
+    failed = tests.counts.failed if tests.counts else 0
+    return failed or 0, tests.errors.number if tests.errors else 0
+
+
 def changed(tool: str, name: str, change: Callable[[dict[str, Any]], object]) -> Any:
     """Read a real report after one change to it."""
     path = RUNNERS / tool / name

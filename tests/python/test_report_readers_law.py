@@ -117,9 +117,7 @@ def test_a_hidden_failure_leaves_the_results_open(
     form: str, raw: str, reason: str
 ) -> None:
     """The result is partial or unreadable, and the reason says why."""
-    tests = samples.text(form, raw).tests
-    assert_that(str(tests.state)).is_in("partial", "unreadable")
-    assert_that(tests.reason).contains(reason)
+    assert_that(samples.why_open(form, raw)).contains(reason)
 
 
 @pytest.mark.parametrize(
@@ -165,9 +163,7 @@ def test_a_failure_in_an_unusual_place_is_named(
     form: str, raw: str, failed: int, errors: int
 ) -> None:
     """It is a failed test or an error outside one, as the file has it."""
-    tests = samples.text(form, raw).tests
-    assert_that(tests.counts.failed if tests.counts else 0).is_equal_to(failed)
-    assert_that(tests.errors.number if tests.errors else 0).is_equal_to(errors)
+    assert_that(samples.failures(form, raw)).is_equal_to((failed, errors))
 
 
 def test_unusual_files_that_are_right_are_read() -> None:
