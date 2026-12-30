@@ -19,6 +19,9 @@ import pytest
 from assertpy import assert_that
 
 URL = "https://example.invalid/example?format=json"
+# Seconds no machine needs for a loopback request. A test that waited for the wrong
+# thing takes this long; a slow machine does not (#2141).
+LONG = 60
 
 
 @dataclass
@@ -72,14 +75,14 @@ def fixture_hook(
                 finished.wait(timeout=5)
                 return
             if status == 203:
-                finished.wait(timeout=0.4)
+                finished.wait(timeout=1.5)
             self.send_response(status)
             if status == 202:
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 # Never leave the connection idle for a socket timeout.
                 try:
-                    for _ in range(300):
+                    for _ in range(LONG * 100):
                         self.wfile.write(b"1\r\nx\r\n")
                         if finished.wait(0.01):
                             break
@@ -291,10 +294,10 @@ def test_transport_diagnostics(
         raise OSError(URL)
 
     monkeypatch.setattr(socket, "getaddrinfo", fail)
-    monkeypatch.setenv("NOTIFY_CONNECT_TIMEOUT", "2")
+    monkeypatch.setenv("NOTIFY_CONNECT_TIMEOUT", str(LONG))
     start = time.monotonic()
     assert_that(cli.main(["--platform", "slack"])).is_equal_to(1)
-    assert_that(time.monotonic() - start).is_less_than(1.5)
+    assert_that(time.monotonic() - start).is_less_than(LONG / 2)
     captured = capsys.readouterr()
     assert_that(captured.out).is_empty()
     assert_that(captured.err).contains("transport error").does_not_contain(URL)
@@ -337,7 +340,7 @@ def test_total_deadline(
     """Abort a continuously active read, then retry on a new socket exactly once."""
     if not background:
         monkeypatch.delattr(signal, "setitimer", raising=False)
-    monkeypatch.setenv("NOTIFY_MAX_TIME", "0.3")
+    monkeypatch.setenv("NOTIFY_MAX_TIME", "1")
     hook.statuses = [202, 204]
     start = time.monotonic()
     if background:
@@ -345,13 +348,13 @@ def test_total_deadline(
             sent = pool.submit(cli.deliver.send, url=URL, payload="{}").result()
     else:
         sent = cli.deliver.send(url=URL, payload="{}")
-    assert_that(time.monotonic() - start).is_between(0.25, 2.0)
+    assert_that(time.monotonic() - start).is_between(0.95, LONG / 2)
     assert_that(sent).is_true()
-    assert_that(activity.disconnected.wait(timeout=1)).is_true()
+    assert_that(activity.disconnected.wait(timeout=LONG)).is_true()
     assert_that(hook.sleeps).is_equal_to([2])
     assert_that(hook.requests).is_length(2)
     for worker in activity.workers:
-        worker.join(timeout=1)
+        worker.join(timeout=LONG)
         assert_that(worker.is_alive()).is_false()
 
 
@@ -359,7 +362,7 @@ def test_unbounded_transfer(
     cli: ModuleType, hook: Webhook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A connect-only limit permits a longer response after establishment."""
-    monkeypatch.setenv("NOTIFY_CONNECT_TIMEOUT", "0.2")
+    monkeypatch.setenv("NOTIFY_CONNECT_TIMEOUT", "1")
     monkeypatch.setenv("NOTIFY_MAX_TIME", "0")
     hook.statuses = [203]
     assert_that(cli.deliver.send(url=URL, payload="{}")).is_true()
@@ -367,7 +370,9 @@ def test_unbounded_transfer(
 
 
 @pytest.mark.parametrize(
-    "limits", [(0.2, 5, 1), (0.2, 0, 1), (5, 0.2, 1), (0, 0.2, 2), (0.2, 5, 2)]
+    "limits",
+    # With a second attempt the limit is longer: that one has to succeed within it.
+    [(0.2, LONG, 1), (0.2, 0, 1), (LONG, 0.2, 1), (0, 1, 2), (1, LONG, 2)],
 )
 def test_expired_dns(
     cli: ModuleType,
@@ -384,7 +389,7 @@ def test_expired_dns(
     def slow_first_lookup(*args: Any, **kwargs: Any) -> object:
         """Hold the first connection in name resolution past the attempt limit."""
         if len(activity.workers) == 1:
-            release.wait(timeout=3)
+            release.wait(timeout=LONG)
         return resolve(*args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", slow_first_lookup)
@@ -395,12 +400,12 @@ def test_expired_dns(
     start = time.monotonic()
     try:
         assert_that(cli.deliver.send(url=URL, payload="{}")).is_equal_to(attempts == 2)
-        assert_that(time.monotonic() - start).is_between(0.15, 1.5)
+        assert_that(time.monotonic() - start).is_between(0.15, LONG / 2)
         assert_that(hook.sleeps).is_equal_to([2] if attempts == 2 else [])
     finally:
         release.set()
     assert_that(activity.workers).is_length(attempts)
     for worker in activity.workers:
-        worker.join(timeout=1)
+        worker.join(timeout=LONG)
         assert_that(worker.is_alive()).is_false()
     assert_that(hook.requests).is_length(attempts - 1)

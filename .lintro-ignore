@@ -20,3 +20,8 @@ apps/site/lighthouse-reports/
 apps/site/playwright-report/
 apps/site/test-results/
 apps/site/src/styles/themes.generated.css
+
+# Build and test output of the sample projects, git-ignored. Clippy builds the
+# Rust one during the lint run, and typos then read its random file names.
+tests/fixtures/runners/**/target/
+tests/fixtures/runners/**/node_modules/

@@ -280,6 +280,16 @@ steps:
 
 ## [Supplier tool pins and digests](contract/supplier-pins.md)
 
+## [The record of a test run (`schemas/results.v2.json`, #2123)](contract/results-v2.md)
+
+### [What it holds](contract/results-v2.md#what-it-holds)
+
+### [Promises](contract/results-v2.md#promises)
+
+### [For those who write a record](contract/results-v2.md#for-those-who-write-a-record)
+
+### [Numbers in a report](contract/results-v2.md#numbers-in-a-report)
+
 ## [Tooling App credential (#1622)](contract/tooling-app.md)
 
 ## [Vulnerability suppression check (osv-scanner)](contract/vulnerability-suppression.md)
