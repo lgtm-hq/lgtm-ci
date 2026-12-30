@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Generate the schema of results.v2 and the result table of its page (#2123).
+"""Generate the schema, the result table and the example reports (#2123).
 
 Usage: python3 -I scripts/ci/lib/report/generate.py [--check]
 
@@ -20,6 +20,7 @@ if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
 codec = import_module("report.codec")
+examples = import_module("report.examples")
 table = import_module("report.table")
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -45,7 +46,15 @@ def page(current: str) -> str:
     if not found:
         raise ValueError(f"{PAGE}: the markers of the result table are missing")
     rows: list[tuple[str, ...]] = [
-        ("State", "When", "Box", "Leading", "Beside another", "Among several jobs")
+        (
+            "State",
+            "When",
+            "Box",
+            "Leading",
+            "Beside another",
+            "Among several jobs",
+            "In a job's row",
+        )
     ]
     rows += [
         (
@@ -54,7 +63,8 @@ def page(current: str) -> str:
             f"{row.box} ({COLOURS[row.box]})" if row.box else "unchanged",
             row.headline or "not said",
             row.beside or "not said",
-            row.among.replace(" {where}", " …") or "not said",
+            row.among.box.replace(" {where}", " …") or "not said",
+            row.among.brief or "not said",
         )
         for row in table.ROWS
     ]
@@ -64,7 +74,11 @@ def page(current: str) -> str:
     return f"{before}{START}\n\n{chr(10).join(lines)}\n\n{END}{after}"
 
 
-FILES: dict[str, Callable[[str], str]] = {SCHEMA: schema, PAGE: page}
+FILES: dict[str, Callable[[str], str]] = {
+    SCHEMA: schema,
+    PAGE: page,
+    examples.PAGE: examples.page,
+}
 
 
 def main(

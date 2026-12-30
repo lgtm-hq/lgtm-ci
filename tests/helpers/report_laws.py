@@ -274,7 +274,8 @@ def wrong_alone(one: One, headline: str, box: str) -> Iterator[str]:
         yield f"GitHub: said {shown}, true is {word}"
     yield from wrong_numbers(one, headline)
     parts = headline.split(" · ")
-    if len({part.lower() for part in parts}) < len(parts):
+    twice = any(len(re.findall(words, headline)) > 1 for words in NUMBERS.values())
+    if twice or len({part.lower() for part in parts}) < len(parts):
         yield "something is said twice"
 
 
@@ -293,8 +294,10 @@ def wrong_numbers(one: One, headline: str) -> Iterator[str]:
     rest = re.sub(
         r"(?:threshold|coverage)(?: of)? [0-9.]+%|exit code [23]", "", headline
     )
-    rest = re.sub(r"[13] errors? outside a test", "", rest)
     counts = one.record.tests.counts if one.record else None
+    errors = one.record.tests.errors if one.record else None
+    outside = len(errors.tests) + errors.omitted if errors else 0
+    rest = re.sub(rf"\b{outside} errors? outside a test", "", rest)
     for name, words in NUMBERS.items():
         for number in re.findall(words, rest):
             if int(number) != getattr(counts, name, None):
@@ -302,6 +305,13 @@ def wrong_numbers(one: One, headline: str) -> Iterator[str]:
         rest = re.sub(words, "", rest)
     if re.search(r"\d", rest):
         yield f"a number without a fact in {rest!r}"
+
+
+def wrong_start(headline: str, box: str) -> Iterator[str]:
+    """A green headline begins with the good result."""
+    start = WHERE.match(headline.split(" · ")[0])
+    if box == "passed" and not (start and re.fullmatch(FINE, start["what"].lower())):
+        yield f"a green box does not begin with the good result: {headline}"
 
 
 def wrong_among(
@@ -315,6 +325,7 @@ def wrong_among(
     known = [(one, facts(one)) for one in ones]
     if box != expected_box(ones, overall):
         yield f"box {box}, not {expected_box(ones, overall)}"
+    yield from wrong_start(headline, box)
     seen: list[str] = []
     word = None
     for part in headline.split(" · "):

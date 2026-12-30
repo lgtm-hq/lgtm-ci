@@ -1,0 +1,21 @@
+## 🐍 Python Compatibility
+
+> [!CAUTION]
+> **❌ Failed on all 5 versions** · the same 2 tests everywhere
+
+### 📊 Results
+
+| Version | Result | ✅ Passed | ❌ Failed | ⏭️ Skipped | ⏱️ Duration | |
+| :-- | :-- | --: | --: | --: | --: | :-- |
+| **Python 3.11** | ❌ 2 failed | 10366 | 2 | 415 | 4 min 16 s | [log](https://github.com/example/project/actions/runs/52656218842) |
+| **Python 3.12** | ❌ 2 failed | 10368 | 2 | 413 | 6 min 12 s | [log](https://github.com/example/project/actions/runs/52656218842) |
+| **Python 3.13** | ❌ 2 failed | 10368 | 2 | 413 | 3 min 43 s | [log](https://github.com/example/project/actions/runs/52656218842) |
+| **Python 3.14** | ❌ 2 failed | 10368 | 2 | 413 | 4 min 42 s | [log](https://github.com/example/project/actions/runs/52656218842) |
+| **Python 3.15** | ❌ 2 failed | 10368 | 2 | 413 | 6 min 16 s | [log](https://github.com/example/project/actions/runs/52656218842) |
+
+### ❌ Failed tests (2, on every version)
+
+| Test | Where |
+| :-- | :-- |
+| **test_the_table_was_read_at_the_pinned_lgtm_ci_commit** | `tests/test_caller_egress_presets_workflow.py:176` |
+| **test_preset_hosts_were_read_at_the_pinned_lgtm_ci_commit** | `tests/test_workflow_egress_allowlists.py:360` |

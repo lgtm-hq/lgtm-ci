@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from .case import Case, Fact, Job
 from .declare import CoverageState, FlakyTests, Phase, TestsState, Verdict, Word
 
-__all__ = ["ROWS", "STRENGTH", "Box", "Case", "Fact", "Job", "Row"]
+__all__ = ["ROWS", "STRENGTH", "Among", "Box", "Case", "Fact", "Job", "Row"]
 
 
 class Box(Word):
@@ -28,6 +28,20 @@ class Box(Word):
 
 
 STRENGTH = tuple(Box)
+
+
+@dataclass(frozen=True)
+class Among:
+    """The words of a fact in a report about several jobs.
+
+    ``box`` stands in the box with the number of jobs, ``brief`` in the row of a job.
+    ``whole`` tells whether the row and the other tables say all of the fact; if not,
+    the details have the full sentence.
+    """
+
+    box: str
+    brief: str = ""
+    whole: Callable[[Case], bool] = lambda _: True
 
 
 @dataclass(frozen=True)
@@ -45,8 +59,13 @@ class Row:
     box: Box | None
     headline: str
     beside: str
-    among: str
+    among: Among
     fits: Callable[[Case], bool]
+
+
+def _part(_case: Case) -> bool:
+    """Tell that the short words leave something out."""
+    return False
 
 
 FAILURES = (
@@ -56,7 +75,7 @@ FAILURES = (
         Box.FAILED,
         "{failures}",
         "",
-        "Failed",
+        Among("Failed", "{broken}"),
         lambda c: c.bad,
     ),
     Row(
@@ -65,7 +84,7 @@ FAILURES = (
         Box.FAILED,
         "{retried} passed only on a retry, which counts as a failure here",
         "{retried} passed on a retry, which counts as a failure here",
-        "Blocked by flaky tests",
+        Among("Blocked by flaky tests", "Flaky tests block", _part),
         lambda c: c.blocked,
     ),
     Row(
@@ -75,7 +94,11 @@ FAILURES = (
         Box.FAILED,
         "{tests}{limits}",
         "{limits}",
-        "Coverage threshold not met",
+        Among(
+            "Coverage threshold not met",
+            "{low}",
+            lambda c: Verdict.NOT_MEASURED not in c.verdicts,
+        ),
         lambda c: c.below,
     ),
     Row(
@@ -85,7 +108,7 @@ FAILURES = (
         Box.FAILED,
         "{tests}{cause}",
         "{cause}",
-        "Failed outside the tests",
+        Among("Failed outside the tests", "Failed outside the tests", _part),
         lambda c: c.outside or (c.job is Job.FAILURE and c.unexplained),
     ),
 )
@@ -96,7 +119,7 @@ GAPS = (
         Box.ATTENTION,
         "The job was cancelled before it finished",
         "GitHub shows the job as cancelled",
-        "Cancelled",
+        Among("Cancelled", "Cancelled"),
         lambda c: c.job is Job.CANCELLED,
     ),
     Row(
@@ -105,7 +128,7 @@ GAPS = (
         Box.ATTENTION,
         "The job ran out of time",
         "GitHub shows the job as timed out",
-        "Ran out of time",
+        Among("Ran out of time", "Timed out"),
         lambda c: c.job is Job.TIMED_OUT,
     ),
     Row(
@@ -114,7 +137,7 @@ GAPS = (
         Box.ATTENTION,
         "The test report could not be read",
         "the test report could not be read",
-        "Unreadable test report",
+        Among("Unreadable test report", "Report unreadable"),
         lambda c: c.tests is TestsState.UNREADABLE,
     ),
     Row(
@@ -123,7 +146,7 @@ GAPS = (
         Box.ATTENTION,
         "The run did not finish",
         "the run did not finish",
-        "Did not finish",
+        Among("Did not finish", "Did not finish"),
         lambda c: c.unfinished,
     ),
     Row(
@@ -132,7 +155,7 @@ GAPS = (
         Box.ATTENTION,
         "There is no test report",
         "there is no test report",
-        "No test report",
+        Among("No test report", "No report"),
         lambda c: c.tests is TestsState.MISSING
         and not c.unfinished
         and (c.record is not None or c.job in (None, Job.SUCCESS, Job.FAILURE)),
@@ -143,7 +166,7 @@ GAPS = (
         Box.ATTENTION,
         "The results are incomplete",
         "the results are incomplete",
-        "Incomplete results",
+        Among("Incomplete results", "Results incomplete"),
         lambda c: c.tests is TestsState.PARTIAL,
     ),
     Row(
@@ -152,7 +175,7 @@ GAPS = (
         Box.ATTENTION,
         "{tests}the coverage report could not be read",
         "the coverage report could not be read",
-        "Unreadable coverage report",
+        Among("Unreadable coverage report", "Coverage unreadable"),
         lambda c: c.coverage is CoverageState.UNREADABLE,
     ),
     Row(
@@ -161,7 +184,7 @@ GAPS = (
         Box.ATTENTION,
         "{tests}there is no coverage report",
         "there is no coverage report",
-        "No coverage report",
+        Among("No coverage report", "No coverage report"),
         lambda c: c.coverage is CoverageState.MISSING and not c.unfinished,
     ),
     Row(
@@ -170,7 +193,7 @@ GAPS = (
         Box.ATTENTION,
         "No tests were found",
         "no tests were found",
-        "No tests found",
+        Among("No tests found", "No tests found"),
         lambda c: c.tests is TestsState.NONE_FOUND and not c.bad,
     ),
     Row(
@@ -179,7 +202,7 @@ GAPS = (
         Box.ATTENTION,
         "No test passed: {tally}",
         "no test passed: {tally}",
-        "No test passed",
+        Among("No test passed", "No test passed", _part),
         lambda c: c.none_passed,
     ),
     Row(
@@ -188,7 +211,7 @@ GAPS = (
         Box.ATTENTION,
         "There was no code to measure",
         "there was no code to measure",
-        "No code to measure",
+        Among("No code to measure", "No code to measure"),
         lambda c: c.coverage is CoverageState.NOTHING_TO_MEASURE
         and c.tests is TestsState.NOT_A_TEST_JOB,
     ),
@@ -201,7 +224,7 @@ FINE = (
         Box.NOTE,
         "The job was skipped",
         "GitHub shows the job as skipped",
-        "Skipped",
+        Among("Skipped", "Skipped"),
         lambda c: c.job is Job.SKIPPED,
     ),
     Row(
@@ -210,7 +233,7 @@ FINE = (
         Box.PASSED,
         "{passed}",
         "",
-        "Tests passed",
+        Among("Tests passed", "{done}"),
         lambda c: c.tests is TestsState.COUNTED and c.passed and not c.bad,
     ),
     Row(
@@ -219,7 +242,7 @@ FINE = (
         Box.PASSED,
         "Coverage threshold met",
         "",
-        "Coverage threshold met",
+        Among("Coverage threshold met", "Coverage threshold met"),
         lambda c: c.tests is TestsState.NOT_A_TEST_JOB and c.verdicts == {Verdict.MET},
     ),
     Row(
@@ -228,7 +251,7 @@ FINE = (
         Box.NOTE,
         "Coverage measured; this job runs no tests",
         "",
-        "Coverage measured",
+        Among("Coverage measured", "Coverage measured"),
         lambda c: c.tests is TestsState.NOT_A_TEST_JOB
         and c.coverage is CoverageState.MEASURED
         and not c.verdicts,
@@ -236,7 +259,7 @@ FINE = (
 )
 
 
-def _note(when: str, beside: str, among: str, fits: Callable[[Case], bool]) -> Row:
+def _note(when: str, beside: str, among: Among, fits: Callable[[Case], bool]) -> Row:
     """Return a fact that never leads and changes no box."""
     return Row("", when, None, "", beside, among, fits)
 
@@ -245,13 +268,17 @@ NOTES = (
     _note(
         "a threshold is not met in a stopped job without complete results",
         "{limits}",
-        "Coverage threshold not met",
+        Among(
+            "Coverage threshold not met",
+            "{low}",
+            lambda c: Verdict.NOT_MEASURED not in c.verdicts,
+        ),
         lambda c: c.unmet and not c.below,
     ),
     _note(
         "the run broke off before the tests",
         "no test ran",
-        "",
+        Among("", "", _part),
         lambda c: c.unfinished
         and c.step is not None
         and c.step.phase is Phase.BEFORE_TESTS,
@@ -259,63 +286,66 @@ NOTES = (
     _note(
         "a step or the tool failed, and the job was stopped or has no readable report",
         "{cause}",
-        "",
+        Among("", "", _part),
         lambda c: c.broke and not c.outside,
     ),
     _note(
         "a test passed on a retry, and the caller chose nothing",
         "{retried} passed on a retry",
-        "tests passed on a retry",
+        Among("tests passed on a retry", "{again} on a retry"),
         lambda c: bool(c.counts.flaky) and c.choice is None,
     ),
     _note(
         "a test passed on a retry and the caller chose `flaky-tests: pass`",
         "{retried} passed on a retry, which does not count as a failure here{own}",
-        "tests passed on a retry {where}, which does not count as a failure here",
+        Among(
+            "tests passed on a retry {where}, which does not count as a failure here",
+            "{again} on a retry",
+        ),
         lambda c: bool(c.counts.flaky) and c.choice is FlakyTests.ALLOW,
     ),
     _note(
         "the caller chose `flaky-tests: fail` and the tool reports no retries",
         "{tool} does not report retries, so flaky tests cannot be detected here",
-        "flaky tests cannot be detected",
+        Among("flaky tests cannot be detected", "", _part),
         lambda c: c.undetected,
     ),
     _note(
         "tests failed as expected beside others",
         "{expected}",
-        "",
+        Among("", "{expected}"),
         lambda c: bool(c.counts.expected_failures) and not c.none_passed,
     ),
     _note(
         "a test expected to fail passed",
         "{surprising} expected to fail passed",
-        "tests expected to fail passed",
+        Among("tests expected to fail passed", "{surprise} passed unexpectedly"),
         lambda c: bool(c.counts.unexpected_passes),
     ),
     _note(
         "a test has another outcome, such as interrupted",
         "{other} with another outcome",
-        "tests with another outcome",
+        Among("tests with another outcome", "{other} with another outcome"),
         lambda c: bool(c.counts.other),
     ),
     _note(
         "every coverage threshold of a job with tests is met",
         "coverage threshold met",
-        "",
+        Among(""),
         lambda c: c.verdicts == {Verdict.MET}
         and c.tests is not TestsState.NOT_A_TEST_JOB,
     ),
     _note(
         "a job with tests had no code to measure",
         "there was no code to measure",
-        "No code to measure",
+        Among("No code to measure", "No code to measure"),
         lambda c: c.coverage is CoverageState.NOTHING_TO_MEASURE
         and c.tests is not TestsState.NOT_A_TEST_JOB,
     ),
     _note(
         "nothing was measured and the caller chose to skip the threshold then",
         "the coverage threshold was skipped, as configured",
-        "coverage threshold skipped, as configured,",
+        Among("coverage threshold skipped, as configured,", "", _part),
         lambda c: Verdict.SKIPPED in c.verdicts,
     ),
 )

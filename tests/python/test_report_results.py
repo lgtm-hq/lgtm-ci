@@ -366,14 +366,14 @@ def several(*names: str, overall: Job | None = None, key: str | None = None) -> 
             Job.FAILURE,
             "job-failed",
             "failed",
-            "Tests passed in both jobs · GitHub shows at least one job as failed",
+            "GitHub shows at least one job as failed · Tests passed in both jobs",
         ),
         (
             ("passed", "passed"),
             Job.CANCELLED,
             "cancelled",
             "attention",
-            "Tests passed in both jobs · GitHub shows at least one job as cancelled",
+            "GitHub shows at least one job as cancelled · Tests passed in both jobs",
         ),
         (("-", "-"), Job.SKIPPED, "skipped", "note", "Skipped in both jobs"),
         (("-", "-"), None, "no-report", "attention", "No test report in either job"),
@@ -538,7 +538,7 @@ def test_the_table_on_the_page_is_generated(tmp_path: Path) -> None:
             [("passed", "off", None), ("none-found", "off", None)],
             Job.FAILURE,
             "failed",
-            "No tests found in 1 of 2 jobs · GitHub shows at least one job as failed",
+            "GitHub shows at least one job as failed · No tests found in 1 of 2 jobs",
         ),
         (
             [("missing", "missed", Job.FAILURE)],
@@ -617,7 +617,7 @@ def test_one_word_for_all_jobs_explains_an_exit_code_too() -> None:
     assert_that((str(result.box), result.headline)).is_equal_to(
         (
             "attention",
-            "Tests passed in both jobs · GitHub shows at least one job as cancelled",
+            "GitHub shows at least one job as cancelled · Tests passed in both jobs",
         )
     )
 
@@ -629,3 +629,44 @@ def test_a_run_that_broke_off_explains_what_never_came() -> None:
     assert_that((str(result.box), result.headline)).is_equal_to(
         ("attention", "The run did not finish · no test ran")
     )
+
+
+@pytest.mark.parametrize(
+    ("tests", "coverage", "job", "words", "whole"),
+    [
+        ("passed", "off", None, "Passed", True),
+        ("passed", "met", Job.SUCCESS, "Passed", True),
+        ("flaky-allowed", "off", None, "Passed · 7 on a retry", True),
+        ("interrupted", "off", None, "No test failed · 19 with another outcome", True),
+        ("mixed", "off", None, "Passed · 17 expected failures", False),
+        ("failed", "off", Job.FAILURE, "5 failed", True),
+        ("failed", "off", Job.SUCCESS, "5 failed · GitHub: passed", True),
+        ("failed", "missed", None, "5 failed · coverage too low", True),
+        ("failed", "missed", Job.SUCCESS, "5 failed · GitHub: passed", False),
+        ("error", "off", None, "1 error outside a test", True),
+        ("passed", "missed", None, "Coverage too low", True),
+        ("passed", "unjudged", None, "Coverage not measured", False),
+        ("flaky-blocks", "off", None, "Flaky tests block", False),
+        ("retries-unknown", "off", None, "Passed", False),
+        ("passed", "off", Job.FAILURE, "Failed outside the tests", False),
+        ("missing", "off", None, "No report", True),
+        ("missing", "off", Job.FAILURE, "No report · GitHub: failed", True),
+        ("partial", "off", None, "Results incomplete", True),
+        ("passed", "off", Job.SKIPPED, "Skipped", True),
+        ("missing", "off", Job.CANCELLED, "Cancelled · no report", True),
+        ("missing", "off", Job.TIMED_OUT, "Timed out · no report", True),
+    ],
+)
+def test_the_few_words_of_a_row(
+    tests: str, coverage: str, job: Job | None, words: str, whole: bool
+) -> None:
+    """At most two facts, the strongest first, and it is known when more is true."""
+    fact = Fact(record=made(tests, coverage), job=job)
+    assert_that(results.brief(fact)).is_equal_to(results.Brief(words, whole))
+
+
+def test_a_job_that_did_not_finish_says_so_in_its_row() -> None:
+    """The details name the step."""
+    step = model.FailedStep(name="Install", phase=declare.Phase.BEFORE_TESTS)
+    fact = Fact(record=made("missing", failed_step=step), job=Job.FAILURE)
+    assert_that(results.brief(fact)).is_equal_to(results.Brief("Did not finish", False))

@@ -30,6 +30,7 @@ SHOWN = {
     Job.SKIPPED: "skipped",
     Job.TIMED_OUT: "timed out",
 }
+MOST_FACTS = 2  # in the row of a job
 # Words that deny something for every job.
 DENIES = re.compile(r"^no |cannot", re.IGNORECASE)
 # The last word of a matrix key, and what its jobs are called.
@@ -50,6 +51,14 @@ class Result:
     state: str
     headline: str
     box: Box
+
+
+@dataclass(frozen=True)
+class Brief:
+    """A job's result in a few words; ``whole`` when they leave nothing out."""
+
+    words: str
+    whole: bool
 
 
 class _View:
@@ -100,19 +109,59 @@ def decide(facts: Sequence[Fact], overall: Job | None = None) -> Result:
     if len(views) == 1:
         return _alone(views[0])
     box = min((view.box for view in views), key=STRENGTH.index)
-    state = next(
-        row.state
+    lead = next(
+        row
         for row in ROWS
         if any(row in view.rows and view.box_of(row) is box for view in views)
     )
-    parts = _parts(views, box)
+    state = lead.state
+    parts = _parts(views, box, lead)
     if overall and overall not in GREEN and not _told(views, overall):
-        parts.append(f"GitHub shows at least one job as {SHOWN[overall]}")
+        before = box
         if overall is Job.FAILURE and not _may_explain(views):
             state, box = "job-failed", Box.FAILED
         elif box in (Box.PASSED, Box.NOTE):
             state, box = SHOWN[overall].replace(" ", "-"), Box.ATTENTION
+        # What decides the box comes first.
+        place = len(parts) if box is before else 0
+        parts.insert(place, f"GitHub shows at least one job as {SHOWN[overall]}")
     return Result(state=state, headline=" · ".join(parts), box=box)
+
+
+def among(fact: Fact, overall: Job | None = None) -> Result:
+    """Return the result of one of several jobs, in the words it would have alone.
+
+    ``overall`` is GitHub's one word for all of them. A job of unknown end that
+    may have been stopped is judged here as it is in the result of them all.
+    """
+    return _alone(_one_of(fact, overall))
+
+
+def brief(fact: Fact, overall: Job | None = None) -> Brief:
+    """Return one of several jobs in a few words for its row in the table.
+
+    These are at most two facts, the strongest first. How GitHub shows the job is
+    the second one where it seems to contradict the first.
+    """
+    view = _one_of(fact, overall)
+    words, lead = view.case.words(), view.rows[0]
+    said = [row for row in view.rows if row is lead or row.beside]
+    facts = [
+        part for row in said for part in row.among.brief.format(**words).split(" · ")
+    ]
+    facts = [part for part in facts if part]
+    facts = [facts[0], *(part[:1].lower() + part[1:] for part in facts[1:])]
+    if view.unsaid:
+        facts.insert(1, f"GitHub: {SHOWN[view.unsaid]}")
+    whole = len(facts) <= MOST_FACTS and all(row.among.whole(view.case) for row in said)
+    return Brief(words=" · ".join(facts[:MOST_FACTS]), whole=whole)
+
+
+def _one_of(fact: Fact, overall: Job | None) -> _View:
+    """Return one job as it is judged among all of them."""
+    if overall in GREEN:
+        fact = replace(fact, job=fact.job or overall)
+    return _View(fact, overall)
 
 
 def _told(views: list[_View], overall: Job) -> bool:
@@ -144,33 +193,47 @@ def _alone(view: _View) -> Result:
     told = (
         ("no-tests", "none-passed", "incomplete") if "{tests}" in lead.headline else ()
     )
+    tallied = view.case.none_passed  # its sentence holds every count
     parts += [
         row.beside.format(**words)
         for row in view.rows[1:]
-        if row.beside and row.state not in told
+        if row.beside
+        and row.state not in told
+        and not (tallied and "{other}" in row.beside)
     ]
     return Result(state=lead.state, headline=" · ".join(parts), box=view.box)
 
 
-def _parts(views: list[_View], box: Box) -> list[str]:
-    """Return one sentence for each fact, counted over all jobs."""
+def _parts(views: list[_View], box: Box, lead: Row) -> list[str]:
+    """Return one sentence for each fact over all jobs, the strongest first.
+
+    The one that gives the state comes before all others.
+    """
     kind = kind_of([view.case.record for view in views if view.case.record])
     parts: dict[str, str] = {}
+    boxes: dict[str, int] = {}
     for row in ROWS:
-        own = [v for v in views if any(r.among == row.among for r in v.rows)]
+        own = [v for v in views if any(r.among.box == row.among.box for r in v.rows)]
         better = row.box is Box.PASSED and box is not Box.PASSED
-        if not own or not row.among or row.among in parts or better:
+        if not own or not row.among.box or row.among.box in parts or better:
             continue
         words = _among(row, own, len(views))
         if "{where}" not in words:
             words += " {where}"
         where = _where(len(own), len(views), kind, DENIES.search(words) is not None)
-        parts[row.among] = words.replace("{where}", where) + _github(row, own)
+        parts[row.among.box] = words.replace("{where}", where) + _github(row, own)
+        boxes[row.among.box] = min(
+            STRENGTH.index(view.box_of(fact)) if fact.box else len(STRENGTH)
+            for view in own
+            for fact in view.rows
+            if fact.among.box == row.among.box
+        )
         same = _same_failures(views) if row.state == "failed" else 0
         if same:
             tests = "test" if same == 1 else f"{same} tests"
-            parts[row.among] += f" · the same {tests} everywhere"
-    return list(parts.values())
+            parts[row.among.box] += f" · the same {tests} everywhere"
+    order = sorted(parts, key=lambda among: (among != lead.among.box, boxes[among]))
+    return [parts[among] for among in order]
 
 
 def _where(count: int, total: int, kind: str, denies: bool) -> str:
@@ -192,7 +255,7 @@ def _among(row: Row, own: list[_View], total: int) -> str:
         return "Tests failed"
     if row.state == "passed" and any(view.case.counts.other for view in own):
         return "No test failed"
-    return row.among
+    return row.among.box
 
 
 def _github(row: Row, own: list[_View]) -> str:

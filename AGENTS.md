@@ -46,6 +46,7 @@ uv sync --extra dev --extra test
   | Read-only and overlay workflow variants (incl. `reusable-test-node-custom.yml`) | `bash scripts/ci/workflows/sync-readonly-variants.sh --check`      |
   | `docs/catalog.md` and the README component index                                | `uv run python scripts/ci/catalog/render.py --check`               |
   | `schemas/results.v2.json` and the table in `docs/contract/results-v2-rules.md`  | `uv run python scripts/ci/lib/report/generate.py --check`          |
+  | `docs/test-reports.md`, the page of example reports                             | the same command                                                   |
 
   Drop `--check` to write (`render.py --write` for the catalog). The real result files
   of test tools are made by `scripts/ci/maintenance/regenerate_runner_fixtures.py`: see
