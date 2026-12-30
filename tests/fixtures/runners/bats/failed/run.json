@@ -1,0 +1,10 @@
+{
+  "versions": "Bats 1.14.0\nkcov v44-12-g785f",
+  "command": "run_bats tests/mixed.bats",
+  "exit_code": 1,
+  "files": {
+    "report.xml": "ff25c40f64d0433d9bd977ff8ed22b13a22eea75adb4be4e602d68ede0efd56f",
+    "results.tap": "c79bd62941fbe050316bcc9afca8c116aed4435eea17343ba63528807f4fc8fb",
+    "terminal.txt": "c79bd62941fbe050316bcc9afca8c116aed4435eea17343ba63528807f4fc8fb"
+  }
+}

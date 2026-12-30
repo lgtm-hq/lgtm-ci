@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="adds" time="0.000442" classname="test" file="/work/tests/mixed.test.js"/>
+	<testcase name="divides" time="0.000075" classname="test" file="/work/tests/mixed.test.js"/>
+	<testcase name="adds wrongly" time="0.000517" classname="test" file="/work/tests/mixed.test.js" failure="Expected values to be strictly equal:&#10;&#10;4 !== 5&#10;">
+		<failure type="testCodeFailure" message="Expected values to be strictly equal:&#10;&#10;4 !== 5">
+[Error [ERR_TEST_FAILURE]: Expected values to be strictly equal:
+
+4 !== 5
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  4 !== 5
+  
+      at TestContext.&lt;anonymous> (file:///work/tests/mixed.test.js:14:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 4,
+    expected: 5,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="is skipped" time="0.000040" classname="test" file="/work/tests/mixed.test.js">
+		<skipped type="skipped" message="not on this platform"/>
+	</testcase>
+	<testcase name="is still to be written" time="0.000033" classname="test" file="/work/tests/mixed.test.js">
+		<skipped type="todo" message="true"/>
+	</testcase>
+	<!-- tests 5 -->
+	<!-- suites 0 -->
+	<!-- pass 2 -->
+	<!-- fail 1 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 1 -->
+	<!-- todo 1 -->
+	<!-- duration_ms 49.864911 -->
+</testsuites>

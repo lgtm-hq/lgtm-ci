@@ -51,6 +51,7 @@ RECORD = "run.json"
 #: A result file larger than this is refused: the collection stays small.
 MAX_BYTES = 100_000
 #: How much of a changed line the report shows.
+SETUP_FAILED = 90  # The exit code of our own script, not one of Docker's.
 WIDTH = 160
 #: JSON keys and XML attributes whose number is a time or a duration.
 TIMED = re.compile(
@@ -190,7 +191,7 @@ def shell(manifest: dict[str, Any], cases: list[str]) -> str:
         f"trap 'chown -R {os.getuid()}:{os.getgid()} /work' EXIT",
         "export CI=true NO_COLOR=1",
         "mkdir -p out",
-        f"{{ {manifest['setup']} ; }} >out/setup.log 2>&1 || exit 90",
+        f"{{ {manifest['setup']} ; }} >out/setup.log 2>&1 || exit {SETUP_FAILED}",
         f"{{ {manifest['versions']} ; }} >out/versions.txt 2>&1",
     ]
     for case in cases:
@@ -211,12 +212,15 @@ def run(image: str, work: Path, script: str) -> None:
         *(image, "-c", script),
     ]
     done = subprocess.run(command, check=False)
+    if done.returncode not in (0, SETUP_FAILED):
+        # Docker has printed why: no daemon, no such image, no credentials.
+        raise RuntimeError(f"Docker could not run {image} (exit {done.returncode})")
     if done.returncode != 0:
         log = work / "out" / "setup.log"
         detail = (
             log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
         )
-        raise RuntimeError(f"setup failed ({done.returncode}):\n{detail[-2000:]}")
+        raise RuntimeError(f"the setup failed:\n{detail[-2000:]}")
 
 
 def read(folder: Path, leave_out: str) -> dict[str, str]:

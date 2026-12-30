@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+────────────
+ Nextest run ID ac7a4b33-0d21-4e08-9b39-3aea99990ac1 with nextest profile: ci
+    Starting 2 tests across 1 binary
+        PASS [   0.089s] (1/2) calc::flaky adds
+  TRY 1 FAIL [   0.091s] (───) calc::flaky passes_on_second_try
+  stdout ───
+
+    running 1 test
+    test passes_on_second_try ... FAILED
+
+    failures:
+
+    failures:
+        passes_on_second_try
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'passes_on_second_try' (159) panicked at tests/flaky.rs:11:5:
+    assertion `left != right` failed
+      left: "1"
+     right: "1"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 PASS [   0.122s] (2/2) calc::flaky passes_on_second_try
+────────────
+     Summary [   0.365s] 2 tests run: 2 passed (1 flaky), 0 skipped
+   FLAKY 2/2 [   0.122s] (2/2) calc::flaky passes_on_second_try

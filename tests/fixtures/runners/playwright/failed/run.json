@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nVersion 1.66.1",
+  "command": "npx playwright test tests/mixed.spec.js",
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "9204fc833d791e3a692fb0b4200e68df852888ade19373922571119e4461bcf3",
+    "playwright-report.json": "7426a50eba731825f37de5e5923297cf1c54bb0a8354e572facb8f6154f77d9b",
+    "terminal.txt": "d0f756d19dca8fc4807fb81a1eef8e3c7be361d2803cfaf252e0809d04122bbc"
+  }
+}

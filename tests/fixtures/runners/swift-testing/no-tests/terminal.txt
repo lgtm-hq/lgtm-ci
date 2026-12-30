@@ -1,0 +1,9 @@
+[0/1] Planning build
+warning: No matching test cases were run
+Test Suite 'Selected tests' started at 2026-12-30 08:40:20.542
+Test Suite 'Selected tests' passed at 2026-12-30 08:40:20.543
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.4 (5ee435b15ad40ec)
+↳ Target Platform: aarch64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

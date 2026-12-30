@@ -1,0 +1,13 @@
+{
+  "terminal": [
+    "Tests:       1 failed, 1 skipped, 1 todo, 2 passed, 5 total",
+    "● adds wrongly",
+    "at Object.toBe (tests/mixed.test.js:12:21)",
+    "Lines        : 66.66% ( 4/6 )"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 2, "failed": 1, "skipped": 1, "todo": 1, "total": 5 },
+  "failed": [{ "id": "adds wrongly", "file": "tests/mixed.test.js", "line": 12 }],
+  "duration": true,
+  "coverage": { "lines": [4, 6], "branches": [1, 2], "functions": [2, 3], "statements": [4, 6] }
+}

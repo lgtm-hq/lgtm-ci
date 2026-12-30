@@ -1,0 +1,11 @@
+{
+  "versions": "v26.14.0",
+  "command": "node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=$OUT/lcov.info $REPORTS tests/passed.test.js",
+  "exit_code": 0,
+  "files": {
+    "junit.xml": "ff3c38d0c85f68e595568b8d019376c50b44aef0ca25d3abfdd6985d78511a87",
+    "lcov.info": "6edc5370e96f907c0764401cf74db3790b4556c9bb53c242e0bae8d54e73901c",
+    "results.tap": "b98ca64c80e4f2bd302b1c952e25461c68f79cac8e3c5b0a3ef2440a1906d2de",
+    "terminal.txt": "ec2d92a59edbeab2c7f8a80e1550e9af9d91622ca12d7a1b1b9a219c0fca9c31"
+  }
+}

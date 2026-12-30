@@ -1,0 +1,13 @@
+<testsuites id="" name="" tests="2" failures="0" skipped="0" errors="0" time="0.75853">
+<testsuite name="flaky.spec.js" timestamp="2026-12-30T07:32:00.374Z" hostname="" tests="2" failures="0" skipped="0" time="0.011" errors="0">
+<testcase name="adds" classname="flaky.spec.js" time="0.003">
+</testcase>
+<testcase name="passes on the second try" classname="flaky.spec.js" time="0.008">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../../test-results/flaky-passes-on-the-second-try/error-context.md]]
+]]>
+</system-out>
+</testcase>
+</testsuite>
+</testsuites>

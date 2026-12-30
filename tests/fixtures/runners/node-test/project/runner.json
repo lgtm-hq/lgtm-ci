@@ -1,0 +1,10 @@
+{
+  "image": "docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c",
+  "setup": "true",
+  "versions": "node --version",
+  "each": "REPORTS=\"--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$OUT/junit.xml --test-reporter=tap --test-reporter-destination=$OUT/results.tap\"",
+  "cases": {
+    "passed": "node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=$OUT/lcov.info $REPORTS tests/passed.test.js",
+    "failed": "node --test $REPORTS tests/mixed.test.js"
+  }
+}

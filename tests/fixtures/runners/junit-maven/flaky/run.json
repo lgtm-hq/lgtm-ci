@@ -1,0 +1,10 @@
+{
+  "versions": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)\nMaven home: /usr/share/maven\nJava version: 21.0.13.1",
+  "command": "run_mvn -Dtest=FlakyTest -Dsurefire.rerunFailingTestsCount=1",
+  "exit_code": 0,
+  "files": {
+    "TEST-sample.FlakyTest.xml": "0fa19790cde164ae43b6b01aa535a94af3ae539b288a8f9897f2e6ad36318e90",
+    "jacoco.xml": "ecce56687ff783700e3c2da1d71dae76177b32b72291fb17cfc436519422decf",
+    "terminal.txt": "06f71d50b49032f181dab5b0291b6e65495e692dc17996598deedf40da64382d"
+  }
+}

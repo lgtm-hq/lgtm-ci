@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites time="0.066">
+<testsuite name="mixed.bats" tests="4" failures="1" errors="0" skipped="1" time="0.066" timestamp="2026-12-30T07:35:36" hostname="host">
+    <testcase classname="mixed.bats" name="adds" time="0.021" />
+    <testcase classname="mixed.bats" name="divides" time="0.023" />
+    <testcase classname="mixed.bats" name="adds wrongly" time="0.022">
+        <failure type="failure">(in test file tests/mixed.bats, line 15)
+  `[ &quot;$output&quot; = &quot;5&quot; ]&#39; failed</failure>
+    </testcase>
+    <testcase classname="mixed.bats" name="is skipped" time="0">
+        <skipped>not on this platform</skipped>
+    </testcase>
+</testsuite>
+</testsuites>

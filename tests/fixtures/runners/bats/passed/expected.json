@@ -1,0 +1,8 @@
+{
+  "terminal": ["1..2", "ok 1 adds", "ok 2 divides"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [4, 7] },
+  "note": "kcov prints nothing. Covered and total are counted in project/calc.sh: 7 command lines, of which the 2 of the zero-divisor branch and the 1 of unused are not run."
+}

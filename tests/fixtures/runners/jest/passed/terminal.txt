@@ -1,0 +1,23 @@
+PASS tests/passed.test.js
+  ✓ adds (1 ms)
+  ✓ divides
+
+----------|---------|----------|---------|---------|-------------------
+File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------|---------|----------|---------|---------|-------------------
+All files |   66.66 |       50 |   66.66 |   66.66 |                   
+ calc.js  |   66.66 |       50 |   66.66 |   66.66 | 7,13              
+----------|---------|----------|---------|---------|-------------------
+
+=============================== Coverage summary ===============================
+Statements   : 66.66% ( 4/6 )
+Branches     : 50% ( 1/2 )
+Functions    : 66.66% ( 2/3 )
+Lines        : 66.66% ( 4/6 )
+================================================================================
+Test Suites: 1 passed, 1 total
+Tests:       2 passed, 2 total
+Snapshots:   0 total
+Time:        0.328 s
+Ran all test suites matching tests/passed.test.js.
+Test results written to: out/passed/jest-report.json

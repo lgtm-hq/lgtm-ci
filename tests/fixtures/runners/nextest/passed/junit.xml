@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="2" skipped="0" failures="0" errors="0" uuid="e7b0215d-3c21-45a2-b013-efe6a7516b76" timestamp="2026-12-30T08:36:12.844+01:00" time="0.010">
+    <testsuite name="calc::passed" tests="2" skipped="0" errors="0" failures="0">
+        <testcase name="adds" classname="calc::passed" timestamp="2026-12-30T08:36:12.844+01:00" time="0.010"/>
+        <testcase name="divides" classname="calc::passed" timestamp="2026-12-30T08:36:12.844+01:00" time="0.010"/>
+    </testsuite>
+</testsuites>

@@ -1,0 +1,13 @@
+{"Time":"2026-12-30T08:36:05.654133+01:00","Action":"start","Package":"example.com/calc"}
+{"Time":"2026-12-30T08:36:05.81556+01:00","Action":"run","Package":"example.com/calc","Test":"TestAdd"}
+{"Time":"2026-12-30T08:36:05.8157+01:00","Action":"output","Package":"example.com/calc","Test":"TestAdd","Output":"=== RUN   TestAdd\n","OutputType":"frame"}
+{"Time":"2026-12-30T08:36:05.815792+01:00","Action":"output","Package":"example.com/calc","Test":"TestAdd","Output":"--- PASS: TestAdd (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-30T08:36:05.815805+01:00","Action":"pass","Package":"example.com/calc","Test":"TestAdd","Elapsed":0}
+{"Time":"2026-12-30T08:36:05.815819+01:00","Action":"run","Package":"example.com/calc","Test":"TestDivide"}
+{"Time":"2026-12-30T08:36:05.815822+01:00","Action":"output","Package":"example.com/calc","Test":"TestDivide","Output":"=== RUN   TestDivide\n","OutputType":"frame"}
+{"Time":"2026-12-30T08:36:05.815832+01:00","Action":"output","Package":"example.com/calc","Test":"TestDivide","Output":"--- PASS: TestDivide (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-30T08:36:05.815837+01:00","Action":"pass","Package":"example.com/calc","Test":"TestDivide","Elapsed":0}
+{"Time":"2026-12-30T08:36:05.815842+01:00","Action":"output","Package":"example.com/calc","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-30T08:36:05.816911+01:00","Action":"output","Package":"example.com/calc","Output":"coverage: 60.0% of statements\n"}
+{"Time":"2026-12-30T08:36:05.81778+01:00","Action":"output","Package":"example.com/calc","Output":"ok  \texample.com/calc\t0.163s\tcoverage: 60.0% of statements\n"}
+{"Time":"2026-12-30T08:36:05.819159+01:00","Action":"pass","Package":"example.com/calc","Elapsed":0.165}

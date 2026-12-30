@@ -1,0 +1,43 @@
+FAIL tests/mixed.test.js
+  ✓ adds (1 ms)
+  ✓ divides
+  ✕ adds wrongly (1 ms)
+  ○ skipped is skipped
+  ✎ todo is still to be written
+
+  ● adds wrongly
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+      10 |
+      11 | test("adds wrongly", () => {
+    > 12 |   expect(add(2, 2)).toBe(5);
+         |                     ^
+      13 | });
+      14 |
+      15 | test.skip("is skipped", () => {
+
+      at Object.toBe (tests/mixed.test.js:12:21)
+
+----------|---------|----------|---------|---------|-------------------
+File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------|---------|----------|---------|---------|-------------------
+All files |   66.66 |       50 |   66.66 |   66.66 |                   
+ calc.js  |   66.66 |       50 |   66.66 |   66.66 | 7,13              
+----------|---------|----------|---------|---------|-------------------
+
+=============================== Coverage summary ===============================
+Statements   : 66.66% ( 4/6 )
+Branches     : 50% ( 1/2 )
+Functions    : 66.66% ( 2/3 )
+Lines        : 66.66% ( 4/6 )
+================================================================================
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 1 skipped, 1 todo, 2 passed, 5 total
+Snapshots:   0 total
+Time:        0.604 s
+Ran all test suites matching tests/mixed.test.js.
+Test results written to: out/failed/jest-report.json

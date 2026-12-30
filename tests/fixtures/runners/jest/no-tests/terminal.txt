@@ -1,0 +1,8 @@
+No tests found, exiting with code 1
+Run with `--passWithNoTests` to exit with code 0
+In /work
+  10 files checked.
+  testMatch: **/__tests__/**/*.?([mc])[jt]s?(x), **/?(*.)+(spec|test).?([mc])[jt]s?(x) - 3 matches
+  testPathIgnorePatterns: /node_modules/ - 10 matches
+  testRegex:  - 0 matches
+Pattern: tests/none - 0 matches

@@ -1,0 +1,9 @@
+{
+  "versions": "cargo 1.99.1 (5f94df478 2026-08-27)\ncargo-nextest 0.9.154 (9849ad241 2026-12-14)",
+  "command": "run_nextest --test mixed --run-ignored default",
+  "exit_code": 100,
+  "files": {
+    "junit.xml": "e6460226482ab170fa5562d9c3735083eb98f802b1a7eb9fdd84a9e516a0c267",
+    "terminal.txt": "45c0081f3ba33f52cddd6530cc44d7e491ff771a384850df501f006338f07342"
+  }
+}

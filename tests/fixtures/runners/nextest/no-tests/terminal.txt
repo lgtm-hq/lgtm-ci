@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID fb569b03-2c14-46ca-86b9-b418eb179d37 with nextest profile: ci
+    Starting 0 tests across 1 binary (2 tests skipped)
+────────────
+     Summary [   0.000s] 0 tests run: 0 passed, 2 skipped
+error: no tests to run

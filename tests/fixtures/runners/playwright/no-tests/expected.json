@@ -1,0 +1,7 @@
+{
+  "terminal": ["Error: No tests found."],
+  "exit_code": 1,
+  "tests": { "total": 0 },
+  "duration": true,
+  "note": "The terminal prints no duration; playwright-report.json and junit.xml hold one."
+}

@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "2 tests run: 2 passed (1 flaky), 0 skipped",
+    "calc::flaky passes_on_second_try",
+    "panicked at tests/flaky.rs:11:5"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 1, "flaky": 1, "total": 2 },
+  "flaky": [{ "id": "calc::flaky passes_on_second_try", "file": "tests/flaky.rs", "line": 11 }],
+  "duration": true,
+  "note": "nextest counts the flaky test among its 2 passed."
+}

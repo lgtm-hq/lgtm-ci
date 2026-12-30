@@ -1,0 +1,6 @@
+{
+  "terminal": ["EMPTY .", "DONE 0 tests in"],
+  "exit_code": 0,
+  "tests": { "total": 0 },
+  "duration": true
+}

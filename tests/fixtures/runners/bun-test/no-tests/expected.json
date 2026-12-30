@@ -1,0 +1,7 @@
+{
+  "terminal": ["Test filter \"./tests/none\" had no matches"],
+  "exit_code": 1,
+  "tests": { "total": 0 },
+  "duration": false,
+  "note": "bun writes no result file when nothing matches."
+}

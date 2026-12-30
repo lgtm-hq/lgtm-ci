@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="3" skipped="0" failures="1" errors="0" uuid="11857e24-3c73-427b-9afa-d9fe7e91bfff" timestamp="2026-12-30T07:49:48.711+00:00" time="0.158">
+    <testsuite name="calc::mixed" tests="3" skipped="0" errors="0" failures="1">
+        <testcase name="adds" classname="calc::mixed" timestamp="2026-12-30T07:49:48.720+00:00" time="0.062"/>
+        <testcase name="adds_wrongly" classname="calc::mixed" timestamp="2026-12-30T07:49:48.788+00:00" time="0.029">
+            <failure message="thread &apos;adds_wrongly&apos; (119) panicked at tests/mixed.rs:15:5" type="test failure with exit code 101">thread &apos;adds_wrongly&apos; (119) panicked at tests/mixed.rs:15:5:
+assertion `left == right` failed
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test adds_wrongly ... FAILED
+
+failures:
+
+failures:
+    adds_wrongly
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;adds_wrongly&apos; (119) panicked at tests/mixed.rs:15:5:
+assertion `left == right` failed
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="divides" classname="calc::mixed" timestamp="2026-12-30T07:49:48.836+00:00" time="0.024"/>
+    </testsuite>
+</testsuites>

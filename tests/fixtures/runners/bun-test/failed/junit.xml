@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="5" assertions="3" failures="1" skipped="2" time="0.014642">
+  <testsuite name="tests/mixed.test.js" file="tests/mixed.test.js" tests="5" assertions="3" failures="1" skipped="2" time="0.00714" hostname="host">
+    <testcase name="adds" classname="" time="0.000215" file="tests/mixed.test.js" line="4" assertions="1" />
+    <testcase name="divides" classname="" time="0.000052" file="tests/mixed.test.js" line="8" assertions="1" />
+    <testcase name="adds wrongly" classname="" time="0.003159" file="tests/mixed.test.js" line="12" assertions="1">
+      <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 5&#10;Received: 4&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 5&#10;Received: 4&#10;&#10;      at tests/mixed.test.js:13:21&#10;</failure>
+    </testcase>
+    <testcase name="is skipped" classname="" time="0" file="tests/mixed.test.js" line="16" assertions="0">
+      <skipped />
+    </testcase>
+    <testcase name="is still to be written" classname="" time="0" file="tests/mixed.test.js" line="20" assertions="0">
+      <skipped message="TODO" />
+    </testcase>
+  </testsuite>
+</testsuites>

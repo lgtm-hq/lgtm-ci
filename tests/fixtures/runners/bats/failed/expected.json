@@ -1,0 +1,14 @@
+{
+  "terminal": [
+    "1..4",
+    "ok 1 adds",
+    "ok 2 divides",
+    "not ok 3 adds wrongly",
+    "# (in test file tests/mixed.bats, line 15)",
+    "ok 4 is skipped # skip not on this platform"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 2, "failed": 1, "skipped": 1, "total": 4 },
+  "failed": [{ "id": "adds wrongly", "file": "tests/mixed.bats", "line": 15 }],
+  "duration": true
+}

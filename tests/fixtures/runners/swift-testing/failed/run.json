@@ -1,0 +1,9 @@
+{
+  "versions": "Swift version 6.2.4 (swift-6.2.4-RELEASE)",
+  "command": "run_swift --filter CalcTests.Mixed",
+  "exit_code": 1,
+  "files": {
+    "junit-swift-testing.xml": "d354e170e2749cd424b67e57e08a3f2da882655c8d3f6a21ca92d365d564eb62",
+    "terminal.txt": "9c407e618c38221a236460503e8040549a271210cbb291c5607712f1cd3e763e"
+  }
+}
