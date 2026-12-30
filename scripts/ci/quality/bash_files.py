@@ -54,10 +54,10 @@ _DIRECTIVE = re.compile(rb"#\s*shellcheck\s(?:.*\s)?shell=")
 def is_bash(path: str, text: bytes) -> bool:
     """Return whether a file is Bash, or a shell close to it.
 
-    The ending decides when it is known, in upper or lower case and before an
-    ``.in``. Any other file is Bash when its first line that is not blank names
-    a shell as the interpreter, or when the comments at its start tell
-    shellcheck which shell it is.
+    A shell's ending decides, in upper or lower case and before an ``.in``. So
+    does a first line that is not blank and names a shell as the interpreter,
+    whatever the ending is. A file without a known ending is also Bash when the
+    comments at its start tell shellcheck which shell it is.
 
     Args:
         path: The file's path.
@@ -67,11 +67,11 @@ def is_bash(path: str, text: bytes) -> bool:
         True for a Bash file.
     """
     ending = PurePosixPath(path.lower().removesuffix(".in")).suffix
-    if ending in _BASH or ending in _OTHER:
-        return ending in _BASH
+    if ending in _BASH:
+        return True
     stripped = map(bytes.strip, text.removeprefix(codecs.BOM_UTF8).splitlines())
     lines = [line for line in stripped if line]
     if lines and lines[0].startswith(b"#!"):
         return bool(_SHELL.match(lines[0]))
     comments = takewhile(lambda line: line.startswith(b"#"), lines)
-    return any(_DIRECTIVE.match(line) for line in comments)
+    return ending not in _OTHER and any(_DIRECTIVE.match(line) for line in comments)

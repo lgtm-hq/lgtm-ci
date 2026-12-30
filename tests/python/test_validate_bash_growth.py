@@ -129,6 +129,8 @@ def pull_request(repo: Path, files: Files) -> None:
         pytest.param({"scripts/a.SH": "make\n"}, 1, id="upper-case-name"),
         pytest.param({"scripts/a.Bash.IN": "make\n"}, 1, id="upper-case-template"),
         pytest.param({"scripts/a.v2": FIVE}, 5, id="unknown-ending"),
+        pytest.param({"scripts/a.txt": FIVE}, 5, id="first-line-before-ending"),
+        pytest.param({"scripts/a.sh.j2": FIVE}, 5, id="script-as-a-template"),
         pytest.param({"scripts/a.bats": FIVE}, 5, id="script-named-bats"),
         pytest.param({"scripts/a": f"\ufeff\n\n{FIVE}"}, 5, id="byte-order-mark"),
         pytest.param(
@@ -163,7 +165,10 @@ def test_growth_fails(repo: Path, run: Run, files: Files, growth: int) -> None:
         pytest.param({"scripts/a.py": "#!/usr/bin/env python3\nx = 1\n"}, id="python"),
         pytest.param({"scripts/a.md": f"# Use\n\n{FIVE}"}, id="quoted-in-markdown"),
         pytest.param({"scripts/a.py": f'TEXT = """\n{FIVE}'}, id="quoted-in-python"),
-        pytest.param({"scripts/a.py": FIVE}, id="known-ending-before-first-line"),
+        pytest.param(
+            {"scripts/a.txt": "# shellcheck shell=bash\nmake\n"},
+            id="other-ending-before-a-directive",
+        ),
         pytest.param({"scripts/a": f"text\n{FIVE}"}, id="quoted-without-ending"),
         pytest.param(
             {"scripts/a": "x = 1\n# shellcheck shell=bash\ny = 2\n"},
