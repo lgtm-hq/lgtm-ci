@@ -15,7 +15,7 @@
 
 - `head-sha` (string, optional, default `""`) — Commit to gate. Empty (default) resolves the PR head SHA on pull\_request, merge\_group.head\_sha on merge\_group, else github.sha
 - `settle-seconds` (number, optional, default `60`) — Quiet period, with nothing pending and no new or changed check, before the verdict; catches late-starting workflows and jobs that are still waiting on needs
-- `poll-interval-seconds` (number, optional, default `60`) — Seconds between API polls. While a workflow run is in progress a poll is one request, otherwise three; GITHUB\_TOKEN allows 1,000 requests per hour per repository, shared by every workflow
+- `poll-interval-seconds` (number, optional, default `60`) — Seconds between API polls while a workflow run is in progress (one request a poll); up to twice that while only checks or statuses are pending (three or more). GITHUB\_TOKEN allows 1,000 requests per hour per repository, shared by every workflow
 - `ignore-checks` (string, optional, default `""`) — Regex (jq/Oniguruma) of check-run names, commit-status contexts and workflow names that are not gated, e.g. bots that never finish. Matches remain visible in logs and the step summary as not judged. Empty gates everything
 - `allow-empty` (boolean, optional, default `false`) — Pass when no other check or status exists on the commit. Off by default: in a merge queue whose other workflows do not trigger on merge\_group, a vacuous pass would merge unchecked
 - `cancelled-without-jobs` (string, optional, default `"supersede"`) — When a cancelled run recorded no unfinished job, supersede (default) lets any non-skipped job in a newer run of the same workflow replace it. Set fail to require a re-run of the cancelled run.
