@@ -11,13 +11,14 @@ says the same. No report uses them yet.
 A report gives facts to one function, `decide`: how each job ended and its record.
 It never gives a verdict. These laws hold for every combination of facts:
 
-1. **Every fact is said.** How GitHub shows a job never hides what its record
-   holds.
+1. **Every fact is said, or explained by one that is.** How GitHub shows a job
+   never hides what its record holds. For several jobs the headline names what
+   matters for the result, and the table of the jobs carries the rest.
 2. **The box is as strong as the strongest fact:** red, then yellow, green, blue.
    Only where GitHub lets the pull request through (passed or skipped) does a red
    box turn yellow.
-3. **Each fact has one sentence, and it counts all jobs it is true of.** The order
-   of the jobs never matters.
+3. **Each fact has one sentence, and it counts all jobs it is true of.** The one
+   that gives the result comes first. The order of the jobs never matters.
 4. **What GitHub shows is said** when no fact says or explains it. A failure on
    GitHub that nothing explains is red, for one job and for several.
 5. **What one shard does not know, the whole does not know.** What is known to be
@@ -30,7 +31,6 @@ Some things explain others, so these are no failures or gaps of their own:
   could judge.
 - A job that was skipped, cancelled or ran out of time and left no record needs no
   test report.
-
 - GitHub ends a cancelled job, or one that ran out of time, by stopping its
   processes, and they leave an exit code. So the stop explains the exit code, a
   step that failed and a threshold nobody could judge. They are said, and the box

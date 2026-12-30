@@ -202,6 +202,6 @@ def test_a_bar_stays_on_one_line_beside_the_names_of_jobs() -> None:
     half = sample.coverage(lines=measured.Metric(covered=1, total=2))
     alone = shown(sample.record(coverage=half))
     among = shown(sample.leg("1", ("1", "2"), coverage=half))
-    bar = "🟦" * 5 + "⬜" * 5
-    assert_that(alone).contains(f"| {bar} |")
-    assert_that(among).contains(f"| {'&#8288;'.join(bar)} |")
+    line = "🟦" * 5 + "⬜" * 5
+    assert_that(alone).contains(f"| {line} |")
+    assert_that(among).contains(f"| {'&#8288;'.join(line)} |")

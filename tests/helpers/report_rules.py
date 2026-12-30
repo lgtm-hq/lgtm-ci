@@ -115,13 +115,13 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
 def _coverage(cells: dict[str, str]) -> list[str]:
     """Work out percentage, bar and colour again."""
     covered, total = map(int, cells["Covered"].split(" / "))
-    bar = cells[""].replace("&#8288;", "")
+    line = cells[""].replace("&#8288;", "")
     whole = covered * 10_000 // total
     found = []
     if cells["Coverage"] != f"**{whole // 100}.{whole % 100:02d}%**":
         found.append(f"{covered} of {total} is not {cells['Coverage']}")
-    full = [square for square in bar if square in SQUARES]
-    if len(bar) != 10 or len(full) * total > covered * 10:
+    full = [square for square in line if square in SQUARES]
+    if len(line) != 10 or len(full) * total > covered * 10:
         found.append(f"the bar says more than {covered} of {total}")
     if (len(full) + 1) * total <= covered * 10:
         found.append(f"the bar says less than {covered} of {total}")

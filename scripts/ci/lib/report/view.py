@@ -241,7 +241,7 @@ class View:
 
     def _linked(self, kind: str, url: str) -> bool:
         """Tell whether an address is linked or only shown."""
-        return self._to(kind, url).startswith("[")
+        return str(self._to(kind, url)).startswith("[")
 
     def _links(self, record: Record) -> list[tuple[str, str]]:
         """Return kind and address of the log and of each file, each once."""

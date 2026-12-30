@@ -225,6 +225,6 @@ def squares(full: int, square: str) -> Safe:
     return Safe(square * full + "⬜" * (SQUARES - full))
 
 
-def unbroken(bar: Safe) -> Safe:
+def unbroken(line: Safe) -> Safe:
     """Keep a bar on one line where a table has little room (a word joiner)."""
-    return Safe("&#8288;".join(bar))
+    return Safe("&#8288;".join(line))
