@@ -80,6 +80,20 @@ run_fixture_validator() {
 	assert_output --partial "new untested script"
 }
 
+@test "script-test-coverage: a pytest module counts only when it declares the script" {
+	mkdir -p "${FIXTURE_SCRIPTS}/actions" "${FIXTURE_TESTS}/python"
+	printf '#!/usr/bin/env bash\n' >"${FIXTURE_SCRIPTS}/actions/example.sh"
+	echo '# mentions scripts/ci/actions/example.sh' >"${FIXTURE_TESTS}/python/test_example.py"
+	run_fixture_validator
+	assert_failure
+	assert_output --partial "new untested script"
+
+	echo 'BASH_UNDER_TEST = "scripts/ci/actions/example.sh"' >"${FIXTURE_TESTS}/python/test_example.py"
+	run_fixture_validator
+	assert_success
+	assert_output --partial "1/1 entrypoints tested"
+}
+
 @test "script-test-coverage: flags stale allowlist entry for tested script" {
 	mkdir -p "${FIXTURE_SCRIPTS}/actions" "${FIXTURE_TESTS}/bats/unit"
 	printf '#!/usr/bin/env bash\n' >"${FIXTURE_SCRIPTS}/actions/example-tested.sh"
@@ -88,7 +102,7 @@ run_fixture_validator() {
 
 	run_fixture_validator
 	assert_failure
-	assert_output --partial "stale allowlist entry (script now has a BATS test"
+	assert_output --partial "stale allowlist entry (script now has a test"
 }
 
 @test "script-test-coverage: flags stale allowlist entry for removed script" {
@@ -107,6 +121,15 @@ run_fixture_validator() {
 	run_fixture_validator
 	assert_success
 	assert_output --partial "0 allowlisted"
+}
+
+@test "script-test-coverage: leaves listed libraries to validate_bash_register.py" {
+	mkdir -p "${FIXTURE_SCRIPTS}/lib"
+	printf '#!/usr/bin/env bash\n' >"${FIXTURE_SCRIPTS}/lib/glue.sh"
+	echo "lib/glue.sh # reason" >"${FIXTURE_ALLOWLIST}"
+
+	run_fixture_validator
+	assert_success
 }
 
 @test "script-test-coverage: tolerates trailing slash in SCRIPTS_DIR override" {

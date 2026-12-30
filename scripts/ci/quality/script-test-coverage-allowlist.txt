@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: MIT
-# Known-untested scripts/ci entrypoints (paths relative to scripts/ci).
-# Ratchet: do not add entries; remove one whenever its script gains a BATS test.
-actions/deploy-pages.sh
-actions/run-command.sh
-actions/setup-env.sh
-actions/setup-ruby.sh
-quality/lint-check.sh
-testing/rust/build-workspace.sh
+# The register of untested Bash under scripts/ci, read by
+# scripts/ci/quality/validate_bash_register.py (#1424). The rule is in
+# docs/source-standard.md, "Which language new logic belongs in".
+#
+# One entry per line: the path relative to scripts/ci, one space, "#", one
+# space, and a one-line reason:
+#
+#   actions/example.sh # runs one command and decides nothing
+#
+# A line that starts with "#" is a comment. List glue only: an entry fails when
+# its script has a test, is gone, is over 50 lines, or mentions jq, awk or
+# Python outside the plain forms the rule allows. Test such a script and remove
+# the entry.
+actions/run-command.sh # runs the caller's command in the caller's directory
+testing/rust/build-workspace.sh # runs two fixed cargo build commands

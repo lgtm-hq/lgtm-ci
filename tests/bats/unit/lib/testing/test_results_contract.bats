@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Conformance tests for the results.v1 contract (#1080):
 #          scripts/ci/lib/testing/results.sh and schemas/results.v1.json.
+#          Also the tests of lib/testing/parse/tap.sh and parse/osv.sh.
 #
 # Every parser fixture under tests/fixtures is converted by its parser's
 # *_results_v1 wrapper and validated against the schema, so a parser change
