@@ -236,6 +236,46 @@ on:
         required: false
         type: string
         default: ""
+      report-call:
+        description: >-
+          Name of the call whose results.v2 records are reported, its
+          artifact-prefix. This and the other report-* inputs are a preview
+          (#2123): they are read only where the repository variable
+          LGTM_CI_REPORT_SHADOW is true. See docs/contract/report-preview.md
+        required: false
+        type: string
+        default: ""
+      report-call-id:
+        description: >-
+          Id of that call, part of its records' artifact names
+        required: false
+        type: string
+        default: ""
+      report-tool:
+        description: >-
+          Test tool of that call, such as pytest
+        required: false
+        type: string
+        default: ""
+      report-matrix-key:
+        description: >-
+          Matrix key its jobs differ in, such as python-version
+        required: false
+        type: string
+        default: ""
+      report-matrix:
+        description: >-
+          Its matrix as JSON; every job in it is expected to report
+        required: false
+        type: string
+        default: ""
+      report-job-result:
+        description: >-
+          needs.<job>.result of its test job: success, failure, cancelled or
+          skipped
+        required: false
+        type: string
+        default: ""
       comment-history:
         description: >-
           Keep earlier runs of the test summary comment in a collapsible "Previous
@@ -1133,6 +1173,40 @@ jobs:
           GITHUB_SERVER_URL: ${{ github.server_url }}
           EVENT_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/post-pr-comment.sh
+      - name: Download test records
+        # Preview of the new report (#2123), after today's comment is posted. It
+        # goes to this job's summary and never into a comment.
+        id: records
+        if: >-
+          !cancelled() && vars.LGTM_CI_REPORT_SHADOW == 'true' && inputs.report-call != ''
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        # Pinned to SHA for supply chain security
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.report-call }}-report-${{ inputs.report-call-id }}-*
+          path: ${{ runner.temp }}/lgtm-ci-records
+      - name: Preview the new report
+        if: >-
+          !cancelled() && vars.LGTM_CI_REPORT_SHADOW == 'true' && inputs.report-call != ''
+          && steps.records.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          REPORT_PREVIEW: "true"
+          REPORT_CALL: ${{ inputs.report-call }}
+          REPORT_CALL_ID: ${{ inputs.report-call-id }}
+          TOOL: ${{ inputs.report-tool }}
+          MATRIX_KEY: ${{ inputs.report-matrix-key }}
+          MATRIX_JSON: ${{ inputs.report-matrix }}
+          JOB_RESULT: ${{ inputs.report-job-result }}
+          RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-report.md
+          COMMENT_TITLE: ${{ inputs.test-suite-name }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

@@ -17,6 +17,7 @@
 - [Read-only variants](../guides/read-only.md)
 - [Runner pinning](../guides/runners.md)
 - [Tests](../guides/testing.md)
+- [The preview of the new test report (#2123)](../contract/report-preview.md)
 
 ## Inputs
 
@@ -47,6 +48,12 @@
 - `coverage-format` (string, optional, default `"auto"`) — Coverage format: istanbul, coverage-py, lcov, or auto
 - `coverage-artifact-name` (string, optional, default `""`) — Download this workflow artifact before generating a rich coverage summary (file path is coverage-file relative to the download directory)
 - `prebuilt-test-summary-file` (string, optional, default `""`) — Post this file as the test summary body (skips generation; used for matrix coverage artifacts)
+- `report-call` (string, optional, default `""`) — Name of the call whose results.v2 records are reported, its artifact-prefix. This and the other report-\* inputs are a preview (#2123): they are read only where the repository variable LGTM\_CI\_REPORT\_SHADOW is true. See docs/contract/report-preview.md
+- `report-call-id` (string, optional, default `""`) — Id of that call, part of its records' artifact names
+- `report-tool` (string, optional, default `""`) — Test tool of that call, such as pytest
+- `report-matrix-key` (string, optional, default `""`) — Matrix key its jobs differ in, such as python-version
+- `report-matrix` (string, optional, default `""`) — Its matrix as JSON; every job in it is expected to report
+- `report-job-result` (string, optional, default `""`) — needs.&lt;job&gt;.result of its test job: success, failure, cancelled or skipped
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `comment-fields` (string, optional, default `""`) — Optional labelled values shown under the comment's heading, one "Label: value" per line (e.g. "Environment: staging"); a value that is an https:// address is shown as a link. A bad line becomes a note in the comment and a warning, never a failure. Rules: docs/comment-fields.md (#1677)

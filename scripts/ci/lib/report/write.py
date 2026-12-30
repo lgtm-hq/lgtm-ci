@@ -75,7 +75,7 @@ def record(given: Given) -> Record:
         ),
         tool=_tool(given, got),
         runtime=got.runtime or _named(given, "RUNTIME"),
-        package_manager=_named(given, "PACKAGE_MANAGER"),
+        package_manager=_named(given, "INSTALLER"),
         run=run,
         leg=leg,
         timing=_timing(given, got.timing, found.written or covered.written),

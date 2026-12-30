@@ -489,6 +489,8 @@ jobs:
       package-manager: ${{ needs.validate-inputs.outputs.package-manager }}
       # Restrict the optimisation to PRs, even if a caller passes true elsewhere.
       pipeline-skip: ${{ inputs.pipeline-skip && github.event_name == 'pull_request' }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1686,6 +1688,7 @@ jobs:
           GIT_DEPS_USERNAME: ${{ inputs.git-deps-username }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh"
       - name: Install dependencies
+        id: deps
         if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
@@ -1697,6 +1700,7 @@ jobs:
       # PYTHON_PACKAGE_MANAGER (pipenv or poetry) for Setup pytest and Run
       # pytest. Poetry installs the extras (poetry sync --extras, #2004).
       - name: Install Pipenv or Poetry dependencies
+        id: pm-deps
         if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager != 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
@@ -1732,6 +1736,7 @@ jobs:
       # With pipenv or poetry (PYTHON_PACKAGE_MANAGER from that install):
       # checks that the plugins are locked, never installs them.
       - name: Setup pytest
+        id: pytest-setup
         if: needs.prepare.outputs.pipeline-skip != 'true'
         shell: bash
         env:
@@ -1739,6 +1744,14 @@ jobs:
           COVERAGE: ${{ inputs.coverage }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: needs.prepare.outputs.pipeline-skip != 'true' && vars.LGTM_CI_REPORT_SHADOW == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run pytest
         if: needs.prepare.outputs.pipeline-skip != 'true'
         id: run
@@ -1842,6 +1855,7 @@ jobs:
           # comes from artifact-prefix, never from overwrite (#728/#752).
           overwrite: true
       - name: Upload coverage report
+        id: upload-coverage
         if: >-
           needs.prepare.outputs.pipeline-skip != 'true'
           &&
@@ -1867,6 +1881,69 @@ jobs:
           # overwrite only, so a rerun of this same call replaces its earlier
           # attempt. Isolation between calls comes from artifact-prefix,
           # never from overwrite (#728/#752).
+          overwrite: true
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job.
+        id: record
+        if: >-
+          always() && needs.prepare.outputs.pipeline-skip != 'true' && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          MATRIX_KEY: python-version
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          MATRIX_VALUE: ${{ matrix.python-version }}
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_RUNNER: run-pytest
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          TOOL: pytest
+          INSTALLER: ${{ needs.prepare.outputs.package-manager }}
+          TESTS_FORMAT: pytest-json
+          TESTS_FILES: ${{ inputs.working-directory }}/pytest-results.json
+          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          STEPS: |
+            before-tests | Setup Python | ${{ steps.py.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Install Pipenv or Poetry dependencies | ${{ steps.pm-deps.outcome }}
+            before-tests | Setup pytest | ${{ steps.pytest-setup.outcome }}
+            tests | Run pytest | ${{ steps.run.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          COVERAGE_FILES: >-
+            ${{ steps.run.outputs.coverage-file != '' &&
+            format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
+            || '' }}
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
+          ARTIFACTS: |
+            coverage | ${{ inputs.artifact-prefix }}-coverage | ${{ steps.upload-coverage.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && needs.prepare.outputs.pipeline-skip != 'true' && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # The id of the call keeps two calls apart that share a prefix.
+          name: ${{ inputs.artifact-prefix }}-report-${{ needs.prepare.outputs.call-id }}-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
           overwrite: true
       - name: Fail on pytest errors
         if: >-
@@ -2758,6 +2835,13 @@ jobs:
         && needs.aggregate.outputs.passed == 'true'
         && 'success' || 'failure' }}
       rich-coverage-comment: ${{ inputs.coverage }}
+      # Preview of the new report (#2123); read only with the variable set.
+      report-call: ${{ inputs.artifact-prefix }}
+      report-call-id: ${{ needs.prepare.outputs.call-id }}
+      report-tool: pytest
+      report-matrix-key: python-version
+      report-matrix: ${{ needs.prepare.outputs.matrix }}
+      report-job-result: ${{ needs.test.result }}
       # Same name the test job uploaded (#1091): the rich coverage comment
       # must read this call's coverage, not a sibling call's.
       coverage-artifact-name: >-

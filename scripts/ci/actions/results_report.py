@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The two commands between a test tool and its report (#2123).
 
-Usage: python3 -I results_report.py write|report
+Usage: python3 -I results_report.py start|write|report
 
 ``write`` runs in the test job right after the tests, also when they failed, and
 writes the record of the job. ``report`` runs in the job that posts the comment and
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
@@ -36,6 +37,10 @@ view: Any = import_module("report.view")
 write: Any = import_module("report.write")
 escape: Any = import_module("workflow_command").escape_command_data
 MOST_WARNINGS = 10
+PREVIEW = """\
+**Preview of the new test report (#2123).** The comment on the pull request counts.
+
+"""
 
 
 def say(kind: str, title: str, message: str) -> None:
@@ -99,6 +104,9 @@ def write_report(given: Any) -> None:
     address = github.address(given)
     text = renderer.render(entries, publish.options(given), overall, address)
     write.save(path, text)
+    if given.flag("REPORT_PREVIEW") and (summary := given.text("GITHUB_STEP_SUMMARY")):
+        with Path(summary).open("a", encoding="utf-8") as file:
+            file.write(f"{PREVIEW}{text}")
     line = renderer.history_line(entries, overall)
     put(given, {"history-summary": line, "comment-file": given.shown(path)})
     records = [entry.record for entry in entries if entry.record]
@@ -106,7 +114,12 @@ def write_report(given: Any) -> None:
     print(f"Report: {given.shown(path)} (jobs: {len(entries)}, with a record: {used})")
 
 
-COMMANDS = {"write": write_record, "report": write_report}
+def note_start(given: Any) -> None:
+    """Set the output ``started-at``, for ``STARTED_AT`` of ``write``."""
+    put(given, {"started-at": str(int(time.time()))})
+
+
+COMMANDS = {"start": note_start, "write": write_record, "report": write_report}
 
 
 def main(arguments: list[str], env: Mapping[str, str]) -> int:

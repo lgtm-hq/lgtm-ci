@@ -316,6 +316,16 @@ steps:
 
 ### [Two calls in one run](contract/results-v2-commands.md#two-calls-in-one-run)
 
+## [The preview of the new test report (#2123)](contract/report-preview.md)
+
+### [Without the variable](contract/report-preview.md#without-the-variable)
+
+### [With the variable](contract/report-preview.md#with-the-variable)
+
+### [Compare a run](contract/report-preview.md#compare-a-run)
+
+### [When it ends](contract/report-preview.md#when-it-ends)
+
 ## [The record of a test run (`schemas/results.v2.json`, #2123)](contract/results-v2.md)
 
 ### [What it holds](contract/results-v2.md#what-it-holds)

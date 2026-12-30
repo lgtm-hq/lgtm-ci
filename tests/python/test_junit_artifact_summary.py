@@ -565,7 +565,7 @@ def test_conflict_is_rejected_before_any_download(workflow: dict[Any, Any]) -> N
         for index, step in enumerate(_steps(workflow))
         if "download-artifact" in str(step.get("uses", ""))
     ]
-    assert_that(downloads).is_length(3)
+    assert_that(downloads).is_length(4)
     assert_that(names.index(REJECT)).is_less_than(min(downloads))
 
 

@@ -272,6 +272,7 @@
         "EXTRAS": "${{ inputs.extras }}",
         "STEP": "deps"
       },
+      "id": "deps",
       "name": "Install dependencies",
       "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh\"",
       "shell": "bash",
@@ -361,11 +362,13 @@
         "STEP": "setup",
         "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
       },
+      "id": "pytest-setup",
       "name": "Setup pytest",
       "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
       "shell": "bash"
     },
     "Upload coverage report": {
+      "id": "upload-coverage",
       "name": "Upload coverage report",
       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {

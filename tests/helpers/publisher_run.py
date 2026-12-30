@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,7 +64,11 @@ COVERAGE_DOWNLOAD = "Download coverage artifact"
 RESULTS_DOWNLOAD = "Download results documents"
 JUNIT_DOWNLOAD = "Download JUnit reports"
 JUNIT_SENTINEL_UPLOAD = "Upload JUnit download sentinel"
-_BY_PATTERN = (RESULTS_DOWNLOAD, JUNIT_DOWNLOAD)
+# The preview of the new report (#2123) and the variable that turns it on.
+RECORDS_DOWNLOAD = "Download test records"
+PREVIEW = "Preview the new report"
+SHADOW = "vars.LGTM_CI_REPORT_SHADOW"
+_BY_PATTERN = (RESULTS_DOWNLOAD, JUNIT_DOWNLOAD, RECORDS_DOWNLOAD)
 POST_FILE = "Publish test summary from file"
 POST_TABLE = "Publish test summary from coverage table"
 
@@ -118,6 +123,22 @@ def facade_context(name: str, overrides: Mapping[str, Any]) -> dict[str, Any]:
             context[f"inputs.{input_name}"] = _typed(spec, spec["default"])
     context.update(overrides)
     return context
+
+
+def github_environment(workspace: Path, outputs: Path) -> dict[str, str]:
+    """Return what the runner sets for a step, with the event in its file."""
+    event = outputs.with_suffix(".event.json")
+    event.write_text(json.dumps({"pull_request": {"head": {"sha": SHA[::-1]}}}))
+    return {
+        "GITHUB_WORKSPACE": str(workspace),
+        "GITHUB_OUTPUT": str(outputs),
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_EVENT_PATH": str(event),
+    } | {
+        f"GITHUB_{key.partition('.')[2].upper()}": str(value)
+        for key, value in PULL_REQUEST.items()
+        if key.startswith("github.") and key.count(".") == 1
+    }
 
 
 def publisher_job(name: str) -> dict[str, Any]:
@@ -258,6 +279,7 @@ class Run:
 
     failed: bool = False
     stderr: str = ""
+    log: str = ""
     comment: str = ""
     posted_by: str = ""
     ran: list[str] = field(default_factory=list)
@@ -299,6 +321,23 @@ class _Job:
             "GITHUB_WORKSPACE": str(self.workdir),
             "GITHUB_OUTPUT": str(outputs),
         }
+
+    def preview(
+        self, entry: Mapping[str, Any], outputs: Path
+    ) -> tuple[bool, dict[str, str]]:
+        """Run the command that writes the new report into the summary (#2123)."""
+        script = PROJECT_ROOT / "scripts/ci/actions/results_report.py"
+        process = subprocess.run(
+            args=[sys.executable, "-I", str(script), str(entry["run"]).split()[-1]],
+            env=self.environment(entry["env"], outputs)
+            | github_environment(self.workdir, outputs)
+            | {"GITHUB_STEP_SUMMARY": str(self.root / "preview-summary.md")},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.run.log += process.stdout + process.stderr
+        return process.returncode == 0, read_outputs(outputs)
 
     def script(self, relative: str, env: dict[str, str]) -> tuple[bool, dict[str, str]]:
         """Run one tooling script; return whether it passed and its outputs."""
@@ -394,8 +433,9 @@ def _run_step(
         job.upload(entry)
     elif name == COVERAGE_DOWNLOAD or name in _BY_PATTERN:
         return job.download(entry, by_pattern=name in _BY_PATTERN), {}
-    if name == RICH_COVERAGE:
-        return job.rich_coverage(entry, outputs)
+    if name in (RICH_COVERAGE, PREVIEW):
+        run = job.preview if name == PREVIEW else job.rich_coverage
+        return run(entry, outputs)
     if name == POST_FILE:
         prebuilt = string(job.run.context.get("inputs.prebuilt-test-summary-file"))
         job.run.comment = (job.workdir / (prebuilt or "test-summary.md")).read_text(
@@ -425,6 +465,8 @@ def _driven(entry: Mapping[str, Any]) -> bool:
         RICH_COVERAGE,
         POST_FILE,
         POST_TABLE,
+        RECORDS_DOWNLOAD,
+        PREVIEW,
     ):
         return True
     match = _SCRIPT_STEP.match(str(entry.get("run", "")).strip())
@@ -495,6 +537,7 @@ def run_caller(
         publisher_inputs(caller, context)
         | dict(PULL_REQUEST)
         | {"job.status": "success", "runner.temp": str(root / "runner-temp")}
+        | {"steps.egress.outcome": "success", SHADOW: context.get(SHADOW)}
     )
     job = _Job(root=root, artifacts=dict(artifacts), run=run, checkout=checkout or {})
     for index, entry in enumerate(_publisher_steps()):

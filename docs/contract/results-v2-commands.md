@@ -2,7 +2,8 @@
 
 <!-- Begin guidance -->
 
-Two commands stand between a test tool and its report. No workflow calls them yet.
+Two commands stand between a test tool and its report. The Python workflow calls them in
+[a preview](report-preview.md).
 
 ```bash
 python3 -I scripts/ci/actions/results_report.py write
@@ -56,7 +57,8 @@ files of all shards and judges the whole.
 - `TESTS_FORMAT` and `TESTS_FILES`: the format, and the files. A job without tests has neither.
 - `TESTS_ROOT`: the workspace as the tool saw it, when it ran in a container of its own.
 - `EXIT_CODE`: the tool's exit code, empty when it never ran.
-- `STARTED_AT`: when the tests began, in seconds since 1970. An older file is left over from
+- `STARTED_AT`: when the tests began, in seconds since 1970. The command `start` gives it as the
+  output `started-at`. An older file is left over from
   another run and is not read.
 - `JOB_STATUS`: `job.status`.
 - `STEPS`: one line for each step, `before-tests | Install dependencies | failure`. The phases are
@@ -64,8 +66,8 @@ files of all shards and judges the whole.
 - `ARTIFACTS`: one line for each upload, `coverage | its name | its artifact-url`.
 - `JOB_CHECK_RUN_ID`: `job.check_run_id`, for the link to the job.
 - `FLAKY_TESTS`: `pass` (default) or `fail`.
-- `RUNTIME` and `PACKAGE_MANAGER`: their names. `RUNTIME_VERSION`, `PACKAGE_MANAGER_VERSION` and
-  `TOOL_VERSION` go with them.
+- `RUNTIME` and `INSTALLER`: the language and the package manager. `RUNTIME_VERSION`,
+  `INSTALLER_VERSION` and `TOOL_VERSION` go with them.
 
 The outputs are those of today's parse steps (`tests-passed` and the like, `status`,
 `duration-ms`, `coverage-percent`, `results-json`), and `passed` and `results-v2-json`.
@@ -74,6 +76,8 @@ The outputs are those of today's parse steps (`tests-passed` and the like, `stat
 
 - `RESULTS_DIR`, needed: the folder with the downloaded records, at any depth.
 - `COMMENT_OUTPUT`, needed: where the text goes.
+- `REPORT_PREVIEW`: `true` also writes the report into the job summary, under a line that calls
+  it a preview.
 - `JOB_RESULT`: `needs.<job>.result`, or an object with a word for each job of a matrix.
 
 The expected jobs come from these variables, never from a record. The outputs are
