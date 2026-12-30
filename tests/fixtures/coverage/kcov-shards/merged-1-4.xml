@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<coverage line-rate="0.6170" branch-rate="0" lines-covered="29" lines-valid="47" version="lgtm-ci-merge-cobertura">
+<sources><source>.</source></sources>
+<packages>
+<package name="merged" line-rate="0.6170" complexity="0">
+<classes>
+<class filename="scripts/ci/lib/cargo/version.sh" name="version.sh" line-rate="0.5000">
+<methods />
+<lines>
+<line number="9" hits="18" />
+<line number="10" hits="36" />
+<line number="15" hits="3" />
+<line number="17" hits="3" />
+<line number="18" hits="0" />
+<line number="21" hits="3" />
+<line number="23" hits="0" />
+<line number="24" hits="0" />
+<line number="25" hits="0" />
+<line number="26" hits="0" />
+</lines></class>
+<class filename="scripts/ci/lib/ghcr/tags.sh" name="tags.sh" line-rate="0.7895">
+<methods />
+<lines>
+<line number="9" hits="16" />
+<line number="10" hits="32" />
+<line number="12" hits="32" />
+<line number="17" hits="32" />
+<line number="23" hits="7" />
+<line number="24" hits="7" />
+<line number="26" hits="14" />
+<line number="27" hits="9" />
+<line number="29" hits="0" />
+<line number="32" hits="0" />
+<line number="35" hits="5" />
+<line number="44" hits="7" />
+<line number="45" hits="7" />
+<line number="47" hits="14" />
+<line number="48" hits="8" />
+<line number="50" hits="0" />
+<line number="53" hits="0" />
+<line number="56" hits="6" />
+<line number="59" hits="16" />
+</lines></class>
+<class filename="scripts/ci/lib/github/summary.sh" name="summary.sh" line-rate="0.5000">
+<methods />
+<lines>
+<line number="10" hits="1196" />
+<line number="11" hits="2392" />
+<line number="20" hits="277" />
+<line number="21" hits="277" />
+<line number="29" hits="0" />
+<line number="30" hits="0" />
+<line number="33" hits="0" />
+<line number="34" hits="0" />
+<line number="35" hits="0" />
+<line number="36" hits="0" />
+<line number="37" hits="0" />
+<line number="39" hits="0" />
+<line number="40" hits="0" />
+<line number="47" hits="11" />
+<line number="48" hits="11" />
+<line number="49" hits="11" />
+<line number="50" hits="11" />
+<line number="58" hits="1196" />
+</lines></class>
+</classes></package></packages></coverage>

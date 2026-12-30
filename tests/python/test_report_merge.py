@@ -448,3 +448,30 @@ def test_a_thousand_skipped_tests_are_named() -> None:
     assert_that(whole.tests.skipped.omitted).is_equal_to(239)
     with pytest.raises(ValueError, match="skipped: more than 1000 are named"):
         skipping(1001)
+
+
+def two(name: str, tests: Any, **more: Any) -> Any:
+    """Return one of two shards."""
+    return sample.leg(name, ("1", "2"), tests, group="shards", **more)
+
+
+@pytest.mark.parametrize("about", ["thresholds", "more", "on_empty", "flaky"])
+def test_shards_with_other_choices_are_refused(about: str) -> None:
+    """The caller gives every shard the same, so a difference is a mistake."""
+    lines = declare.MetricName.LINES
+    branches = declare.MetricName.BRANCHES
+    figure = sample.coverage(lines=measured.Metric(covered=1, total=2))
+    tests = sample.counted(1, flaky=0)
+    plain = two("1", tests, coverage=figure.judged({lines: "80"}))
+    other = {
+        "thresholds": {"coverage": figure},
+        "more": {"coverage": figure.judged({lines: "80", branches: "70"})},
+        "on_empty": {
+            "coverage": replace(figure, on_empty=declare.OnEmpty.FAIL).judged(
+                {lines: "80"}
+            )
+        },
+        "flaky": {"tests": sample.flaky_rule(tests, "pass")},
+    }[about]
+    with pytest.raises(merge.MergeError, match="the shards differ in"):
+        shards([plain, replace(replace(plain, leg=two("2", tests).leg), **other)])

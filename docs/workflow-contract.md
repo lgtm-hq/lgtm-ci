@@ -250,9 +250,9 @@ steps:
 
 ## [Rules for the results of test reports (#2123)](contract/results-v2-rules.md)
 
-### [Results](contract/results-v2-rules.md#results)
+### [The laws](contract/results-v2-rules.md#the-laws)
 
-### [What stands beside the headline](contract/results-v2-rules.md#what-stands-beside-the-headline)
+### [The facts](contract/results-v2-rules.md#the-facts)
 
 ### [How a job ended](contract/results-v2-rules.md#how-a-job-ended)
 

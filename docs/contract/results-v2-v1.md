@@ -45,8 +45,9 @@ The numbers:
 - **Durations.** Where today's script writes 0 although the tool reported one, as
   with Vitest, v1 has it. For shards it is the time from the first start to the
   last end when the records have starts. Today it is the sum.
-- **A missing shard.** Exit code, duration and TAP plan describe a part of the
-  run then. v1 has an exit code only when it is not 0, no plan, and 0 as duration.
+- **A missing or incomplete shard.** Duration and TAP plan describe a part of the
+  run then, so v1 has 0 and no plan. An exit code stays when it is not 0.
+- **A TAP plan** needs the plan of every shard. Today the known ones are added.
 - **Nothing to measure.** Istanbul and Cobertura write 100 for 0 of 0, and v1 passes
   it on today. Now the figure is left out. Without a line figure, v1 has no
   coverage at all. LCOV and kcov keep their 0% of lines.

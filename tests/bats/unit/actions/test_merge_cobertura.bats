@@ -32,7 +32,16 @@ for spec in sys.argv[2:]:
     filename, number, hits = spec.split(",", 2)
     files.setdefault(filename, {})[int(number)] = int(hits)
 
-coverage = ET.Element("coverage", {"line-rate": "0", "branch-rate": "0"})
+counts = [hits > 0 for lines in files.values() for hits in lines.values()]
+coverage = ET.Element(
+    "coverage",
+    {
+        "line-rate": f"{sum(counts) / max(len(counts), 1):.3f}",
+        "branch-rate": "1.0",
+        "lines-covered": str(sum(counts)),
+        "lines-valid": str(len(counts)),
+    },
+)
 packages = ET.SubElement(coverage, "packages")
 package = ET.SubElement(packages, "package", {"name": "pkg"})
 classes = ET.SubElement(package, "classes")
@@ -125,7 +134,7 @@ PY
 	assert_output --partial "not found"
 }
 
-@test "merge-cobertura.py: does not expand DTD entities" {
+@test "merge-cobertura.py: refuses a report that declares DTD entities" {
 	cat >"${BATS_TEST_TMPDIR}/xxe.xml" <<'EOF'
 <?xml version="1.0"?>
 <!DOCTYPE coverage [
@@ -146,11 +155,10 @@ PY
 </coverage>
 EOF
 	run python3 "${SCRIPT}" --output "${OUT}" "${BATS_TEST_TMPDIR}/xxe.xml"
-	assert_success
-	run grep -F '/etc/passwd' "${OUT}"
-	assert_failure
-	run grep -E 'filename="(&amp;|&)injected;"' "${OUT}"
-	assert_success
+	assert_failure 1
+	assert_output --partial "xxe.xml: the report declares a DOCTYPE"
+	refute_output --partial "root:"
+	assert [ ! -e "${OUT}" ]
 }
 
 @test "merge-coverage step discovers cov.xml per shard directory" {
@@ -190,7 +198,7 @@ EOF
 @test "merge-cobertura.py: a line with a malformed number or hits is refused, not skipped (#1692)" {
 	local hits
 	for hits in 'hits="x"' 'hits="-1"' 'hits="1.5"' 'hits="²"'; do
-		printf '%s\n' '<?xml version="1.0"?><coverage line-rate="0.5"><packages><package name="p"><classes>' \
+		printf '%s\n' '<?xml version="1.0"?><coverage line-rate="0.5" branch-rate="0" lines-covered="1" lines-valid="2"><packages><package name="p"><classes>' \
 			'<class name="a" filename="a.sh"><lines>' \
 			'<line number="1" hits="1" />' "<line number=\"2\" ${hits} />" \
 			'</lines></class></classes></package></packages></coverage>' >"${BATS_TEST_TMPDIR}/bad.xml"
@@ -198,10 +206,12 @@ EOF
 		assert_failure 1
 		assert_output --partial "no whole-number number/hits"
 	done
-	printf '%s\n' '<coverage><packages><package name="p"><classes><class name="a" filename="a.sh"><lines>' \
+	printf '%s\n' '<coverage line-rate="1" branch-rate="0" lines-covered="1" lines-valid="1">' \
+		'<packages><package name="p"><classes><class name="a" filename="a.sh"><lines>' \
 		'<line hits="1" /></lines></class></classes></package></packages></coverage>' >"${BATS_TEST_TMPDIR}/bad.xml"
 	run python3 "${SCRIPT}" --output "${OUT}" "${BATS_TEST_TMPDIR}/bad.xml"
 	assert_failure 1
+	assert_output --partial "no whole-number number/hits"
 }
 
 @test "merge-cobertura.py: the merged report passes the strict Cobertura reader (#1692)" {
