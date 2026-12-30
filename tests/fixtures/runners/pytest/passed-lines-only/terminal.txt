@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0
+rootdir: /work
+plugins: cov-7.1.0, json-report-1.5.0, metadata-3.1.1, rerunfailures-16.7
+collected 2 items
+
+tests/test_passed.py ..                                                  [100%]
+
+---------- generated xml file: /work/out/passed-lines-only/junit.xml -----------
+--------------------------------- JSON report ----------------------------------
+report saved to: /work/out/passed-lines-only/pytest-report.json
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.13.18-final-0 _______________
+
+Name             Stmts   Miss  Cover   Missing
+----------------------------------------------
+sample_calc.py       8      2    75%   12, 18
+----------------------------------------------
+TOTAL                8      2    75%
+Coverage XML written to file /work/out/passed-lines-only/coverage.xml
+Coverage JSON written to file /work/out/passed-lines-only/coverage.json
+Coverage LCOV written to file /work/out/passed-lines-only/coverage.lcov
+============================== 2 passed in 0.06s ===============================

@@ -50,6 +50,8 @@ coverage.lcov
 *.tap
 # Committed real bats --timing reports (#1422)
 !tests/fixtures/bats-durations/*.tap
+# Real result files for the readers of test reports (#2123).
+!tests/fixtures/report-readers/**
 /bats-files.txt
 /bats-durations-shard.json
 /bats-version.txt
@@ -75,3 +77,17 @@ Thumbs.db
 
 # lintro AI review state (local only)
 .lintro-cache/
+
+# Real runner result files (#2123): everything a tool wrote is kept, whatever
+# its name (report.xml, results.tap, coverage.xml, a coverage/ folder). Only
+# secrets and the build output of the sample projects stay ignored. Keep this
+# block last: a later rule would win over it.
+# tests/python/test_runner_fixtures.py checks it.
+!tests/fixtures/runners/**
+tests/fixtures/runners/**/node_modules/
+tests/fixtures/runners/**/.venv/
+tests/fixtures/runners/**/__pycache__/
+tests/fixtures/runners/**/target/
+tests/fixtures/runners/**/.lintro-cache/
+tests/fixtures/runners/**/.DS_Store
+tests/fixtures/runners/**/.env
