@@ -1,0 +1,19 @@
+PASS TestAdd (0.00s)
+PASS TestDivide (0.00s)
+=== RUN   TestAddWrongly
+    calc_test.go:22: expected 5, got 4
+--- FAIL: TestAddWrongly (0.00s)
+FAIL TestAddWrongly (0.00s)
+SKIP TestIsSkipped (0.00s)
+coverage: 60.0% of statements
+FAIL . (coverage: 60.0% of statements)
+
+=== Skipped
+=== SKIP: . TestIsSkipped (0.00s)
+    calc_test.go:27: not on this platform
+
+=== Failed
+=== FAIL: . TestAddWrongly (0.00s)
+    calc_test.go:22: expected 5, got 4
+
+DONE 4 tests, 1 skipped, 1 failure in 0.274s

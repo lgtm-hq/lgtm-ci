@@ -1,0 +1,7 @@
+{
+  "terminal": ["collected 2 items", "tests/test_stopped.py ."],
+  "exit_code": 137,
+  "tests": null,
+  "duration": false,
+  "note": "The process ended inside the second test: pytest wrote no summary and no result file. One test had passed by then."
+}

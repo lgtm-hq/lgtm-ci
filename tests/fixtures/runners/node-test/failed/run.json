@@ -1,0 +1,5 @@
+{
+  "versions": "v26.14.0",
+  "command": "node --test $REPORTS tests/mixed.test.js",
+  "exit_code": 1
+}

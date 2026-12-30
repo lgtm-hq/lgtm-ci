@@ -1,0 +1,5 @@
+{
+  "versions": "v26.14.0",
+  "command": "node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=$OUT/lcov.info $REPORTS tests/passed.test.js",
+  "exit_code": 0
+}

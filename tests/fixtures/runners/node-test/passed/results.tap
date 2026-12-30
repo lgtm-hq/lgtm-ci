@@ -1,0 +1,31 @@
+TAP version 13
+# Subtest: adds
+ok 1 - adds
+  ---
+  duration_ms: 0.483967
+  type: 'test'
+  ...
+# Subtest: divides
+ok 2 - divides
+  ---
+  duration_ms: 0.055459
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 42.726031
+# start of coverage report
+# ----------------------------------------------------------
+# file      | line % | branch % | funcs % | uncovered lines
+# ----------------------------------------------------------
+# calc.js   |  71.43 |    75.00 |   66.67 | 7-8 13-14
+# ----------------------------------------------------------
+# all files |  71.43 |    75.00 |   66.67 | 
+# ----------------------------------------------------------
+# end of coverage report

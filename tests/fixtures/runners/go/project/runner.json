@@ -1,0 +1,13 @@
+{
+  "needs": ["go"],
+  "image": "docker.io/library/golang:1.27.4-bookworm",
+  "setup": "export GOPATH=$PWD/.gopath GOBIN=$PWD/.bin GOFLAGS=-modcacherw && go install gotest.tools/gotestsum@v1.13.0",
+  "versions": "go version && .bin/gotestsum --version",
+  "each": "export GOPATH=$PWD/.gopath GOFLAGS=-modcacherw FLAKY_MARKER=$OUT/first-attempt; run_go() { .bin/gotestsum --format testname --junitfile \"$OUT/junit.xml\" --jsonfile \"$OUT/go-test.json\" \"$@\"; code=$?; rm -f \"$FLAKY_MARKER\"; return $code; }",
+  "cases": {
+    "passed": "run_go -- -coverprofile=$OUT/cover.out -run 'TestAdd$|TestDivide$' ./...",
+    "failed": "run_go -- -coverprofile=$OUT/cover.out -run 'TestAdd$|TestDivide$|TestAddWrongly|TestIsSkipped' ./...",
+    "flaky": "run_go --rerun-fails=1 --packages=./... -- -run 'TestAdd$|TestPassesOnSecondTry'",
+    "no-tests": "run_go -- -run TestNone ./..."
+  }
+}

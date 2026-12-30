@@ -1,0 +1,5 @@
+{
+  "versions": "Bats 1.14.0\nkcov v44-12-g785f",
+  "command": "mkdir -p tests/none && run_bats tests/none",
+  "exit_code": 1
+}

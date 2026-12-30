@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="4" failures="1" errors="0" time="0.003080">
+	<testsuite tests="4" failures="1" skipped="1" time="0.003000" name="example.com/calc" timestamp="2026-12-30T07:48:09Z">
+		<properties>
+			<property name="go.version" value="go1.27.4 linux/arm64"></property>
+		</properties>
+		<testcase classname="example.com/calc" name="TestAddWrongly" time="0.000000">
+			<failure message="Failed" type="">=== RUN   TestAddWrongly&#xA;    calc_test.go:22: expected 5, got 4&#xA;--- FAIL: TestAddWrongly (0.00s)&#xA;</failure>
+		</testcase>
+		<testcase classname="example.com/calc" name="TestIsSkipped" time="0.000000">
+			<skipped message="=== RUN   TestIsSkipped&#xA;    calc_test.go:27: not on this platform&#xA;--- SKIP: TestIsSkipped (0.00s)&#xA;"></skipped>
+		</testcase>
+		<testcase classname="example.com/calc" name="TestAdd" time="0.000000"></testcase>
+		<testcase classname="example.com/calc" name="TestDivide" time="0.000000"></testcase>
+	</testsuite>
+</testsuites>

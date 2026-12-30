@@ -1,0 +1,11 @@
+{
+  "terminal": [
+    "Starting 0 tests across 1 binary (2 tests skipped)",
+    "0 tests run: 0 passed, 2 skipped",
+    "error: no tests to run"
+  ],
+  "exit_code": 4,
+  "tests": { "skipped": 2, "total": 2 },
+  "duration": true,
+  "note": "nextest calls the 2 tests its filter left out skipped; none ran."
+}

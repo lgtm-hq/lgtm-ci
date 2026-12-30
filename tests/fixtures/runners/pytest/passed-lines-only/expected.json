@@ -1,0 +1,7 @@
+{
+  "terminal": ["2 passed in", "sample_calc.py       8      2    75%"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [6, 8] }
+}

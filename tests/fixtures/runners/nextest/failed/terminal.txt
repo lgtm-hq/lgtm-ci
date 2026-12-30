@@ -1,0 +1,31 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+────────────
+ Nextest run ID 11857e24-3c73-427b-9afa-d9fe7e91bfff with nextest profile: ci
+    Starting 3 tests across 1 binary (1 test skipped)
+        PASS [   0.062s] (1/3) calc::mixed adds
+        FAIL [   0.029s] (2/3) calc::mixed adds_wrongly
+  stdout ───
+
+    running 1 test
+    test adds_wrongly ... FAILED
+
+    failures:
+
+    failures:
+        adds_wrongly
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'adds_wrongly' (119) panicked at tests/mixed.rs:15:5:
+    assertion `left == right` failed
+      left: 4
+     right: 5
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.024s] (3/3) calc::mixed divides
+────────────
+     Summary [   0.158s] 3 tests run: 2 passed, 1 failed, 1 skipped
+        FAIL [   0.029s] (2/3) calc::mixed adds_wrongly
+error: test run failed

@@ -1,0 +1,5 @@
+{
+  "versions": "Apache Maven 3.10.3 (4234abdc589185140e07bdddc1df8641e20288df)\nMaven home: /usr/share/maven\nJava version: 21.0.13.1",
+  "command": "run_mvn -Dtest=NoneTest",
+  "exit_code": 0
+}

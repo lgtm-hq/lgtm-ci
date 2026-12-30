@@ -1,0 +1,5 @@
+{
+  "versions": "cargo 1.99.1 (5f94df478 2026-08-27)\ncargo-nextest 0.9.154 (9849ad241 2026-12-14)",
+  "command": "run_nextest --test passed -E 'test(none)'",
+  "exit_code": 4
+}

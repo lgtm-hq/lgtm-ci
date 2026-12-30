@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "Starting 3 tests across 1 binary (1 test skipped)",
+    "3 tests run: 2 passed, 1 failed, 1 skipped",
+    "calc::mixed adds_wrongly",
+    "panicked at tests/mixed.rs:15:5"
+  ],
+  "exit_code": 100,
+  "tests": { "passed": 2, "failed": 1, "skipped": 1, "total": 4 },
+  "failed": [{ "id": "calc::mixed adds_wrongly", "file": "tests/mixed.rs", "line": 15 }],
+  "duration": true
+}

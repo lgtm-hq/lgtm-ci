@@ -1,0 +1,17 @@
+PASS TestAdd (0.00s)
+=== RUN   TestPassesOnSecondTry
+    calc_test.go:37: first attempt
+--- FAIL: TestPassesOnSecondTry (0.00s)
+FAIL TestPassesOnSecondTry (0.00s)
+FAIL .
+
+DONE 2 tests, 1 failure in 0.240s
+
+PASS TestPassesOnSecondTry (re-run 1) (0.00s)
+PASS .
+
+=== Failed
+=== FAIL: . TestPassesOnSecondTry (0.00s)
+    calc_test.go:37: first attempt
+
+DONE 2 runs, 3 tests, 1 failure in 0.579s

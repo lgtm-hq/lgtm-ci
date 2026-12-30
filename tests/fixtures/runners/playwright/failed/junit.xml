@@ -1,0 +1,68 @@
+<testsuites id="" name="" tests="4" failures="1" skipped="1" errors="0" time="1.7435">
+<testsuite name="mixed.spec.js" timestamp="2026-12-30T08:01:08.705Z" hostname="" tests="4" failures="1" skipped="1" time="0.037" errors="0">
+<testcase name="adds" classname="mixed.spec.js" time="0.006">
+</testcase>
+<testcase name="adds wrongly" classname="mixed.spec.js" time="0.018">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../../test-results/mixed-adds-wrongly/error-context.md]]
+
+[[ATTACHMENT|../../test-results/mixed-adds-wrongly-retry1/error-context.md]]
+]]>
+</system-out>
+<failure message="expect(received).toBe(expected) // Object.is equality" type="expect.toBe">
+<![CDATA[  mixed.spec.js:7:1 › adds wrongly ─────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       6 |
+       7 | test("adds wrongly", () => {
+    >  8 |   expect(2 + 2).toBe(5);
+         |                 ^
+       9 | });
+      10 |
+      11 | test("passes on the second try", () => {
+        at /work/tests/mixed.spec.js:8:17
+
+    Error Context: ../test-results/mixed-adds-wrongly/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       6 |
+       7 | test("adds wrongly", () => {
+    >  8 |   expect(2 + 2).toBe(5);
+         |                 ^
+       9 | });
+      10 |
+      11 | test("passes on the second try", () => {
+        at /work/tests/mixed.spec.js:8:17
+
+    Error Context: ../test-results/mixed-adds-wrongly-retry1/error-context.md
+]]>
+</failure>
+</testcase>
+<testcase name="passes on the second try" classname="mixed.spec.js" time="0.013">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../../test-results/mixed-passes-on-the-second-try/error-context.md]]
+]]>
+</system-out>
+</testcase>
+<testcase name="is skipped" classname="mixed.spec.js">
+<properties>
+<property name="skip" value="">
+</property>
+</properties>
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+</testsuites>

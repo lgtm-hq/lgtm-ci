@@ -1,0 +1,8 @@
+{
+  "terminal": ["[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0", "BUILD SUCCESS"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [3, 5], "branches": [1, 2], "functions": [2, 3], "instructions": [10, 19] },
+  "note": "JaCoCo prints nothing. Lines, branches and methods are counted in project/src/main/java/sample/Calc.java (JaCoCo leaves the empty private constructor out); the 19 bytecode instructions cannot be counted in the source and are read from the counters in jacoco.xml."
+}

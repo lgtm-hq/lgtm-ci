@@ -1,0 +1,5 @@
+{
+  "versions": "v26.14.0\njest 30.5.2",
+  "command": "npx jest tests/none $REPORTS",
+  "exit_code": 1
+}

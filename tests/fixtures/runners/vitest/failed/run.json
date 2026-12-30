@@ -1,0 +1,5 @@
+{
+  "versions": "v26.14.0\nvitest/5.1.2 linux-arm64 node-v26.14.0",
+  "command": "npx vitest run tests/mixed.test.js $REPORTS $COVERAGE",
+  "exit_code": 1
+}

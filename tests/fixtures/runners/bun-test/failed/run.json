@@ -1,0 +1,5 @@
+{
+  "versions": "bun 1.4.4",
+  "command": "bun test ./tests/mixed.test.js $REPORTS",
+  "exit_code": 1
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="TestResults" errors="0" tests="3" failures="1" skipped="1" time="0.001361381">
+    <testcase classname="CalcTests.Mixed" name="divides()" time="5.2789e-05" />
+    <testcase classname="CalcTests.Mixed" name="adds()" time="9.0369e-05" />
+    <testcase classname="CalcTests.Mixed" name="isSkipped()" >
+      <skipped>not on this platform</skipped>
+    </testcase>
+    <testcase classname="CalcTests.Mixed" name="addsWrongly()" time="0.000364271" >
+      <failure message="Expectation failed: (add(2, 2) &#8594; 4) == 5 (error)" />
+    </testcase>
+  </testsuite>
+</testsuites>

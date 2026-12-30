@@ -1,0 +1,5 @@
+{
+  "versions": "bun 1.4.4",
+  "command": "bun test ./tests/passed.test.js $REPORTS --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=$OUT/coverage",
+  "exit_code": 0
+}

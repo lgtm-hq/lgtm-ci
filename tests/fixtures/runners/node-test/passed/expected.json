@@ -1,0 +1,8 @@
+{
+  "terminal": ["ℹ tests 2", "ℹ pass 2", "ℹ fail 0", "calc.js   |  71.43 |    75.00 |   66.67 |"],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [10, 14], "branches": [3, 4], "functions": [2, 3] },
+  "note": "The terminal gives percentages only. Covered and total are counted in project/calc.js: 14 lines of which 7-8 and 13-14 are not run, 4 branches, 3 functions."
+}

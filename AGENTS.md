@@ -47,7 +47,9 @@ uv sync --extra dev --extra test
   | `docs/catalog.md` and the README component index                                | `uv run python scripts/ci/catalog/render.py --check`               |
   | `schemas/results.v2.json` and the table in `docs/contract/results-v2-rules.md`  | `uv run python scripts/ci/lib/report/generate.py --check`          |
 
-  Drop `--check` to write (`render.py --write` for the catalog).
+  Drop `--check` to write (`render.py --write` for the catalog). The real result files
+  of test tools are made by `scripts/ci/maintenance/regenerate_runner_fixtures.py`: see
+  [tests/fixtures/runners/README.md](tests/fixtures/runners/README.md).
 
 - **Validators** (each is a CI job in `.github/workflows/ci.yml` or a bats contract test):
 

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="1" skipped="2" tests="6" time="0.111" timestamp="2026-12-30T08:13:15.750874+00:00" hostname="host"><testcase classname="tests.test_mixed" name="test_add" time="0.001" /><testcase classname="tests.test_mixed" name="test_divide" time="0.001" /><testcase classname="tests.test_mixed" name="test_add_wrong" time="0.001"><failure message="assert 4 == 5&#10; +  where 4 = add(2, 2)">def test_add_wrong() -&gt; None:
+        """Fail: two and two do not make five."""
+&gt;       assert add(2, 2) == 5
+E       assert 4 == 5
+E        +  where 4 = add(2, 2)
+
+tests/test_mixed.py:25: AssertionError</failure></testcase><testcase classname="tests.test_mixed" name="test_skipped" time="0.000"><skipped type="pytest.skip" message="not on this platform">/work/tests/test_mixed.py:28: not on this platform</skipped></testcase><testcase classname="tests.test_mixed" name="test_expected_failure" time="0.001"><skipped type="pytest.xfail" message="known rounding bug" /></testcase><testcase classname="tests.test_mixed" name="test_fixture_error" time="0.001"><error message="failed on setup with &quot;RuntimeError: the fixture could not be set up&quot;">@pytest.fixture(name="broken")
+    def _broken() -&gt; int:
+        """Fail before the test that asks for it starts."""
+&gt;       raise RuntimeError("the fixture could not be set up")
+E       RuntimeError: the fixture could not be set up
+
+tests/test_mixed.py:10: RuntimeError</error></testcase></testsuite></testsuites>

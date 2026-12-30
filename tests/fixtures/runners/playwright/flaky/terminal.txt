@@ -1,0 +1,32 @@
+
+Running 2 tests using 1 worker
+
+(node:142) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/flaky.spec.js:3:1 › adds (7ms)
+  ✘  2 tests/flaky.spec.js:7:1 › passes on the second try (4ms)
+(node:154) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  3 tests/flaky.spec.js:7:1 › passes on the second try (retry #1) (11ms)
+
+
+  1) tests/flaky.spec.js:7:1 › passes on the second try ────────────────────────────────────────────
+
+    Error: expect(received).toBeGreaterThan(expected)
+
+    Expected: > 0
+    Received:   0
+
+       6 |
+       7 | test("passes on the second try", () => {
+    >  8 |   expect(test.info().retry).toBeGreaterThan(0);
+         |                             ^
+       9 | });
+      10 |
+        at /work/tests/flaky.spec.js:8:29
+
+    Error Context: test-results/flaky-passes-on-the-second-try/error-context.md
+
+  1 flaky
+    tests/flaky.spec.js:7:1 › passes on the second try ─────────────────────────────────────────────
+  1 passed (1.2s)
