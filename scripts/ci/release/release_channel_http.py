@@ -21,9 +21,14 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, Any, NamedTuple, Protocol
 
-from release_channel_text import plain
+HERE = Path(__file__).resolve().parent
+for _path in (HERE.parent / "lib", HERE):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+# pylint: disable-next=wrong-import-position
+from release_channel_text import plain  # noqa: E402
+
 network_detail = importlib.import_module("workflow_command").network_detail
 
 GITHUB_API = "https://api.github.com"

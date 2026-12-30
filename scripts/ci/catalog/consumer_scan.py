@@ -42,7 +42,9 @@ from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
     snapshot,
 )
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+LIB = Path(__file__).resolve().parents[1] / "lib"
+if str(LIB) not in sys.path:
+    sys.path.insert(0, str(LIB))
 request_failure = importlib.import_module("workflow_command").request_failure
 
 LGTM_CI_USES = re.compile(
