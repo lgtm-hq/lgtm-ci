@@ -123,7 +123,7 @@ def env(**changes: str) -> dict[str, str]:
     } | changes
 
 
-LABELED = {"EVENT_ACTION": "labeled", "EVENT_LABEL": FORCE, "PR_LABELS": FORCE}
+LABELED = {"EVENT_ACTION": "labeled"}
 
 
 def test_dispatch_runs_in_full_without_api_calls(mode: ModuleType) -> None:
@@ -174,7 +174,7 @@ def test_current_branch_and_labels_decide(
     mode: ModuleType, github: GitHub, action: str
 ) -> None:
     """A release branch of any author, or a label the event did not know yet."""
-    found = mode.decide(github, env(EVENT_ACTION=action, PR_LABELS=""))
+    found = mode.decide(github, env(EVENT_ACTION=action))
 
     assert_that(found[0]).is_equal_to("full")
 
