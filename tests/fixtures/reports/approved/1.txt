@@ -11,7 +11,7 @@
 
 ### ❌ Failed tests (2)
 
-<details open>
+<details>
 <summary><b>1. test_the_table_was_read_at_the_pinned_lgtm_ci_commit</b> · <code>tests/test_caller_egress_presets_workflow.py:176</code></summary>
 
 ```text
@@ -20,7 +20,7 @@ assertpy.AssertionFailure: Expected <{'cb1e7283…'}> to be equal to <{'802555b6
 
 </details>
 
-<details open>
+<details>
 <summary><b>2. test_preset_hosts_were_read_at_the_pinned_lgtm_ci_commit</b> · <code>tests/test_workflow_egress_allowlists.py:360</code></summary>
 
 ```text

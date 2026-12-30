@@ -105,5 +105,8 @@ def _tests(
     if not lines:
         return NOTHING
     body = [joined(lines, "\n"), rest(len(lines), len(tests), "test")]
+    if alone:  # no second click inside the closed list
+        heading = Safe(f"{text(reason, REASON_LIMIT)} ({len(tests)})")
+        return joined([heading, *body], "\n\n")
     title = Safe(f"{summary_text(reason, REASON_LIMIT)} ({len(tests)})")
-    return fold(title, joined(body, "\n\n"), shown=alone)
+    return fold(title, joined(body, "\n\n"))

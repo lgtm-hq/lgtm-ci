@@ -151,12 +151,12 @@ def test_a_job_that_names_fewer_tests_than_failed_is_mentioned() -> None:
     assert_that(report).contains("**Not named in the record:** 2 (3 more)")
 
 
-def test_flaky_tests_that_block_are_open_and_others_folded() -> None:
-    """What makes a run red is in sight; what does not is one click away."""
+def test_every_fold_is_closed_until_a_reader_opens_it() -> None:
+    """The heading of a fold names what is inside, also for what blocks."""
     flaky = tested.Named(tests=(tested.Test(id="a", attempts=3),), omitted=0)
     tests = replace(sample.counted(1, flaky=1), flaky=flaky)
     heading = "<summary>🔁 Tests that passed on a retry (1)</summary>"
     red = shown(sample.record(sample.flaky_rule(tests, "fail")))
     green = shown(sample.record(sample.flaky_rule(tests, "pass")))
-    assert_that(red).contains(f"<details open>\n{heading}")
+    assert_that(red).contains(f"<details>\n{heading}")
     assert_that(green).contains(f"<details>\n{heading}")

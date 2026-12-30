@@ -132,10 +132,9 @@ def _line(cells: Sequence[str]) -> str:
     return "|" + "".join(f" {cell} |" if cell else " |" for cell in cells)
 
 
-def fold(summary: Safe, body: Safe, *, shown: bool = False) -> Safe:
-    """Return a part that can be folded, or nothing when it is empty."""
-    opening = "<details open>" if shown else "<details>"
-    start = f"{opening}\n<summary>{summary}</summary>"
+def fold(summary: Safe, body: Safe) -> Safe:
+    """Return a part that opens on a click, or nothing when it is empty."""
+    start = f"<details>\n<summary>{summary}</summary>"
     return Safe(f"{start}\n\n{body}\n\n</details>") if body else NOTHING
 
 

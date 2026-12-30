@@ -37,7 +37,7 @@ when. Below is one example for each of them, then two with several jobs.
 
 ### ❌ Failed tests (1)
 
-<details open>
+<details>
 <summary><b>1. test_total_with_discount</b> · <code>tests/test_cart.py:41</code></summary>
 
 `tests/test_cart.py::test_total_with_discount`
@@ -50,7 +50,7 @@ AssertionError: assert 90 == 89
 
 ### 💥 Errors outside a test (1)
 
-<details open>
+<details>
 <summary><b>1. tests/test_api.py</b> · <code>tests/test_api.py:3</code></summary>
 
 ```text
@@ -91,7 +91,7 @@ ModuleNotFoundError: No module named 'httpx'
 | :-: | :-: | :-: | :-: | :-: | :-: |
 | **1210** | 0 | 0 | 1 | 1211 | 1 min 3 s |
 
-<details open>
+<details>
 <summary>🔁 Tests that passed on a retry (1)</summary>
 
 | Test | Where | First line of the error | Attempts |
@@ -443,12 +443,9 @@ ModuleNotFoundError: No module named 'httpx'
 | :-- | --: |
 | Skipped: only on Windows | 1 |
 
-<details open>
-<summary>Skipped: only on Windows (1)</summary>
+Skipped: only on Windows (1)
 
 - `tests/test_paths.py::test_drive_letters`
-
-</details>
 
 </details>
 
@@ -547,7 +544,7 @@ ModuleNotFoundError: No module named 'httpx'
 | :-- | :-- |
 | **test_total_with_discount** | `tests/test_cart.py:41` |
 
-<details open>
+<details>
 <summary>Test ids and the first line of each error</summary>
 
 **1.** `tests/test_cart.py::test_total_with_discount`
@@ -604,7 +601,7 @@ AssertionError: assert 90 == 89
 | :-- | :-- | :-- |
 | **test_total_with_discount** | `tests/test_cart.py:41` | Python 3.12 |
 
-<details open>
+<details>
 <summary>Test ids and the first line of each error</summary>
 
 **1.** `tests/test_cart.py::test_total_with_discount`

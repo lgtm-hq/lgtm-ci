@@ -168,7 +168,7 @@ def _failure(index: int, test: Named) -> Safe:
     if place:
         parts.append(Safe(f"<code>{summary_text(place)}</code>"))
     body = _evidence(test, named=title == test.id)
-    return fold(joined(parts), body, shown=True)
+    return fold(joined(parts), body)
 
 
 def _evidence(test: Named, *, named: bool = False) -> Safe:
@@ -196,7 +196,7 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
     ids = Safe("Test ids and the first line of each error")
     parts = [
         _table(view, kept, errors=False),
-        fold(ids, joined(evidence, "\n\n"), shown=True),
+        fold(ids, joined(evidence, "\n\n")),
         rest(len(kept), len(found), noun),
         Safe(f"**Not named in the record:** {_few(short)}") if short else NOTHING,
         view.log() if short or len(found) > most else NOTHING,
@@ -244,7 +244,7 @@ def _folded(view: View, kind: str, most: int) -> Safe:
         ],
         "\n\n",
     )
-    return fold(Safe(f"{FOLDS[kind]} ({number})"), body, shown=blocks(view, kind))
+    return fold(Safe(f"{FOLDS[kind]} ({number})"), body)
 
 
 def blocks(view: View, kind: str) -> bool:
