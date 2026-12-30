@@ -46,6 +46,8 @@ ROOT = {
 #: The digits a binary fraction gives exactly: a rate with more is one written out.
 EXACT = 15
 CLASSES = "the lines of the classes"
+#: A file name that is no name below a source folder: it starts at a root.
+_ROOTED = re.compile(r"/|[A-Za-z]:[\\/]")
 _CONDITIONS = re.compile(r"\(([0-9]{1,9})/([0-9]{1,9})\)")
 
 
@@ -60,6 +62,12 @@ def read(raw: bytes) -> Held:
     """
     held, root, source = Held(), {}, [""]
     conditions: dict[Key, tuple[int, int]] = {}
+    folders: list[str] = []
+
+    def text(path: list[str], piece: str) -> None:
+        """Take the name of a source folder."""
+        if path[1:] == ["sources", "source"] and folders:
+            folders[-1] += piece
 
     def visit(path: list[str], attributes: dict[str, str]) -> None:
         """Take the root's figures and the lines of each class."""
@@ -69,6 +77,8 @@ def read(raw: bytes) -> Held:
             if path[0] != "coverage" or "line-rate" not in attributes:
                 raise Unreadable("no Cobertura report: <coverage> with a line-rate")
             root.update(attributes)
+        elif path[1:] == ["sources", "source"]:
+            folders.append("")
         elif path[-1] == "class":
             if "class" in path[:-1]:
                 raise Unreadable("a class inside a class, so whose lines are these")
@@ -82,7 +92,16 @@ def read(raw: bytes) -> Held:
             if "condition-coverage" in attributes:
                 conditions[key] = (int(said.group(1)), int(said.group(2)))
 
-    walk(raw, COBERTURA, visit, lambda _path, _attributes: None)
+    walk(raw, COBERTURA, visit, lambda _path, _attributes: None, text)
+    _below(held, {folder.strip() for folder in folders} - {""})
+    _figures(held, root, conditions)
+    return held
+
+
+def _figures(
+    held: Held, root: dict[str, str], conditions: dict[Key, tuple[int, int]]
+) -> None:
+    """Compare the figures of the root with the lines of the classes, and keep them."""
     named = {
         LINES: held.count(LINES),
         BRANCHES: Metric(
@@ -105,7 +124,28 @@ def read(raw: bytes) -> Held:
             held.said[metric] = Metric(percent=percent)
         elif percent is not None and Decimal(percent) == 100:
             held.none.add(metric)  # complete, and no class names one
-    return held
+
+
+def _below(held: Held, folders: set[str]) -> None:
+    """Name every source file below the one source folder of the report.
+
+    coverage.py run in each package of a workspace names a ``util.py`` in both
+    reports; only the folder tells the two files apart. With several folders
+    nobody can tell which one a name belongs to, so such reports are no shards.
+    """
+    if len(folders) > 1:
+        held.named.apart = (
+            f"a report names its files below {len(folders)} source folders, so "
+            "one name can be two files"
+        )
+    lines = held.units.get(LINES)
+    if len(folders) != 1 or lines is None:
+        return
+    folder = next(iter(folders)).rstrip("/")
+    held.units[LINES] = {
+        (name if _ROOTED.match(name) else f"{folder}/{name}", line): ran
+        for (name, line), ran in lines.items()
+    }
 
 
 def _rate(root: dict[str, str], name: str, counts: tuple[int, int]) -> str | None:

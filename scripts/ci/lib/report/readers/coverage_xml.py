@@ -42,7 +42,13 @@ MAX_DEPTH = 64
 Visit = Callable[[list[str], dict[str, str]], None]
 
 
-def walk(raw: bytes, doctype: re.Pattern[str], visit: Visit, leave: Visit) -> None:
+def walk(
+    raw: bytes,
+    doctype: re.Pattern[str],
+    visit: Visit,
+    leave: Visit,
+    text: Callable[[list[str], str], None] | None = None,
+) -> None:
     """Parse a report and call ``visit`` at the start of every element.
 
     Args:
@@ -50,8 +56,10 @@ def walk(raw: bytes, doctype: re.Pattern[str], visit: Visit, leave: Visit) -> No
         doctype: The one declaration the format's tools write.
         visit: Called with the path of the element and its attributes.
         leave: Called with the path of an element when it ends.
+        text: Called with the path of an element and a piece of its text, by a
+            reader that needs the text.
     """
-    text = xml.decode_strict(raw)
+    whole_text = xml.decode_strict(raw)
     inert: list[tuple[int, int]] = []
 
     def declaration(whole: str, at: int) -> int:
@@ -62,9 +70,9 @@ def walk(raw: bytes, doctype: re.Pattern[str], visit: Visit, leave: Visit) -> No
         inert.append(found.span())
         return found.end()
 
-    xml.check_prolog(text, declaration)
+    xml.check_prolog(whole_text, declaration)
     for first, last in inert:
-        text = text[:first] + " " * (last - first) + text[last:]
+        whole_text = whole_text[:first] + " " * (last - first) + whole_text[last:]
     path: list[str] = []
 
     def start(name: str, attributes: dict[str, str]) -> None:
@@ -80,4 +88,6 @@ def walk(raw: bytes, doctype: re.Pattern[str], visit: Visit, leave: Visit) -> No
         path.pop()
 
     parser: Any = xml.safe_parser(start, end)
-    xml.parse_strict(parser, text.encode("utf-8"))
+    if text is not None:
+        parser.CharacterDataHandler = lambda piece: text(path, piece)
+    xml.parse_strict(parser, whole_text.encode("utf-8"))

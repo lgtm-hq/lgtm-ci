@@ -44,9 +44,23 @@ ADVICE = {
     ),
     "istanbul": "Hand in coverage-final.json or lcov.info, which can be merged.",
 }
+OWN_DATA = "Merge the tool's own data and hand in one report."
 _COUNT = re.compile(r"[0-9]{1,9}")
 _HITS = re.compile(r"[0-9]{1,20}")
 _ABSOLUTE = re.compile(r"/|[A-Za-z]:/")
+
+
+@dataclass
+class Named:
+    """How one coverage file names its source files and what it counts in them."""
+
+    #: How the units of a source file are named, where a format knows two ways.
+    ways: dict[tuple[MetricName, str], str] = field(default_factory=dict)
+    #: How the counters of each source file are numbered, where units are
+    #: numbers that only a map in the same file explains: the map, in short.
+    numbered: dict[str, str] = field(default_factory=dict)
+    #: Why the names of its source files compare with those of no other file.
+    apart: str = ""
 
 
 @dataclass
@@ -63,8 +77,7 @@ class Held:
     #: What the tool says the code has none of. A total of 0 alone does not say it:
     #: some tools write one for what they never measured.
     none: set[MetricName] = field(default_factory=set)
-    #: How the units of a source file are named, where a format knows two ways.
-    ways: dict[tuple[MetricName, str], str] = field(default_factory=dict)
+    named: Named = field(default_factory=Named)
 
     @property
     def size(self) -> int:
@@ -73,7 +86,7 @@ class Held:
 
     def way(self, metric: MetricName, source: str, name: str) -> None:
         """Keep how a source file's units are named; two ways do not add up."""
-        other = self.ways.setdefault((metric, source), name)
+        other = self.named.ways.setdefault((metric, source), name)
         if other != name:
             raise Unreadable(
                 f"{source[:80]}: its {words(metric)} are named by {other} here and "
@@ -222,6 +235,7 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
     for part in parts:
         outside.append(_taken(merged, part, short, root))
         _ways(merged, part, short, start)
+        _numbered(merged, part, short, start)
     odd = set.union(*outside) - set.intersection(*outside)
     if odd:
         raise Unreadable(
@@ -247,8 +261,11 @@ def _mergeable(parts: Sequence[Held], form: str) -> None:
         raise Unreadable(
             f"{start}they give {names} only as totals, and the totals of shards "
             "overlap",
-            ADVICE.get(form, "Merge the tool's own data and hand in one report."),
+            ADVICE.get(form, OWN_DATA),
         )
+    apart = next((part.named.apart for part in parts if part.named.apart), "")
+    if apart:
+        raise Unreadable(f"{start}{apart}", OWN_DATA)
     kinds = {part.measures for part in parts}
     if len(kinds) > 1:
         told = sorted(", ".join(map(words, kind or ())) or "nothing" for kind in kinds)
@@ -281,11 +298,29 @@ def _taken(
 
 def _ways(merged: Held, part: Held, short: dict[str, str], start: str) -> None:
     """Keep how a shard names the units of each source file; all must agree."""
-    for (metric, source), way in part.ways.items():
+    for (metric, source), way in part.named.ways.items():
         try:
             merged.way(metric, short.get(source, source), way)
         except Unreadable as error:
             raise Unreadable(f"{start}{error}") from None
+
+
+def _numbered(merged: Held, part: Held, short: dict[str, str], start: str) -> None:
+    """Refuse shards that number the counters of one source file differently.
+
+    Istanbul numbers statements, functions and branches as it instruments a
+    file. Two shards that did not instrument it alike give the same number to
+    two things, and adding them covers what never ran.
+    """
+    for source, digest in part.named.numbered.items():
+        name = short.get(source, source)
+        if merged.named.numbered.setdefault(name, digest) != digest:
+            raise Unreadable(
+                f"{start}{name[:200]}: the files number its statements, functions "
+                "and branches differently, so their counts do not add up",
+                "Instrument every shard alike, or merge them with Istanbul's own "
+                "tools and hand in one report.",
+            )
 
 
 def coverage(parts: Sequence[Held], form: str, root: str | None = None) -> Coverage:

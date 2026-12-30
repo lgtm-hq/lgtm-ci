@@ -1,0 +1,8 @@
+{
+  "terminal": ["ok doubles", "util.py       2      0   100%"],
+  "exit_code": 0,
+  "tests": { "passed": 1, "total": 1 },
+  "duration": false,
+  "coverage": { "lines": [2, 2] },
+  "note": "One of two packages of a workspace that each hold a util.py. The script prints its own result and calls the function, so both statements of project/packages/alpha/util.py are run. coverage.py was run inside the package: the report names the file util.py below the source folder /work/packages/alpha."
+}

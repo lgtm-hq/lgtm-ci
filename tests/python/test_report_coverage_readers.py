@@ -42,6 +42,7 @@ HELD = {
     ("go-coverpkg", "cover.out"): ("go-cover", "statements"),
     ("istanbul-cobertura", "cobertura.xml"): ("cobertura", "lines branches"),
     ("jacoco-gradle", "jacoco.xml"): ("jacoco", JACOCO),
+    ("istanbul-maps", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("jest", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("jest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("jest", "lcov.info"): ("lcov", "lines branches functions"),
@@ -77,6 +78,8 @@ DIGITS = {
 TOTALS_ONLY = {
     ("bun-test", "lcov.info"): "functions",
     ("coverage-py", "coverage.xml"): "branches",
+    # One case of a tool: coverage.py credits a branch that it does not list.
+    "coverage-py/no-branch/coverage.json": "branches, lines and branches",
     ("coverage-py-6", "coverage.json"): "lines, branches, lines and branches",
     ("coverlet", "cobertura.xml"): "branches",
     ("gcov", "cobertura.xml"): "branches",
@@ -181,7 +184,8 @@ def test_the_tools_own_percentage_keeps_its_digits(
 def test_two_shards_of_the_same_file_never_add_up(path: Path) -> None:
     """The same file twice is the same coverage, or it is refused: never a sum."""
     twice = sample.coverage_read.read([(path.name, path.read_bytes())] * 2)
-    lone = TOTALS_ONLY.get(_kind(path), "")
+    case = str(path.relative_to(RUNNERS))
+    lone = TOTALS_ONLY.get(case) or TOTALS_ONLY.get(_kind(path), "")
     if not set(lone.replace(" and ", "_and_").split(", ")) <= _truth(path).keys():
         assert_that(_figures(twice)).is_equal_to(_truth(path))
         return
@@ -191,6 +195,35 @@ def test_two_shards_of_the_same_file_never_add_up(path: Path) -> None:
     assert_that(twice.reason).is_equal_to(
         f"2 files: 2 {form} files cannot be merged: they give {lone} only as "
         f"totals, and the totals of shards overlap. {WAY_OUT.get(form, OWN_DATA)}"
+    )
+
+
+def _shards(tool: str, name: str, *cases: str) -> Any:
+    """Read the real files of several cases of a tool as the shards of one run."""
+    paths = [RUNNERS / tool / case / name for case in cases]
+    files = [(str(path.relative_to(RUNNERS)), path.read_bytes()) for path in paths]
+    return sample.coverage_read.read(files, root="/work")
+
+
+def test_two_packages_with_a_file_of_the_same_name_are_two_files() -> None:
+    """coverage.py ran in each package: one util.py below each source folder."""
+    together = _shards("coverage-py", "coverage.xml", "package-alpha", "package-beta")
+    assert_that(together.reason).is_none()
+    assert_that(_figures(together)).is_equal_to({"lines": [3, 4]})
+
+
+def test_shards_that_istanbul_numbered_differently_are_refused() -> None:
+    """Counter 0 is another method in each file; Istanbul's own merge says 1 of 3."""
+    together = _shards(
+        "istanbul-maps", "coverage-final.json", "first-left-out", "last-left-out"
+    )
+    assert_that(together.state).is_equal_to(sample.STATE.UNREADABLE)
+    assert_that(together.metrics).is_none()
+    assert_that(together.reason).is_equal_to(
+        "2 files: 2 istanbul files cannot be merged: shape.js: the files number "
+        "its statements, functions and branches differently, so their counts do "
+        "not add up. Instrument every shard alike, or merge them with Istanbul's "
+        "own tools and hand in one report."
     )
 
 

@@ -51,6 +51,15 @@ DOCSTRING = {"a.py": {"executed_lines": [1, 4], "missing_lines": [5], "summary":
 #: Before 6.5 a file counts its branches and lists none.
 COUNTS = {**SMALL, "covered_branches": 1, "num_branches": 2}
 UNLISTED = {"a.py": {"executed_lines": [4], "missing_lines": [5], "summary": COUNTS}}
+#: "pragma: no branch": two branches counted as taken, and one of them listed.
+BOTH_TAKEN = {"covered_lines": 2, "num_statements": 2, "num_branches": 2}
+CREDITED = {
+    "a.py": {
+        **{"executed_lines": [1, 2], "missing_lines": []},
+        **{"executed_branches": [[1, 2]], "missing_branches": []},
+        "summary": {**BOTH_TAKEN, "covered_branches": 2},
+    }
+}
 HALF = {"a.py": {"executed_lines": [1], "missing_lines": [2]}}
 EMPTY = {"covered_lines": 0, "num_statements": 0, "percent_covered": 100.0}
 OLD = {"covered_lines": 9, "num_statements": 10, "percent_covered": 71.42857142857143}
@@ -136,6 +145,22 @@ UNREADABLE = [
         aged(coverage_py(True, UNLISTED, percent_covered=50.0, **COUNTS), "6.5"),
         "a.py: its summary does not fit the 0 of 0 branches that it names",
     ),
+    # A branch that no list holds is credited as taken, never as missing.
+    (
+        coverage_py(
+            True,
+            {
+                "a.py": {
+                    **CREDITED["a.py"],
+                    "summary": {**BOTH_TAKEN, "covered_branches": 1},
+                }
+            },
+            covered_branches=1,
+            percent_covered=75.0,
+            **BOTH_TAKEN,
+        ),
+        "a.py: its summary does not fit the 1 of 1 branches that it names",
+    ),
     # Lines that are no statements can only be more, never fewer.
     (
         coverage_py(
@@ -187,6 +212,17 @@ COUNTED: list[tuple[str, sample.Figures]] = [
             "lines": (1, 2, None),
             "branches": (1, 2, None),
             "lines_and_branches": (2, 4, "50.0"),
+        },
+    ),
+    # A branch that cannot be taken counts as taken and is in no list.
+    (
+        coverage_py(
+            True, CREDITED, covered_branches=2, percent_covered=100.0, **BOTH_TAKEN
+        ),
+        {
+            "lines": (2, 2, None),
+            "branches": (2, 2, None),
+            "lines_and_branches": (4, 4, "100.0"),
         },
     ),
     # With branches that percentage is the combined figure, and lines have none.
@@ -272,6 +308,26 @@ def test_shards_that_do_not_measure_the_same_are_refused() -> None:
     assert_that(mixed.reason).is_equal_to(
         "2 files: 2 coverage.py files cannot be merged: they do not measure the "
         "same. One measures lines, another lines, branches, lines and branches"
+    )
+
+
+def test_shards_whose_maps_of_istanbul_differ_are_refused() -> None:
+    """Branch 0 has its second arm on another line: it is not the same branch."""
+    arms = [[{"start": {"line": 1}}, {"start": {"line": line}}] for line in (2, 3)]
+    parts = [
+        final({"b": {"0": [1, 0]}, "branchMap": {"0": {"locations": places}}})
+        for places in arms
+    ]
+    assert_that(sample.figures(sample.shards(parts[0], parts[0]))).is_equal_to(
+        {"branches": (1, 2, None)}
+    )
+    apart = sample.shards(*parts)
+    assert_that(apart.metrics).is_none()
+    assert_that(apart.reason).is_equal_to(
+        "2 files: 2 istanbul files cannot be merged: a.js: the files number its "
+        "statements, functions and branches differently, so their counts do not "
+        "add up. Instrument every shard alike, or merge them with Istanbul's own "
+        "tools and hand in one report."
     )
 
 

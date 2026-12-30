@@ -1,0 +1,8 @@
+{
+  "terminal": ["ok loads", "util.py       2      1    50%"],
+  "exit_code": 0,
+  "tests": { "passed": 1, "total": 1 },
+  "duration": false,
+  "coverage": { "lines": [1, 2] },
+  "note": "The other of two packages of a workspace that each hold a util.py. The script prints its own result and only loads the module, so the body of the function in project/packages/beta/util.py is not run. The report names the file util.py below the source folder /work/packages/beta: with the report of the other package that is 3 of 4 lines in two files."
+}

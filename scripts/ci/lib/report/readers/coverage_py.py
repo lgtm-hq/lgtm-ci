@@ -17,10 +17,13 @@ of each file, and the number of missing lines and branches. A report that holds
 branches and says that it measured none contradicts itself. The percentages of
 single files and the parts for functions and classes are not compared.
 
-Two older ways of coverage.py are read, each only from a report whose
-``meta.version`` is one of those versions:
+Three ways of coverage.py to count what it does not list are read, the two
+older ones only from a report whose ``meta.version`` is one of those versions:
 
 - before 6.5 a file counts its branches and does not list them;
+- with ``# pragma: no branch`` a branch that cannot be taken counts as taken
+  and is in no list: the summary counts more branches than the file lists, as
+  many more covered as there are more;
 - up to 7.13 the lines that ran also hold lines that are no statements, as the
   docstring of a module. The missing lines must still be all of them, and the
   lines that ran can only be more than the summary counts.
@@ -189,6 +192,8 @@ def _file(report: _Report, path: str, entry: dict[str, Any]) -> None:
                     report.found.hit(name, place, hits)
         elif metric is LINES and report.version < ONLY_STATEMENTS and more > 0:
             _add(report.loose[LINES], said)  # lines that ran and are no statements
+        elif metric is BRANCHES and more < 0:
+            _add(report.loose[BRANCHES], said)  # credited by "pragma: no branch"
         else:
             raise Unreadable(
                 f"{where}: its summary does not fit the {own[0]} of {own[1]} "

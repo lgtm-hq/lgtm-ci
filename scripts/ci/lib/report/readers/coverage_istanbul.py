@@ -9,10 +9,16 @@ are kept as written, and summaries of several shards cannot be merged.
 with its hits, so it can be counted and merged. A line is Istanbul's own notion
 there, as its ``getLineCoverage`` has it: a line on which a statement starts,
 covered when one of these statements ran.
+
+The hits are numbered, and only the maps of the same file say what a number
+stands for. Shards are merged number by number, so the maps of a source file
+must be the same in every shard; else the shards are refused together.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from decimal import Decimal
 from typing import Any
 
@@ -104,6 +110,7 @@ def final(data: dict[str, Any]) -> Held:
             if maps[hit].keys() != hits[hit].keys():
                 why = f"{path[:80]}: {mapped} and {hit} do not name the same"
                 raise Unreadable(why)
+        held.named.numbered[path] = _digest(maps)
         for name, ran in hits["s"].items():
             held.hit(STATEMENTS, (path, name), _hits(ran))
             line = _start(maps["s"][name])
@@ -124,6 +131,12 @@ def final(data: dict[str, Any]) -> Held:
     # The maps name every one, so an empty one says that there is none.
     held.none = {STATEMENTS, FUNCTIONS, BRANCHES} - {*held.units}
     return held
+
+
+def _digest(maps: dict[str, Any]) -> str:
+    """Return the maps of one file in short: where each counter is in the source."""
+    written = json.dumps(maps, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(written.encode("utf-8")).hexdigest()
 
 
 def _hits(value: Any) -> int:

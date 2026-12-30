@@ -169,6 +169,8 @@ def _py_file(
                 and more[0] == more[1] > 0
             ):
                 counted[kind] = said
+            elif said and kind == "branches" and more[0] == more[1] < 0:
+                counted[kind] = said  # credited by "pragma: no branch"
             else:
                 raise Wrong(f"the summary of {path} does not fit its {kind}")
     return found, counted

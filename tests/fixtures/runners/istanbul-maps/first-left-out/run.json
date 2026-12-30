@@ -1,0 +1,9 @@
+{
+  "versions": "v26.14.0\nistanbul-lib-instrument 6.0.3, istanbul-lib-coverage 3.2.2",
+  "command": "node measure.js first \"$OUT/coverage-final.json\"",
+  "exit_code": 0,
+  "files": {
+    "coverage-final.json": "eb795dc58eeb34199aa7fa612e646cd8a0f4b5fd22ba310889178a7012fcef58",
+    "terminal.txt": "16c1a9cb5cf70781127d9695e13a86ca2db3f03b8d58582ce722a6658b0b215d"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "terminal": [
+    "last left out: statements 2/3, functions 1/2, lines 2/3",
+    "Istanbul's own merge of both runs: statements 2/4, functions 1/3, lines 2/4"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "total": 0
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      2,
+      3
+    ],
+    "functions": [
+      1,
+      2
+    ],
+    "statements": [
+      2,
+      3
+    ]
+  },
+  "note": "No test tool ran: project/measure.js instruments project/shape.js with istanbul-lib-instrument and runs it. The method last is left out by Istanbul's own hint, so the report holds first and middle, with one statement each, and the call in the last line of the file; middle and that call ran. Counter 1 is middle here and last in the other case: the two reports number the same file differently, and only Istanbul's own merge, 1 of 3 functions and 2 of 4 statements, is right for both together."
+}

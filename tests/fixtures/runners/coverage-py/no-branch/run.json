@@ -1,0 +1,9 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "cover run check_gate.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover report -m",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "3848a8442e1bfe6c12b98a970121f0515e3531f4ba4c29f5089eed80342fac80",
+    "terminal.txt": "56eb753865e3be9500daa170fe2991a77622671d81d583683d39697ff7535f21"
+  }
+}

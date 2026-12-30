@@ -152,6 +152,9 @@ def _lists(entry: dict[str, Any], dice: random.Random) -> str:
         entry.pop("executed_branches", None)
         entry.pop("missing_branches", None)
         return "no branch lists"
+    taken = entry.get("executed_branches")
+    if what == 1 and isinstance(taken, list) and taken and dice.random() < 0.5:
+        return f"branch {taken.pop(dice.randrange(len(taken)))} is in no list"
     if what == 1:
         ran.append(dice.randrange(1, 60))
         return f"line {ran[-1]} ran too"

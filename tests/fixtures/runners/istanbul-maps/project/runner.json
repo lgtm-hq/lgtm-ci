@@ -1,0 +1,9 @@
+{
+  "image": "docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c",
+  "setup": "npm install --no-audit --no-fund --no-package-lock --loglevel=error",
+  "versions": "node --version && node -p \"'istanbul-lib-instrument ' + require('istanbul-lib-instrument/package.json').version + ', istanbul-lib-coverage ' + require('istanbul-lib-coverage/package.json').version\"",
+  "cases": {
+    "first-left-out": "node measure.js first \"$OUT/coverage-final.json\"",
+    "last-left-out": "node measure.js last \"$OUT/coverage-final.json\""
+  }
+}

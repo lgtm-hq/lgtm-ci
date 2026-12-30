@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 import report_coverage as sample
+from assertpy import assert_that
 
 ENTITY = '<!DOCTYPE coverage [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
 FOREIGN = '<!DOCTYPE coverage SYSTEM "http://example.test/x.dtd"><coverage/>'
@@ -51,6 +52,19 @@ def cobertura(root: str = 'line-rate="0"', inside: str = "") -> str:
     one = f'<class filename="a.py"><lines>{inside}</lines></class>'
     packages = f"<packages><package><classes>{one}</classes></package></packages>"
     return f"<coverage {root}>{packages}</coverage>"
+
+
+def below(folders: str, name: str, *hits: int) -> str:
+    """Return a made-up Cobertura report of one file below its source folders."""
+    sources = "".join(f"<source>{folder}</source>" for folder in folders.split())
+    lines = "".join(
+        f'<line number="{number}" hits="{ran}"/>' for number, ran in enumerate(hits, 1)
+    )
+    one = f'<class filename="{name}"><lines>{lines}</lines></class>'
+    packages = f"<packages><package><classes>{one}</classes></package></packages>"
+    return (
+        f'<coverage line-rate="0.5"><sources>{sources}</sources>{packages}</coverage>'
+    )
 
 
 def jacoco(inside: str, root: str = "report") -> str:
@@ -237,3 +251,41 @@ def test_cobertura_and_jacoco_are_counted_as_they_define_themselves(
 ) -> None:
     """Every figure is read or counted from what the file says, and nothing else."""
     sample.counted(text, expected)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "merged"),
+    [
+        # One folder, one name: the same file in two shards.
+        (("/w/a", "util.py"), ("/w/a", "util.py"), (2, 2)),
+        # Two packages of a workspace that each hold a util.py are two files.
+        (("/w/a", "util.py"), ("/w/b", "util.py"), (2, 4)),
+        # coverlet names the root and the whole path, coverage.py the folder.
+        (("/", "w/a/util.py"), ("/w/a", "util.py"), (2, 2)),
+        (("C:\\w\\a\\", "util.py"), ("C:\\w\\a", "util.py"), (2, 2)),
+        # A folder that is no path from a root, as gcovr's ".", adds nothing.
+        ((".", "a/util.py"), ("", "a/util.py"), (2, 2)),
+        # A name that starts at a root is below no folder.
+        (("/x", "/w/a/util.py"), ("/y", "/w/a/util.py"), (2, 2)),
+    ],
+)
+def test_a_cobertura_file_is_named_below_the_source_folder_of_its_report(
+    first: tuple[str, str], second: tuple[str, str], merged: tuple[int, int]
+) -> None:
+    """Each shard covers another line; a name alone does not make two files one."""
+    together = sample.shards(below(*first, 1, 0), below(*second, 0, 1), root="/w")
+    assert_that(together.reason).is_none()
+    assert_that(sample.figures(together)).is_equal_to({"lines": (*merged, None)})
+
+
+def test_a_report_with_several_source_folders_is_read_and_is_no_shard() -> None:
+    """Nobody can tell below which folder a name is, so two such reports stay apart."""
+    report = below("/w/a /w/b", "util.py", 1, 0)
+    sample.counted(report, {"lines": (1, 2, "50")})
+    together = sample.shards(report, report, root="/w")
+    assert_that(together.metrics).is_none()
+    assert_that(together.reason).is_equal_to(
+        "2 files: 2 cobertura files cannot be merged: a report names its files "
+        "below 2 source folders, so one name can be two files. Merge the tool's "
+        "own data and hand in one report."
+    )
