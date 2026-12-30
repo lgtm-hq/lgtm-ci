@@ -41,7 +41,7 @@ import argparse
 import re
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -103,10 +103,13 @@ def bats_names(tests: Path) -> set[str]:
     """
     names: set[str] = set()
     for path in tests.rglob("*.bats"):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for named in set(_NAMED.findall(text)):
-            names.update(endings(named))
+        names |= names_in(path.read_text(encoding="utf-8", errors="replace"))
     return names
+
+
+def names_in(text: str) -> set[str]:
+    """Return every ``.sh`` path a text names, and each shorter ending."""
+    return {end for named in set(_NAMED.findall(text)) for end in endings(named)}
 
 
 def declared_scripts(tests: Path) -> set[str]:
@@ -120,16 +123,29 @@ def declared_scripts(tests: Path) -> set[str]:
     """
     declared: set[str] = set()
     for path in (tests / "python").rglob("test_*.py"):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        matches = map(_DECLARED.fullmatch, text.splitlines())
-        declared.update(match[1] for match in matches if match)
+        declared |= declared_in(path.read_text(encoding="utf-8", errors="replace"))
     return declared
+
+
+def declared_in(text: str) -> set[str]:
+    """Return the paths in the ``BASH_UNDER_TEST`` lines of a pytest module."""
+    matches = map(_DECLARED.fullmatch, text.splitlines())
+    return {match[1] for match in matches if match}
 
 
 def endings(path: str) -> list[str]:
     """Return a path and each shorter ending of it, shortest first."""
     parts = path.split("/")
     return ["/".join(parts[start:]) for start in range(len(parts) - 1, -1, -1)]
+
+
+def short_names(paths: Collection[str]) -> dict[str, str]:
+    """Return for each path the shortest ending that no other path has."""
+    shared = Counter(ending for path in paths for ending in endings(path))
+    return {
+        path: next((end for end in endings(path) if shared[end] == 1), path)
+        for path in paths
+    }
 
 
 def tested_scripts(scripts: Sequence[str], tests: Path) -> set[str]:
@@ -143,14 +159,12 @@ def tested_scripts(scripts: Sequence[str], tests: Path) -> set[str]:
         The tested ones among ``scripts``.
     """
     named, declared = bats_names(tests), declared_scripts(tests)
-    paths = {script: f"{SOURCE}/{script}" for script in scripts}
-    shared = Counter(ending for path in paths.values() for ending in endings(path))
-    tested = set()
-    for script, path in paths.items():
-        unique = next((end for end in endings(path) if shared[end] == 1), path)
-        if unique in named or path in declared:
-            tested.add(script)
-    return tested
+    short = short_names([f"{SOURCE}/{script}" for script in scripts])
+    return {
+        path.removeprefix(f"{SOURCE}/")
+        for path, name in short.items()
+        if name in named or path in declared
+    }
 
 
 def parse_register(text: str, name: str) -> tuple[dict[str, int], list[Offence]]:

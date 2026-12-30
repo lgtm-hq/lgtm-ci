@@ -29,7 +29,8 @@ actions/example.sh # runs one command and decides nothing
 ```
 
 Only glue belongs there. A listed file fails the check when it has a test, is gone, is over 50
-lines, or mentions `jq`, awk or Python. Comment lines do not count, unless they hold a `$(`, which
+lines, or mentions `jq`, awk or Python. All lines count toward the 50, comments and blank lines
+too. Only the search for `jq`, awk and Python skips comment lines, unless they hold a `$(`, which
 runs inside a heredoc. Three plain forms are allowed: `python3 file.py` (also with `-I`),
 `awk -f file.awk` and `command -v tool >/dev/null`.
 Test the script and remove the entry, or move the logic to Python.
@@ -39,6 +40,9 @@ The Python test jobs run the check. Run it alone with:
 ```bash
 uv run python scripts/ci/quality/validate_bash_register.py
 ```
+
+What happens to each `.sh` file (port, merge, keep or glue) is in the
+[Bash audit](internal/bash-audit.md). A new script needs a row with a decision there.
 
 ### The amount of Bash does not grow
 
