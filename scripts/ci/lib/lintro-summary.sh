@@ -120,11 +120,11 @@ lintro_pull_image() {
 		return 1
 	fi
 	# Actions passes the same value for omission and an explicit identical pin.
-	if [[ "$1" == "$2" ]]; then
-		source="workflow default"
-	fi
+	[[ "$1" != "$2" ]] || source="workflow default"
 	for wait in 5 15 0; do
-		reason=$(docker pull -- "$1" 2>&1 >/dev/null) && { lintro_summary_image "$1" "$source"; return; }
+		reason=$(docker pull -- "$1" 2>&1 >/dev/null) && {
+			lintro_summary_image "$1" "$source"; return
+		}
 		status=$?
 		sleep "$wait"
 	done
