@@ -1137,7 +1137,7 @@ main() {
 	# Longest first; a workflow without a record may be a long one, so it goes
 	# before them all (#2080). The releases come first, in their own order: they
 	# share the same queue deadline, alongside the ordinary gates.
-	ordered="$(jq -rn --slurpfile seconds "$SCRIPT_DIR/../canary/durations.json" '$ARGS.positional | sort_by(-($seconds[0][.] // 1e9), .)[]' --args "${to_dispatch[@]}")" ||
+	ordered="$(jq -rn --slurpfile seconds "$SCRIPT_DIR/../canary/durations.json" '$ARGS.positional | sort_by(-($seconds[0][.] // 1e9), .)[]' --args -- "${to_dispatch[@]}")" ||
 		die "cannot order the fixture workflows; refusing to dispatch"
 	[[ -z "$ordered" ]] || mapfile -t to_dispatch <<<"$ordered"
 	to_dispatch=("${releases[@]}" "${to_dispatch[@]}")
