@@ -221,6 +221,8 @@ def broken_law(form: str, raw: bytes, exit_code: int | None) -> str:
         return "" if state == "unreadable" else f"not well-formed, and {state}"
     if state in ("partial", "unreadable"):
         return "" if tests.reason else f"{state} without a reason"
+    # An exit code that is not 0 says in the record that the tool failed.
+    signals.tool = signals.tool and not exit_code
     return _hidden(signals, tests)
 
 

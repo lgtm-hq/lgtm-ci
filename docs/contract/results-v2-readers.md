@@ -29,8 +29,10 @@ harmless:
   among the errors, without a name.
 - **JUnit XML** has more, one for each tool: they are listed in `readers/junit_totals.py`.
 
-When Jest or Vitest reports a failure and every test passed, the results are partial. A missed
-coverage threshold does that: the file does not say why the tool failed.
+A tool can say that it failed as a whole although every test passed. Jest does that with
+`success: false` when a coverage threshold is missed. With an exit code that is not 0 the tests are
+counted, and the exit code says that the tool failed. When the exit code is 0 or unknown, the
+results are partial, because the file does not say why the tool failed.
 
 ## When a test counts as retried
 
@@ -57,6 +59,10 @@ such tests on their own: its "Failures: 1, Errors: 1" are 2 failed tests here.
 An error outside a test is a set-up or tear-down that broke, or a file or package that did not
 load. JUnit XML has no element for it. It is recognised by pytest's own words, by the names that
 tools give to it, or by a test case that bears the name of its file.
+
+The line of a test is the line of the failure if the file holds it, else the line where the test
+begins, else there is none. For an error in a helper it is the line of the test that led there, when
+the file has it. The rule is the same for every tool.
 
 A test still to be written (`todo`) did not run and counts as skipped.
 

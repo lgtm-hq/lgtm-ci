@@ -6,9 +6,9 @@
     {
       "id": "tests/flaky.spec.js:7:1 › passes on the second try",
       "file": "tests/flaky.spec.js",
-      "line": 7
+      "line": 8
     }
   ],
   "duration": true,
-  "note": "Line 7, where the test begins, is in the terminal and playwright-report.json; both also hold the failed assertion, 8. junit.xml shows neither the retry nor a line."
+  "note": "Line 8, the failed assertion, is in the terminal and playwright-report.json; both also hold line 7, where the test begins. junit.xml shows neither the retry nor a line."
 }

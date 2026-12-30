@@ -65,6 +65,8 @@ class About:
     plan: Plan | None = None
     #: Whether the file says when a test passed on a retry.
     retries: bool = False
+    #: The tool says that it failed as a whole, and nothing in the file says why.
+    unexplained: str = ""
 
 
 @dataclass
@@ -215,7 +217,7 @@ def report(found: Sequence[Found], exit_code: int | None = None) -> Report:
     errors = [error for item in found for error, _ in item.errors]
     counted = sum(counted for item in found for _, counted in item.errors)
     unnamed = sum(item.unnamed_errors for item in found)
-    state, reason = _state(found, some=bool(counts.total or counted))
+    state, reason = _state(found, exit_code, some=bool(counts.total or counted))
     lists: dict[str, Any] = {
         kind: Named(
             tests=tuple(named.get(Outcome(kind), ())),
@@ -266,9 +268,18 @@ def _cases(found: Sequence[Found], exit_code: int | None) -> list[Case]:
     return [part for case in cases for part in case.repeats or (case,)]
 
 
-def _state(found: Sequence[Found], *, some: bool) -> tuple[TestsState, str | None]:
-    """Return what is known about the tests, and why it is not everything."""
+def _state(
+    found: Sequence[Found], exit_code: int | None, *, some: bool
+) -> tuple[TestsState, str | None]:
+    """Return what is known about the tests, and why it is not everything.
+
+    A tool can fail although every test passed, as with a missed coverage threshold.
+    An exit code that is not 0 says so in the record; without one this is a gap.
+    """
     gaps = [item.gap for item in found if item.gap]
+    code = _exit_code(found) if exit_code is None else exit_code
+    if not code:
+        gaps += [item.about.unexplained for item in found if item.about.unexplained]
     if gaps:
         return TestsState.PARTIAL, bounded("; ".join(gaps))[0]
     if some:

@@ -10,15 +10,15 @@
   "exit_code": 1,
   "tests": { "passed": 1, "failed": 1, "flaky": 1, "skipped": 1, "total": 4 },
   "failed": [
-    { "id": "tests/mixed.spec.js:7:1 › adds wrongly", "file": "tests/mixed.spec.js", "line": 7 }
+    { "id": "tests/mixed.spec.js:7:1 › adds wrongly", "file": "tests/mixed.spec.js", "line": 8 }
   ],
   "flaky": [
     {
       "id": "tests/mixed.spec.js:11:1 › passes on the second try",
       "file": "tests/mixed.spec.js",
-      "line": 11
+      "line": 12
     }
   ],
   "duration": true,
-  "note": "Lines 7 and 11, where the tests begin, are in the terminal and playwright-report.json; both also hold the failed assertions, 8 and 12. junit.xml holds 7 and 8 and no line of the flaky test."
+  "note": "Lines 8 and 12, the failed assertions, are in the terminal and playwright-report.json; both also hold 7 and 11, where the tests begin. junit.xml holds 7 and 8 and no line of the flaky test."
 }

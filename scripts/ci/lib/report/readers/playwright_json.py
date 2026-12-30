@@ -22,6 +22,7 @@ from typing import Any
 
 from ..declare import SHORT, Clock
 from .gather import About, Found, Outcome, tool
+from .places import spot
 from .values import (
     Unreadable,
     agree,
@@ -152,7 +153,8 @@ def _test(
         name=title,
         variant=may(test, "projectName", str),
         file=places.path(file),
-        line=line,
+        line=_line(results, places.shown(file), places, first=kind is Outcome.FLAKY)
+        or line,
         message=message,
         reason=_reason(objects(test, "annotations")),
         attempts=len(results) if kind in (Outcome.FAILED, Outcome.FLAKY) else None,
@@ -162,6 +164,27 @@ def _test(
     ):
         found.missing(f"{title} is {status}, and an attempt of it failed")
     return status
+
+
+def _line(
+    results: list[dict[str, Any]], file: str, places: _Places, *, first: bool
+) -> int | None:
+    """Return the line of the test's file where the failure that is shown happened.
+
+    An error in another file, such as a helper, has that line in its stack.
+    """
+    lines = []
+    for result in results:
+        error = next(iter(objects(result, "errors")), {})
+        location = may(error, "location", dict) or {}
+        line = may(location, "line", int)
+        if places.shown(may(location, "file", str) or "") != file:
+            whole = may(result, "error", dict) or error
+            place = spot(may(whole, "stack", str) or "", file)
+            line = place[1] if place else None
+        if line:
+            lines.append(line)
+    return lines[0 if first else -1] if lines else None
 
 
 def _message(result: dict[str, Any]) -> str:

@@ -75,8 +75,10 @@ def read(raw: bytes, root: str | None = None) -> Found:
     if may(data, "wasInterrupted", bool):
         found.missing("the run was interrupted")
     # Without a test there is nothing that could look complete.
-    if found.cases and may(data, "success", bool) is False and not seen["failed"]:
-        found.must_fail("the tool reports a failure that the file does not explain")
+    whole = bool(found.cases) and may(data, "success", bool) is False
+    if whole and not (seen["failed"] or found.errors or found.unnamed_errors):
+        why = "the tool reports a failure that the file does not explain"
+        found.about.unexplained = why
     start = may(data, "startTime", Decimal)
     ends = [may(file, "endTime", Decimal) for file in files]
     ends = [end for end in [may(data, "endTime", Decimal), *ends] if end is not None]

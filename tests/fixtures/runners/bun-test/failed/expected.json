@@ -10,7 +10,7 @@
   ],
   "exit_code": 1,
   "tests": { "passed": 2, "failed": 1, "skipped": 1, "todo": 1, "total": 5 },
-  "failed": [{ "id": "adds wrongly", "file": "tests/mixed.test.js", "line": 12 }],
+  "failed": [{ "id": "adds wrongly", "file": "tests/mixed.test.js", "line": 13 }],
   "duration": true,
-  "note": "junit.xml holds line 12, where the test begins; the terminal names the failed assertion, 13."
+  "note": "junit.xml and the terminal name the failed assertion, line 13; junit.xml also holds line 12, where the test begins."
 }

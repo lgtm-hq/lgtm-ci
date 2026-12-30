@@ -350,15 +350,9 @@ DIFFERENCES: dict[str, tuple[dict[str, int], str]] = {
         "nextest does not write the tests it leaves out",
     ),
 }
-#: The lines a reader gives, in the order of the truth, where they are others. The
-#: truth has the line where a test begins when any file of the case has it. A reader
-#: has one file, and gives the line of the failure when that file has both.
+#: The lines a reader gives where only another file of the case has the one of the
+#: truth: the line of the failure, else the one where the test begins.
 LINES: dict[str, tuple[int | None, ...]] = {
-    "bun-test/failed/junit.xml": (13,),
-    "node-test/failed/junit.xml": (14,),
-    "node-test/failed/results.tap": (14,),
-    "pytest/failed/junit.xml": (25, 10),
-    "pytest/failed/pytest-report.json": (25, 10),
     "pytest/flaky/junit.xml": (None,),  # the file has no line at all
     "swift-testing/failed/junit-swift-testing.xml": (None,),  # nor has this one
 }

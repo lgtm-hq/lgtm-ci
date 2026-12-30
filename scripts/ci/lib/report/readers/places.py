@@ -25,6 +25,7 @@ _SPOT = re.compile(
     r"|\bin (?P<net>[^\s:]+):line (?P<net_line>\d{1,9})"
     # Only from the start of a word: a long line of output must not take long.
     r"|(?<![\w@.+~/\\-])(?P<any>[\w@.+~/\\-]*\w\.[A-Za-z]\w*):(?P<any_line>\d{1,9})\b"
+    r"(?!:\d{1,9} › )"  # Playwright's title of a test: where it begins
 )
 _TEST_FILE = re.compile(r"[._-](test|tests|spec)\.\w+$|(^|/)test_[^/]*\.py$")
 _BATS_HEAD = re.compile(
