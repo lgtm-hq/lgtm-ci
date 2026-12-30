@@ -100,12 +100,13 @@ def decide(facts: Sequence[Fact], overall: Job | None = None) -> Result:
     if len(views) == 1:
         return _alone(views[0])
     box = min((view.box for view in views), key=STRENGTH.index)
-    state = next(
-        row.state
+    lead = next(
+        row
         for row in ROWS
         if any(row in view.rows and view.box_of(row) is box for view in views)
     )
-    parts = _parts(views, box)
+    state = lead.state
+    parts = _parts(views, box, lead)
     if overall and overall not in GREEN and not _told(views, overall):
         parts.append(f"GitHub shows at least one job as {SHOWN[overall]}")
         if overall is Job.FAILURE and not _may_explain(views):
@@ -144,16 +145,22 @@ def _alone(view: _View) -> Result:
     told = (
         ("no-tests", "none-passed", "incomplete") if "{tests}" in lead.headline else ()
     )
+    tallied = view.case.none_passed  # its sentence holds every count
     parts += [
         row.beside.format(**words)
         for row in view.rows[1:]
-        if row.beside and row.state not in told
+        if row.beside
+        and row.state not in told
+        and not (tallied and "{other}" in row.beside)
     ]
     return Result(state=lead.state, headline=" · ".join(parts), box=view.box)
 
 
-def _parts(views: list[_View], box: Box) -> list[str]:
-    """Return one sentence for each fact, counted over all jobs."""
+def _parts(views: list[_View], box: Box, lead: Row) -> list[str]:
+    """Return one sentence for each fact, counted over all jobs.
+
+    The one that gives the state comes first.
+    """
     kind = kind_of([view.case.record for view in views if view.case.record])
     parts: dict[str, str] = {}
     for row in ROWS:
@@ -170,7 +177,8 @@ def _parts(views: list[_View], box: Box) -> list[str]:
         if same:
             tests = "test" if same == 1 else f"{same} tests"
             parts[row.among] += f" · the same {tests} everywhere"
-    return list(parts.values())
+    first = [parts.pop(lead.among)] if lead.among in parts else []
+    return first + list(parts.values())
 
 
 def _where(count: int, total: int, kind: str, denies: bool) -> str:

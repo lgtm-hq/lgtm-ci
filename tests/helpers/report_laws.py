@@ -274,7 +274,8 @@ def wrong_alone(one: One, headline: str, box: str) -> Iterator[str]:
         yield f"GitHub: said {shown}, true is {word}"
     yield from wrong_numbers(one, headline)
     parts = headline.split(" · ")
-    if len({part.lower() for part in parts}) < len(parts):
+    twice = any(len(re.findall(words, headline)) > 1 for words in NUMBERS.values())
+    if twice or len({part.lower() for part in parts}) < len(parts):
         yield "something is said twice"
 
 
@@ -315,6 +316,9 @@ def wrong_among(
     known = [(one, facts(one)) for one in ones]
     if box != expected_box(ones, overall):
         yield f"box {box}, not {expected_box(ones, overall)}"
+    start = WHERE.match(headline.split(" · ")[0])
+    if box == "passed" and not (start and re.fullmatch(FINE, start["what"].lower())):
+        yield f"a green box does not begin with the good result: {headline}"
     seen: list[str] = []
     word = None
     for part in headline.split(" · "):
