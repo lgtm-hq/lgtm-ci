@@ -52,10 +52,14 @@ GitHub can delay scheduled runs, so lower the budget if jobs hit the limit.
 ## Failed or implausible readings
 
 These fail the run and write nothing: a failed command, a missing spend limit
-entry, a number that is negative or not a number, spend limits that name
-different billing periods or a time without a zone, usage for another period, or
-jobs without minutes. The last two matter because the Blacksmith CLI prints `0`
-for a field its server leaves out.
+entry, a number that is negative or not a number, a job count that is not a whole
+number, spend limits that name different billing periods or a time without a zone,
+usage for another period, or jobs without minutes. The last two matter because the
+Blacksmith CLI prints `0` for a field its server leaves out.
+
+A clear sign of cost comes first. When one spend limit is missing its $0, its
+block or its enforcement, or is already reached, the runner goes to GitHub even
+if another value cannot be read.
 
 The way back to GitHub needs less: it also works when somebody made the variable
 visible to all repositories, which stops a switch to Blacksmith.
