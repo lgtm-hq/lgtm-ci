@@ -7,13 +7,13 @@ Modes (the full contract is in ``docs/comment-sanitize.md``):
 
 - ``text`` / ``cell``: inert inline text on one line. Control, ANSI and
   ``Cf`` characters removed, line breaks flattened, length capped, HTML and
-  markdown punctuation escaped, mentions, references and URLs broken.
+  markdown punctuation escaped, mentions, references, URLs, formulas broken.
 - ``code`` / ``cell-code``: one inline code span, backticks included.
 - ``fence``: a fenced code block longer than any backtick run inside.
 - ``markdown``: trusted-producer markdown; hidden content removed only.
 - ``report``: markdown a tool wrote from untrusted data (``comment_report.py``):
-  structure kept, mentions, references, raw HTML, images and unsafe links
-  removed.
+  structure kept, mentions, references, raw HTML, images, formulas and
+  unsafe links removed.
 - ``url`` / ``host`` / ``link``: HTTPS links with a plain ASCII host
   (rules in ``comment_urls.py``); ``link`` shows the host, and any port
   other than 443, as the visible text.
@@ -53,6 +53,7 @@ from comment_urls import (  # noqa: E402
     display_host,
     github_host,
     host,
+    plain_dollars,
     url,
 )
 
@@ -79,7 +80,7 @@ _BREAKS = re.compile(r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]")
 _INVISIBLE_LETTERS = frozenset("\u115f\u1160\u3164\uffa0")
 _MARKER = re.compile(r"<!--(?=\s*lgtm-ci)", re.IGNORECASE)
 _ENTITY_AHEAD = re.compile(r"#|[A-Za-z0-9]+;")
-_FIXED_ESCAPES = {"<": "&lt;", ">": "&gt;", **{c: "\\" + c for c in "\\`*[]|~$"}}
+_FIXED_ESCAPES = {"<": "&lt;", ">": "&gt;", **{c: "\\" + c for c in "\\`*[]|~"}}
 _SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):(?=//)")
 _WWW = re.compile(r"(?i)(?<![A-Za-z0-9])(www)(?=\.)")
 _GH_REF = re.compile(r"(?i)(?<![A-Za-z0-9])(gh)(?=-[0-9])")
@@ -151,14 +152,16 @@ def text(value: str, *, max_chars: int = MAX_TEXT_CHARS) -> str:
         max_chars: Cap applied before escaping.
 
     Returns:
-        Text with no raw ``<``, no line break and no working mention, link
-        or reference.
+        Text with no line break, no working mention, link, reference or
+        formula, and no tag but the ``<span>`` around each ``$``. It is
+        markdown: never put it into a log, a title or a plain text file.
     """
     flat = cap(strip_invisible(value, keep_tabs=False).replace("\n", " "), max_chars)
     escaped = "".join(_escape_char(flat, index) for index in range(len(flat)))
     escaped = _SCHEME.sub(r"\1" + _ZWSP_ENTITY + ":", escaped)
     escaped = _WWW.sub(r"\1" + _ZWSP_ENTITY, escaped)
-    broken: str = break_references(_GH_REF.sub(r"\1" + _ZWSP_ENTITY, escaped))
+    escaped = _GH_REF.sub(r"\1" + _ZWSP_ENTITY, escaped)
+    broken: str = plain_dollars(break_references(escaped))
     return broken
 
 
@@ -255,14 +258,16 @@ def html(value: str, *, max_chars: int = MAX_TEXT_CHARS) -> str:
 
     GitHub parses no markdown there, so nothing is backslash-escaped: ``&``,
     ``<``, ``>`` and ``"`` become entities and mentions, references and URLs
-    are broken with ``&#8203;``, as in :func:`text`.
+    are broken with ``&#8203;`` and each ``$`` is wrapped, as in
+    :func:`text`. The result is element text, never an attribute value.
     """
     flat = cap(strip_invisible(value, keep_tabs=False).replace("\n", " "), max_chars)
     escaped = "".join(_HTML_ESCAPES.get(char, char) for char in flat)
     escaped = _HTML_BREAKS.sub(r"\1" + _ZWSP_ENTITY, escaped)
     escaped = _SCHEME.sub(r"\1" + _ZWSP_ENTITY + ":", escaped)
     escaped = _WWW.sub(r"\1" + _ZWSP_ENTITY, escaped)
-    broken: str = break_references(_GH_REF.sub(r"\1" + _ZWSP_ENTITY, escaped))
+    escaped = _GH_REF.sub(r"\1" + _ZWSP_ENTITY, escaped)
+    broken: str = plain_dollars(break_references(escaped))
     return broken
 
 

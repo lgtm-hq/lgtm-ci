@@ -91,7 +91,8 @@ NOTE = "⚠️ `comment-fields`"
 #: Visible text of the run link in a note.
 RUN_LINK_TEXT = "job log"
 #: Most characters the rendered block may take, in every style (#1677). The
-#: input cap is on raw bytes; escaping can make a value five times longer, so
+#: input cap is on raw bytes; escaping can make a value many times longer (a
+#: ``$`` takes up to 21 characters), so
 #: the rendered size is capped as well, to keep the comment well within
 #: GitHub's limit (262,144 bytes) and the poster's 65,536-character fields
 #: budget.

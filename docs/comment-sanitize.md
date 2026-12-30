@@ -16,7 +16,7 @@ caller's runner.
 
 | Mode        | Output                                   | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ----------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`      | One inline line                          | Removes control characters, ANSI escapes and Unicode category `Cf` (bidi overrides and isolates, zero-width characters); line breaks become spaces; caps at 2,000 characters; escapes `<`, `>` and an `&` that would start an entity; backslash-escapes ``\ ` * _ [ ] \| ~ # $``; breaks `@mentions`, `#123`, `GH-123`, `/issues/123`-style paths (#1677), `scheme://` and `www.`                                                                                      |
+| `text`      | One inline line                          | Removes control characters, ANSI escapes and Unicode category `Cf` (bidi overrides and isolates, zero-width characters); line breaks become spaces; caps at 2,000 characters; escapes `<`, `>` and an `&` that would start an entity; backslash-escapes ``\ ` * _ [ ] \| ~ #``; wraps every `$` (see Dollar signs); breaks `@mentions`, `#123`, `GH-123`, `/issues/123`-style paths (#1677), `scheme://` and `www.`                                                    |
 | `cell`      | One table cell                           | The same as `text`, which already escapes `\|` and flattens line breaks                                                                                                                                                                                                                                                                                                                                                                                                |
 | `code`      | One inline code span, backticks included | Backtick run longer than any inside; padded when the value starts or ends with a backtick                                                                                                                                                                                                                                                                                                                                                                              |
 | `cell-code` | A code span inside a table cell          | `code`, then `\|` escaped (GFM removes that backslash inside a cell)                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -26,7 +26,7 @@ caller's runner.
 | `url`       | The URL, or nothing                      | `https` only; ASCII host of letters, digits, dots and hyphens; no `xn--` label, no bracketed IP, no host a browser reads as an IPv4 address other than a plain dotted quad (`0x08080808`, `010.010.010.010`, `134744072`, `8.8.8`), no userinfo; optional port; no whitespace, control or non-ASCII character; at most 2,048 characters; `(` and `)` percent-encoded                                                                                                   |
 | `host`      | The host of a safe URL, or nothing       | Lower case, no port                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `link`      | `[host](url)`                            | The visible text is the host itself, with its port when that is not 443, so it can never name another host or hide a port; an unsafe URL becomes inert `text`                                                                                                                                                                                                                                                                                                          |
-| `html`      | One inline line for raw HTML             | For a raw-HTML line such as a `<summary>`, where GitHub reads no markdown: the same as `text` (invisible characters removed, one line, capped, mentions, references, `/issues/N` paths and URLs broken with `&#8203;`) but with `&`, `<`, `>` and `"` written as entities and no backslash escapes                                                                                                                                                                     |
+| `html`      | One inline line for raw HTML             | For a raw-HTML line such as a `<summary>`, where GitHub reads no markdown: the same as `text` (invisible characters removed, one line, capped, mentions, references, `/issues/N` paths and URLs broken with `&#8203;`) but with `&`, `<`, `>` and `"` written as entities, every `$` wrapped and no backslash escapes                                                                                                                                                  |
 
 Breaking a mention or link inserts `&#8203;` (a zero-width space entity) after `@` when a letter,
 digit or one of `_ . + -` follows (every start of a mention or of an email autolink's domain, so
@@ -48,7 +48,18 @@ inserted cannot pre-break or hide anything.
 **Limits.** `text` is for inline positions: a value placed at the very start of a line can still
 begin a list item. Commit SHAs are not broken; GitHub links them within the repository only.
 `markdown` does not break mentions: use `report` for markdown whose content nobody reviewed.
-GitHub's math rendering of `$` is escaped with a backslash, as GitHub documents.
+Every limit counts the characters of the text before escaping, so added markup never shortens a
+value and a cut never falls into a tag. Limits on a whole block or comment count everything.
+
+**Dollar signs.** GitHub draws `$x$`, `$$x$$`, ``$`x`$`` and a ` ```math ` block as a
+formula, and a backslash or an entity does not stop it (#2128). `text`, `cell`, `html` and the
+visible text of `link` therefore write each `$` as `<span>$</span>`. That alone does not stop
+`$$x$$`, which GitHub finds in the text without its tags, so `&#8203;` follows a `$` when another
+`$` or the end of the value comes next. A single `$` is wrapped too: one value cannot know whether
+the caller puts another `$` on the same line. `$HOME` or `$5` copied from a comment stays free of
+invisible characters. `code`, `cell-code` and `fence` add nothing, because GitHub draws no formula
+inside code. The output of these modes is markdown or HTML text: never write it to a log, an
+annotation, a title, a commit message, a plain text file or an HTML attribute.
 
 ## `report` mode
 
@@ -60,6 +71,8 @@ zero-width space at each of these points, anywhere in the text, inside code and 
 
 - after every `@`, and before and after every `$` (GitHub renders `$...$` as math while only the
   space after the `$` is there);
+- between three or more backticks or tildes and the word `math`, so a formula block shows as an
+  ordinary code block;
 - after `#` before a digit (this covers `owner/repo#1`), between `GH` and `-` before a digit, and
   before the number or hash in `/issues/N`, `/pull/N`, `/pulls/N`, `/discussions/N` and
   `/commit/SHA` (GitHub links such a path as a reference even when the URL's scheme is broken;

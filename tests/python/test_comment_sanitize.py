@@ -25,6 +25,24 @@ from assertpy import assert_that
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ci/lib/comment_sanitize.py"
 MARKER = "<!-- lgtm-ci:"
+#: How a ``$`` is written; ``LAST``: before another ``$`` or at the end.
+DOLLAR = "<span>$</span>"
+LAST = DOLLAR + "&#8203;"
+#: What GitHub draws as a formula, and lookalikes (#2128): input, then the
+#: ``text`` output with D for ``DOLLAR`` and L for ``LAST``.
+DOLLARS: dict[str, tuple[str, str]] = {
+    "inline": ("$x$", "DxL"),
+    "display": ("$$x$$", "LDxLL"),
+    "backtick": ("$`x`$", "D\\`x\\`L"),
+    "three": ("$$$x$$$", "LLDxLLL"),
+    "brackets": ("\\(x\\) \\[y\\]", "\\\\(x\\\\) \\\\\\[y\\\\\\]"),
+    "letters": ("a$x$b", "aDxDb"),
+    "digits": ("1$2$3", "1D2D3"),
+    "price": ("price is $5 for $name", "price is D5 for Dname"),
+    "variable": ("$HOME", "DHOME"),
+    "alone": ("$", "L"),
+    "hidden-between": ("$\u200b$x", "LDx"),
+}
 
 HOSTILE: dict[str, str] = {
     "team-mention": "@org/team",
@@ -116,6 +134,11 @@ def _hidden(value: str) -> list[str]:
     return [c for c in value if unicodedata.category(c) in hidden and c not in "\n\t"]
 
 
+def _plain(out: str) -> str:
+    """Take the ``$`` markup away, so any ``<`` or ``$`` left is a failure."""
+    return out.replace(LAST, "").replace(DOLLAR, "")
+
+
 def _closes_early(span: str) -> bool:
     """Tell whether a code span's content holds its own delimiter run."""
     ticks = re.match(r"`+", span)
@@ -133,7 +156,7 @@ def test_inline_text_invariants(sanitize: ModuleType, mode: str, value: str) -> 
     """Inline text has no raw ``<``, line break, hidden character or live link."""
     out = getattr(sanitize, mode)(value)
     (
-        assert_that(out)
+        assert_that(_plain(out))
         .does_not_contain("<")
         .does_not_contain("\n")
         .does_not_contain("\r")
@@ -147,8 +170,8 @@ def test_inline_text_invariants(sanitize: ModuleType, mode: str, value: str) -> 
     assert_that(re.search(r"(?i)gh-[0-9]", shown)).is_none()
     assert_that(re.search(r"[A-Za-z]://", shown)).is_none()
     assert_that(re.search(r"(?i)www\.", shown)).is_none()
-    without_pairs = out.replace("\\\\", "")
-    assert_that(re.search(r"(?<!\\)[|*`\[\]~$]", without_pairs)).is_none()
+    without_pairs = _plain(out).replace("\\\\", "")
+    assert_that(re.search(r"(?<!\\)[|*`\[\]~]|\$", without_pairs)).is_none()
 
 
 @pytest.mark.parametrize("value", list(HOSTILE.values()), ids=list(HOSTILE))
@@ -279,7 +302,7 @@ def test_already_escaped_input_is_not_trusted(
         ("my_suite", "my_suite"),
         ("_lead and trail_", "\\_lead and trail\\_"),
         ("a | b", "a \\| b"),
-        ("$5", "\\$5"),
+        ("$5", "<span>$</span>5"),
         ("C:\\x", "C:\\\\x"),
         ("a < b > c", "a &lt; b &gt; c"),
         ("R&D", "R&D"),
@@ -293,6 +316,52 @@ def test_already_escaped_input_is_not_trusted(
 def test_text_escapes(sanitize: ModuleType, value: str, expected: str) -> None:
     """Each special character gets the documented escape and no more."""
     assert_that(sanitize.text(value)).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(("value", "expected"), DOLLARS.values(), ids=DOLLARS)
+def test_dollar_signs_never_make_a_formula(
+    sanitize: ModuleType,
+    value: str,
+    expected: str,
+) -> None:
+    """Each ``$`` is wrapped, and never next to another ``$`` in the text."""
+    shown = expected.replace("L", LAST).replace("D", DOLLAR)
+    raw = re.sub(r"\\([\\`\[\]])", r"\1", shown)  # no markdown escapes
+    assert_that(sanitize.text(value)).is_equal_to(shown)
+    assert_that(sanitize.cell(value)).is_equal_to(shown)
+    assert_that(sanitize.link(value)).is_equal_to(shown)
+    assert_that(sanitize.html(value)).is_equal_to(raw)
+
+
+@pytest.mark.parametrize("mode", ["text", "html"])
+def test_joined_values_make_no_formula(sanitize: ModuleType, mode: str) -> None:
+    """Values a caller puts side by side leave no two ``$`` together."""
+    render = getattr(sanitize, mode)
+    joined = render("$") + render("$x$") + render("$")
+    text = html.unescape(re.sub(r"</?span>", "", joined))
+    assert_that(text).does_not_contain("$$")
+    assert_that(text.replace("\u200b", "")).is_equal_to("$$x$$")
+
+
+@pytest.mark.parametrize("mode", ["text", "cell", "html"])
+def test_cap_counts_the_text_and_never_cuts_a_tag(
+    sanitize: ModuleType,
+    mode: str,
+) -> None:
+    """The cap counts characters a reader sees, not the added markup."""
+    render = getattr(sanitize, mode)
+    assert_that(render("$a$b", max_chars=4)).is_equal_to(f"{DOLLAR}a{DOLLAR}b")
+    for limit in range(1, 8):
+        out = render("$$$$$$$$$", max_chars=limit)
+        assert_that(_plain(out)).is_equal_to("\u2026")
+        assert_that(out.count(DOLLAR)).is_equal_to(limit - 1)
+
+
+def test_code_modes_keep_dollar_signs(sanitize: ModuleType) -> None:
+    """GitHub draws no formula in code, so nothing is added there."""
+    assert_that(sanitize.code("$$x$$")).is_equal_to("`$$x$$`")
+    assert_that(sanitize.cell_code("$x$")).is_equal_to("`$x$`")
+    assert_that(sanitize.fence("$x$")).is_equal_to("```\n$x$\n```")
 
 
 def test_text_caps_long_values(sanitize: ModuleType) -> None:
@@ -481,11 +550,12 @@ def test_github_hosts_are_named_once(
 
 @pytest.mark.parametrize("value", list(HOSTILE.values()), ids=list(HOSTILE))
 def test_html_mode_is_inert_in_raw_html(sanitize: ModuleType, value: str) -> None:
-    """``html`` output has no tag and no live mention, reference or URL."""
+    """``html`` output has no live mention, reference, URL or foreign tag."""
     out = sanitize.html(value)
     (
-        assert_that(out)
+        assert_that(_plain(out))
         .does_not_contain("<")
+        .does_not_contain("$")
         .does_not_contain("\n")
         .does_not_contain("\r")
         .does_not_contain(MARKER)

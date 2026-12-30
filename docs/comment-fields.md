@@ -84,7 +84,7 @@ inject HTML or markdown, hide text, or imitate a marker.
 | Limit          | Value       | Why                                                                                                                                                              |
 | -------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Whole input    | 8,192 bytes | Room for 20 long fields                                                                                                                                          |
-| Rendered block | 4,000 chars | Escaping can make a value five times longer; once the next field would pass the budget, the rest are counted in one note, `N more fields not shown (size limit)` |
+| Rendered block | 4,000 chars | Escaping can make a value up to 21x as long; once the next field would pass the budget, the rest are counted in one note, `N more fields not shown (size limit)` |
 | History stamp  | 1,024 chars | The `fields=` data of the latest run; fields that do not fit show as `+N more` on the history line                                                               |
 | Fields         | 20          | A context block, not a report; more lines get a note each                                                                                                        |
 | Label          | 64 chars    | Fits a table header and a bold label on one line                                                                                                                 |
