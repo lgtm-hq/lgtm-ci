@@ -17,6 +17,9 @@ from assertpy import assert_that
 lines, END = sample.lines, "end_of_record"
 #: One LCOV record: a function with a comma in its name and an end line.
 RECORD = ("SF:a.c", "FN:1,3,f(int, int)", "FNDA:2,f(int, int)", "FN:5,g", "FNDA:0,g")
+#: Two names that begin on line 1, of which one ran; one name on line 1.
+TWINS = ("FN:1,f", "FN:1,g", "FNDA:1,f", "FNDA:0,g")
+ONE, BOTH = ("FN:1,f", "FNDA:1,f"), ("FNF:2", "FNH:1")
 UNREADABLE = [
     ("", "the file is empty"),
     (" \n\t", "the file is empty"),
@@ -45,6 +48,26 @@ UNREADABLE = [
     # A line of a record that lost its record would be lost with its numbers.
     (lines("TN:", "DA:1,1", END, "SF:b.c", "DA:1,0", END), "DA stands outside every"),
     (lines("SF:a.c", "DA:1,1", END, END), "end_of_record stands outside every"),
+    # Two names on one line are one function or two, never three.
+    (
+        lines("SF:a.c", *TWINS, "FNF:3", "FNH:1", END),
+        "a.c: the record counts 1 of 3 functions and holds 1 of 2",
+    ),
+    (lines("SF:a.c", "FNA:0,1", END), "line 2: FNA:0,1 has too few fields"),
+    (lines("SF:a.c", "FNL:0", END), "line 2: FNL:0 has too few fields"),
+    # A line counts once more for a function it lies in, and not more than hit.
+    (
+        lines("SF:a.c", *TWINS, "DA:1,1", "DA:2,0", "LF:2", "LH:2", END),
+        "a.c: the record counts 2 of 2 lines and holds 1 of 2",
+    ),
+    (
+        lines("SF:a.c", *TWINS, "DA:1,1", "LF:3", "LH:1", END),
+        "a.c: the record counts 1 of 3 lines and holds 1 of 1",
+    ),
+    (
+        lines("SF:a.c", *ONE, "FNF:1", "FNH:1", END, "SF:a.c", *TWINS, *BOTH, END),
+        "a.c: its functions are named by line here and by name there",
+    ),
     (lines("mode: set", "a.go:1.1,2.2 1"), "line 2 is no block of a cover profile"),
     (
         lines("mode: set", "a.go:1.1,2.2 1 1", "a.go:1.1,2.2 2 1"),
@@ -74,6 +97,28 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     (
         lines("SF:a.c", "LF:4", "LH:1", END, "SF:b.c", "DA:1,1", END),
         {"lines": (2, 5, None)},
+    ),
+    # llvm-cov and lcov 2: the names on one line are one function.
+    (lines("SF:a.rs", *TWINS, "FNF:1", "FNH:1", END), {"functions": (1, 1, None)}),
+    # Istanbul: two functions that begin on one line are two.
+    (lines("SF:a.js", *TWINS, *BOTH, END), {"functions": (1, 2, None)}),
+    # Both in one record: no count of names fits, so the record's count stands.
+    (
+        lines("SF:a.rs", *TWINS, "FN:1,h", "FNDA:1,h", "FNF:2", "FNH:2", END),
+        {"functions": (2, 2, None)},
+    ),
+    # lcov 2 names a function by FNL and FNA; a second FNA is another name of it.
+    (
+        lines(
+            *("SF:a.c", "FNL:0,3,5", "FNA:0,1,f", "FNA:0,0,alias"),
+            *("FNL:1,7", "FNA:1,0,g", "FNF:2", "FNH:1", END),
+        ),
+        {"functions": (1, 2, None)},
+    ),
+    # llvm-cov counts line 1 for f and for g: the lines named are the figure.
+    (
+        lines("SF:a.rs", *TWINS, "DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
+        {"lines": (1, 2, None), "functions": (1, 2, None)},
     ),
     # A block named twice is the same statements; a second profile may follow.
     (
@@ -163,6 +208,21 @@ def test_shards_that_name_absolute_paths_differently_are_refused(
         f"2 files: 2 lcov files cannot be merged: {odd} not named by every file, "
         f"such as {named}, so one source file could count twice. Hand in the "
         "workspace of the job, so that paths can be compared."
+    )
+
+
+def test_shards_count_a_function_once_however_each_names_it() -> None:
+    """Each test binary gives a function another name; its line is the same."""
+    first = lines("SF:a.rs", "FN:4,one", "FNDA:0,one", "FNF:1", "FNH:0", END)
+    second = lines("SF:a.rs", "FN:4,two", "FNDA:3,two", "FNF:1", "FNH:1", END)
+    merged = sample.shards(first, second)
+    assert_that(sample.figures(merged)).is_equal_to({"functions": (1, 1, None)})
+    by_name = lines("SF:a.rs", *TWINS, *BOTH, END)
+    mixed = sample.shards(first, by_name)
+    assert_that(mixed.metrics).is_none()
+    assert_that(mixed.reason).is_equal_to(
+        "2 files: 2 lcov files cannot be merged: a.rs: its functions are named by "
+        "line here and by name there, so they cannot be counted together"
     )
 
 

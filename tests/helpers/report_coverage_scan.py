@@ -19,7 +19,7 @@ from xml.etree import ElementTree
 MAX = 999_999_999
 FOUR = ("lines", "branches", "functions", "statements")
 SUMS = {"lines": ("LH", "LF"), "branches": ("BRH", "BRF"), "functions": ("FNH", "FNF")}
-UNITS = ("DA", "BRDA", "FN", "FNDA")
+UNITS = ("DA", "BRDA", "FN", "FNDA", "FNL", "FNA")
 KEYS = {
     "lines": ("covered_lines", "num_statements", "missing_lines"),
     "branches": ("covered_branches", "num_branches", "missing_branches"),
@@ -128,10 +128,23 @@ def scan(form: str, raw: bytes) -> Said | None:
     return _summary(data) if "total" in data else _final(data)
 
 
-def _lcov_unit(tag: str, parts: list[str]) -> tuple[str, Any, int]:
-    """Return the metric, the key and the hits of one line of a record."""
-    if len(parts) < (4 if tag == "BRDA" else 2):
+def _lcov_unit(
+    tag: str, parts: list[str], begins: dict[str, Any]
+) -> tuple[str, Any, int]:
+    """Return the metric, the key and the hits of one line of a record.
+
+    Args:
+        tag: The kind of line.
+        parts: Its fields.
+        begins: Where each function begins, which this line may say: a line, or
+            as text the index of the ``FNL`` line that gives it.
+    """
+    if len(parts) < {"BRDA": 4, "FNA": 3}.get(tag, 2):
         raise Wrong(f"a short {tag}")
+    if tag == "FNA":
+        name = ",".join(parts[2:])
+        begins[name] = parts[0].strip()
+        return "functions", name, whole(parts[1])
     first = whole(parts[0])
     if tag == "DA":
         return "lines", first, whole(parts[1])
@@ -141,19 +154,51 @@ def _lcov_unit(tag: str, parts: list[str]) -> tuple[str, Any, int]:
     if tag == "FNDA":
         return "functions", ",".join(parts[1:]), first
     ended = len(parts) > 2 and parts[1].strip().isdigit()
-    return "functions", ",".join(parts[2 if ended else 1 :]), 0
+    name = ",".join(parts[2 if ended else 1 :])
+    begins[name] = first
+    return "functions", name, 0
+
+
+def _lcov_functions(record: dict[str, Any]) -> str:
+    """Count the functions as the record's own count does.
+
+    Several names on one line are one function to lcov 2 and llvm-cov and
+    several to Istanbul; with both in one record the count lies between.
+
+    Returns:
+        How the functions are named now: by line, by name, or only counted.
+    """
+    names, sums = record["functions"], record["sums"]
+    lines: Units = {}
+    for name, hits in names.items():
+        at = record["begins"].get(name)
+        line = record["spots"].get(at) if isinstance(at, str) else at
+        if line is None or "FNF" not in sums or "FNH" not in sums:
+            return "name"
+        lines[line] = lines.get(line, 0) + hits
+    if not names:
+        return "name"
+    said, low, high = (sums["FNH"], sums["FNF"]), tally(lines), tally(names)
+    if said == low:
+        record["functions"] = lines
+        return "line"
+    if said != high and all(low[at] <= said[at] <= high[at] for at in (0, 1)):
+        record["functions"] = {}
+        return "count"
+    return "name"
 
 
 def _lcov(text: str) -> Said | None:
     """Count an LCOV tracefile: units by source file, counts once for each."""
     units: dict[str, Units] = {metric: {} for metric in SUMS}
     counts: dict[tuple[str, str], Pair | None] = {}
+    ways: dict[str, str] = {}
     record: dict[str, Any] | None = None
     sources = 0
     for line in text.splitlines():
         tag, _, rest = line.strip().partition(":")
         if tag == "SF" and record is None:
-            record = {"source": rest.strip(), "sums": {}}
+            record = {"source": rest.strip(), "sums": {}, "begins": {}, "spots": {}}
             record |= {metric: {} for metric in SUMS}
             sources += 1
         elif tag == "SF" or (record is None and tag in (*UNITS, "end_of_record")):
@@ -161,13 +206,10 @@ def _lcov(text: str) -> Said | None:
         elif record is None and any(tag in tags for tags in SUMS.values()):
             raise Wrong(f"{tag} outside a record")
         elif record is not None and tag == "end_of_record":
-            _lcov_close(record, units, counts)
+            _lcov_close(record, units, counts, ways)
             record = None
-        elif record is not None and tag in UNITS:
-            metric, key, hits = _lcov_unit(tag, rest.split(","))
-            record[metric][key] = record[metric].get(key, 0) + hits
-        elif record is not None and any(tag in tags for tags in SUMS.values()):
-            record["sums"][tag] = whole(rest)
+        elif record is not None:
+            _lcov_line(record, tag, rest)
     if not sources:
         return None
     if record is not None:
@@ -181,20 +223,38 @@ def _lcov(text: str) -> Said | None:
     return said
 
 
+def _lcov_line(record: dict[str, Any], tag: str, rest: str) -> None:
+    """Take one line of an open record."""
+    parts = rest.split(",")
+    if tag == "FNL":
+        if len(parts) < 2:
+            raise Wrong("a short FNL")
+        record["spots"][parts[0].strip()] = whole(parts[1])
+    elif tag in UNITS:
+        metric, key, hits = _lcov_unit(tag, parts, record["begins"])
+        record[metric][key] = record[metric].get(key, 0) + hits
+    elif any(tag in tags for tags in SUMS.values()):
+        record["sums"][tag] = whole(rest)
+
+
 def _lcov_close(
     record: dict[str, Any],
     units: dict[str, Units],
     counts: dict[tuple[str, str], Pair | None],
+    ways: dict[str, str],
 ) -> None:
     """Check one record's own counts and add its units."""
     source, sums = record["source"], record["sums"]
+    way = _lcov_functions(record)
+    if record["functions"] and ways.setdefault(source, way) != way:
+        raise Wrong("functions by line and by name")
     for metric, (hit, found) in SUMS.items():
         named = record[metric]
         if (hit in sums) != (found in sums):
             raise Wrong("half a count")
         said = pair(sums[hit], sums[found]) if hit in sums else None
         if named:
-            same(said, tally(named))
+            same(None if _per_function(metric, said, record) else said, tally(named))
             said = None
         elif not (said and said[1]):
             continue
@@ -203,6 +263,15 @@ def _lcov_close(
         counts[(source, metric)] = said
         for key, hits in named.items():
             units[metric][(source, key)] = units[metric].get((source, key), 0) + hits
+
+
+def _per_function(metric: str, said: Pair | None, record: dict[str, Any]) -> bool:
+    """Tell whether lines are counted once for each function, as llvm-cov does."""
+    functions = len(record["begins"])
+    if metric != "lines" or said is None or functions < 2:
+        return False
+    hit, found = tally(record["lines"])
+    return 0 <= said[0] - hit <= said[1] - found <= found * (functions - 1)
 
 
 def _go(text: str) -> Said | None:

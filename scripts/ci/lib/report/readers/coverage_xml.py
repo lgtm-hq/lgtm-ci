@@ -20,8 +20,15 @@ from typing import Any
 
 from .values import Unreadable, xml
 
+#: gcovr names the same DTD by its place in Cobertura's own repository.
+GCOVR_DTD = (
+    "https://github.com/cobertura/cobertura/blob/"
+    "e5eea8679ebce047ec6ccdfdbf6cf2c14b376875/cobertura/src/site/htdocs/xml/"
+    "coverage-04.dtd"
+)
 #: The DTDs Cobertura producers name, shared with today's reader.
-_DTDS = "|".join(map(re.escape, import_module("cobertura_rates").COBERTURA_DTDS))
+_NAMED = sorted({*import_module("cobertura_rates").COBERTURA_DTDS, GCOVR_DTD})
+_DTDS = "|".join(map(re.escape, _NAMED))
 _SPACE = r"[ \t\r\n]"
 COBERTURA = re.compile(
     rf"""<!DOCTYPE{_SPACE}+coverage{_SPACE}+SYSTEM{_SPACE}+(["'])({_DTDS})\1{_SPACE}*>"""

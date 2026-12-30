@@ -24,6 +24,8 @@ MISSED = '<class filename="a"><lines><line number="1" hits="0"/></lines></class>
 ONE_MISSED = f"<packages><package><classes>{MISSED}</classes></package></packages>"
 ALL_OF_100 = 'line-rate="1" lines-valid="100" lines-covered="100"'
 RECORD = "SF:a.c\nLF:2\nLH:1\nend_of_record\n"
+TWINS = "FN:1,f\nFN:1,g\n"
+NESTED = ONE_MISSED.replace("<lines>", '<class filename="b"/><lines>')
 SUMMARY = '{"total": {"lines": %s}, "a.js": {"lines": {"total": 3, "covered": 1}}}'
 REPORT = '<report name="r"><counter type="%s" missed="0" covered="3"/></report>'
 TOTALS = (
@@ -40,6 +42,11 @@ CONTRADICTIONS = [
     ("lcov", "SF:a.c\nFNF:0\nFNH:1\nend_of_record\n"),
     ("lcov", RECORD + RECORD),
     ("lcov", "DA:1,1\nend_of_record\nSF:b.c\nDA:1,0\nend_of_record\n"),
+    # Round 4: two names on one line are one function or two, never three; and
+    # a line counts once more for a function it lies in, not twice more.
+    ("lcov", f"SF:a.c\n{TWINS}FNDA:1,f\nFNF:3\nFNH:1\nend_of_record\n"),
+    ("lcov", f"SF:a.c\n{TWINS}DA:1,1\nLF:3\nLH:1\nend_of_record\n"),
+    ("cobertura", f"<coverage {ALL_OF_100}>{NESTED}</coverage>"),
     ("istanbul", SUMMARY % '{"total": 4, "covered": 1}'),
     ("istanbul", '{"total": {"lines": {"total": 1000000000000000, "covered": 1}}}'),
     ("go-cover", "mode: set\na.go:1.1,2.2 1 1\na.go:1.1,2.2 2 1\n"),

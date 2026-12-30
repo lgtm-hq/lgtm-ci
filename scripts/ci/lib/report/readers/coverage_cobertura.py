@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Read a Cobertura XML report, as coverage.py, kcov, gcovr and others write it (#2123).
 
+Real files of coverage.py, kcov, gcovr, coverlet, Istanbul, cargo-llvm-cov,
+PHPUnit, SimpleCov and gocover-cobertura are read in the tests.
+
 The root element gives the figures: ``lines-covered`` of ``lines-valid`` with
 ``line-rate``, and the same for branches. They are kept as written. A rate is a
 fraction, so ``0.571`` is the percentage 57.1. Every Cobertura report has a
@@ -25,8 +28,9 @@ compared.
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+from decimal import Context, Decimal
 
+from .. import figures
 from ..declare import MetricName
 from ..measured import Metric
 from .coverage_units import Held, Key, count, digits
@@ -39,6 +43,9 @@ ROOT = {
     LINES: ("lines-covered", "lines-valid", "line-rate"),
     BRANCHES: ("branches-covered", "branches-valid", "branch-rate"),
 }
+#: The digits a binary fraction gives exactly; what follows them is noise.
+EXACT = 15
+CLASSES = "the lines of the classes"
 _CONDITIONS = re.compile(r"\(([0-9]{1,9})/([0-9]{1,9})\)")
 
 
@@ -88,13 +95,30 @@ def read(raw: bytes) -> Held:
         figure = (own.covered or 0, own.total or 0)
         if covered in root or total in root:
             said = count(root.get(covered), covered), count(root.get(total), total)
-            held.say(metric, *said, percent, "the root")
-            held.say(metric, *figure, None, "the lines of the classes")
+            held.say(metric, *said, _fitted(percent, said), "the root")
+            held.say(metric, *figure, None, CLASSES)
         elif own.total:
-            held.say(metric, *figure, percent, "the lines of the classes")
+            held.say(metric, *figure, _fitted(percent, figure), CLASSES)
         elif percent is not None and 0 < Decimal(percent) < 100:
             held.said[metric] = Metric(percent=percent)
     return held
+
+
+def _fitted(percent: str | None, said: tuple[int, int]) -> str | None:
+    """Return a percentage without the noise of a binary fraction.
+
+    coverlet cuts its rate to four decimals and writes the binary fraction that
+    comes out: ``0.5832999999999999`` for 58.33 %. Digits past the fifteenth are
+    such noise. They go only where the rate does not fit its counts as written.
+    """
+    covered, total = said
+    if percent is None or len(Decimal(percent).as_tuple().digits) <= EXACT:
+        return percent
+    if covered > total:
+        return percent  # refused where the figure is kept
+    if figures.agrees(Metric(covered=covered, total=total, percent=percent)):
+        return percent
+    return digits(Decimal(percent).normalize(Context(prec=EXACT)), "a rate")
 
 
 def _percent(rate: str | None, name: str) -> str | None:

@@ -16,7 +16,17 @@ FOREIGN = '<!DOCTYPE coverage SYSTEM "http://example.test/x.dtd"><coverage/>'
 ALL = 'line-rate="1" lines-valid="{0}" lines-covered="{0}" '
 NO_BRANCHES = 'branches-valid="0" branches-covered="0" branch-rate="1.0"'
 HALF = 'branches-valid="2" branches-covered="1" branch-rate="0.5"'
-HIT = '<line number="{}" hits="1"/>'
+GCOVR = (
+    "<!DOCTYPE coverage SYSTEM 'https://github.com/cobertura/cobertura/blob/"
+    "e5eea8679ebce047ec6ccdfdbf6cf2c14b376875/cobertura/src/site/htdocs/xml/"
+    "coverage-04.dtd'>"
+)
+HIT, MISSED = '<line number="{}" hits="1"/>', '<line number="{}" hits="0"/>'
+#: 7 of 12 lines with the rate as coverlet writes it.
+SEVEN = 'lines-valid="12" lines-covered="7" line-rate="0.5832999999999999"'
+SEVEN_LINES = "".join(
+    (HIT if number <= 7 else MISSED).format(number) for number in range(1, 13)
+)
 UNSURE = '<line number="1" hits="1" condition-coverage="half"/>'
 WAYS = '<line number="1" hits="1" branch="true" condition-coverage="50% (1/2)"/>'
 INSTRUCTIONS = '<counter type="INSTRUCTION" missed="1" covered="3"/>'
@@ -86,6 +96,16 @@ UNREADABLE = [
         cobertura(ALL.format(1), UNSURE),
         "condition-coverage of a line is not like 50% (1/2)",
     ),
+    # A class inside a class would give its lines to either of them.
+    (
+        cobertura(inside='</lines><class filename="b.py"/><lines>'),
+        "a class inside a class",
+    ),
+    # Only the noise of a binary fraction is dropped, never a rate that is wrong.
+    (
+        cobertura(SEVEN.replace("0.58", "0.68"), SEVEN_LINES),
+        "lines: 68.33% does not fit 7 of 12",
+    ),
     (jacoco('<counter type="LINE" missed="x" covered="1"/>'), "missed LINE is not"),
     # JaCoCo's totals are compared with its lines and its methods.
     (jacoco(LINES), "the lines of the source files says 0 of 0, and elsewhere the"),
@@ -113,6 +133,17 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     ),
     (cobertura('line-rate="0.8125"'), {"lines": (None, None, "81.25")}),
     (cobertura('line-rate="1.234e-05"'), {"lines": (None, None, "0.001234")}),
+    # gcovr names the DTD by its place in Cobertura's repository.
+    (GCOVR + cobertura('line-rate="0.8125"'), {"lines": (None, None, "81.25")}),
+    # coverlet writes 58.33 % as a binary fraction; a long rate that fits stays.
+    (cobertura(SEVEN, SEVEN_LINES), {"lines": (7, 12, "58.33")}),
+    (
+        cobertura(
+            'lines-valid="3" lines-covered="2" line-rate="0.6666666666666666"',
+            HIT.format(1) + HIT.format(2) + MISSED.format(3),
+        ),
+        {"lines": (2, 3, "66.66666666666666")},
+    ),
     # kcov's 0 branches of 0 are no figure beside real lines.
     (
         cobertura(ALL.format(3) + NO_BRANCHES, "".join(map(HIT.format, (1, 2, 3)))),

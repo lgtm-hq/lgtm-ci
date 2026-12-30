@@ -50,7 +50,18 @@ class Held:
     #: The metrics the tool says it measured, where a format says so.
     measures: tuple[MetricName, ...] | None = None
     tool: Tool | None = None
+    #: How the units of a source file are named, where a format knows two ways.
+    ways: dict[tuple[MetricName, str], str] = field(default_factory=dict)
     size: int = 0
+
+    def way(self, metric: MetricName, source: str, name: str) -> None:
+        """Keep how a source file's units are named; two ways do not add up."""
+        other = self.ways.setdefault((metric, source), name)
+        if other != name:
+            raise Unreadable(
+                f"{source[:80]}: its {words(metric)} are named by {other} here and "
+                f"by {name} there, so they cannot be counted together"
+            )
 
     def room(self, more: int = 0) -> None:
         """Refuse a file that names more units than a report may hold."""
@@ -207,6 +218,7 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
                     outside[-1].add(source)
                 unit = (source, *key[1:])
                 merged.hit(name, unit, hits, part.weights.get(key, 1))
+        _ways(merged, part, short, start)
     odd = set.union(*outside) - set.intersection(*outside)
     if odd:
         raise Unreadable(
@@ -216,6 +228,15 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
             "Hand in the workspace of the job, so that paths can be compared.",
         )
     return merged
+
+
+def _ways(merged: Held, part: Held, short: dict[str, str], start: str) -> None:
+    """Keep how a shard names the units of each source file; all must agree."""
+    for (metric, source), way in part.ways.items():
+        try:
+            merged.way(metric, short.get(source, source), way)
+        except Unreadable as error:
+            raise Unreadable(f"{start}{error}") from None
 
 
 def coverage(parts: Sequence[Held], form: str, root: str | None = None) -> Coverage:
