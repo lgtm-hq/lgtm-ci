@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 import yaml
 from assertpy import assert_that
-from gha_expr import Value, evaluate
+from gha_expr import Value, evaluate, render
 from governance_helpers import PROJECT_ROOT  # pylint: disable=import-error
 
 SERVER = "https://github.example.test"
@@ -68,6 +68,13 @@ def run_step(name: str, address: str | None) -> subprocess.CompletedProcess[str]
     env["GITHUB_ACTION_PATH"] = str(source(name).parent)
     if address is not None:
         env["GITHUB_SERVER_URL"] = address
+    return run_shell(step=step, env=env)
+
+
+def run_shell(
+    step: dict[str, Any], env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run an inline stop or failure guard with only the simulated environment."""
     return subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
         env=env,
@@ -211,10 +218,29 @@ def leftovers(steps: list[dict[str, Any]], context: dict[str, Value]) -> list[st
     ]
 
 
+def guard_fails(step: dict[str, Any], context: dict[str, Value]) -> bool:
+    """Run the actual Bash guard with the upstream results visible to this job."""
+    if step.get("continue-on-error") or step.get("shell") != "bash":
+        return False
+    if not evaluate(str(step.get("if", "success()")), context):
+        return False
+    # A leading text makes the helper write each value as the runner does.
+    env = {
+        key: str(render(f"={value}", context))[1:]
+        for key, value in step.get("env", {}).items()
+    }
+    env |= {"PATH": os.environ["PATH"], "GITHUB_SERVER_URL": SERVER}
+    result = run_shell(step=step, env=env)
+    return result.returncode == 1 and "::error" in result.stdout + result.stderr
+
+
 def fails_by_itself(steps: list[dict[str, Any]], context: dict[str, Value]) -> bool:
-    """Return whether a gate behind a required check fails: a job before it did."""
-    gates = [step for step in steps if str(step.get("name")).startswith("Fail if ")]
-    return any(evaluate(str(step.get("if", "success()")), context) for step in gates)
+    """Check that the gate fails when a job before it did."""
+    return any(
+        guard_fails(step=step, context=context)
+        for step in steps
+        if str(step.get("name")).startswith("Fail if ")
+    )
 
 
 def stop_outputs(job_id: str, job: dict[str, Any], stopped: bool) -> dict[str, Value]:
@@ -260,19 +286,23 @@ def walk(
     problems = []
     for job_id, job in workflow["jobs"].items():
         needs = job.get("needs") or []
-        needs = [needs] if isinstance(needs, str) else needs
         status = "failure" if needs else "success"
         condition = str(job.get("if", "success()"))
         if not evaluate(condition, {**context, "job.status": status}):
             context[f"needs.{job_id}.result"] = "skipped"
             continue
-        context[f"needs.{job_id}.result"] = "failure"
-        red.add(job_id)
         steps = job.get("steps") or [{}]
         if steps[0].get("id") == "server-stop":
-            context.update(stop_outputs(job_id, job, stopped=True))
+            failed = guard_fails(step=steps[0], context=context)
+            context.update(stop_outputs(job_id, job, stopped=failed))
             problems += [f"{job_id}: {step}" for step in leftovers(steps, context)]
-        elif not needs or not fails_by_itself(steps, context):
+        else:
+            failed = bool(needs) and fails_by_itself(steps, context)
+        if failed and not job.get("continue-on-error"):
+            context[f"needs.{job_id}.result"] = "failure"
+            red.add(job_id)
+        else:
+            context[f"needs.{job_id}.result"] = "success"
             problems.append(f"{job_id} starts and neither stops nor fails")
     return red, problems
 
@@ -514,3 +544,19 @@ def test_a_publisher_with_nothing_to_upload_runs_on_a_server(name: str) -> None:
     assert_that(lacking).is_not_empty()
     assert_that([s["name"] for s in lacking if evaluate(s["if"], context)]).is_empty()
     assert_that(STOPPED).does_not_contain(name)
+
+
+@pytest.mark.parametrize("change", [{"run": "true"}, {"continue-on-error": True}])
+def test_a_failure_step_name_alone_does_not_prove_a_red_check(
+    change: dict[str, Any],
+) -> None:
+    """A broken required gate on Server must fail the simulation (#2148)."""
+    job = document("reusable-test-python")["jobs"]["aggregate-gate"]
+    step = job["steps"][0] | change
+    context: dict[str, Value] = {
+        "needs.validate-inputs.result": "failure",
+        "needs.aggregate.result": "skipped",
+        "job.status": "success",
+    }
+
+    assert_that(fails_by_itself([step], context)).is_false()

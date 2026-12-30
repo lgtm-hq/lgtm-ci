@@ -987,8 +987,7 @@ if [[ "$STEP" == "parse-coverage" ]]; then
 		line_rate=""
 	fi
 
-	# A legacy page can supply the displayed percentage, but cannot hide an
-	# unreadable report or decide whether any lines were instrumented.
+	# A legacy page can supply a percentage only without a top-level XML.
 	if [[ "$line_rate" == invalid ]]; then
 		COVERAGE_PERCENT="invalid"
 	elif [[ "$lines_valid" == "0" ]]; then
@@ -996,7 +995,7 @@ if [[ "$STEP" == "parse-coverage" ]]; then
 		if [[ "${COVERAGE_ON_EMPTY:-fail}" == "not-applicable" ]]; then
 			COVERAGE_PERCENT="n/a"
 		fi
-	elif [[ -f "$COVERAGE_DIR/index.html" ]]; then
+	elif [[ -z "$line_rate" && -f "$COVERAGE_DIR/index.html" ]]; then
 		COVERAGE_PERCENT=$(sed -n 's/.*covered">\([0-9.]*\).*/\1/p' \
 			"$COVERAGE_DIR/index.html" 2>/dev/null | head -n1)
 		# What the page shows must be a percentage (#1692).

@@ -60,7 +60,8 @@ LIMIT = 50
 
 _ENTRY = re.compile(r"(?P<path>[^\s#]+) # (?P<reason>\S.*)")
 # "foo.sh.bak" does not name foo.sh; "foo.sh." at the end of a sentence does.
-_NAMED = re.compile(r"[\w./-]+\.sh(?![\w/~-]|\.\S)")
+_URL = re.compile(r"""[a-zA-Z][\w+.-]*://[^\s'"<>]+""")
+_NAMED = re.compile(r"[\w./-]+\.sh(?![\w/~-]|\.\S|:\d)")
 _DECLARED = re.compile(rf'BASH_UNDER_TEST = "({SOURCE}/[^"]+)"')
 _TOOL = re.compile(r"jq|awk|python", re.IGNORECASE)
 # The output of "command -v" must be dropped: "$(command -v jq)" runs jq. No
@@ -109,7 +110,9 @@ def bats_names(tests: Path) -> set[str]:
 
 def names_in(text: str) -> set[str]:
     """Return every ``.sh`` path a text names, and each shorter ending."""
-    return {end for named in set(_NAMED.findall(text)) for end in endings(named)}
+    # Neither a download URL nor an egress entry such as bun.sh:443 is a test.
+    paths = _NAMED.findall(_URL.sub(" ", text))
+    return {end for named in set(paths) for end in endings(named)}
 
 
 def declared_scripts(tests: Path) -> set[str]:
