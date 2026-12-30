@@ -737,3 +737,22 @@ def test_rerun_with_more_legs_retires_cancelled_matrix_legs(
     result = gate(tmp_path=tmp_path, responses=responses)
     assert_that(result.returncode).described_as(result.stdout + result.stderr).is_zero()
     assert_that(result.stdout).does_not_contain("cancelled")
+
+
+@pytest.mark.parametrize("policy", ["fail", "supersede"])
+def test_cancelled_twice_before_any_job(
+    tmp_path: Path,
+    policy: str,
+    responses: dict[str, Any],
+) -> None:
+    """A verified empty retry must stay red, with a rerun hint in strict mode."""
+    responses["run"].update(conclusion="cancelled", run_attempt=2)
+    responses["jobs"] = []
+    responses["env"] = {"CANCELLED_WITHOUT_JOBS": policy}
+    result = gate(tmp_path, responses)
+
+    assert_that(result.returncode).is_equal_to(1)
+    if policy == "fail":
+        assert_that(result.stdout).contains("gh run rerun 1")
+    else:
+        assert_that(result.stdout).contains("API poll failed")
