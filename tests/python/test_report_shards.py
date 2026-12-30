@@ -47,9 +47,10 @@ def shard_states() -> list[Any]:
 def shard(index: int, tests: Any, members: tuple[str, ...], **more: Any) -> Any:
     """Return the record of one shard, with a link and a time of its own."""
     found = sample.leg(str(index), members, tests, group="shards", **more)
+    # The first shard starts last and the second one runs longest.
     timing = model.Timing(
-        started="2026-12-30T01:00:00Z",
-        duration_ms=10,
+        started=f"2026-12-30T01:00:{50 - 10 * index}Z",
+        duration_ms=(7_000, 90_000, 3_000)[index - 1],
         measures=declare.Clock.WALL_CLOCK,
     )
     run = replace(found.run, job_url=f"https://example.com/{index}")
@@ -77,6 +78,20 @@ def count(tests: Any, name: str) -> int | None:
     return value
 
 
+def time_of_all(records: list[Any]) -> Any:
+    """Return the time from the first start to the last end, in seconds of the hour."""
+    starts = [int(record.timing.started[17:19]) for record in records]
+    ends = [
+        start + record.timing.duration_ms // 1000
+        for start, record in zip(starts, records, strict=True)
+    ]
+    return model.Timing(
+        started=f"2026-12-30T01:00:{min(starts)}Z",
+        duration_ms=(max(ends) - min(starts)) * 1000,
+        measures=declare.Clock.WALL_CLOCK,
+    )
+
+
 def wrong_tests(records: list[Any], whole: Any, gone: bool) -> list[str]:
     """Compare the tests of the whole with those of its shards."""
     tests = [record.tests for record in records]
@@ -100,7 +115,7 @@ def wrong_tests(records: list[Any], whole: Any, gone: bool) -> list[str]:
     errors = sum(one.errors.number for one in tests if one.errors)
     if (whole.tests.errors.number if whole.tests.errors else 0) != errors:
         wrong.append("errors are lost")
-    if (whole.timing is not None) != complete:
+    if whole.timing != (time_of_all(records) if complete else None):
         wrong.append(f"the time is {whole.timing}")
     if whole.run.job_url and len(records) + gone > 1:
         wrong.append("the link of one shard is shown for all")

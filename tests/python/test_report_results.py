@@ -622,6 +622,39 @@ def test_one_word_for_all_jobs_explains_an_exit_code_too() -> None:
     )
 
 
+def test_a_skipped_job_says_what_its_record_holds() -> None:
+    """The box stays blue, and the good result stands beside it."""
+    record = made("passed", "met")
+    alone = results.decide([Fact(record=record, job=Job.SKIPPED)])
+    assert_that((str(alone.box), alone.headline)).is_equal_to(
+        ("note", "The job was skipped · all tests passed · coverage threshold met")
+    )
+    both = results.decide([Fact(record=record)] * 2, overall=Job.SKIPPED)
+    assert_that((str(both.box), both.headline)).is_equal_to(
+        ("note", "Skipped in both jobs · Tests passed in both jobs")
+    )
+
+
+def test_all_jobs_github_shows_so_are_counted() -> None:
+    """Also one whose own failure explains it already."""
+    names = (("passed", "unreadable"), ("failed", "unreadable"))
+    facts = [Fact(record=made(*pair), job=Job.FAILURE) for pair in names]
+    assert_that(results.decide(facts).headline).is_equal_to(
+        "Tests failed in 1 of 2 jobs · Unreadable coverage report in both jobs, "
+        "and GitHub shows them as failed"
+    )
+
+
+def test_a_failure_explains_the_exit_code_in_every_state() -> None:
+    """One failure is not said twice."""
+    for tests, words in (
+        ("partial-failed", "5 tests failed · the results are incomplete"),
+        ("error", "1 error outside a test"),
+    ):
+        result = results.decide([Fact(record=made(tests, exit_code=2))])
+        assert_that(result.headline).is_equal_to(words)
+
+
 def test_a_run_that_broke_off_explains_what_never_came() -> None:
     """The approved words stay when coverage and a threshold were asked for."""
     record = made("missing", "missing-judged", failed_step=INSTALL, exit_code=None)
@@ -652,7 +685,7 @@ def test_a_run_that_broke_off_explains_what_never_came() -> None:
         ("missing", "off", None, "No report", True),
         ("missing", "off", Job.FAILURE, "No report · GitHub: failed", True),
         ("partial", "off", None, "Results incomplete", True),
-        ("passed", "off", Job.SKIPPED, "Skipped", True),
+        ("passed", "off", Job.SKIPPED, "Skipped · passed", True),
         ("missing", "off", Job.CANCELLED, "Cancelled · no report", True),
         ("missing", "off", Job.TIMED_OUT, "Timed out · no report", True),
     ],

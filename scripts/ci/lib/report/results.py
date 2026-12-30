@@ -20,8 +20,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from .case import GREEN, Case, Fact, Job
+from .declare import TestsState
 from .model import Record
-from .table import ROWS, STRENGTH, Box, Row
+from .table import GOOD, ROWS, STRENGTH, Box, Row
 
 SHOWN = {
     Job.SUCCESS: "passed",
@@ -31,6 +32,7 @@ SHOWN = {
     Job.TIMED_OUT: "timed out",
 }
 MOST_FACTS = 2  # in the row of a job
+WRONG = (Box.FAILED, Box.ATTENTION)  # a failure or a gap
 # Words that deny something for every job.
 DENIES = re.compile(r"^no |cannot", re.IGNORECASE)
 # The last word of a matrix key, and what its jobs are called.
@@ -66,7 +68,9 @@ class _View:
 
     def __init__(self, fact: Fact, overall: Job | None) -> None:
         self.case = Case(fact, overall)
-        self.rows = [row for row in ROWS if row.fits(self.case)]
+        rows = [row for row in ROWS if row.fits(self.case)]
+        wrong = rows[0].box in WRONG
+        self.rows = [row for row in rows if not (wrong and row in GOOD)]
         self.failed = any(row.box is Box.FAILED for row in self.rows)
         self.box = self.box_of(self.rows[0])
 
@@ -214,7 +218,7 @@ def _parts(views: list[_View], box: Box, lead: Row) -> list[str]:
     boxes: dict[str, int] = {}
     for row in ROWS:
         own = [v for v in views if any(r.among.box == row.among.box for r in v.rows)]
-        better = row.box is Box.PASSED and box is not Box.PASSED
+        better = row in GOOD and box in WRONG
         if not own or not row.among.box or row.among.box in parts or better:
             continue
         words = _among(row, own, len(views))
@@ -267,8 +271,8 @@ def _github(row: Row, own: list[_View]) -> str:
         (Job.SUCCESS, "although", failure),
         (Job.FAILURE, "and", gap),
     ):
-        count = sum(view.unsaid is job for view in own)
-        if count and holds:
+        if holds and any(view.unsaid is job for view in own):
+            count = sum(view.case.job is job for view in own)
             who = "them" if count == len(own) else f"{count} of them"
             who = "that job" if len(own) == 1 else who
             text += f", {link} GitHub shows {who} as {SHOWN[job]}"
@@ -285,11 +289,15 @@ def kind_of(records: Sequence[Record]) -> str:
 
 
 def _same_failures(views: list[_View]) -> int:
-    """Return how many tests failed when every job names the same ones, else 0."""
+    """Return how many tests failed when every job names the same ones, else 0.
+
+    Incomplete results may leave a failure out, so they are never the same.
+    """
     found = set()
     for view in views:
         failed = view.case.record.tests.failed if view.case.record else None
-        if view.case.errors or failed is None:
+        complete = view.case.tests is TestsState.COUNTED
+        if view.case.errors or failed is None or not complete:
             return 0
         if failed.omitted or any("id" in test.cut for test in failed.tests):
             return 0

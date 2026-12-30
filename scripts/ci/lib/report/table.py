@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from .case import Case, Fact, Job
 from .declare import CoverageState, FlakyTests, Phase, TestsState, Verdict, Word
 
-__all__ = ["ROWS", "STRENGTH", "Among", "Box", "Case", "Fact", "Job", "Row"]
+__all__ = ["GOOD", "ROWS", "STRENGTH", "Among", "Box", "Case", "Fact", "Job", "Row"]
 
 
 class Box(Word):
@@ -232,7 +232,7 @@ FINE = (
         "tests passed and none failed",
         Box.PASSED,
         "{passed}",
-        "",
+        "{well}",
         Among("Tests passed", "{done}"),
         lambda c: c.tests is TestsState.COUNTED and c.passed and not c.bad,
     ),
@@ -241,7 +241,7 @@ FINE = (
         "a job without tests met every coverage threshold",
         Box.PASSED,
         "Coverage threshold met",
-        "",
+        "coverage threshold met",
         Among("Coverage threshold met", "Coverage threshold met"),
         lambda c: c.tests is TestsState.NOT_A_TEST_JOB and c.verdicts == {Verdict.MET},
     ),
@@ -250,13 +250,16 @@ FINE = (
         "a job without tests measured coverage, and no threshold is set",
         Box.NOTE,
         "Coverage measured; this job runs no tests",
-        "",
+        "coverage measured; this job runs no tests",
         Among("Coverage measured", "Coverage measured"),
         lambda c: c.tests is TestsState.NOT_A_TEST_JOB
         and c.coverage is CoverageState.MEASURED
         and not c.verdicts,
     ),
 )
+
+# These say that all is well, so beside a failure or a gap they are left out.
+GOOD = FINE[1:]
 
 
 def _note(when: str, beside: str, among: Among, fits: Callable[[Case], bool]) -> Row:

@@ -26,6 +26,8 @@ It never gives a verdict. These laws hold for every combination of facts:
 
 Some things explain others, so these are no failures or gaps of their own:
 
+- A failed test, or an error outside a test, explains the exit code of the tool,
+  also when the results are incomplete.
 - A run that broke off never came to its reports. The step that stopped it
   explains the missing test report, the missing coverage and a threshold nobody
   could judge.
@@ -69,9 +71,9 @@ Rows with the same words there are one fact.
 | `none-passed`         | no test failed and none passed: all skipped or failed as expected                                                                                  | attention (yellow) | No test passed: {tally}                                          | no test passed: {tally}                                                  | No test passed                                                    | No test passed                 |
 | `nothing-to-measure`  | a job without tests had no code to measure                                                                                                         | attention (yellow) | There was no code to measure                                     | there was no code to measure                                             | No code to measure                                                | No code to measure             |
 | `skipped`             | the job was skipped                                                                                                                                | note (blue)        | The job was skipped                                              | GitHub shows the job as skipped                                          | Skipped                                                           | Skipped                        |
-| `passed`              | tests passed and none failed                                                                                                                       | passed (green)     | {passed}                                                         | not said                                                                 | Tests passed                                                      | {done}                         |
-| `threshold-met`       | a job without tests met every coverage threshold                                                                                                   | passed (green)     | Coverage threshold met                                           | not said                                                                 | Coverage threshold met                                            | Coverage threshold met         |
-| `coverage-only`       | a job without tests measured coverage, and no threshold is set                                                                                     | note (blue)        | Coverage measured; this job runs no tests                        | not said                                                                 | Coverage measured                                                 | Coverage measured              |
+| `passed`              | tests passed and none failed                                                                                                                       | passed (green)     | {passed}                                                         | {well}                                                                   | Tests passed                                                      | {done}                         |
+| `threshold-met`       | a job without tests met every coverage threshold                                                                                                   | passed (green)     | Coverage threshold met                                           | coverage threshold met                                                   | Coverage threshold met                                            | Coverage threshold met         |
+| `coverage-only`       | a job without tests measured coverage, and no threshold is set                                                                                     | note (blue)        | Coverage measured; this job runs no tests                        | coverage measured; this job runs no tests                                | Coverage measured                                                 | Coverage measured              |
 | never leads           | a threshold is not met in a stopped job without complete results                                                                                   | unchanged          | not said                                                         | {limits}                                                                 | Coverage threshold not met                                        | {low}                          |
 | never leads           | the run broke off before the tests                                                                                                                 | unchanged          | not said                                                         | no test ran                                                              | not said                                                          | not said                       |
 | never leads           | a step or the tool failed, and the job was stopped or has no readable report                                                                       | unchanged          | not said                                                         | {cause}                                                                  | not said                                                          | not said                       |
@@ -103,11 +105,13 @@ Rows with the same words there are one fact.
   block. Blue means that nothing was judged.
 - A gap that can explain a failure on GitHub is an unreadable, missing or
   incomplete test report or an unreadable coverage report. The box stays yellow
-  then, and the line says how GitHub shows the job.
+  then, and the line says how GitHub shows the job. For several jobs it counts all
+  jobs of the sentence that GitHub shows so.
 - When all is well, only the good result is said: "Tests passed in both jobs".
-  Beside a failure or a gap it is left out. So are expected failures, met
-  thresholds, steps and exit codes in the headline for several jobs. The tables of
-  the report show them.
+  Beside a failure or a gap it is left out. Beside a skipped job it is said, and
+  the box stays blue: "The job was skipped · all tests passed". Expected failures, met
+  thresholds, steps and exit codes are left out of the headline for several jobs. The
+  tables of the report show them.
 - **In a job's row** of the table of several jobs stand at most two facts in a few
   words, the strongest first. How GitHub shows the job is the second one where it
   contradicts the first: "2 failed · GitHub: passed". `{broken}` is "2 failed" or
@@ -138,7 +142,8 @@ job's record already explains it.
   the caller's matrix key gives the name: version, toolchain, system (`os`,
   `platform`) or browser. Anything else is a job.
 - **The same failures everywhere** are said once: "Failed on all 5 versions · the
-  same 2 tests everywhere". Every job must name exactly these tests.
+  same 2 tests everywhere". Every job must have complete
+  results and name exactly these tests.
 - **Matrix jobs stay separate.** Their counts are never added, because each job
   runs the same tests.
 - **A test is named once** for all jobs only when its id, message and reason are

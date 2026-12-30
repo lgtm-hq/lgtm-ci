@@ -139,8 +139,8 @@ class Case:
 
     @property
     def exit_code(self) -> int:
-        """Return the exit code no failed test explains; 0 when there is none."""
-        if self.record is None or (self.bad and self.tests is TestsState.COUNTED):
+        """Return the exit code no failed test or error explains, else 0."""
+        if self.record is None or self.bad:
             return 0
         return self.record.exit_code or 0
 
@@ -207,6 +207,7 @@ class Case:
             "own": itself if own else "",
             "tally": tally,
             "passed": passed,
+            "well": passed[:1].lower() + passed[1:],
             "tool": self.tool,
             "expected": number(counts.expected_failures or 0, "expected failure"),
             "surprising": number(surprising, "test"),

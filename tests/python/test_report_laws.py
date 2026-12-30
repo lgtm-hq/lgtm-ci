@@ -8,6 +8,7 @@ record. No case is named here: a new state joins all combinations by itself.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from itertools import product
 from typing import Any
 
@@ -116,9 +117,49 @@ def test_every_pair_of_jobs_github_shows(job: str | None, overall: str | None) -
     few += records(
         [COUNTS[0], TESTS["missing"]], FEW[:1], [(3, None), (None, STEPS[0])]
     )
+    few += records(NO_TESTS, [COVERAGE["measured"], COVERAGE["met"]], CLEAN)
+    few += records([COUNTS[3]], [COVERAGE["unreadable"]], CLEAN)
     wrong: list[str] = []
     for one, (two, other) in product(few, product(few, JOBS)):
         wrong += compare([One(one, job), One(two, other)], overall)
+    report(wrong)
+
+
+def naming(*ids: str, state: str = "counted", **more: Any) -> Any:
+    """Return tests with named failures; ``omitted`` and ``cut`` leave names open."""
+    omitted, cut = more.get("omitted", 0), more.get("cut", ())
+    tests = tuple(sample.tested.Test(id=name, cut=cut) for name in ids)
+    named = sample.tested.Named(tests=tests, omitted=omitted)
+    counts = sample.counted(3, len(ids) + omitted)
+    return replace(
+        counts,
+        failed=named,
+        errors=more.get("errors"),
+        state=sample.declare.TestsState(state),
+        reason="why" if state == "partial" else None,
+    )
+
+
+def test_the_same_failures_are_said_only_when_all_is_known() -> None:
+    """Lists in every condition, for two and for three jobs."""
+    lists = [
+        naming("a"),
+        naming("a", "b"),
+        naming("b", "a"),
+        naming("a", "c"),
+        naming("a", omitted=1),
+        naming("a", cut=("id",)),
+        naming("a", state="partial"),
+        naming("a", errors=TESTS["error"].errors),
+        sample.counted(3, 1),
+        sample.counted(3),
+    ]
+    ones = [One(), *(One(sample.record(tests)) for tests in lists)]
+    ones += [One(sample.record(lists[1]), "success"), One(None, "skipped")]
+    wrong: list[str] = []
+    for size in (2, 3):
+        for group in product(ones, repeat=size):
+            wrong += compare(group, None)
     report(wrong)
 
 

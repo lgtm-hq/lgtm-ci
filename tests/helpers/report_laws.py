@@ -81,7 +81,7 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
     tests, state = record.tests, str(record.tests.state)
     counts = tests.counts or tested.Counts(passed=0, failed=0, skipped=0)
     bad = bool(counts.failed or tests.errors)
-    good = counts.passed + (counts.flaky or 0) + (counts.unexpected_passes or 0)
+    fine_ones = counts.passed + (counts.flaky or 0) + (counts.unexpected_passes or 0)
     blocks = tests.flaky_tests is not None and tests.flaky_tests.choice == "fail"
     counted, unfinished = state == "counted", broke_off(record)
     return {
@@ -92,12 +92,12 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
         "no report": (state == "missing" and not unfinished, YELLOW),
         "partial": (state == "partial", YELLOW),
         "no tests": (state == "none-found" and not bad, YELLOW),
-        "none passed": (counted and not bad and not good, YELLOW),
+        "none passed": (counted and not bad and not fine_ones, YELLOW),
         "retried": (bool(counts.flaky) and not blocks, ""),
         "undetected": (counted and blocks and counts.flaky is None, ""),
         "surprising": (bool(counts.unexpected_passes), ""),
         "other": (bool(counts.other), ""),
-        "expected": (bool(counts.expected_failures) and (bad or bool(good)), ""),
+        "expected": (bool(counts.expected_failures) and (bad or bool(fine_ones)), ""),
         "none ran": (unfinished and record.failed_step.phase == "before-tests", ""),
     }
 
@@ -106,7 +106,7 @@ def facts_of_the_rest(record: Any, stopped: bool) -> dict[str, tuple[bool, str]]
     """Return what can be true of the coverage and of how the run ended."""
     tests, state = record.tests, str(record.coverage.state)
     failed = bool((tests.counts and tests.counts.failed) or tests.errors)
-    explained = failed and tests.state == "counted"
+    explained = failed  # in every state of the results
     dark = tests.state in ("missing", "unreadable")
     ended = bool(record.failed_step or (record.exit_code and not explained))
     verdicts = {str(item.verdict) for item in record.coverage.thresholds}
@@ -138,6 +138,27 @@ def explains(found: dict[str, str]) -> bool:
     """Tell whether facts of a job say why GitHub shows it as failed."""
     gaps = {"unreadable", "unfinished", "no report", "partial", "no figures"}
     return RED in found.values() or bool(gaps & set(found))
+
+
+def good(one: One) -> str | None:
+    """Return the good result a record holds, whatever GitHub shows."""
+    if one.record is None:
+        return None
+    tests, coverage = one.record.tests, one.record.coverage
+    counts, verdicts = tests.counts, [str(t.verdict) for t in coverage.thresholds]
+    if tests.state == "counted" and not counts.failed and not tests.errors:
+        passed = counts.passed or counts.flaky or counts.unexpected_passes
+        return "well" if passed else None
+    if tests.state == "not-a-test-job" and coverage.state == "measured":
+        if not verdicts:
+            return "measured"
+        return "enough" if set(verdicts) == {"met"} else None
+    return None
+
+
+def fine(ones: Sequence[One]) -> bool:
+    """Tell whether no job has a failure or a gap; only then a good result is said."""
+    return not {RED, YELLOW} & {box for one in ones for box in facts(one).values()}
 
 
 def box_of(one: One) -> str:
@@ -237,7 +258,19 @@ AMONG = {
     "other": "tests with another outcome",
     "no limit": "coverage threshold skipped, as configured,",
 }
-FINE = "tests passed|no test failed|coverage threshold met|coverage measured"
+# The good results: how each is said alone, and among several jobs.
+WELL = {
+    "all tests passed": "well",
+    "no test failed": "well",
+    "coverage threshold met": "enough",
+    "coverage measured; this job runs no tests": "measured",
+}
+GOOD = {
+    "tests passed": "well",
+    "no test failed": "well",
+    "coverage threshold met": "enough",
+    "coverage measured": "measured",
+}
 WHERE = re.compile(
     r"^(?P<what>.+?) (?:in|on) (?:(?P<two>both|either)|(?:all|any of the) (?P<all>\d+)|"
     r"(?P<some>\d+) of (?P<of>\d+)) \w+(?P<rest>, .*)?$"
@@ -266,6 +299,8 @@ def wrong_alone(one: One, headline: str, box: str) -> Iterator[str]:
         yield f"box {box}, not {box_of(one)}"
     # One and the same sentence: with a test report it is a failure of its own.
     said -= {"outside"} if "broke" in found else {"broke"}
+    if good(one) == "enough":
+        said -= {"met"}  # the good result of a job without tests, judged below
     if said != set(found):
         yield f"said {sorted(said)}, true is {sorted(found)}"
     word = contradicted(one)
@@ -273,10 +308,28 @@ def wrong_alone(one: One, headline: str, box: str) -> Iterator[str]:
     if shown != ([word] if word else []):
         yield f"GitHub: said {shown}, true is {word}"
     yield from wrong_numbers(one, headline)
+    yield from wrong_good(one, headline)
     parts = headline.split(" · ")
     twice = any(len(re.findall(words, headline)) > 1 for words in NUMBERS.values())
     if twice or len({part.lower() for part in parts}) < len(parts):
         yield "something is said twice"
+
+
+def wrong_good(one: One, headline: str) -> Iterator[str]:
+    """A good result is said exactly when it is true and nothing stands against it."""
+    parts = headline.lower().split(" · ")
+    names = [WELL[part] for part in parts if part in WELL]
+    if "met" in facts(one):
+        names = [name for name in names if name != "enough"]  # a job with tests
+    want = [good(one)] if good(one) and fine([one]) else []
+    if names != want:
+        yield f"good results {names}, true is {want}"
+    other = bool(
+        one.record and one.record.tests.counts and one.record.tests.counts.other
+    )
+    for words, true in (("all tests passed", not other), ("no test failed", other)):
+        if words in headline.lower() and not (good(one) == "well" and true):
+            yield f"{words!r} is not true"
 
 
 NUMBERS = {
@@ -310,7 +363,7 @@ def wrong_numbers(one: One, headline: str) -> Iterator[str]:
 def wrong_start(headline: str, box: str) -> Iterator[str]:
     """A green headline begins with the good result."""
     start = WHERE.match(headline.split(" · ")[0])
-    if box == "passed" and not (start and re.fullmatch(FINE, start["what"].lower())):
+    if box == "passed" and not (start and start["what"].lower() in GOOD):
         yield f"a green box does not begin with the good result: {headline}"
 
 
@@ -322,39 +375,73 @@ def wrong_among(
         ones = [One(one.record, one.job or overall) for one in ones]
     if overall in STOPS:
         ones = [One(one.record, one.job, maybe=True) for one in ones]
-    known = [(one, facts(one)) for one in ones]
     if box != expected_box(ones, overall):
         yield f"box {box}, not {expected_box(ones, overall)}"
     yield from wrong_start(headline, box)
+    parts = headline.split(" · ")
+    same = [part for part in parts if part.startswith("the same ")]
+    words = [part.removeprefix(AT_LEAST) for part in parts if part.startswith(AT_LEAST)]
+    if same != ([same_failures(ones)] if same_failures(ones) else []):
+        yield f"said {same}, true is {same_failures(ones)}"
+    untold = overall and overall not in PASSES and not told(ones, overall)
+    if words != ([SHOWN[overall]] if overall and untold else []):
+        yield f"GitHub for all: said {words}, true is {overall if untold else None}"
     seen: list[str] = []
-    word = None
-    for part in headline.split(" · "):
-        if part.startswith("the same "):
-            continue
-        if part.startswith(AT_LEAST):
-            word = part.removeprefix(AT_LEAST)
-            continue
-        match = WHERE.match(part)
-        what = match["what"].lower() if match else ""
-        names = names_of(what)
-        if match is None or not (names or re.fullmatch(FINE, what)):
-            yield f"unknown words: {part}"
-            continue
-        count = int(match["all"] or match["some"] or 2)
-        seen += names
-        if names:
-            own = [one for one, found in known if names[0] in found]
-            if count != len(own) or int(match["of"] or count) != len(ones):
-                yield f"{part}: true of {len(own)} of {len(ones)}"
-            yield from wrong_github(own, names[0], count, match["rest"] or "", part)
-    true = {name for _, found in known for name in found} - ONLY_ALONE
+    for part in parts:
+        if part not in same and not part.startswith(AT_LEAST):
+            yield from wrong_sentence(ones, part, seen)
+    true = {name for one in ones for name in facts(one)} - ONLY_ALONE
+    if fine(ones):
+        true |= {name for name in map(good, ones) if name}
     if sorted(seen) != sorted(true):
         yield f"said {sorted(seen)}, true is {sorted(true)}"
-    want = None
-    if overall and overall not in PASSES and not told(ones, overall):
-        want = SHOWN[overall]
-    if word != want:
-        yield f"GitHub for all: said {word}, true is {want}"
+
+
+def wrong_sentence(ones: Sequence[One], part: str, seen: list[str]) -> Iterator[str]:
+    """Ask of one sentence which jobs it is true of, and whether it says so."""
+    match = WHERE.match(part)
+    what = match["what"].lower() if match else ""
+    name = next(iter(names_of(what)), None) or GOOD.get(what)
+    if match is None or name is None:
+        yield f"unknown words: {part}"
+        return
+    seen.append(name)
+    count = int(match["all"] or match["some"] or 2)
+    own = [one for one in ones if name in facts(one) or name == good(one)]
+    if count != len(own) or int(match["of"] or count) != len(ones):
+        yield f"{part}: true of {len(own)} of {len(ones)}"
+    yield from wrong_words(own, what, len(ones))
+    yield from wrong_github(own, name, count, match["rest"] or "", part)
+
+
+def wrong_words(own: Sequence[One], what: str, total: int) -> Iterator[str]:
+    """Compare the exact words with every job they speak of."""
+    counts = [one.record.tests.counts if one.record else None for one in own]
+    if what in ("tests failed", "failed"):
+        tests = all(count and count.failed for count in counts) and len(own) < total
+        if (what == "tests failed") is not tests:
+            yield f"{what!r} is not exact"
+    if what in ("tests passed", "no test failed"):
+        other = any(count and count.other for count in counts)
+        if (what == "no test failed") is not other:
+            yield f"{what!r} is not exact"
+
+
+def same_failures(ones: Sequence[One]) -> str | None:
+    """Say that every job failed with the same tests, when all of that is known."""
+    names = set()
+    for one in ones:
+        tests = one.record.tests if one.record else None
+        if tests is None or tests.state != "counted" or tests.errors:
+            return None
+        failed = tests.failed
+        if failed is None or failed.omitted or any("id" in t.cut for t in failed.tests):
+            return None
+        names.add(tuple(sorted(test.id for test in failed.tests)))
+    if len(names) != 1:
+        return None
+    number = len(names.pop())
+    return f"the same {'test' if number == 1 else f'{number} tests'} everywhere"
 
 
 def wrong_github(
@@ -364,13 +451,15 @@ def wrong_github(
     said = {}
     for who, word in SHOWS.findall(rest):
         said[word] = {"that job": 1, "them": count}.get(who) or int(who.split()[0])
-    want: dict[str, int] = {}
-    for one in own:
-        word = contradicted(one)
-        red = facts(one)[name] == RED or name == "unfinished"
-        gap = name in ("unreadable", "no report", "partial", "no figures")
-        if word and (red if word == "passed" else gap):
-            want[word] = want.get(word, 0) + 1
+    # One job that needs the word is enough to say it. The number is that of all
+    # jobs of the sentence GitHub shows so.
+    gap = name in ("unreadable", "no report", "partial", "no figures")
+    red = name == "unfinished" or any(facts(one).get(name) == RED for one in own)
+    needed = {word for word in map(contradicted, own) if word}
+    needed &= {"passed"} if red else {"failed"} if gap else set()
+    want = {
+        word: sum(SHOWN.get(one.job or "") == word for one in own) for word in needed
+    }
     if said != want:
         yield f"{part}: GitHub shows {want}"
 
