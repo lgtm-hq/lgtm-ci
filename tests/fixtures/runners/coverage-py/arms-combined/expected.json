@@ -1,0 +1,32 @@
+{
+  "terminal": [
+    "ok arm one",
+    "ok arm two",
+    "sample_arms.py       4      0      2      0   100%"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      4,
+      4
+    ],
+    "branches": [
+      2,
+      2
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "lines_and_branches": [
+      6,
+      6
+    ]
+  },
+  "note": "coverage.py's own combination of the data of both shards: every statement of project/sample_arms.py and both branches of its check are run. This is what the two shards mean together."
+}

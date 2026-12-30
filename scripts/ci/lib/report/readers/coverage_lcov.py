@@ -26,10 +26,12 @@ LCOV has no statements. Lines it does not know (``TN``, ``VER``) are passed over
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from ..declare import MAX_COUNT, MetricName
 from .coverage_lcov_functions import Functions, tally
+from .coverage_paths import shown
 from .coverage_units import Held, Key, count, times
 from .values import Unreadable, xml
 
@@ -50,6 +52,8 @@ SUMS = {
 
 
 DATA, END = ("DA", "BRDA", "FN", "FNDA", "FNL", "FNA"), "end_of_record"
+#: A branch named in words, as "jump to line 7", is the same in every file.
+_WORDS = re.compile(r"[A-Za-z]{2}")
 #: Source file and metric: what its one counting record says, or None when
 #: records name the units.
 Once = dict[tuple[str, MetricName], "tuple[int, int] | None"]
@@ -65,6 +69,8 @@ class _Record:
     #: [hit, found] as the record says, for each metric it sums up.
     sums: dict[MetricName, list[int | None]] = field(default_factory=dict)
     functions: Functions = field(default_factory=Functions)
+    #: Whether a branch has a number for a name; coverage.py writes words.
+    numbered: bool = False
     size: int = 0
 
     def take(self, tag: str, rest: str) -> None:
@@ -80,6 +86,7 @@ class _Record:
             self._hit(LINES, (count(parts[0], tag),), times(parts[1], tag))
         elif tag == "BRDA" and len(parts) >= 4:
             taken = 0 if parts[-1].strip() == "-" else times(parts[-1], tag)
+            self.numbered = self.numbered or not _WORDS.search(",".join(parts[2:-1]))
             key = (count(parts[0], tag), parts[1], ",".join(parts[2:-1]))
             self._hit(BRANCHES, key, taken)
         elif tag in ("FN", "FNDA", "FNL", "FNA"):
@@ -123,7 +130,7 @@ class _Record:
             once: What earlier records gave for each source file and metric. A
                 source file whose metric is only counted counts once.
         """
-        source = self.source[:80]
+        source = shown(self.source)
         self._functions()
         for metric, (hit, found) in self.sums.items():
             if hit is None or found is None:
@@ -132,6 +139,11 @@ class _Record:
                 raise Unreadable(f"{source}: {hit} hit of {found} {metric}")
             units = self.units.get(metric)
             own = (sum(map(bool, (units or {}).values())), len(units or {}))
+            credited = metric is BRANCHES and not self.numbered
+            if credited and hit - own[0] == found - own[1] > 0:
+                # coverage.py counts a branch that cannot be taken as taken and
+                # names none for it: its count stands.
+                units = self.units.pop(metric, None) and None
             if units is not None and (hit, found) != own:
                 raise Unreadable(
                     f"{source}: the record counts {hit} of {found} {metric} and "
@@ -139,6 +151,8 @@ class _Record:
                 )
             if units is None and found:
                 self._once(once, metric, (hit, found))
+        if self.numbered and BRANCHES in self.units:
+            self.held.named.unproven.add(BRANCHES)
         for metric, units in self.units.items():
             self._once(once, metric, None)
             for key, ran in units.items():
@@ -153,6 +167,8 @@ class _Record:
             if units is not None:
                 self.units[FUNCTIONS] = units
                 self.held.way(FUNCTIONS, self.source, way)
+                if not self.functions.proven(way, named):
+                    self.held.named.unproven.add(FUNCTIONS)
         counts, lines = self.sums.get(LINES), self.units.get(LINES)
         if len(said) != 2 or lines is None or counts is None or None in counts:
             return
@@ -170,7 +186,7 @@ class _Record:
         place = (self.source, metric)
         if place in once and (counts or once[place]):
             raise Unreadable(
-                f"{self.source[:80]}: two records give its {metric}, and one of "
+                f"{shown(self.source)}: two records give its {metric}, and one of "
                 "them only counts, so they cannot be merged"
             )
         once[place] = counts

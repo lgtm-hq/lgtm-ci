@@ -1,0 +1,16 @@
+SF:sample_arms.py
+DA:4,1
+DA:6,1
+DA:7,0
+DA:8,1
+LF:4
+LH:3
+FN:5,8,pick
+FNDA:1,pick
+FNF:1
+FNH:1
+BRDA:6,0,jump to line 7,0
+BRDA:6,0,jump to line 8,1
+BRF:2
+BRH:1
+end_of_record

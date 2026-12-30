@@ -78,12 +78,13 @@ class Folders:
                 return form
         return self.given.text("TESTS_ROOT") or str(self.given.root)
 
-    def relative(self, raw: bytes) -> bytes:
-        """Return a file whose paths in the workspace are written from it."""
-        for form, sign in self._signs.items():
-            if not sign:
-                raw = raw.replace(f"{form}/".encode(), b"")
-        return raw
+    def workspaces(self) -> list[str]:
+        """Return the workspace in every form a file of this runner may name it.
+
+        A coverage file names its source files by paths. Which of them lie in
+        the workspace, and where, is said in one place: ``coverage_paths``.
+        """
+        return [form for form, sign in self._signs.items() if not sign]
 
     def text(self, value: str) -> str:
         """Return a text without the folders of the runner."""

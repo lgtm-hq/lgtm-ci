@@ -120,50 +120,74 @@ the same folder (`coverage_read.py`), and no workflow uses it yet.
 - **A total of 0 is no figure.** A report of no code is "nothing to measure", neither 0% nor 100%.
 - **"None" is not "not measured".** Code may have no branch or no function. The record says so with
   a total of 0, and only where the tool counts that as complete: Istanbul's 100 for 0 of 0 and its
-  empty maps, coverage.py with branch coverage on, and a Cobertura `branch-rate` of 1. LCOV's
-  `BRF:0` and a rate of 0 are also written by tools that never looked, so they are no metric.
+  empty maps, coverage.py with branch coverage on, and a Cobertura `branch-rate` of 1 in a
+  report whose lines say whether they are a branch. LCOV's `BRF:0` and a rate of 0 are also
+  written by tools that never looked, so they are no metric. kcov always writes 0 of 0 with a
+  rate of 1 and marks no line: it does not measure branches, and a threshold on what a tool
+  does not measure is an error that says so, never a pass.
 - **An empty, cut-off, foreign or contradictory file is unreadable.** It gives a reason that
   names the file, never a number.
 - **That is the limit too.** The readers catch a file that is cut off, broken or contradicts
   itself. A file somebody changed by hand so that it still agrees with itself is reported as
   it reads.
 
-Several files are the shards of one run. They are merged unit by unit: the same line in two files
-is one line, covered when either file covered it. Totals are never added, because the totals of
-shards overlap. Where a format gives a metric only as a total, its files are refused together,
-and the reason says what to do instead:
+Several files are the shards of one run. They are joined unit by unit: the same line in two
+files is one line, covered when either file covered it. Totals are never added, because the
+totals of shards overlap.
 
-- Bun's LCOV file only counts its functions, and Bun keeps no data of its own: run the tests in
-  one job or hand in the reports one by one. llvm-cov can merge its own data.
-- Istanbul's `coverage-summary.json` holds totals: hand in `coverage-final.json` or `lcov.info`.
-- Every other tool merges its own data into one report.
-
-Source files are compared by their path. The caller passes the job's workspace (`root`), and
-paths below it become relative to it. An absolute path that is not named by every shard is
-refused: two machines name one file in two ways, and it would count twice.
-
-- **A name alone is not a file.** A Cobertura report names its files below a source folder, and
-  a name is read below that folder: two packages of a workspace that each hold a `util.py` stay
-  two files. A report with several source folders cannot say below which one a name is, so it
-  is read alone and is no shard.
-- **LCOV and coverage.py's JSON give a name and no folder.** A name that does not start at a
-  root is a name below the workspace. A tool that ran inside a package must write its names
-  from the workspace, or its reports are handed in one by one.
+- **A line has its number; a branch or a function often has none.** Two files join a metric only
+  where the files themselves prove that a unit is the same in both. What they cannot join is
+  left out and not judged: the lines are, and one sentence in the report says what to hand in
+  instead. A threshold on a metric that is left out is an error, never a pass and never a
+  failure of the code.
+- **Where not even the lines can be joined, the files are refused together:** a summary of
+  Istanbul and an older coverage.py report hold them as totals, and a JaCoCo report does not
+  say which module a package is in.
+- **A file that no test loaded gives way.** c8 with `--all` lists such a file with one made-up
+  statement, marked `all`. A shard that loaded the file has its real map, and that one counts,
+  in any order, as in the tool's own merge. Where no shard loaded it, it counts as not run.
 - **Istanbul numbers what it counts,** and only the maps of the same file say where a number
-  is. Shards whose maps of a source file differ are refused together: instrument every shard
-  alike, or merge them with Istanbul's own tools.
+  is. Shards whose real maps of a source file differ are refused together: instrument every
+  shard alike, or merge them with Istanbul's own tools.
 
-| Format                                 | Recognised by                       | Metrics it can hold                                         | Shards can be merged                                                     |
-| -------------------------------------- | ----------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
-| LCOV tracefile                         | text that starts `TN:` or `SF:`     | lines, branches, functions                                  | yes, except a metric a record only counts                                |
-| Go cover profile                       | text that starts `mode:`            | statements                                                  | yes                                                                      |
-| coverage.py JSON                       | JSON with `meta` and `totals`       | lines; with branch coverage branches and lines and branches | yes from 7.14 on, where no file counts what it does not list (see below) |
-| Istanbul, `coverage-final.json`        | JSON with a `statementMap` per file | lines, branches, functions, statements                      | yes, where every shard has the same maps of a source file                |
-| Istanbul, `coverage-summary.json`      | JSON with figures under `total`     | lines, branches, functions, statements                      | no: it holds totals only                                                 |
-| Cobertura XML (coverage.py, kcov, ...) | XML with the root `<coverage>`      | lines, branches                                             | lines yes; no as soon as it holds branches                               |
-| JaCoCo XML                             | XML with the root `<report>`        | lines, branches, functions, instructions                    | no: merge JaCoCo's `.exec` files instead                                 |
+A source file is the same in two files exactly when both paths lead to the same place below
+the workspace. One place decides that (`coverage_paths.py`), and it runs on the worker that
+wrote the file: before a coverage file leaves its worker, every path in it is written from the
+workspace, so no folder of a runner reaches a record, a reason or a report.
 
-- LCOV: bun writes the number of functions without naming them, so its functions cannot be merged.
+- **A path is kept as it is written.** `src` and the same name with a space after it are two
+  folders. A path starts at a root, at a drive or at a share of a network, with either slash on
+  Windows, or it starts nowhere and is then a path below the workspace. The workspace itself is
+  a folder like any below it.
+- **A name alone is not a file.** A Cobertura report names its files below a source folder, and
+  a name is read below that folder: two packages that each hold a `util.py` stay two files. A
+  report with several source folders cannot say below which one a name is, so it is no shard.
+- **LCOV and coverage.py's JSON give a name and no folder.** A tool that ran inside a package
+  must write its names from the workspace, or its reports are handed in one by one.
+- **A file outside the workspace has no place.** It is the same file only where every shard
+  names it alike; else the files are refused, and the reason does not print the path.
+
+What proves that a branch or a function is the same in two LCOV files:
+
+| What                  | Proven for                                   | Why                                                                              |
+| --------------------- | -------------------------------------------- | -------------------------------------------------------------------------------- |
+| lines                 | every tool                                   | a line has its number                                                            |
+| branches              | coverage.py                                  | it names a branch in words, as `jump to line 7`                                  |
+| branches              | no other tool                                | Istanbul, c8, Deno, Node, gcov, lcov and llvm-cov number them anew in every file |
+| functions by line     | llvm-cov, lcov 2, and one function to a line | the record counts one function for each line on which one begins                 |
+| functions by name     | coverage.py, Deno, gcov, named functions     | the name and the line come from the source                                       |
+| functions, not proven | Istanbul and c8 without a name; Bun          | `(anonymous_0)` is a number of that one file; Bun only counts its functions      |
+
+| Format                                 | Recognised by                       | Metrics it can hold                                         | Shards can be merged                                                                                          |
+| -------------------------------------- | ----------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| LCOV tracefile                         | text that starts `TN:` or `SF:`     | lines, branches, functions                                  | lines yes; branches and functions where the files prove them (see above)                                      |
+| Go cover profile                       | text that starts `mode:`            | statements                                                  | yes                                                                                                           |
+| coverage.py JSON                       | JSON with `meta` and `totals`       | lines; with branch coverage branches and lines and branches | yes; a metric that a file only counts is left out, and lines that it only counts refuse the files (see below) |
+| Istanbul, `coverage-final.json`        | JSON with a `statementMap` per file | lines, branches, functions, statements                      | yes, where every shard that loaded a source file has the same maps of it                                      |
+| Istanbul, `coverage-summary.json`      | JSON with figures under `total`     | lines, branches, functions, statements                      | no: it holds totals only                                                                                      |
+| Cobertura XML (coverage.py, kcov, ...) | XML with the root `<coverage>`      | lines, branches                                             | lines yes; its branches are left out                                                                          |
+| JaCoCo XML                             | XML with the root `<report>`        | lines, branches, functions, instructions                    | no: merge JaCoCo's `.exec` files instead                                                                      |
+
 - Istanbul's full report has no lines of its own. A line is counted as Istanbul counts it: where
   a statement starts, covered when one of these statements ran.
 - Cobertura gives branches as a count per line, and JaCoCo gives instructions and branches so.
@@ -210,22 +234,22 @@ figures counted by hand. An allowance has three parts: the tool, what in the fil
 tool, and the exact range its way of counting can give. Outside that range the file is refused,
 and the damage run changes files inside these ranges on purpose.
 
-| Tool                   | Format    | What proves it                                                                                          | What its way of counting can give                                                                                                                                                                                                                                    | What the reader does                                                                                   |
-| ---------------------- | --------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| llvm-cov               | LCOV      | a function name as rustc writes it                                                                      | `LF` and `LH` count a line once for every function it lies in. Real files show where: on the first and the last line of a closure, when the function around it has code there too. So two more counts for every nested function, as lines that ran only where it ran | the lines named are the figure                                                                         |
-| llvm-cov               | LCOV      | a function name as rustc writes it                                                                      | functions by line and column: on each line at least one and at most its names, those that ran and the others apart                                                                                                                                                   | `FNF` and `FNH` stand; shards cannot be merged for functions                                           |
-| llvm-cov, lcov 2       | LCOV      | `FNF` and `FNH` are exactly the count by line                                                           | the names that begin on one line are one function                                                                                                                                                                                                                    | counts functions by line                                                                               |
-| Istanbul               | LCOV      | `FNF` and `FNH` are exactly the count by name                                                           | two functions that begin on one line are two                                                                                                                                                                                                                         | counts functions by name and line                                                                      |
-| lcov 2                 | LCOV      | `FNL` and `FNA` lines                                                                                   | names a function by an index                                                                                                                                                                                                                                         | reads them like `FN` and `FNDA`                                                                        |
-| coverlet               | Cobertura | the rate is, digit for digit, the binary fraction of its percentage cut to two decimals                 | `0.5832999999999999` for 7 of 12                                                                                                                                                                                                                                     | reads 58.33                                                                                            |
-| Istanbul, older        | Cobertura | `NaN` as a rate                                                                                         | 0 divided by 0, and only that                                                                                                                                                                                                                                        | no rate and no figure                                                                                  |
-| gcovr                  | Cobertura | the DTD named by its address in Cobertura's repository                                                  | nothing differs                                                                                                                                                                                                                                                      | accepts that one address and never fetches it                                                          |
-| coverage.py before 6.5 | JSON      | `meta.version`                                                                                          | a file counts its branches and lists none                                                                                                                                                                                                                            | reads them as totals that must fit the report's totals; shards cannot be merged                        |
-| coverage.py            | JSON      | the summary of a file counts as many more branches taken as it counts more branches than the file lists | `# pragma: no branch`: a branch that cannot be taken counts as taken and is in no list                                                                                                                                                                               | reads the branches of the summary as totals that must fit the report's totals; shards cannot be merged |
-| coverage.py up to 7.13 | JSON      | `meta.version`                                                                                          | the docstring of a module and of each class ran and is no statement, so more lines ran than the summary counts; the missing lines are all of them                                                                                                                    | the lines of the summary are the figure, as totals; shards cannot be merged                            |
-| gocover-cobertura      | Cobertura | nothing needed                                                                                          | every line a block of Go touches is a line                                                                                                                                                                                                                           | reads lines; Go's own profile gives statements                                                         |
-| Go with `-coverpkg`    | profile   | nothing needed                                                                                          | every block once for each package's tests                                                                                                                                                                                                                            | a block named again is the same block                                                                  |
-| Kotlin with JaCoCo     | JaCoCo    | nothing needed                                                                                          | a default argument is a method of its own                                                                                                                                                                                                                            | counts it, as JaCoCo does                                                                              |
+| Tool                   | Format    | What proves it                                                                                          | What its way of counting can give                                                                                                                                                                                                                                    | What the reader does                                                                                                              |
+| ---------------------- | --------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| llvm-cov               | LCOV      | a function name as rustc writes it                                                                      | `LF` and `LH` count a line once for every function it lies in. Real files show where: on the first and the last line of a closure, when the function around it has code there too. So two more counts for every nested function, as lines that ran only where it ran | the lines named are the figure                                                                                                    |
+| llvm-cov               | LCOV      | a function name as rustc writes it                                                                      | functions by line and column: on each line at least one and at most its names, those that ran and the others apart                                                                                                                                                   | `FNF` and `FNH` stand; shards cannot be merged for functions                                                                      |
+| llvm-cov, lcov 2       | LCOV      | `FNF` and `FNH` are exactly the count by line                                                           | the names that begin on one line are one function                                                                                                                                                                                                                    | counts functions by line                                                                                                          |
+| Istanbul               | LCOV      | `FNF` and `FNH` are exactly the count by name                                                           | two functions that begin on one line are two                                                                                                                                                                                                                         | counts functions by name and line                                                                                                 |
+| lcov 2                 | LCOV      | `FNL` and `FNA` lines                                                                                   | names a function by an index                                                                                                                                                                                                                                         | reads them like `FN` and `FNDA`                                                                                                   |
+| coverlet               | Cobertura | the rate is, digit for digit, the binary fraction of its percentage cut to two decimals                 | `0.5832999999999999` for 7 of 12                                                                                                                                                                                                                                     | reads 58.33                                                                                                                       |
+| Istanbul, older        | Cobertura | `NaN` as a rate                                                                                         | 0 divided by 0, and only that                                                                                                                                                                                                                                        | no rate and no figure                                                                                                             |
+| gcovr                  | Cobertura | the DTD named by its address in Cobertura's repository                                                  | nothing differs                                                                                                                                                                                                                                                      | accepts that one address and never fetches it                                                                                     |
+| coverage.py before 6.5 | JSON      | `meta.version`                                                                                          | a file counts its branches and lists none                                                                                                                                                                                                                            | reads them as totals that must fit the report's totals; shards join their lines and leave the branches out                        |
+| coverage.py            | JSON      | the summary of a file counts as many more branches taken as it counts more branches than the file lists | `# pragma: no branch`: a branch that cannot be taken counts as taken and is in no list                                                                                                                                                                               | reads the branches of the summary as totals that must fit the report's totals; shards join their lines and leave the branches out |
+| coverage.py up to 7.13 | JSON      | `meta.version`                                                                                          | the docstring of a module and of each class ran and is no statement, so more lines ran than the summary counts; the missing lines are all of them                                                                                                                    | the lines of the summary are the figure, as totals; shards cannot be merged                                                       |
+| gocover-cobertura      | Cobertura | nothing needed                                                                                          | every line a block of Go touches is a line                                                                                                                                                                                                                           | reads lines; Go's own profile gives statements                                                                                    |
+| Go with `-coverpkg`    | profile   | nothing needed                                                                                          | every block once for each package's tests                                                                                                                                                                                                                            | a block named again is the same block                                                                                             |
+| Kotlin with JaCoCo     | JaCoCo    | nothing needed                                                                                          | a default argument is a method of its own                                                                                                                                                                                                                            | counts it, as JaCoCo does                                                                                                         |
 
 Nothing differs in the Cobertura reports of PHPUnit, Istanbul, SimpleCov and cargo-llvm-cov,
 the LCOV files of Deno, Dart and coverage.py, the aggregated JaCoCo report of Gradle, and

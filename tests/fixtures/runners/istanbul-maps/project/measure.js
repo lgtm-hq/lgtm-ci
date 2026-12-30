@@ -1,34 +1,43 @@
-// Instrument shape.js with one method left out, run it and write
-// Istanbul's coverage of that run. Two such runs number their counters
+// Instrument shape.js with one method left out, run it and write Istanbul's
+// coverage of that run as JSON and as LCOV. Two such runs number their counters
 // differently, which Istanbul's own merge knows and a sum of counters does not.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import libCoverage from "istanbul-lib-coverage";
 import { createInstrumenter } from "istanbul-lib-instrument";
+import libReport from "istanbul-lib-report";
+import reports from "istanbul-reports";
 
-const HINT = "/* istanbul ignore next */ ";
 const file = resolve("shape.js");
+// What each run leaves out, and which way it takes through the method middle.
+const RUNS = { first: true, last: false };
 
-function measured(skipped) {
-  const source = readFileSync(file, "utf8").replace(`  ${skipped}()`, `  ${HINT}${skipped}()`);
-  const code = createInstrumenter().instrumentSync(source, file);
-  const context = vm.createContext({});
-  vm.runInContext(code, context);
-  return context.__coverage__;
+function measured(skipped, oneLine) {
+  const written = readFileSync(file, "utf8");
+  const source = oneLine ? written.replace(/\n\s*/g, " ") : written;
+  const instrumenter = createInstrumenter({ ignoreClassMethods: [skipped] });
+  const context = vm.createContext({ yes: RUNS[skipped] });
+  vm.runInContext(instrumenter.instrumentSync(source, file), context);
+  return libCoverage.createCoverageMap(context.__coverage__);
 }
 
-function summary(coverage) {
-  const total = libCoverage.createCoverageMap(coverage).getCoverageSummary();
-  return ["statements", "functions", "lines"]
+function summary(map) {
+  const total = map.getCoverageSummary();
+  return ["statements", "branches", "functions", "lines"]
     .map((name) => `${name} ${total[name].covered}/${total[name].total}`)
     .join(", ");
 }
 
-const [skipped, out] = process.argv.slice(2);
-const own = measured(skipped);
-writeFileSync(out, JSON.stringify(own));
-console.log(`${skipped} left out: ${summary(own)}`);
-const both = libCoverage.createCoverageMap(measured("first"));
-both.merge(measured("last"));
-console.log(`Istanbul's own merge of both runs: ${summary(both.toJSON())}`);
+const [which, out, shape] = process.argv.slice(2);
+const oneLine = shape === "one-line";
+const both = measured("first", oneLine);
+both.merge(measured("last", oneLine));
+const map = which === "merged" ? both : measured(which, oneLine);
+const context = libReport.createContext({ dir: out, coverageMap: map });
+for (const kind of ["json", "lcovonly"]) {
+  reports.create(kind, { projectRoot: resolve(".") }).execute(context);
+}
+const said = which === "merged" ? "both runs" : `${which} left out`;
+console.log(`${said}: ${summary(map)}`);
+console.log(`Istanbul's own merge of both runs: ${summary(both)}`);

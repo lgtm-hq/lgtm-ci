@@ -1,9 +1,11 @@
 {
   "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
-  "command": "cover run check_gate.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover report -m",
+  "command": "cover run check_gate.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m",
   "exit_code": 0,
   "files": {
     "coverage.json": "3848a8442e1bfe6c12b98a970121f0515e3531f4ba4c29f5089eed80342fac80",
-    "terminal.txt": "56eb753865e3be9500daa170fe2991a77622671d81d583683d39697ff7535f21"
+    "coverage.lcov": "78100ab38606fbb2f6486c5230e5070ccbafa2fd020423f8f3be137c15245019",
+    "coverage.xml": "2096c92b97bb85cafd95062908a4bcc6d1b5d8f141fa93a6c49a49da58e3c9c6",
+    "terminal.txt": "b6707b839f87dabdae302d342fdc59ba6204880a30add28eec5eb711c85a488b"
   }
 }

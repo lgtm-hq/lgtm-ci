@@ -1,0 +1,13 @@
+{
+  "image": "docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c",
+  "setup": "npm install --no-audit --no-fund --no-package-lock --loglevel=error",
+  "versions": "node --version && npx c8 --version",
+  "each": "REPORTS=\"--all --include=target.cjs --reporter=json --reporter=lcovonly --reporter=text-summary --reports-dir=$OUT\"; shard() { npx c8 $REPORTS --temp-directory=\"/tmp/raw-$1\" node check.cjs \"$1\"; }; raw() { npx c8 --all --include=target.cjs --reporter=json --reports-dir=\"/tmp/alone-$1\" --temp-directory=\"/tmp/raw-$1\" node check.cjs \"$1\"; }; merged() { raw \"$1\" && raw \"$2\" && rm -rf /tmp/both && mkdir /tmp/both && cp \"/tmp/raw-$1\"/* \"/tmp/raw-$2\"/* /tmp/both/ && npx c8 report $REPORTS --temp-directory=/tmp/both; }",
+  "cases": {
+    "yes": "shard yes",
+    "no": "shard no",
+    "none": "shard none",
+    "merged-yes-no": "merged yes no",
+    "merged-yes-none": "merged yes none"
+  }
+}

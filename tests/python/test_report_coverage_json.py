@@ -285,15 +285,15 @@ def test_shards_of_coverage_py_merge_lines_and_branches_one_by_one() -> None:
     )
 
 
-def test_shards_of_an_older_coverage_py_are_refused_with_the_way_out() -> None:
-    """What a file only counts is a total, and the totals of shards overlap."""
+def test_shards_of_an_older_coverage_py_join_lines_and_say_the_way_out() -> None:
+    """What a file only counts is a total: not joined, not judged, and said so."""
     old = aged(coverage_py(True, UNLISTED, percent_covered=50.0, **COUNTS), "6.2")
     twice = sample.shards(old, old)
-    assert_that(twice.metrics).is_none()
+    assert_that(sample.figures(twice)).is_equal_to({"lines": (1, 2, None)})
     assert_that(twice.reason).is_equal_to(
-        "2 files: 2 coverage.py files cannot be merged: they give branches, lines "
-        "and branches only as totals, and the totals of shards overlap. Merge the "
-        "tool's own data and hand in one report."
+        "Branches cannot be joined across 2 coverage.py files and are not judged: "
+        "the files do not say which of them is the same in both. Merge the tool's "
+        "own data and hand in one report."
     )
 
 
@@ -339,7 +339,8 @@ def test_shards_of_istanbul_are_merged_by_path_below_the_root() -> None:
     ]
     apart = sample.shards(*parts)
     assert_that(apart.state).is_equal_to(sample.STATE.UNREADABLE)
-    assert_that(apart.reason).contains("2 absolute paths not named by every file")
+    assert_that(apart.reason).contains("2 source files outside the workspace")
+    assert_that(apart.reason).does_not_contain("runner-")
     same = [part.replace("/runner-1/", "/runner-0/") for part in parts]
     merged = sample.shards(*same, root="/runner-0")
     assert_that(sample.figures(merged)).is_equal_to({"statements": (2, 2, None)})

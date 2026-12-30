@@ -251,7 +251,7 @@ def coverage(given: Given, found: Found) -> Coverage:
     if not given.flag("COVERAGE"):
         return Coverage(state=CoverageState.NOT_REQUESTED)
     form = given.pick("COVERAGE_FORMAT", coverage_read.Format)
-    root = Folders(given).root_in(raw for _, raw in found.files)
+    root = Folders(given).workspaces()
     got = _read(
         found,
         lambda why: Coverage(state=CoverageState.UNREADABLE, reason=why),

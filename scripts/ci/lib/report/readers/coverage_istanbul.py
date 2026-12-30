@@ -23,6 +23,7 @@ from decimal import Decimal
 from typing import Any
 
 from ..declare import MetricName
+from .coverage_paths import shown
 from .coverage_units import Held, digits, whole
 from .values import Unreadable, may, need
 
@@ -56,7 +57,7 @@ def summary(data: dict[str, Any]) -> Held:
     ``total`` is the sum of the files beside it, and is compared with them.
     """
     held, total = Held(), need(data, "total", dict)
-    files = [(path[:80], entry) for path, entry in data.items() if path != "total"]
+    files = [(shown(path), entry) for path, entry in data.items() if path != "total"]
     for metric in FOUR:
         covered = whole_of = 0
         for path, entry in files:
@@ -103,14 +104,16 @@ def final(data: dict[str, Any]) -> Held:
     held = Held()
     for path, entry in data.items():
         if not isinstance(entry, dict):
-            raise Unreadable(f"{path[:80]} is not an object")
+            raise Unreadable(f"{shown(path)} is not an object")
         maps = {hit: need(entry, mapped, dict) for hit, mapped in MAPS.items()}
         hits = {hit: need(entry, hit, dict) for hit in MAPS}
         for hit, mapped in MAPS.items():
             if maps[hit].keys() != hits[hit].keys():
-                why = f"{path[:80]}: {mapped} and {hit} do not name the same"
+                why = f"{shown(path)}: {mapped} and {hit} do not name the same"
                 raise Unreadable(why)
         held.named.numbered[path] = _digest(maps)
+        if entry.get("all") is True:  # c8 --all: listed, and never loaded
+            held.named.standing_in.add(path)
         for name, ran in hits["s"].items():
             held.hit(STATEMENTS, (path, name), _hits(ran))
             line = _start(maps["s"][name])
@@ -124,7 +127,7 @@ def final(data: dict[str, Any]) -> Held:
             if not isinstance(arms, list) or (
                 isinstance(places, list) and len(places) != len(arms)
             ):
-                why = f"branch {name[:40]} of {path[:80]} does not fit its map"
+                why = f"branch {name[:40]} of {shown(path)} does not fit its map"
                 raise Unreadable(why)
             for index, ran in enumerate(arms):
                 held.hit(BRANCHES, (path, name, index), _hits(ran))

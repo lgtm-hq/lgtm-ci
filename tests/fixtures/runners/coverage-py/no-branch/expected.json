@@ -1,12 +1,33 @@
 {
   "terminal": [
     "ok opens",
+    "Wrote LCOV report",
     "sample_gate.py       7      1      2      0    89%   14",
     "TOTAL                7      1      2      0    89%"
   ],
   "exit_code": 0,
-  "tests": { "passed": 1, "total": 1 },
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
   "duration": false,
-  "coverage": { "lines": [6, 7], "branches": [2, 2], "lines_and_branches": [8, 9] },
-  "note": "The script prints its own result. Counted in project/sample_gate.py: 7 statements, of which the body of unused (line 14) is not run. The check of the key has two branches and only the true one is ever taken; the mark 'pragma: no branch' tells coverage.py that the other cannot happen, so it counts 2 of 2 and lists the one branch that ran and none as missing."
+  "coverage": {
+    "lines": [
+      6,
+      7
+    ],
+    "branches": [
+      2,
+      2
+    ],
+    "lines_and_branches": [
+      8,
+      9
+    ],
+    "functions": [
+      1,
+      2
+    ]
+  },
+  "note": "The script prints its own result. Counted in project/sample_gate.py: 7 statements, of which the body of unused (line 14) is not run. The check of the key has two branches and only the true one is ever taken; the mark 'pragma: no branch' tells coverage.py that the other cannot happen, so it counts 2 of 2 and lists the one branch that ran and none as missing. Only coverage.lcov counts functions: unused is not called."
 }

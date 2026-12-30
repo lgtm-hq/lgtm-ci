@@ -145,7 +145,7 @@ UNREADABLE = [
     ),
     (
         lines("SF:a.js", *ANONYMOUS, "FNDA:0,<anonymous>", "FNDA:1,<anonymous>", END),
-        "<anonymous> begins on 2 lines and has more hit counts than that",
+        "<anonymous> begins 2 times and has more hit counts than that",
     ),
     (lines("SF:a.c", "DA:1," + "9" * 21, END), "DA is not a whole number of at most"),
     (lines("mode: set", "a.go:1.1,2.2 1"), "line 2 is no block of a cover profile"),
@@ -294,27 +294,28 @@ def test_shards_are_merged_by_the_path_of_each_source_file(
 
 
 @pytest.mark.parametrize(
-    ("first", "second", "root", "odd", "named"),
+    ("first", "second", "root", "odd"),
     [
         # Two machines, two names for one file: adding them would count it twice.
-        ("/r1/src/a.c", "/r2/src/a.c", None, "2 absolute paths", "/r1/src/a.c"),
-        ("/r1/src/a.c", "/r2/src/a.c", "/r1", "1 absolute path", "/r2/src/a.c"),
+        ("/r1/src/a.c", "/r2/src/a.c", None, "2 source files"),
+        ("/r1/src/a.c", "/r2/src/a.c", "/r1", "1 source file"),
         # Without the root nobody can tell two files from one file named twice.
-        ("/w/src/a.c", "/w/src/b.c", None, "2 absolute paths", "/w/src/a.c"),
-        ("C:\\w\\a.c", "D:\\w\\a.c", None, "2 absolute paths", "C:/w/a.c"),
+        ("/w/src/a.c", "/w/src/b.c", None, "2 source files"),
+        ("C:\\w\\a.c", "D:\\w\\a.c", None, "2 source files"),
+        (r"\\one\w\a.c", r"\\two\w\a.c", "/w", "2 source files"),
     ],
 )
 def test_shards_that_name_absolute_paths_differently_are_refused(
-    first: str, second: str, root: str | None, odd: str, named: str
+    first: str, second: str, root: str | None, odd: str
 ) -> None:
-    """An absolute path that is not in every shard gives a reason and no sum."""
+    """A file outside that is not in every shard gives a reason without its path."""
     coverage = sample.shards(_record(first, 1, 0), _record(second, 0, 1), root=root)
     assert_that(coverage.state).is_equal_to(sample.STATE.UNREADABLE)
     assert_that(coverage.metrics).is_none()
     assert_that(coverage.reason).is_equal_to(
-        f"2 files: 2 lcov files cannot be merged: {odd} not named by every file, "
-        f"such as {named}, so one source file could count twice. Hand in the "
-        "workspace of the job, so that paths can be compared."
+        f"2 files: 2 lcov files cannot be merged: {odd} outside the workspace, "
+        "not named by every file, could count twice. Hand in the workspace of the "
+        "job, so that paths can be compared."
     )
 
 

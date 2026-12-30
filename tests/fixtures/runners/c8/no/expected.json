@@ -1,0 +1,32 @@
+{
+  "terminal": [
+    "ok no",
+    "Branches     : 66.66% ( 2/3 )",
+    "Lines        : 100% ( 3/3 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      3,
+      3
+    ],
+    "branches": [
+      2,
+      3
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "statements": [
+      3,
+      3
+    ]
+  },
+  "note": "The script prints its own result. project/target.cjs has 3 lines and one function, and c8 counts every line of a file that was loaded as a statement. V8 counts 3 branches after one call: the body of the function and the arm that was taken ran, the other arm did not. This shard calls pick(false)."
+}

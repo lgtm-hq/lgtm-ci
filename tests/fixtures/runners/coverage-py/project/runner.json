@@ -2,10 +2,13 @@
   "image": "ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim@sha256:9e39bc6371dd6bbbff46f98f7228ad4aa0ba50a4082055908b4344f205c49e00",
   "setup": "uv venv --quiet --python 3.13 .venv && uv pip install --quiet --python .venv -r requirements.txt",
   "versions": ".venv/bin/python --version && .venv/bin/python -m pytest --version && .venv/bin/python -m coverage --version | head -1",
-  "each": "export COVERAGE_RCFILE=$PWD/coveragerc; cover() { .venv/bin/python -m coverage \"$@\"; }; package() { (cd \"packages/$1\" && unset COVERAGE_RCFILE && ../../.venv/bin/python -m coverage run --include=\"$PWD/util.py\" \"run_$1.py\" && ../../.venv/bin/python -m coverage xml -q -o \"$OUT/coverage.xml\" && ../../.venv/bin/python -m coverage report); }",
+  "each": "export COVERAGE_RCFILE=$PWD/coveragerc; cover() { .venv/bin/python -m coverage \"$@\"; }; reports() { cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m; }; package() { (cd \"packages/$1\" && unset COVERAGE_RCFILE && ../../.venv/bin/python -m coverage run --include=\"$PWD/util.py\" \"run_$1.py\" && ../../.venv/bin/python -m coverage xml -q -o \"$OUT/coverage.xml\" && ../../.venv/bin/python -m coverage report); }",
   "cases": {
     "combined": "cover run -m pytest -q test_sample_shapes.py && cover run -m pytest -q test_sample_words.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m",
-    "no-branch": "cover run check_gate.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover report -m",
+    "no-branch": "cover run check_gate.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m",
+    "arm-one": "cover run check_arms.py one && reports",
+    "arm-two": "cover run check_arms.py two && reports",
+    "arms-combined": "cover run check_arms.py one && cover run check_arms.py two && reports",
     "package-alpha": "package alpha",
     "package-beta": "package beta"
   }

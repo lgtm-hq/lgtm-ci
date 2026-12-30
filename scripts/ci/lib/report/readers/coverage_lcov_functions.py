@@ -46,6 +46,8 @@ _CRATE = re.compile(r"C(?:s[0-9A-Za-z]{1,16}_)?[0-9]{1,3}[A-Za-z_]")
 #: A name of rustc for a closure or a function inside a function. Its older
 #: names do not tell, so there every function may be one.
 _NESTED = re.compile(r"_RI?N[Cv]I?N[Cv]")
+#: A name that Istanbul or c8 made up, numbered anew in every file.
+_MADE_UP = re.compile(r"\((?:anonymous_[0-9]+|empty-report)\)")
 #: What tells the crates of two test binaries apart in a name of rustc.
 _CRATE_HASH = re.compile(r"Cs[0-9A-Za-z]{1,16}_")
 #: The hash that ends a name in rustc's older mangling.
@@ -81,12 +83,9 @@ class Functions:
     rust: bool = False
 
     def begin(self, name: str, place: int | str) -> bool:
-        """Note where a name begins, and tell whether that is a new place."""
-        places = self.begins.setdefault(name, [])
+        """Note where a name begins; every time it is named is one function."""
+        self.begins.setdefault(name, []).append(place)
         self.rust = self.rust or rust(name)
-        if isinstance(place, int) and place in places:
-            return False
-        places.append(place)
         return True
 
     def hit(self, name: str, hits: int) -> bool:
@@ -96,25 +95,41 @@ class Functions:
         return len(ran) > len(self.begins.get(name, ()))
 
     def named(self) -> dict[Key, int]:
-        """Return the hits of every function, by its name and its line."""
+        """Return the hits of every function: its name, its line and which it is.
+
+        Istanbul's own merge names two functions alike on one line, so a name
+        that begins several times is as many functions, in the order of the file.
+        """
         found: dict[Key, int] = {}
         for name in {**self.begins, **self.ran}:
             places = [
                 self.spots.get(at) if isinstance(at, str) else at
                 for at in self.begins.get(name, ())
             ] or [None]
-            several = len(set(places)) > 1
-            for place in places:
-                found.setdefault((name, place), 0)
+            for index, place in enumerate(places):
+                found[(name, place, index)] = 0
             for index, hits in enumerate(self.ran.get(name, ())):
-                if several and index >= len(places):
+                if index >= len(places) > 1:
                     raise Unreadable(
-                        f"{name[:40]} begins on {len(set(places))} lines and has "
-                        "more hit counts than that"
+                        f"{name[:40]} begins {len(places)} times and has more hit "
+                        "counts than that"
                     )
-                key = (name, places[index if several else 0])
+                key = (name, places[min(index, len(places) - 1)], index)
+                key = key if len(places) > 1 else (name, places[0], 0)
                 found[key] = min(found[key] + hits, MAX_COUNT)
         return found
+
+    def proven(self, way: str, named: dict[Key, int]) -> bool:
+        """Tell whether another file means the same functions by the same names.
+
+        Counted by line, a function is its line. Counted by name, it is its name
+        and its line, unless the tool made the name up for this one file, as
+        Istanbul's ``(anonymous_0)``.
+        """
+        made_up = any(
+            line is None or _MADE_UP.fullmatch(name) for name, line, _ in named
+        )
+        return way == "line" or not made_up
 
     def counted(
         self, named: dict[Key, int], said: list[int] | None
@@ -165,9 +180,9 @@ class Functions:
             The most that ``LH`` and ``LF`` may exceed the lines named, or None
             when nothing proves llvm-cov or a function has no line.
         """
-        if not self.rust or any(line is None for _, line in named):
+        if not self.rust or any(line is None for _, line, _ in named):
             return None
-        order = sorted({line for _, line in named})
+        order = sorted({line for _, line, _ in named})
         begun, ran = _nested(named)
         most_hit = most = 0
         for (line,), hits in lines.items():
@@ -186,7 +201,7 @@ def _nested(named: dict[Key, int]) -> tuple[list[int], list[int]]:
         The lines in order, and for each number of them how many of those ran.
     """
     inner: dict[str, tuple[int, int]] = {}
-    for (name, line), hits in named.items():
+    for (name, line, _), hits in named.items():
         if not name.startswith("_R") or _NESTED.match(name):
             plain = _CRATE_HASH.sub("C", name)  # one name for two test binaries
             inner[plain] = (line, max(hits, inner.get(plain, (0, 0))[1]))
@@ -199,7 +214,7 @@ def _nested(named: dict[Key, int]) -> tuple[list[int], list[int]]:
 def _by_line(named: dict[Key, int]) -> dict[Key, int] | None:
     """Return the hits of every line a function begins on, if all have a line."""
     lines: dict[Key, int] = {}
-    for (_, line), hits in named.items():
+    for (_, line, _), hits in named.items():
         if line is None:
             return None
         lines[(line,)] = min(lines.get((line,), 0) + hits, MAX_COUNT)

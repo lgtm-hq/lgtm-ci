@@ -34,7 +34,8 @@ from . import (
     coverage_lcov,
     coverage_py,
 )
-from .coverage_units import Held, coverage, digits
+from .coverage_join import coverage
+from .coverage_units import Held, digits
 from .values import MAX_JSON_BYTES, Unreadable, load
 
 FORMATS = "LCOV, Go's cover profile, coverage.py, Istanbul, Cobertura and JaCoCo"
@@ -129,15 +130,15 @@ def recognise(raw: bytes) -> tuple[Format, Callable[[], Held]]:
 def read(
     files: Sequence[tuple[str, bytes]],
     form: Format | None = None,
-    root: str | None = None,
+    root: str | Sequence[str] | None = None,
 ) -> Coverage:
     """Read the coverage files of one run.
 
     Args:
         files: Name and content of each: one file, or one per shard.
         form: The format the caller named, when it named one.
-        root: The job's workspace. Paths below it become relative to it, so
-            that the shards of one run name a source file alike.
+        root: The job's workspace, in every form its runner names it. A path
+            in it is a place below it, so that shards name a source file alike.
 
     Returns:
         The coverage part of a record. Without a file the state is ``missing``.

@@ -42,6 +42,7 @@ from .model import (
     Timing,
 )
 from .readers import Format
+from .readers.coverage_relocate import relocated
 from .readers.gather import Report
 from .tested import FlakyRule, Tests
 
@@ -204,15 +205,15 @@ def named(files: Mapping[str, bytes]) -> tuple[RawFile, ...]:
 def raw_coverage(given: Given, found: evidence.Found) -> dict[str, bytes]:
     """Return the coverage files of a shard, which ``report`` merges.
 
-    Totals of shards overlap, so its record alone is not enough. The files lose the
-    workspace of this runner: another one may have another.
+    Totals of shards overlap, so its record alone is not enough. Every path in the
+    files is written from the workspace of this runner: another one has another.
     """
     shard = place(given).group is Group.SHARDS and given.flag("COVERAGE")
     if not shard or given.flag("INTERRUPTED"):
         return {}
     folders = Folders(given)
     return {
-        f"{number}-{name.rpartition('/')[2]}": folders.relative(raw)
+        f"{number}-{name.rpartition('/')[2]}": relocated(raw, folders.workspaces())
         for number, (name, raw) in enumerate(found.files, 1)
     }
 

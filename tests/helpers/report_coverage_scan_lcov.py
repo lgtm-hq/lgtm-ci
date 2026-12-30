@@ -81,8 +81,11 @@ class Record:
         else:
             ended = len(parts) > 2 and parts[1].strip().isdigit()
             places = self.begins.setdefault(",".join(parts[2 if ended else 1 :]), [])
-            if whole(parts[0]) not in places:
-                places.append(whole(parts[0]))
+            places.append(whole(parts[0]))
+
+    def in_words(self) -> bool:
+        """Tell whether every branch is named in words, as coverage.py names them."""
+        return all(re.search("[A-Za-z]{2}", key[2]) for key in self.branches)
 
     def rust(self) -> bool:
         """Tell whether a name that begins here is one of rustc."""
@@ -102,13 +105,14 @@ class Record:
                 self.spots.get(at) if isinstance(at, str) else at
                 for at in self.begins.get(name, [])
             ] or [None]
-            apart = len(set(places)) > 1
-            for place in places:
-                found.setdefault((name, place), 0)
+            apart = len(places) > 1
+            for index, place in enumerate(places):
+                found[(name, place, index)] = 0
             for index, hits in enumerate(self.hits.get(name, [])):
                 if apart and index >= len(places):
                     raise Wrong("more hit counts than places of a name")
-                found[(name, places[index] if apart else places[0])] += hits
+                at = index if apart else 0
+                found[(name, places[at], at)] += hits
         return found
 
 
@@ -123,7 +127,7 @@ def _functions(record: Record) -> tuple[str, Units]:
     """Return how the record counts its functions, and the functions so counted."""
     named, sums = record.named(), record.sums
     lines: Units = {}
-    for (_, line), hits in named.items():
+    for (_, line, _), hits in named.items():
         lines[line] = lines.get(line, 0) + hits
     if not named or None in lines or "FNF" not in sums or "FNH" not in sums:
         return "name", named
@@ -143,7 +147,7 @@ def _twice(record: Record, said: Pair) -> bool:
     run for no more functions than ran. The numbers of the real file are in the
     tests of the readers.
     """
-    begun = [line for _, line in record.named()]
+    begun = [line for _, line, _ in record.named()]
     sums = record.sums
     if not record.rust() or None in begun or "FNF" not in sums or "FNH" not in sums:
         return False
@@ -151,6 +155,16 @@ def _twice(record: Record, said: Pair) -> bool:
     more_hit, more = said[0] - ran, said[1] - lines
     most_hit = ran * max(min(sums["FNF"], sums["FNH"]) - 1, 0)
     return bool(0 <= more_hit <= most_hit and more_hit <= more <= lines * sums["FNF"])
+
+
+def _credited(record: Record, said: Pair) -> bool:
+    """Tell whether coverage.py counts more branches taken than it names.
+
+    With "pragma: no branch" a branch that cannot be taken counts as taken and
+    is named nowhere: as many more are covered as there are more.
+    """
+    ran, named = tally(record.branches)
+    return record.in_words() and said[0] - ran == said[1] - named > 0
 
 
 def _close(
@@ -171,7 +185,9 @@ def _close(
         said = (
             pair(record.sums[hit], record.sums[found]) if hit in record.sums else None
         )
-        if named:
+        if named and said and metric == "branches" and _credited(record, said):
+            named = {}  # coverage.py's count of a branch it does not name stands
+        elif named:
             if not (metric == "lines" and said and _twice(record, said)):
                 same(said, tally(named))
             said = None

@@ -21,33 +21,22 @@ a figure, and no metric is worked out from another one.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
 from .. import figures
-from ..declare import MAX_COUNT, PERCENT, CoverageState, MetricName
-from ..measured import ALWAYS, Coverage, Metric, Metrics, Tool
-from .values import Unreadable, inside
+from ..declare import MAX_COUNT, PERCENT, MetricName
+from ..measured import Metric, Tool
+from .coverage_paths import shown
+from .values import Unreadable
 
 #: What identifies a unit: the file and, for example, the line.
 Key = tuple[Any, ...]
 #: Units of all files together, looked at while reading: memory stays bounded.
 MAX_UNITS = 5_000_000
-#: What to do instead when shards give a metric only as totals, where a tool
-#: has no data of its own to merge or writes a report that can be merged.
-ADVICE = {
-    "lcov": (
-        "Run the tests in one job or hand in the reports one by one; llvm-cov can "
-        "merge its own data instead."
-    ),
-    "istanbul": "Hand in coverage-final.json or lcov.info, which can be merged.",
-}
-OWN_DATA = "Merge the tool's own data and hand in one report."
 _COUNT = re.compile(r"[0-9]{1,9}")
 _HITS = re.compile(r"[0-9]{1,20}")
-_ABSOLUTE = re.compile(r"/|[A-Za-z]:/")
 
 
 @dataclass
@@ -61,6 +50,13 @@ class Named:
     numbered: dict[str, str] = field(default_factory=dict)
     #: Why the names of its source files compare with those of no other file.
     apart: str = ""
+    #: Metrics whose units the file numbers without proof of what they are: no
+    #: other file is known to mean the same by the same number.
+    unproven: set[MetricName] = field(default_factory=set)
+    #: Source files the tool lists although no test loaded them.
+    standing_in: set[str] = field(default_factory=set)
+    #: What several files could not join, said in a sentence for the report.
+    unjoined: str = ""
 
 
 @dataclass
@@ -89,7 +85,7 @@ class Held:
         other = self.named.ways.setdefault((metric, source), name)
         if other != name:
             raise Unreadable(
-                f"{source[:80]}: its {words(metric)} are named by {other} here and "
+                f"{shown(source)}: its {words(metric)} are named by {other} here and "
                 f"by {name} there, so they cannot be counted together"
             )
 
@@ -211,145 +207,3 @@ def digits(value: Decimal | int | None, name: str) -> str | None:
     if not re.fullmatch(PERCENT, text):
         raise Unreadable(f"{name} is no percentage from 0 to 100: {text[:40]}")
     return text
-
-
-def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
-    """Merge the files of shards unit by unit; one file stays as it is.
-
-    A unit is the same in two shards when both name its source file alike.
-    Paths below the root are compared relative to it. A path that stays
-    absolute proves nothing: shards on two machines name one file in two ways,
-    and it would count twice. So every shard must name the same absolute paths.
-    """
-    if len(parts) == 1:
-        return parts[0]
-    start = f"{len(parts)} {form} files cannot be merged: "
-    _mergeable(parts, form)
-    merged = Held(
-        measures=parts[0].measures,
-        tool=parts[0].tool if len({part.tool for part in parts}) == 1 else None,
-        none=set.intersection(*(part.none for part in parts)),
-    )
-    outside: list[set[str]] = []
-    short: dict[str, str] = {}
-    for part in parts:
-        outside.append(_taken(merged, part, short, root))
-        _ways(merged, part, short, start)
-        _numbered(merged, part, short, start)
-    odd = set.union(*outside) - set.intersection(*outside)
-    if odd:
-        raise Unreadable(
-            f"{start}{figures.number(len(odd), 'absolute path')} not named by "
-            f"every file, such as {min(odd)[:200]}, so one source file could count "
-            "twice",
-            "Hand in the workspace of the job, so that paths can be compared.",
-        )
-    return merged
-
-
-def _mergeable(parts: Sequence[Held], form: str) -> None:
-    """Refuse shards that give a metric only as a total, or measure differently."""
-    start = f"{len(parts)} {form} files cannot be merged: "
-    lone = {
-        name
-        for part in parts
-        for name, metric in part.said.items()
-        if figures.measured(metric) and name not in part.units
-    }
-    if lone:
-        names = ", ".join(words(name) for name in MetricName if name in lone)
-        raise Unreadable(
-            f"{start}they give {names} only as totals, and the totals of shards "
-            "overlap",
-            ADVICE.get(form, OWN_DATA),
-        )
-    apart = next((part.named.apart for part in parts if part.named.apart), "")
-    if apart:
-        raise Unreadable(f"{start}{apart}", OWN_DATA)
-    kinds = {part.measures for part in parts}
-    if len(kinds) > 1:
-        told = sorted(", ".join(map(words, kind or ())) or "nothing" for kind in kinds)
-        raise Unreadable(
-            f"{start}they do not measure the same. One measures "
-            f"{', another '.join(told)}"
-        )
-
-
-def _taken(
-    merged: Held, part: Held, short: dict[str, str], root: str | None
-) -> set[str]:
-    """Add the units of one shard, each under the short path of its source file.
-
-    Returns:
-        The paths of this shard that stay absolute.
-    """
-    outside = set()
-    for name, units in part.units.items():
-        for key, hits in units.items():
-            source = str(key[0]) if key else ""
-            if source not in short:
-                short[source] = inside(source, root)
-            source = short[source]
-            if _ABSOLUTE.match(source):
-                outside.add(source)
-            merged.hit(name, (source, *key[1:]), hits, part.weights.get(key, 1))
-    return outside
-
-
-def _ways(merged: Held, part: Held, short: dict[str, str], start: str) -> None:
-    """Keep how a shard names the units of each source file; all must agree."""
-    for (metric, source), way in part.named.ways.items():
-        try:
-            merged.way(metric, short.get(source, source), way)
-        except Unreadable as error:
-            raise Unreadable(f"{start}{error}") from None
-
-
-def _numbered(merged: Held, part: Held, short: dict[str, str], start: str) -> None:
-    """Refuse shards that number the counters of one source file differently.
-
-    Istanbul numbers statements, functions and branches as it instruments a
-    file. Two shards that did not instrument it alike give the same number to
-    two things, and adding them covers what never ran.
-    """
-    for source, digest in part.named.numbered.items():
-        name = short.get(source, source)
-        if merged.named.numbered.setdefault(name, digest) != digest:
-            raise Unreadable(
-                f"{start}{name[:200]}: the files number its statements, functions "
-                "and branches differently, so their counts do not add up",
-                "Instrument every shard alike, or merge them with Istanbul's own "
-                "tools and hand in one report.",
-            )
-
-
-def coverage(parts: Sequence[Held], form: str, root: str | None = None) -> Coverage:
-    """Return the coverage part of a record from the files of one run.
-
-    Args:
-        parts: What each file holds: one file, or one per shard.
-        form: The format of the files.
-        root: The job's workspace, by which the paths of shards are compared.
-
-    Returns:
-        The figures, or that there was nothing to measure.
-    """
-    held = joined(parts, form, root)
-    found = {
-        name: held.said.get(name) or held.count(name)
-        for name in MetricName
-        if name in held.said or name in held.units
-    }
-    measured = {
-        name.value: metric for name, metric in found.items() if figures.measured(metric)
-    }
-    none = {name.value: Metric(covered=0, total=0) for name in held.none - {*ALWAYS}}
-    if not measured:
-        state = CoverageState.NOTHING_TO_MEASURE
-        return Coverage(state=state, format=form, tool=held.tool)
-    return Coverage(
-        state=CoverageState.MEASURED,
-        format=form,
-        tool=held.tool,
-        metrics=Metrics(**{**none, **measured}),
-    )

@@ -33,6 +33,7 @@ from decimal import Decimal
 
 from ..declare import MetricName
 from ..measured import Metric
+from . import coverage_paths
 from .coverage_units import Held, Key, count, digits, times
 from .coverage_xml import COBERTURA, walk
 from .values import Unreadable, number
@@ -46,8 +47,6 @@ ROOT = {
 #: The digits a binary fraction gives exactly: a rate with more is one written out.
 EXACT = 15
 CLASSES = "the lines of the classes"
-#: A file name that is no name below a source folder: it starts at a root.
-_ROOTED = re.compile(r"/|[A-Za-z]:[\\/]")
 _CONDITIONS = re.compile(r"\(([0-9]{1,9})/([0-9]{1,9})\)")
 
 
@@ -63,6 +62,7 @@ def read(raw: bytes) -> Held:
     held, root, source = Held(), {}, [""]
     conditions: dict[Key, tuple[int, int]] = {}
     folders: list[str] = []
+    marked: set[str] = set()  # whether a line says if it is a branch
 
     def text(path: list[str], piece: str) -> None:
         """Take the name of a source folder."""
@@ -84,6 +84,7 @@ def read(raw: bytes) -> Held:
                 raise Unreadable("a class inside a class, so whose lines are these")
             source[0] = attributes.get("filename") or attributes.get("name") or ""
         elif path[-3:] == ["class", "lines", "line"]:
+            marked.update(name for name in attributes if name == "branch")
             key = (source[0], count(attributes.get("number"), "number of a line"))
             held.hit(LINES, key, times(attributes.get("hits"), "hits"))
             said = _CONDITIONS.search(attributes.get("condition-coverage", "(0/0)"))
@@ -93,8 +94,10 @@ def read(raw: bytes) -> Held:
                 conditions[key] = (int(said.group(1)), int(said.group(2)))
 
     walk(raw, COBERTURA, visit, lambda _path, _attributes: None, text)
-    _below(held, {folder.strip() for folder in folders} - {""})
+    _below(held, set(folders))
     _figures(held, root, conditions)
+    if not marked:
+        held.none.discard(BRANCHES)  # never looked for: 0 of 0 says nothing
     return held
 
 
@@ -141,9 +144,9 @@ def _below(held: Held, folders: set[str]) -> None:
     lines = held.units.get(LINES)
     if len(folders) != 1 or lines is None:
         return
-    folder = next(iter(folders)).rstrip("/")
+    folder = next(iter(folders))
     held.units[LINES] = {
-        (name if _ROOTED.match(name) else f"{folder}/{name}", line): ran
+        (coverage_paths.below(folder, name), line): ran
         for (name, line), ran in lines.items()
     }
 

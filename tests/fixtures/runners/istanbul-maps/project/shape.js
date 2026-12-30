@@ -1,15 +1,15 @@
 class Shape {
-  first() {
-    return 1;
+  first(yes) {
+    return yes ? 1 : 2;
   }
 
-  middle() {
-    return 2;
+  middle(yes) {
+    return yes ? 3 : 4;
   }
 
-  last() {
-    return 3;
+  last(yes) {
+    return yes ? 5 : 6;
   }
 }
 
-new Shape().middle();
+new Shape().middle(globalThis.yes);

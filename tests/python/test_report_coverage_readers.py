@@ -28,6 +28,8 @@ PY, JACOCO = (
 HELD = {
     ("bats", "cobertura.xml"): ("cobertura", "lines"),
     ("bun-test", "lcov.info"): ("lcov", "lines functions"),
+    ("c8", "coverage-final.json"): ("istanbul", ALL_FOUR),
+    ("c8", "lcov.info"): ("lcov", "lines branches functions"),
     ("coverage-py", "coverage.json"): ("coverage.py", PY),
     ("coverage-py", "coverage.lcov"): ("lcov", "lines branches functions"),
     ("coverage-py", "coverage.xml"): ("cobertura", "lines branches"),
@@ -43,6 +45,7 @@ HELD = {
     ("istanbul-cobertura", "cobertura.xml"): ("cobertura", "lines branches"),
     ("jacoco-gradle", "jacoco.xml"): ("jacoco", JACOCO),
     ("istanbul-maps", "coverage-final.json"): ("istanbul", ALL_FOUR),
+    ("istanbul-maps", "lcov.info"): ("lcov", "lines branches functions"),
     ("jest", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("jest", "coverage-summary.json"): ("istanbul", ALL_FOUR),
     ("jest", "lcov.info"): ("lcov", "lines branches functions"),
@@ -75,33 +78,20 @@ DIGITS = {
 }
 #: The metrics a file gives as totals and not unit by unit, where it holds them:
 #: with these, the files of two shards cannot be merged.
-TOTALS_ONLY = {
-    ("bun-test", "lcov.info"): "functions",
-    ("coverage-py", "coverage.xml"): "branches",
-    # One case of a tool: coverage.py credits a branch that it does not list.
-    "coverage-py/no-branch/coverage.json": "branches, lines and branches",
+REFUSED = {
     ("coverage-py-6", "coverage.json"): "lines, branches, lines and branches",
-    ("coverlet", "cobertura.xml"): "branches",
-    ("gcov", "cobertura.xml"): "branches",
-    ("istanbul-cobertura", "cobertura.xml"): "branches",
     ("jacoco-gradle", "jacoco.xml"): "branches, instructions",
     ("jest", "coverage-summary.json"): "lines, branches, functions, statements",
     ("junit-maven", "jacoco.xml"): "branches, instructions",
-    ("llvm-cov", "lcov.info"): "functions",
-    ("pytest", "coverage.xml"): "branches",
-    ("simplecov", "cobertura.xml"): "branches",
     ("vitest", "coverage-summary.json"): "lines, branches, functions, statements",
 }
 #: What a person can do then: a tool with data of its own can merge that.
 OWN_DATA = "Merge the tool's own data and hand in one report."
 WAY_OUT = {
-    # Bun has no data of its own; llvm-cov has.
-    "lcov": (
-        "Run the tests in one job or hand in the reports one by one; llvm-cov can "
-        "merge its own data instead."
-    ),
     "istanbul": "Hand in coverage-final.json or lcov.info, which can be merged.",
 }
+#: What two files of a format may fail to join; their lines they always join.
+NOT_JOINED = {"branches", "functions", "lines_and_branches"}
 FILES = sorted(
     path
     for path in RUNNERS.glob("*/*/**/*")
@@ -182,16 +172,21 @@ def test_the_tools_own_percentage_keeps_its_digits(
 
 @pytest.mark.parametrize("path", FILES, ids=IDS)
 def test_two_shards_of_the_same_file_never_add_up(path: Path) -> None:
-    """The same file twice is the same coverage, or it is refused: never a sum."""
+    """The same file twice gives the same figures, fewer of them, or none: never a sum.
+
+    Lines are always joined. What a format cannot join is left out with a
+    sentence, and a format that holds nothing but totals is refused.
+    """
     twice = sample.coverage_read.read([(path.name, path.read_bytes())] * 2)
-    case = str(path.relative_to(RUNNERS))
-    lone = TOTALS_ONLY.get(case) or TOTALS_ONLY.get(_kind(path), "")
-    if not set(lone.replace(" and ", "_and_").split(", ")) <= _truth(path).keys():
-        assert_that(_figures(twice)).is_equal_to(_truth(path))
+    lone, form = REFUSED.get(_kind(path)), HELD[_kind(path)][0]
+    if lone is None:
+        truth, shown = _truth(path), _figures(twice)
+        assert_that(truth).is_equal_to({**truth, **shown})
+        assert_that(truth.keys() - shown.keys() - NOT_JOINED).is_empty()
+        assert_that(bool(twice.reason)).is_equal_to(shown != truth)
         return
     assert_that(twice.state).is_equal_to(sample.STATE.UNREADABLE)
     assert_that(twice.metrics).is_none()
-    form = HELD[_kind(path)][0]
     assert_that(twice.reason).is_equal_to(
         f"2 files: 2 {form} files cannot be merged: they give {lone} only as "
         f"totals, and the totals of shards overlap. {WAY_OUT.get(form, OWN_DATA)}"

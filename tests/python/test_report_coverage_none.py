@@ -65,14 +65,19 @@ def python(covered: int, total: int, *, branches: bool = True, name: str = "a") 
 
 
 def cobertura(
-    rate: str, counts: str = 'branches-covered="0" branches-valid="0"'
+    rate: str,
+    counts: str = 'branches-covered="0" branches-valid="0"',
+    line: str = 'branch="false"',
 ) -> str:
-    """Return a Cobertura report of one line, with this branch rate."""
+    """Return a Cobertura report of one line, with this branch rate.
+
+    A tool that looks for branches says of each line whether it is one.
+    """
     return (
         f'<coverage line-rate="1" lines-covered="1" lines-valid="1" {counts} '
         f'branch-rate="{rate}"><packages><package><classes><class filename="a.py">'
-        '<lines><line number="1" hits="1"/></lines></class></classes></package>'
-        "</packages></coverage>"
+        f'<lines><line number="1" hits="1" {line}/></lines></class></classes>'
+        "</package></packages></coverage>"
     )
 
 
@@ -92,6 +97,8 @@ FILES = {
     "coverage.py that did not look": (python(0, 0, branches=False), NEITHER),
     "Cobertura": (cobertura("1"), {"branches"}),
     "Cobertura with a rate alone": (cobertura("1.0", counts=""), {"branches"}),
+    # kcov always writes 0 of 0 with a rate of 1: it never looks for a branch.
+    "Cobertura of a tool that never looks": (cobertura("1.0", line=""), NEITHER),
     # coverage.py writes this when branch coverage is off.
     "Cobertura that did not look": (cobertura("0"), NEITHER),
     # cargo-llvm-cov writes this when branches are not measured.

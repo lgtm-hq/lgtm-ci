@@ -42,6 +42,7 @@ from typing import Any
 
 from ..declare import SHORT, MetricName, bounded
 from ..measured import Tool
+from .coverage_paths import shown
 from .coverage_units import Held, Key, digits, whole
 from .values import Unreadable, may, need
 
@@ -112,7 +113,7 @@ def held(data: dict[str, Any]) -> Held:
     report.found.units = {name: {} for name in names}
     for path, entry in need(data, "files", dict).items():
         if not isinstance(entry, dict):
-            raise Unreadable(f"files: {path[:80]} is not an object")
+            raise Unreadable(f"files: {shown(path)} is not an object")
         _file(report, path, entry)
     return _with_totals(report.settled(), totals, branching)
 
@@ -172,7 +173,7 @@ def _no_branches(item: dict[str, Any], where: str) -> None:
 
 def _file(report: _Report, path: str, entry: dict[str, Any]) -> None:
     """Add the lines and branches of one source file, checked with its summary."""
-    summary, where = may(entry, "summary", dict), path[:80]
+    summary, where = may(entry, "summary", dict), shown(path)
     if not report.branching:
         _no_branches(entry, where)
         _no_branches(summary or {}, where)
@@ -212,7 +213,7 @@ def _seen(path: str, entry: dict[str, Any], metric: MetricName) -> dict[Key, int
     for place, hits in _listed(path, entry, metric):
         if seen.setdefault(place, hits) != hits:
             raise Unreadable(
-                f"{path[:80]}: one of its {metric} is both executed and missing"
+                f"{shown(path)}: one of its {metric} is both executed and missing"
             )
     return seen
 
@@ -225,7 +226,7 @@ def _listed(
         for unit in may(entry, key, list) or []:
             pair = isinstance(unit, list) and len(unit) == 2
             if metric is BRANCHES and not pair:
-                raise Unreadable(f"{key} of {path[:80]} holds no pair of lines")
+                raise Unreadable(f"{key} of {shown(path)} holds no pair of lines")
             parts = unit if metric is BRANCHES else [unit]
             yield (path, *map(_whole, parts)), hits
 
