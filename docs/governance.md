@@ -64,6 +64,10 @@ scripts:
    deletes those outside the retention policy belongs in lgtm-ci when its
    differences fit in inputs.
 
+Logic that moves here is written in Python, and Bash is kept for glue. Every Bash file is tested
+or listed with a reason:
+[Which language new logic belongs in](source-standard.md#which-language-new-logic-belongs-in).
+
 ### Local exception allowlist
 
 The allowlist uses `schema-version: 1` and an `exceptions` list. Every entry

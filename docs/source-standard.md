@@ -1,5 +1,43 @@
 # CI source standard
 
+## Which language new logic belongs in
+
+New logic is Python. Logic is anything that parses, calls an API or decides: 3.11 or newer,
+standard library only at run time, started from a thin shell entry point. The scripts that run on
+the runner's own older Python are the exception:
+[Python version and `python3 -I`](#python-version-and-python3--i).
+
+Bash is for glue: set up the environment, run a command, pass its result on. Existing Bash that
+holds logic stays until it is ported.
+
+New tests are pytest and run in parallel: temporary directories only, no fixed ports, no shared
+files, no dependence on order. BATS stays for the Bash that stays.
+
+**Every Bash file under `scripts/ci`, libraries in `scripts/ci/lib` included, is tested or listed
+with a reason.** It counts as tested when one of these holds:
+
+- a `.bats` file names it. A name that several files share needs its folder, as in
+  `cargo/version.sh`;
+- a pytest module declares the script it runs, on one line at module level:
+  `BASH_UNDER_TEST = "scripts/ci/actions/example.sh"`. `tests/helpers/bash_script.py` runs it.
+
+The list is the register, `scripts/ci/quality/script-test-coverage-allowlist.txt`. Each line is a
+path relative to `scripts/ci`, then `#`, then a one-line reason:
+
+```text
+actions/example.sh # runs one command and decides nothing
+```
+
+Only glue belongs there. A listed file fails the check when it has a test, is gone, is over 50
+lines, calls `jq`, or embeds an awk or Python program (`awk -f file` and `python3 file.py` are
+fine). Test the script and remove the entry, or move the logic to Python.
+
+The Python test jobs run the check. Run it alone with:
+
+```bash
+uv run python scripts/ci/quality/validate_bash_register.py
+```
+
 ## Shell logging and workflow commands
 
 In CI shell scripts and sources of generated inline blocks, the source standard rejects
