@@ -5,7 +5,8 @@
 
 ``comment_sanitize`` re-exports :func:`url`, :func:`host`,
 :func:`display_host` and :func:`github_host`; every link mode and report mode
-use these rules. The contract is in ``docs/comment-sanitize.md``.
+use these rules. :func:`break_references` and :func:`plain_dollars` are the text
+breaks ``text`` and ``html`` share. The contract is in ``docs/comment-sanitize.md``.
 
 A URL is safe to link when it is ``https``, at most 2,048 characters of URL
 characters, with an ASCII host name (letters, digits, dots and hyphens in
@@ -36,6 +37,8 @@ GITHUB_HOSTS = re.compile(
 _REF_PATH = re.compile(
     r"(?i)(/(?:issues|pulls?|discussions)/)(?=[0-9])|(/commits?/)(?=[0-9a-f]{7})",
 )
+#: A ``$`` that another ``$`` could follow: directly, or in the next value.
+_DOLLAR_PAIR = re.compile(r"\$(?=\$|\Z)")
 _URL_CHARS = re.compile(r"[A-Za-z0-9\-._~:/?#@!$&'*+,;=%()]+")
 _NETLOC = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?")
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -134,3 +137,16 @@ def break_references(escaped: str, mark: str = "&#8203;") -> str:
     broken, so ``text`` and ``html`` break the path itself.
     """
     return _REF_PATH.sub(lambda m: (m.group(1) or m.group(2)) + mark, escaped)
+
+
+def plain_dollars(escaped: str) -> str:
+    """Write every ``$`` so that GitHub never draws a formula (#2128).
+
+    GitHub ignores a backslash or an entity here. A ``<span>`` around the
+    ``$`` stops ``$x$``, but ``$$x$$`` is found in the text without its tags,
+    so two ``$`` also get a zero-width space between them. A single ``$`` is
+    treated the same: the caller may join it with a value that has another.
+    This runs last, after the cap, so no cut falls into a tag.
+    """
+    apart = _DOLLAR_PAIR.sub("$&#8203;", escaped)
+    return apart.replace("$", "<span>$</span>")

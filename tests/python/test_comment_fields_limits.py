@@ -32,6 +32,8 @@ INVISIBLE = "the line contains a control or invisible character"
 OPUS = "".join(f"L{i:02d}" + "<" * 57 + ": " + "#1" * 170 + "\n" for i in range(20))
 #: Sol's case: 15 fields of 512 ``<``.
 SOL = "\n".join(f"F{i}: " + "<" * 512 for i in range(15))
+#: Each ``$`` takes up to 21 characters (#2128).
+DOLLARS = "\n".join(f"F{i}: " + "$" * 100 for i in range(15))
 #: Harmless text that still adds up.
 PLAIN = "".join(f"F{i}: " + "v" * 380 + "\n" for i in range(20))
 
@@ -53,7 +55,11 @@ def _render(fields: ModuleType, raw: str, style: str = "block") -> str:
 
 
 @pytest.mark.parametrize("style", STYLES)
-@pytest.mark.parametrize("raw", [OPUS, SOL, PLAIN], ids=["opus", "sol", "plain"])
+@pytest.mark.parametrize(
+    "raw",
+    [OPUS, SOL, DOLLARS, PLAIN],
+    ids=["opus", "sol", "dollars", "plain"],
+)
 def test_block_stays_within_budget(fields: ModuleType, style: str, raw: str) -> None:
     """However the input escapes, the block is at most BLOCK_BUDGET characters."""
     out = _render(fields, raw, style)
