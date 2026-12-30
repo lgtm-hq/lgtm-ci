@@ -3,14 +3,13 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from . import merge
 from .declare import MAX_MEMBERS, Group
-from .markup import NOTHING, Safe, joined, link, middle, rest
+from .markup import NOTHING, Safe, joined, link, middle, rest, shows, visible
 from .model import Disagreement, Record, Run
 from .results import Brief, Result, among, brief, decide, kind_of
 from .table import Fact, Job
@@ -91,7 +90,8 @@ class Listed:
         groups: dict[str, list[merge.Joined]] = {}
         for item in self.found:
             test = item.test
-            reason = (test.reason if isinstance(test, Test) else None) or NO_REASON
+            reason = test.reason if isinstance(test, Test) else None
+            reason = reason if reason and shows(reason) else NO_REASON
             if "reason" in test.cut:
                 reason += "…"
             groups.setdefault(reason, []).append(item)
@@ -190,12 +190,16 @@ class View:
     def _labels(self) -> dict[str, str]:
         """Return the name of each job as tables show it; no two are alike."""
         labels: dict[str, str] = {}
-        seen: Counter[str] = Counter()
-        for entry in self.entries:
-            short = middle(self.full(entry.name), NAME_ROOM)
-            seen[short] += 1
-            again = f" ({seen[short]})" if seen[short] > 1 else ""
-            labels[entry.name] = short + again
+        taken: set[str] = set()
+        for index, entry in enumerate(self.entries, 1):
+            name = visible(self.full(entry.name)) or f"{self.kind} {index}"
+            label = short = middle(name, NAME_ROOM)
+            again = 1
+            while label in taken:
+                again += 1
+                label = f"{short} ({again})"
+            taken.add(label)
+            labels[entry.name] = label
         return labels
 
     def label(self, name: str) -> str:
@@ -213,13 +217,18 @@ class View:
             return name
         return f"{self._runtime} {name}"
 
-    def log(self) -> Safe:
-        """Return the link to the job's log, else to the run."""
+    def log(self, *, first: bool = False) -> Safe:
+        """Return the link to the job's log, else to the run.
+
+        Args:
+            first: The link stands at the start of a line, not in a sentence.
+        """
         job = self.alone.run if self.alone else None
         if job and job.job_url:
-            return link("job log", job.job_url, self.repository)
+            return link("Job log" if first else "job log", job.job_url, self.repository)
         run = self.run.url if self.run else None
-        return link("workflow run", run, self.repository)
+        label = "Workflow run" if first else "workflow run"
+        return link(label, run, self.repository)
 
     def job_links(self, record: Record, number: int) -> Safe:
         """Return the first links of one job among several, its log before all."""

@@ -165,10 +165,10 @@ class Case:
 
     @property
     def unsaid(self) -> list[Unreported]:
-        """Return what the tool's file leaves out and no other fact says."""
+        """Return what the tool's file leaves out, no other fact says, and matters."""
         gaps = self.record.tests.unreported if self.record else ()
         told = {Unreported.FLAKY} if self.undetected else set()
-        return [kind for kind in gaps if kind not in told]
+        return [kind for kind in gaps if kind in limits.BESIDE and kind not in told]
 
     @property
     def broke(self) -> bool:

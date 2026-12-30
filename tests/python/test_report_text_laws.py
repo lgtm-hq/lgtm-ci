@@ -13,11 +13,19 @@ from typing import Any
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import render, view
+from report import model, render, view
 from report.table import Job
 from report_laws import all_coverage, all_tests
 from report_rules import faults
-from report_text_laws import KINDS, SHAPES, Told, job, shaped, wrong_text
+from report_text_laws import (
+    KINDS,
+    SHAPES,
+    Told,
+    job,
+    shaped,
+    wrong_addresses,
+    wrong_text,
+)
 
 NAMES = ("a1", "b2", "c3")
 WORDS = (None, *(str(word) for word in Job))
@@ -100,3 +108,51 @@ def test_a_shortened_report_counts_as_well(limit: int) -> None:
         for told in hand_overs([shaped(kind, shape) for shape in shapes])[:4:3]
     ]
     check(cases, limit)
+
+
+# Names of a repository that hold the words of our own labels.
+REPOSITORIES = (
+    "job/workflow",
+    "workflow-engine/job-log",
+    "Job/log.job.log",
+    "coverage/report",
+    "test-report/files",
+    "hosted-report/more-tests",
+    "commit/attempt",
+    "a/b",
+)
+KINDS_OF_FILES = ("report", "coverage", "files", "job", "workflow-log", "log-of-job")
+
+
+@pytest.mark.parametrize("name", REPOSITORIES)
+def test_no_word_of_ours_changes_an_address(name: str) -> None:
+    """Each link leads to the address of the record, letter by letter."""
+    home = f"https://git.example.com/{name}"
+    paths = ("job log", "actions/workflow run/job (1)", "x/report/coverage")
+    cases = []
+    for path, count in product((None, *paths), (0, len(KINDS_OF_FILES))):
+        files = tuple(
+            model.Artifact(kind=kind, url=f"{home}/{kind}/{index}?workflow=job&log")
+            for index, kind in enumerate(KINDS_OF_FILES[:count])
+        )
+        run = model.Run(
+            id=7,
+            attempt=2,
+            server_url="https://git.example.com",
+            repository=name,
+            job_url=f"{home}/{path.replace(' ', '-')}" if path else None,
+            head_commit=sample.COMMIT,
+        )
+        # Four failures of which one is shown: the link stands below the list too.
+        more = {"run": run, "artifacts": files}
+        tests = shaped("failed", (4, "a"))
+        cases += [
+            Told([sample.record(tests, **more)]),
+            Told([job(leg, tests, ("a1", "b2"), **more) for leg in ("a1", "b2")]),
+        ]
+    wrong = []
+    for told in cases:
+        entries = view.line_up(told.records)
+        report = render.render(entries, repository=home)
+        wrong += [*wrong_addresses(told, report), *faults(report)]
+    assert_that(wrong[:4]).described_as(f"{len(wrong)} wrong").is_empty()

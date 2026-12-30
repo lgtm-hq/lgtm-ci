@@ -186,3 +186,30 @@ def test_jobs_are_known_even_when_no_record_arrived() -> None:
     assert_that([(job.name, job.record) for job in jobs]).is_equal_to(
         [("a", None), ("b", None)]
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "seen"),
+    [
+        ("a", True),
+        ("\u00e9", True),
+        ("\x1b[31mred\x1b[0m", True),
+        ("\x1b[31m\x1b[0m", False),
+        (" \u200b\t", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_text_that_nobody_sees_is_known(value: str | None, seen: bool) -> None:
+    """It would leave an empty cell."""
+    assert_that(markup.shows(value)).is_equal_to(seen)
+
+
+def test_a_job_whose_name_nobody_sees_still_has_one() -> None:
+    """Two such jobs, and two that only look alike, stay apart."""
+    names = ["\u200b", " \u2066", "a\u200b", " a ", "a (2)", "job 1"]
+    jobs = view.View(view.line_up([], dict.fromkeys(names, Job.SUCCESS)))
+    labels = [jobs.label(name) for name in names]
+    assert_that(labels).is_equal_to(
+        ["job 1", "job 2", "a", "a (2)", "a (2) (2)", "job 1 (2)"]
+    )

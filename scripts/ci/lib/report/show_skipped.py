@@ -43,8 +43,9 @@ def skipped(view: View, room: Room) -> Safe:
         return NOTHING
     listed = view.listed(SKIPPED)
     groups = listed.by_reason
-    kept = groups[: min(MOST_REASONS, room.of("reasons"))]
-    if not kept:
+    most = min(MOST_REASONS, room.of("reasons"))
+    kept = groups[:most]
+    if not listed.least or not most:
         return NOTHING
     # With more than the records name, a reason may have more tests than these.
     tests = "Tests" if listed.exact else "Named tests"

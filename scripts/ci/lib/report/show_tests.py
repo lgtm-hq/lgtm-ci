@@ -22,6 +22,7 @@ from .markup import (
     joined,
     rest,
     section,
+    shows,
     summary_text,
     tables,
     text,
@@ -240,6 +241,7 @@ def _evidence(test: Named, *, named: bool = False) -> Safe:
 def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Safe:
     """Return each failure once, with the jobs it happened in."""
     listed = view.listed(kind)
+    same = same_everywhere(view, listed)
     kept = listed.found[:most]
     evidence = [
         Safe(f"**{index}.** {_evidence(item.test)}")
@@ -247,11 +249,10 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
     ]
     ids = Safe("Test ids and the first line of each error")
     parts = [
-        _table(view, kept, errors=False),
+        _table(view, kept, spread=not same, errors=False),
         fold(ids, joined(evidence, "\n\n")),
         *left_out(view, listed, len(kept), noun),
     ]
-    same = listed.exact and all(everywhere(view, test) for test in listed.found)
     where = f", {_all_of(view)}" if same else ""
     heading = f"{title} ({how_many(view, listed)}{where})"
     return section(heading, joined(parts, "\n\n"))
@@ -272,10 +273,14 @@ def folded(view: View, room: Room, kinds: Sequence[str]) -> list[Safe]:
 def _folded(view: View, kind: str, most: int) -> Safe:
     """Return one folded list with its true number."""
     listed = view.listed(kind)
-    kept = listed.found[:most]
-    if not kept:
+    if not listed.least or not most:
         return NOTHING
-    parts = [_table(view, kept), *left_out(view, listed, len(kept), "test")]
+    kept = listed.found[:most]
+    spread = view.several and not same_everywhere(view, listed)
+    parts = [
+        _table(view, kept, spread=spread),
+        *left_out(view, listed, len(kept), "test"),
+    ]
     title = Safe(f"{FOLDS[kind]} ({how_many(view, listed)})")
     return fold(title, joined(parts, "\n\n"))
 
@@ -286,8 +291,10 @@ def blocks(view: View, kind: str) -> bool:
     return kind == "flaky" and any(r and r.verdict is Verdict.MISSED for r in rules)
 
 
-def _table(view: View, found: Sequence[merge.Joined], *, errors: bool = True) -> Safe:
-    """Return tests as a table, with the jobs when they are not in all of them."""
+def _table(
+    view: View, found: Sequence[merge.Joined], *, spread: bool, errors: bool = True
+) -> Safe:
+    """Return tests as a table; ``spread`` tests are not all in every job."""
     columns = {
         "test": ("Test", LEFT),
         "where": ("Where", LEFT),
@@ -296,7 +303,6 @@ def _table(view: View, found: Sequence[merge.Joined], *, errors: bool = True) ->
         "message": ("First line of the error", LEFT),
         "attempts": ("Attempts", RIGHT),
     }
-    spread = view.several and not all(everywhere(view, test) for test in found)
     rows: list[dict[str, Safe]] = []
     names, places = [0], [0]
     for item in found:
@@ -312,8 +318,8 @@ def _table(view: View, found: Sequence[merge.Joined], *, errors: bool = True) ->
             row["on"] = jobs_of(view, item)
         if test.message and errors:
             row["message"] = cell_code(test.message)
-        if isinstance(test, Test) and test.reason:
-            row["reason"] = text(test.reason)
+        if isinstance(test, Test) and shows(test.reason):
+            row["reason"] = text(test.reason or "")
         if isinstance(test, Test) and test.attempts:
             row["attempts"] = Safe(str(test.attempts))
         rows.append(row)
@@ -346,6 +352,14 @@ def jobs_of(view: View, item: merge.Joined) -> Safe:
 def everywhere(view: View, item: merge.Joined) -> bool:
     """Tell whether a test ended this way in every job."""
     return len(item.legs) == len(view.entries)
+
+
+def same_everywhere(view: View, listed: Listed) -> bool:
+    """Tell whether every counted test ended this way in every job.
+
+    One that is cut or not named may belong to one job alone.
+    """
+    return listed.exact and all(everywhere(view, item) for item in listed.found)
 
 
 def _all_of(view: View) -> str:

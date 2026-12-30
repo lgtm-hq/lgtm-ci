@@ -143,17 +143,11 @@ def links(view: View, single: Safe = NOTHING) -> Safe:
         view: The jobs of the report.
         single: The only fact about the run, which needs no table of its own.
     """
-    log = view.log()
+    log = view.log(first=True)
     hosted = view.options.report_url.strip()
     found = [
         single,
-        (
-            Safe(
-                f"📄 {log.replace('job', 'Job', 1).replace('workflow', 'Workflow', 1)}"
-            )
-            if log
-            else NOTHING
-        ),
+        Safe(f"📄 {log}") if log else NOTHING,
         Safe(f"🌐 {outside_link('Hosted report', hosted)}") if hosted else NOTHING,
     ]
     files = _files(view.alone) if view.alone else {}
@@ -252,13 +246,22 @@ def _technical(view: View) -> list[tuple[str, Safe]]:
 
 
 def _better(view: View) -> list[tuple[str, Safe]]:
-    """Name the source that has what the tool's file leaves out."""
+    """Say what the tool's file leaves out, and which source has it.
+
+    What changes how the result is read stands beside the result already.
+    """
+    gaps = [
+        f"{record.tool.name} does not say {limits.said(quiet)}"
+        for record in view.records
+        if (quiet := limits.quiet(record.tests.unreported))
+    ]
     lines = [
         line
         for record in view.records
         for line in limits.sources(record.tool.name, record.tests.unreported)
     ]
-    return [
+    missing = [("🔍 **Not in the file**", text(gap)) for gap in dict.fromkeys(gaps)]
+    return missing + [
         ("🔍 **Better source**", Safe(f"{line[:1].upper()}{line[1:]}"))
         for line in dict.fromkeys(lines)
     ]

@@ -29,6 +29,10 @@ SHOWN = {
 }
 PASSES = ("success", "skipped")
 STOPS = ("cancelled", "timed_out")
+# What a file leaves out and a reader must know beside the result, because "passed"
+# means less then. Everything else it leaves out is a detail.
+CHANGES = {"skipped", "flaky", "load-errors", "uncaught-errors"}
+QUIET = tuple(gap for gap in declare.Unreported if str(gap) not in CHANGES)
 
 
 @dataclass(eq=False)
@@ -97,7 +101,10 @@ def facts_of_tests(record: Any) -> dict[str, tuple[bool, str]]:
         "retried": (bool(counts.flaky) and not blocks, ""),
         "undetected": (undetected, ""),
         "unsaid": (
-            bool(set(tests.unreported) - ({"flaky"} if undetected else set())),
+            bool(
+                CHANGES.intersection(map(str, tests.unreported))
+                - ({"flaky"} if undetected else set())
+            ),
             "",
         ),
         "surprising": (bool(counts.unexpected_passes), ""),
@@ -502,7 +509,7 @@ def all_tests() -> dict[str, Any]:
     gaps = tuple(declare.Unreported)
     for failed, choice in product((0, 5), (None, "pass", "fail")):
         silent = found[f"good, {failed} failed, None flaky, {choice}"]
-        for some in (gaps[:1], gaps, (declare.Unreported.FLAKY,)):
+        for some in (gaps[:1], gaps, (declare.Unreported.FLAKY,), QUIET):
             name = f"good, {failed} failed, {choice}, unsaid {len(some)} {some[0]}"
             found[name] = replace(silent, unreported=some)
     partial = found["good, 5 failed, None flaky, None"]

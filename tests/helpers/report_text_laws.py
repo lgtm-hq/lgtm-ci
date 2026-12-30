@@ -20,6 +20,7 @@ from report_build import declare, model, tested
 from report_laws import (
     AT_LEAST,
     BLUE,
+    CHANGES,
     GREEN,
     PASSES,
     RED,
@@ -167,11 +168,62 @@ def headline(report: str) -> tuple[str, str]:
     return " · ".join(said), STRONGEST[icon]
 
 
+LINK = re.compile(r"\[((?:`[^`]*`|[^\[\]`|])+)\]\(([^()\s]*)\)")
+# How the line of links and the row of a job name a file, by its kind.
+FILES = {
+    "report": "Test report",
+    "coverage": "Coverage report",
+    "files": "Download all files",
+}
+
+
+def addresses(told: Told) -> list[tuple[str, str]]:
+    """Return every link a report owes its reader: the label and the address."""
+    several, found = len(told.names) > 1, []
+    for record in told.records:
+        run = record.run
+        base = f"{run.server_url}/{run.repository}"
+        whole = f"{base}/actions/runs/{run.id}/attempts/{run.attempt}"
+        found.append((f"`{run.head_commit[:7]}`", f"{base}/commit/{run.head_commit}"))
+        if several:
+            found.append(("Workflow run", whole))
+        if several and run.job_url:
+            found.append(("log", run.job_url))
+        if not several:
+            found.append(
+                ("Job log", run.job_url) if run.job_url else ("Workflow run", whole)
+            )
+        for item in record.artifacts:
+            words = item.kind.replace("-", " ")
+            alone = FILES.get(item.kind, words[:1].upper() + words[1:])
+            found.append((words if several else alone, item.url))
+    return found
+
+
+def wrong_addresses(told: Told, report: str) -> Iterator[str]:
+    """Compare every address in the report with the records, letter by letter."""
+    owed = addresses(told)
+    # Below a list that was cut stands the same link again, in small letters.
+    again = [(label[:1].lower() + label[1:], url) for label, url in owed]
+    # Only brackets are written another way, so that they cannot end the link.
+    seen = [
+        (label, url.replace("%28", "(").replace("%29", ")"))
+        for label, url in LINK.findall(report)
+    ]
+    for label, url in seen:
+        if (label, url) not in [*owed, *again]:
+            yield f"[{label}]({url}) is in no record"
+    for label, url in owed:
+        if (label, url) not in seen:
+            yield f"[{label}]({url}) is missing"
+
+
 def wrong_text(told: Told, report: str, *, whole: bool = True) -> Iterator[str]:
     """Return everything the report says wrongly; ``whole`` when nothing was cut."""
     ones, (sentence, box) = told.ones, headline(report)
     if len(ones) == 1:
         yield from wrong_alone(ones[0], sentence, box)
+        yield from _wrong_gaps(ones[0], report, whole=whole)
     else:
         yield from wrong_among(ones, told.overall, sentence, box)
         if whole:
@@ -256,6 +308,7 @@ def _wrong_words(
     # In the full sentence of the details, or in the table of coverage.
     more = details_of(report, f"⚙️ **{name}**")
     said |= said_alone(f"{words[0]} · {more}") | {"met"}
+    yield from _wrong_gaps(one, report, whole=whole)
     if re.search(rf"^\| \*\*{name}\*\* \| .*❌ missed", report, re.MULTILINE):
         said.add("limit")
     if whole and set(true) - said - ({"outside"} if "broke" in said else set()):
@@ -263,6 +316,17 @@ def _wrong_words(
     step = one.record.failed_step if one.record else None
     if whole and step and f"step “{step.name}”" not in more:
         yield f"{name}: the step is not named"
+
+
+def _wrong_gaps(one: One, report: str, *, whole: bool) -> Iterator[str]:
+    """Check that the details name what the file leaves out and the box does not."""
+    more = details_of(report, "🔍 **Not in the file**")
+    kinds = set(one.record.tests.unreported) if one.record else set()
+    quiet = {str(kind) for kind in kinds} - CHANGES
+    if whole and quiet and "sample does not say" not in more:
+        yield f"nowhere said that the file leaves out {sorted(quiet)}"
+    if CHANGES & {str(kind) for kind in kinds} and not quiet and more:
+        yield f"said beside the result and again in the details: {more}"
 
 
 def _wrong_number(one: One, name: str, word: str) -> Iterator[str]:
@@ -282,8 +346,7 @@ def _wrong_kind(told: Told, report: str, kind: str, *, whole: bool) -> Iterator[
     names = [len(named_in(record, kind)) for record in records]
     heading = rf"^{re.escape(HEADINGS[kind])} \((at least )?(\d+)(, [^)]*)?\)"
     found = re.findall(heading, report, re.MULTILINE)
-    due = any(counts) if kind in ALWAYS else any(names)
-    if len(found) != due:
+    if len(found) != any(counts):
         # A folded list may give way; the count stays in the table of results.
         if whole or found or kind in ALWAYS:
             yield f"{kind}: {len(found)} headings, {counts} counted, {names} named"

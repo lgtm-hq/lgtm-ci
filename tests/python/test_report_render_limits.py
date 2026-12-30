@@ -272,7 +272,11 @@ def at_the_limits(names: tuple[str, ...]) -> list[Any]:
         kinds = {"failed": 20, "flaky": 20, "expected_failures": 20, "skipped": 100}
         lists = {
             kind: tuple(
-                tested.Test(id=f"{name} {kind} {n}", message=f"{name} {n}")
+                tested.Test(
+                    id=f"{name} {kind} {n}",
+                    message=f"{name} {n}",
+                    reason=f"{name} because {n}",
+                )
                 for n in range(number)
             )
             for kind, number in kinds.items()
@@ -316,6 +320,14 @@ def cleaned(jobs: int, monkeypatch: pytest.MonkeyPatch) -> Counter[Any]:
                 return clean(value, **more)
 
             patch.setattr(markup.comment_sanitize, name, count)
+        strip = markup.comment_sanitize.strip_invisible
+
+        def stripped(value: str, *, keep_tabs: bool) -> Any:
+            """Count every text that is gone through letter by letter."""
+            calls["strip", value, None] = 1
+            return strip(value, keep_tabs=keep_tabs)
+
+        patch.setattr(markup.comment_sanitize, "strip_invisible", stripped)
         render.render(entries, Options(comment_extras="skipped"), limit=3_000)
     return calls
 
@@ -336,7 +348,10 @@ def test_each_text_is_cleaned_once_and_only_when_it_is_shown(
     assert_that(max(calls.values())).is_equal_to(1)
     lists = Counter(value.split(" ")[1] for _, value, _ in calls if " " in value)
     # 40 jobs name 800 tests of each kind, 4,000 skipped ones and 4,000 claims.
-    for kind, most in (("flaky", 100), ("expected_failures", 100), ("skipped", 1000)):
+    # Each of them has a reason of its own.
+    reasons = {value for _, value, _ in calls if " because " in value}
+    assert_that(len(reasons)).is_between(1, 1000)
+    for kind, most in (("flaky", 200), ("expected_failures", 200), ("skipped", 2000)):
         assert_that(lists[kind]).described_as(kind).is_between(1, most)
     few = sum(cleaned(20, monkeypatch).values())
     assert_that(sum(calls.values())).is_less_than(2 * few)

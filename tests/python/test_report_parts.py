@@ -205,3 +205,33 @@ def test_a_bar_stays_on_one_line_beside_the_names_of_jobs() -> None:
     line = "🟦" * 5 + "⬜" * 5
     assert_that(alone).contains(f"| {line} |")
     assert_that(among).contains(f"| {'&#8288;'.join(line)} |")
+
+
+@pytest.mark.parametrize("several", [False, True])
+def test_tests_that_are_only_counted_have_their_fold(several: bool) -> None:
+    """A tool that names no flaky test leaves its number and where to look."""
+    tests = sample.counted(1, flaky=3)
+    place = [sample.leg(name, ("1", "2"), tests) for name in "12"]
+    report = shown(*(place if several else [sample.record(tests)]))
+    number = "at least 3" if several else "3"
+    rest = "**Not named in the record:** 1 (3 more), 2 (3 more)"
+    words = rest if several else "**3 tests** not listed here"
+    heading = f"<summary>🔁 Tests that passed on a retry ({number})</summary>"
+    assert_that(report).contains(f"{heading}\n\n{words}")
+
+
+def test_the_jobs_are_named_unless_all_failures_are_everywhere() -> None:
+    """A failure that is cut or not named may belong to one job alone."""
+    names = ("1", "2")
+    same, other = sample.failing("a"), sample.failing("a", "b")
+    cut = shown(sample.leg("1", names, same), sample.leg("2", names, other), most=1)
+    assert_that(cut).contains("| Test | Jobs |", "| `a` | in every job |")
+    uncounted = replace(
+        same,
+        counts=replace(same.counts, failed=2),
+        failed=replace(same.failed, omitted=1),
+    )
+    unnamed = shown(*(sample.leg(n, names, uncounted) for n in names))
+    assert_that(unnamed).contains("| Test | Jobs |", "| `a` | in every job |")
+    everywhere = shown(*(sample.leg(n, names, same) for n in names))
+    assert_that(everywhere).contains("(1, in every job)", "| Test |\n")

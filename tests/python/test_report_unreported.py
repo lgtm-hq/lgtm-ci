@@ -39,6 +39,24 @@ def test_the_report_says_it_and_names_the_better_source(tmp_path: Path) -> None:
     assert_that(report_rules.faults(report)).is_empty()
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_what_changes_the_reading_stands_beside_the_result(kind: Any) -> None:
+    """With some gaps "passed" means less than it says; the others are details."""
+    tests = sample.replace(sample.counted(3), unreported=(kind,))
+    report = renderer.render(line_up([sample.record(tests)]))
+    box, _, more = report.partition("🔎 Details")
+    words = f"sample does not say {limits.SAID[kind]}"
+    beside = kind in (
+        KINDS.SKIPPED,
+        KINDS.FLAKY,
+        KINDS.LOAD_ERRORS,
+        KINDS.UNCAUGHT_ERRORS,
+    )
+    assert_that(words in box).is_equal_to(beside)
+    assert_that(words in more).is_equal_to(not beside)
+    assert_that(report_rules.faults(report)).is_empty()
+
+
 def test_an_unknown_tool_adds_nothing(tmp_path: Path) -> None:
     """The same file under a name nobody knows is not guessed about."""
     record, report = _xctest(tmp_path, TOOL="my-runner")

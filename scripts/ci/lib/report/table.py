@@ -314,7 +314,7 @@ NOTES = (
         lambda c: c.undetected,
     ),
     _note(
-        "the tool's file is known to leave something out, such as skipped tests",
+        "the tool's file is known to leave out skipped tests, retries or errors",
         "{tool} does not say {unsaid}",
         Among("the tool leaves out some results", "", _part),
         lambda c: bool(c.unsaid),

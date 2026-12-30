@@ -27,6 +27,9 @@ SAID = {
 }
 # These make the tool fail. When it ended well, there was none.
 FAILING = (Unreported.LOAD_ERRORS, Unreported.UNCAUGHT_ERRORS)
+# With these "passed" means less than it says, so they stand beside the result. The
+# others only leave out a name or a kind of pass, and stand in the details.
+BESIDE = (Unreported.SKIPPED, Unreported.FLAKY, *FAILING)
 JUNIT, JEST = "junit", "jest-json"  # words of readers.Format
 
 
@@ -181,6 +184,11 @@ def of(
         if tool.casefold() in limit.tools and form in limit.forms
     }
     return tuple(kind for kind in Unreported if kind in found and not told[kind])
+
+
+def quiet(kinds: Iterable[Unreported]) -> list[Unreported]:
+    """Return the gaps that do not change how the result is read."""
+    return [kind for kind in kinds if kind not in BESIDE]
 
 
 def said(kinds: Iterable[Unreported], word: str = "or") -> str:

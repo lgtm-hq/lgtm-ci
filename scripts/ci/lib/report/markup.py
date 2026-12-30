@@ -26,6 +26,7 @@ LEFT, RIGHT, CENTRE = ":--", "--:", ":-:"
 _SHORTCODE = re.compile(r":[a-z0-9_+-]+:")
 _KEYCAP = "\u20e3"
 ADDRESS_LIMIT = 200
+_PRINTED = re.compile("[!-~]")
 _REPOSITORY = re.compile(r"https://[^/]+/[\w.-]+/[\w.-]+/?")
 _UP = re.compile(r"/(?:\.|%2e){1,2}(?:[/?#]|$)", re.IGNORECASE)
 # What GitHub changes in a line although it holds no Markdown: a short name of an
@@ -74,6 +75,21 @@ def forget() -> None:
 def unchanged(value: str) -> bool:
     """Tell whether a text looks in a line exactly as it is."""
     return summary_text(value) == value and not _CHANGED.search(value)
+
+
+def visible(value: str) -> str:
+    """Return what a reader sees of a name: no hidden character, no outer space."""
+    plain: str = comment_sanitize.strip_invisible(value, keep_tabs=False)
+    return " ".join(plain.split())
+
+
+def shows(value: str | None) -> bool:
+    """Tell whether a reader sees anything of a text; most texts need no cleaning."""
+    if not value:
+        return False
+    # An escape sequence holds plain letters that nobody sees.
+    plain = "\x1b" not in value and _PRINTED.search(value)
+    return bool(plain) or bool(visible(value))
 
 
 def bold(value: Safe) -> Safe:
