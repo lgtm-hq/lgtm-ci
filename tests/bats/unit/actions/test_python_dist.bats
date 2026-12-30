@@ -504,7 +504,10 @@ _mock_gh_attestation() {
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"${mock_bin}/.calls"
 [[ "\$1" == "attestation" && "\$2" == "verify" ]] || exit 2
-grep -qx "\$(basename "\$3")" "${mock_bin}/.ok"
+grep -qx "\$(basename "\$3")" "${mock_bin}/.ok" || {
+	echo "verification failed https://cdn.invalid/a?sig=hidden" >&2
+	exit 1
+}
 EOF
 	chmod +x "${mock_bin}/gh"
 	export PATH="${mock_bin}:$PATH"
@@ -672,6 +675,7 @@ _assert_signer_rejected_before_gh() {
 	assert_failure
 	assert_output --partial "No valid attestation for dist/pkg-1.0.0.tar.gz"
 	assert_output --partial "1 of 2 distribution file(s) lack a valid attestation"
+	refute_output --partial "sig=hidden"
 }
 
 @test "python-dist verify-attestations: pins the signer workflow when given" {

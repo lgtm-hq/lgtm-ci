@@ -80,12 +80,14 @@ teardown() {
 }
 
 @test "verify-attestation: verify propagates gh failure" {
-	mock_command_record "gh" "verification failed" 1
+	mock_command_multi gh '*) echo "verification failed https://cdn.invalid/a?sig=hidden" >&2; exit 1 ;;'
+	export VERIFICATION_OUTPUT="$BATS_TEST_TMPDIR/verification.json"
 
 	STEP="verify" TARGET="$TARGET_FILE" OWNER="test-org" \
 		run bash "${PROJECT_ROOT}/${SCRIPT}"
 	assert_failure
 	assert_output --partial "Attestation verification failed"
+	refute_output --partial "sig=hidden"
 	assert_file_contains "$GITHUB_OUTPUT" "verified=false"
 }
 

@@ -26,6 +26,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
+# shellcheck source=../lib/annotation.sh
+source "$SCRIPT_DIR/../lib/annotation.sh"
 source "$SCRIPT_DIR/../lib/publish.sh"
 
 _validate_working_directory() {
@@ -412,7 +414,7 @@ verify-attestations)
 	log_info "Verifying attestations for ${GITHUB_REPOSITORY} signed by ${signer_workflow}"
 	failed=0
 	for dist_file in "${dist_files[@]}"; do
-		if gh attestation verify "$dist_file" "${verify_args[@]}"; then
+		if with_request_errors gh attestation verify "$dist_file" "${verify_args[@]}"; then
 			log_success "Attestation verified: $dist_file"
 		else
 			log_error "No valid attestation for $dist_file (repo ${GITHUB_REPOSITORY}, signer ${signer_workflow})"

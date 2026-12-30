@@ -1474,7 +1474,8 @@ EOF
 
 		run_wait 1 'python-results-*'
 		assert_failure
-		assert_output --partial "::error::Download of artifact python-results-3.503 (id 5035035) failed (exit 1): ${stderr}"
+		assert_output --partial "::error::Download of artifact python-results-3.503 (id 5035035) failed (exit 1): ${stderr%%https:*}"
+		refute_output --partial "/repos/o/r/actions/"
 		refute_output --partial "retrying"
 		[[ ! -s "$SLEEP_CALLS" ]] || fail "retried on: ${stderr}"
 		[[ "$(_count_calls "$GH_CALLS" "artifacts/5035035/zip")" == "1" ]]
@@ -1568,4 +1569,17 @@ EOF
 		refute_output --partial "retrying"
 		[[ ! -s "$SLEEP_CALLS" ]] || fail "retried: ${stderr}"
 	done
+}
+
+@test "wait-for-artifacts: a signed redirect never reaches a download annotation" {
+	_mock_gh
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/results"
+	_list_sequence "$(_listing 1:python-results-3.11)"
+	_download_sequence 1 'raw:Get "https://example.invalid/blob?sig=private": connection refused'
+	run_wait 1 'python-results-*'
+	assert_failure
+	assert_output --partial 'failed (exit 1'
+	assert_output --partial 'https://example.invalid/…'
+	assert_output --partial 'connection refused'
+	refute_output --partial 'sig=private'
 }

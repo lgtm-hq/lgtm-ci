@@ -197,11 +197,12 @@ refute_gh_called_with() {
 }
 
 @test "create-github-release: fails when gh release create fails" {
-	export MOCK_CREATE_ERROR="boom"
+	export MOCK_CREATE_ERROR="boom https://cdn.invalid/file?sig=hidden"
 
 	TAG="v1.0.0" BODY="notes" run bash "${PROJECT_ROOT}/${SCRIPT}"
 	assert_failure
 	assert_output --partial "Failed to create release"
+	refute_output --partial "sig=hidden"
 }
 
 @test "create-github-release: writes GitHub Actions outputs" {
@@ -287,11 +288,12 @@ refute_gh_called_with() {
 	local asset="${BATS_TEST_TMPDIR}/artifact.tar.gz"
 	echo "data" >"$asset"
 	export MOCK_EXISTING_TAG="v1.0.0"
-	export MOCK_UPLOAD_ERROR="HTTP 502: Bad gateway"
+	export MOCK_UPLOAD_ERROR="HTTP 502: Bad gateway https://cdn.invalid/file?sig=hidden"
 
 	TAG="v1.0.0" BODY="notes" FILES="$asset" run bash "${PROJECT_ROOT}/${SCRIPT}"
 	assert_failure
 	assert_output --partial "Failed to upload assets to existing release v1.0.0"
+	refute_output --partial "sig=hidden"
 }
 
 # The empty-match guard is a hard error about the caller's own build output, so

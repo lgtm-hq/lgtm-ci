@@ -172,9 +172,8 @@ _lgtm_ci_download_now() {
 #   LGTM_CI_DOWNLOAD_MAX_SLEEP       cap on total sleep (default 60)
 #   LGTM_CI_DOWNLOAD_TOTAL_TIMEOUT   cap on the whole download (default 900)
 download_with_retries() {
-	local url="$1"
-	local out="$2"
-	local attempts delay max_wait budget total
+	local url="$1" out="$2" display failure attempts delay max_wait budget total
+	display=$(download_display_url "$url")
 	attempts=$(_lgtm_ci_download_int max_attempts "${3:-5}" 5)
 	delay=$(_lgtm_ci_download_int LGTM_CI_DOWNLOAD_BACKOFF_BASE \
 		"${LGTM_CI_DOWNLOAD_BACKOFF_BASE:-2}" 2)
@@ -205,16 +204,14 @@ download_with_retries() {
 		left=$((total - ($(_lgtm_ci_download_now) - start)))
 		if ((left <= 0)); then
 			log_error "Download failed: ${total}s time budget spent" \
-				"before attempt ${i}: $url"
+				"before attempt ${i}: $display"
 			break
 		fi
 		# One --max-time per attempt: never longer than the time left.
 		_lgtm_ci_build_curl_args "$((left < per_attempt ? left : per_attempt))" ||
 			break
-		log_verbose "Download attempt $i/$attempts: $url"
-		if [[ -n "$headers" ]]; then
-			: >"$headers"
-		fi
+		log_verbose "Download attempt $i/$attempts: $display"
+		[[ -z "$headers" ]] || : >"$headers"
 		rc=0
 		# --write-out prints only the final status to stdout (the body goes to
 		# -o), and --fail from the hardened args still makes 4xx/5xx exit 22.
@@ -227,14 +224,13 @@ download_with_retries() {
 		code="${code: -3}"
 		[[ "$code" =~ ^[0-9]{3}$ ]] || code="000"
 
+		failure="Download failed (HTTP ${code}, curl exit ${rc})"
 		if ! _lgtm_ci_download_retryable "$rc" "$code" "$headers"; then
-			log_error "Download failed (HTTP ${code}, curl exit ${rc});" \
-				"not retryable: $url"
+			log_error "$failure; not retryable: $display"
 			break
 		fi
 		if ((i >= attempts)); then
-			log_error "Download failed (HTTP ${code}, curl exit ${rc})" \
-				"after ${attempts} attempts: $url"
+			log_error "$failure after ${attempts} attempts: $display"
 			break
 		fi
 
@@ -250,32 +246,25 @@ download_with_retries() {
 				wait="$retry_after"
 			fi
 		fi
-		if ((wait > max_wait)); then
-			wait="$max_wait"
-		fi
+		((wait <= max_wait)) || wait="$max_wait"
 		if ((wait > 0 && budget <= 0)); then
-			log_error "Download failed (HTTP ${code}, curl exit ${rc});" \
-				"retry budget spent after ${i} attempts: $url"
+			log_error "$failure; retry budget spent after ${i} attempts: $display"
 			break
 		fi
-		if ((wait > budget)); then
-			wait="$budget"
-		fi
+		((wait <= budget)) || wait="$budget"
 		left=$((total - ($(_lgtm_ci_download_now) - start)))
 		if ((left <= 0)); then
-			log_error "Download failed (HTTP ${code}, curl exit ${rc});" \
-				"${total}s time budget spent after ${i} attempts: $url"
+			log_error "$failure; ${total}s time budget spent after ${i} attempts: $display"
 			break
 		fi
 		if ((wait >= left)); then
-			log_error "Download failed (HTTP ${code}, curl exit ${rc});" \
-				"a ${wait}s wait does not fit the ${left}s left of the" \
-				"${total}s time budget after ${i} attempts: $url"
+			log_error "$failure; a ${wait}s wait does not fit the ${left}s left of the" \
+				"${total}s time budget after ${i} attempts: $display"
 			break
 		fi
 		budget=$((budget - wait))
 		log_warn "Download attempt $i/$attempts failed (HTTP ${code}," \
-			"curl exit ${rc}); retrying in ${wait}s: $url"
+			"curl exit ${rc}); retrying in ${wait}s: $display"
 		if ((wait > 0)); then
 			sleep "$wait"
 		fi
@@ -320,7 +309,7 @@ download_and_run_installer() {
 
 		_lgtm_ci_build_curl_args 120 || exit 1
 
-		log_verbose "Downloading installer from: $url"
+		log_verbose "Downloading installer from: $(download_display_url "$url")"
 		if ! curl "${_LGTM_CI_CURL_ARGS[@]}" "$url" -o "$script_file"; then
 			log_error "Failed to download installer script"
 			exit 1
@@ -353,6 +342,13 @@ download_and_run_installer() {
 			"$script_file"
 		fi
 	)
+}
+
+# Only an @ in the authority ends a login. Keep names like @scope/pkg.
+download_display_url() {
+	local url="${1%%[?#]*}"
+	if [[ "$url" =~ ^([^:]+://)[^/]*@(.*)$ ]]; then url="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; fi
+	printf '%s' "$url"
 }
 
 # Download a file with an explicit pinned public key (fails closed).
@@ -388,7 +384,7 @@ download_with_pinning() {
 # =============================================================================
 # Export functions
 # =============================================================================
-export -f _lgtm_ci_build_curl_args _lgtm_ci_download_final_headers \
+export -f download_display_url _lgtm_ci_build_curl_args _lgtm_ci_download_final_headers \
 	_lgtm_ci_download_retryable _lgtm_ci_download_retry_after \
 	_lgtm_ci_download_int _lgtm_ci_download_now download_with_retries \
 	download_and_run_installer download_with_pinning

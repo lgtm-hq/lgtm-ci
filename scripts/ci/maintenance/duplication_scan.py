@@ -61,7 +61,8 @@ from duplication_sources import (  # noqa: E402  # pylint: disable=wrong-import-
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = "lgtm-hq/lgtm-ci"
 MAX_BLOB = 256 * 1024
-REPOSITORY_NAME = re.compile(r"(?<![\w.-])[\w.-]+/[\w.-]+(?![\w./-])")
+# The look-ahead tests the pair at every slash: host/owner/name holds two pairs.
+REPOSITORY_NAME = re.compile(r"(?<![\w.-])(?=([\w.-]+/[\w.-]+))")
 MEMBER_ROW = re.compile(
     r"`([\w.-]+/[\w.-]+)`: `([^`\r\n]*)`(?: \(job `([^`\r\n]*)`\))?", re.MULTILINE
 )
@@ -78,7 +79,10 @@ CATALOG_BLOCK = re.compile(
 )
 PUBLIC_EXAMPLE = re.compile(
     r"^Public example from `(?P<repository>[^`\r\n]+)`:\r?\n\r?\n"
-    r"(?P<fence>`{3,})\r?\n[\s\S]*?^(?P=fence)\r?$",
+    r"[ \t]*(?P<fence>`{3,}|~{3,})[^\r\n]*\r?\n"
+    # A longer fence also ends the example, but only when no exact one follows.
+    r"(?:[\s\S]*?^[ \t]*(?P=fence)[ \t]*\r?$"
+    r"|[\s\S]*?^[ \t]*(?P=fence)[`~]+[ \t]*\r?$|[\s\S]*)",
     re.MULTILINE,
 )
 REOPEN_RECORD = re.compile(

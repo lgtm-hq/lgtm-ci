@@ -153,10 +153,13 @@ _recheck_case() {
 @test "rerun-on-infra-failure: an unreadable job log keeps the start-up failure un-run" {
 	_startup_case
 	_probe_job_log 135649511127 1 ""
+	echo 'Get "https://example.invalid/log?sig=FAKE_VALUE": i/o timeout' >"${PROBE_DIR}/joblog.135649511127.err"
 	run bash "$SCRIPT"
 	assert_success
 	[ ! -s "$RERUN_CALLS" ]
 	assert_output --partial "Reading the log of job 135649511127"
+	assert_output --partial 'Get "https://example.invalid/…": i/o timeout'
+	refute_output --partial "FAKE_VALUE"
 }
 
 @test "rerun-on-infra-failure: a failed listing for the agent check is not a match" {

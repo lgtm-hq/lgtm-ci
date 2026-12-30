@@ -35,6 +35,7 @@ from sbom_release_inputs import (  # noqa: E402
     check_inputs,
     fail,
     name_problem,
+    network_detail,
     notice,
     partner,
     report_duplicates,
@@ -166,7 +167,7 @@ def compare_digests(actual: dict[str, str], expected: dict[str, str]) -> None:
 def gh_failed(args: list[str], *, code: int, stderr: bytes) -> None:
     """Report a failed gh read and raise CheckError."""
     # The end of stderr: the error is the last thing a failing command prints.
-    detail = shown(stderr.decode("utf-8", "replace").strip()[-300:])
+    detail = shown(network_detail(stderr.decode("utf-8", "replace")))
     fail(f"gh {args[0]} {args[1]} failed (exit {code}): {detail}")
     raise CheckError
 
