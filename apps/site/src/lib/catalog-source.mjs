@@ -2,6 +2,7 @@
  * Read the support catalog and the egress presets straight from the
  * repository: catalog/catalog.yml for the entries, each entry's workflow or
  * action file for its display name, description and accepted egress presets,
+ * catalog/enterprise-server-gaps.yml for what a server lacks,
  * and scripts/ci/lib/egress/presets.sh (through bash, the only reader the
  * presets have) for the preset host lists. Nothing here is copied into the
  * site; the content loader and scripts/verify-agent-artifacts.mjs both call it.
@@ -14,6 +15,13 @@ import { CATALOG_FILE, REPO_ROOT } from "./contract.mjs";
 
 export const TIERS = Object.freeze(["stable", "preview", "internal", "deprecated"]);
 export const KINDS = Object.freeze(["reusable-workflow", "composite-action"]);
+
+/** Keys of an entry's `platforms` line, with the name a reader knows. */
+export const PLATFORMS = Object.freeze({
+  "github.com": "github.com",
+  "enterprise-cloud": "Enterprise Cloud",
+  "enterprise-server": "Enterprise Server",
+});
 
 /** Repository path of the file that defines a catalog entry. */
 export function entrySourcePath(id, kind) {
@@ -43,12 +51,36 @@ export function readEntrySource(id, kind, root = REPO_ROOT) {
   };
 }
 
+/**
+ * What an entry marked `no` needs that GitHub Enterprise Server lacks: the rows
+ * of the gap list named by the message its generated first step prints there
+ * (scripts/ci/catalog/server_stop.py), so page and message cannot differ.
+ * @returns {ServerGap[]}
+ */
+export function readServerGaps(id, kind, root = REPO_ROOT) {
+  const doc = parse(readFileSync(join(root, entrySourcePath(id, kind)), "utf8"));
+  const owner = doc.runs ?? Object.values(doc.jobs)[0];
+  const message = oneLine(owner.steps?.[0]?.env?.SERVER_LACKS);
+  const list = parse(readFileSync(join(root, "catalog", "enterprise-server-gaps.yml"), "utf8"));
+  const gaps = list.gaps
+    .map((/** @type {any} */ gap) => ({
+      name: String(gap.name).replaceAll("`", ""),
+      since: gap.since === "none" ? null : String(gap.since),
+      source: String(gap.source),
+    }))
+    .filter((/** @type {ServerGap} */ gap) => message.includes(gap.name));
+  if (gaps.length === 0) throw new Error(`${id}: no Enterprise Server message to show`);
+  return gaps;
+}
+
 /** The parsed catalog/catalog.yml document. */
 export function readCatalogDocument(file = CATALOG_FILE) {
   const doc = parse(readFileSync(file, "utf8"));
   if (!doc || !Array.isArray(doc.entries)) throw new Error(`${file}: no entries list`);
   return doc;
 }
+
+/** @typedef {{ name: string, since: string | null, source: string }} ServerGap */
 
 /**
  * @typedef {object} CatalogEntry
@@ -58,6 +90,8 @@ export function readCatalogDocument(file = CATALOG_FILE) {
  * @property {string} reason
  * @property {string} replacement
  * @property {{ fixture: string, lastGreen: string, run: string } | null} evidence
+ * @property {Record<string, string>} platforms
+ * @property {ServerGap[]} serverGaps
  * @property {Record<string, string>} permissions
  * @property {string[]} runners
  * @property {string[]} packageManagers
@@ -106,6 +140,11 @@ export function readCatalogEntries(root = REPO_ROOT, file = CATALOG_FILE) {
             run: String(raw.evidence.run),
           }
         : null,
+      platforms: Object.fromEntries(
+        Object.keys(PLATFORMS).map((key) => [key, String(raw.platforms[key])]),
+      ),
+      serverGaps:
+        raw.platforms["enterprise-server"] === "no" ? readServerGaps(raw.id, raw.kind, root) : [],
       permissions: Object.fromEntries(
         Object.entries(raw.permissions ?? {}).map(([scope, level]) => [scope, String(level)]),
       ),
