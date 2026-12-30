@@ -34,7 +34,7 @@ class Tool:
 
 @dataclass(frozen=True, kw_only=True)
 class Metric:
-    """One coverage figure as the file gives it. A total of 0: not measured."""
+    """One coverage figure as the file gives it. A total of 0: the code has none."""
 
     covered: Annotated[int | None, Say("Covered", max=MAX_COUNT)] = None
     total: Annotated[int | None, Say("Total", max=MAX_COUNT)] = None
@@ -64,6 +64,10 @@ class Metrics:
     lines_and_branches: Annotated[
         Metric | None, Say("coverage.py's combined figure")
     ] = None
+
+
+#: Code without any of these is no code. Of every other metric it may have none.
+ALWAYS = (MetricName.LINES, MetricName.LINES_AND_BRANCHES)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -126,8 +130,22 @@ class Coverage:
         metric: Metric | None = getattr(self.metrics, name.value, None)
         return metric
 
+    def none_of(self, name: MetricName) -> bool:
+        """Tell whether the tool says that this code has none, such as no branch.
+
+        A reader hands on a total of 0 only where the tool counts it as complete.
+        """
+        metric = self.figure(name)
+        empty = metric is not None and metric.total == 0
+        return empty and name not in ALWAYS and self.state is CoverageState.MEASURED
+
     def verdict(self, name: MetricName, minimum: str) -> Verdict:
-        """Judge a threshold. The one place where a gate gets its verdict."""
+        """Judge a threshold. The one place where a gate gets its verdict.
+
+        Where there is no branch, no branch was missed.
+        """
+        if self.none_of(name):
+            return Verdict.MET
         nothing = self.state is CoverageState.NOTHING_TO_MEASURE
         if nothing and self.on_empty is OnEmpty.NOT_APPLICABLE:
             return Verdict.SKIPPED

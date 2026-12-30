@@ -103,6 +103,8 @@ def read(raw: bytes) -> Held:
             held.say(metric, *figure, percent, CLASSES)
         elif percent is not None and 0 < Decimal(percent) < 100:
             held.said[metric] = Metric(percent=percent)
+        elif percent is not None and Decimal(percent) == 100:
+            held.none.add(metric)  # complete, and no class names one
     return held
 
 

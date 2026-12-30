@@ -424,7 +424,7 @@
       }
     },
     "Metric": {
-      "description": "One coverage figure as the file gives it. A total of 0: not measured.",
+      "description": "One coverage figure as the file gives it. A total of 0: the code has none.",
       "type": "object",
       "required": [],
       "properties": {

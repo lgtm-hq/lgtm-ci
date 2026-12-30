@@ -113,6 +113,10 @@ the same folder (`coverage_read.py`), and no workflow uses it yet.
 - **"Lines" are lines.** coverage.py's percentage with branch coverage on is its own figure,
   lines and branches, and is kept apart.
 - **A total of 0 is no figure.** A report of no code is "nothing to measure", neither 0% nor 100%.
+- **"None" is not "not measured".** Code may have no branch or no function. The record says so with
+  a total of 0, and only where the tool counts that as complete: Istanbul's 100 for 0 of 0 and its
+  empty maps, coverage.py with branch coverage on, and a Cobertura `branch-rate` of 1. LCOV's
+  `BRF:0` and a rate of 0 are also written by tools that never looked, so they are no metric.
 - **An empty, cut-off, foreign or contradictory file is unreadable.** It gives a reason that
   names the file, never a number.
 - **That is the limit too.** The readers catch a file that is cut off, broken or contradicts
@@ -148,7 +152,8 @@ refused: two machines name one file in two ways, and it would count twice.
   a statement starts, covered when one of these statements ran.
 - Cobertura gives branches as a count per line, and JaCoCo gives instructions and branches so.
   A count does not say which branch ran, so two of them cannot be merged.
-- kcov writes 0 branches of 0 into Cobertura. That is no figure, and such reports can be merged.
+- kcov writes 0 branches of 0 with a rate of 1 into Cobertura. That is no figure, and such reports
+  can be merged.
 - llvm-cov's JSON and Clover are not read yet. They are named in the reason.
 - Shards must measure the same: a coverage.py report with branches and one without are refused
   together.

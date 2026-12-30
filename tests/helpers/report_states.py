@@ -14,6 +14,7 @@ import report_build as sample
 from report_build import declare, measured, tested
 
 HALF: dict[str, Any] = {"lines": measured.Metric(covered=1, total=2)}
+NONE: dict[str, Any] = {**HALF, "branches": measured.Metric(covered=0, total=0)}
 OTHER: dict[str, Any] = {
     "lines": measured.Metric(covered=0, total=0),
     "branches": HALF["lines"],
@@ -58,6 +59,7 @@ COVERAGE: dict[str, Any] = {
     "measured": sample.coverage(**HALF),
     "met": sample.coverage("50", **HALF),
     "missed": sample.coverage("50.001", **HALF),
+    "met-by-none": sample.coverage(**NONE).judged({declare.MetricName.BRANCHES: "80"}),
     "unjudged": sample.coverage("50", **OTHER),
     "unreadable": no_figure("unreadable"),
     "unreadable-judged": no_figure("unreadable", judged=True),

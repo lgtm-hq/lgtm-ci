@@ -121,6 +121,8 @@ def final(data: dict[str, Any]) -> Held:
                 raise Unreadable(why)
             for index, ran in enumerate(arms):
                 held.hit(BRANCHES, (path, name, index), _hits(ran))
+    # The maps name every one, so an empty one says that there is none.
+    held.none = {STATEMENTS, FUNCTIONS, BRANCHES} - {*held.units}
     return held
 
 

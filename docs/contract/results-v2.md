@@ -167,7 +167,9 @@ uv run python scripts/ci/lib/report/generate.py --check
   and never rounded up: 996 of 1,000 is 99.60%, and 99.996% is 99.99%.
 - When a file holds only a percentage, it is shown with the tool's own digits,
   cut to two decimals.
-- A total of 0 means that nothing was measured. There is no percentage then.
+- A total of 0 means that the code has none, such as no branch. There is no percentage then. A
+  threshold on it is met, because nothing was missed, and the report says "no branches in this
+  code". Without any line there was nothing to measure, and `coverage-on-empty` decides.
 - A threshold is judged by the exact value, never by the figure that is shown. A
   missed threshold therefore never looks met.
 - Durations are cut, never rounded, to their two largest units: `850 ms`,

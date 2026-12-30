@@ -66,8 +66,9 @@ def read(raw: bytes, root: str | None = None) -> Found:
     files = objects(data, "testResults")
     seen: Counter[str] = Counter()
     found = Found()
+    names = [need(file, "name", str) for file in files]
     for file in files:
-        seen.update(_file(found, file, root))
+        seen.update(_file(found, file, root, names))
     agree("numTotalTests", count(data, "numTotalTests"), sum(seen.values()))
     for name, statuses in TOTALS.items():
         agree(name, count(data, name), sum(seen[status] for status in statuses))
@@ -122,8 +123,13 @@ def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> 
         found.must_fail(f"{broken} suite(s) failed and none of them is in the file")
 
 
-def _file(found: Found, file: dict[str, Any], root: str | None) -> Counter[str]:
-    """Add the tests of one file, and an error in the file outside its tests."""
+def _file(
+    found: Found, file: dict[str, Any], root: str | None, names: list[str]
+) -> Counter[str]:
+    """Add the tests of one file, and an error in the file outside its tests.
+
+    ``names`` are the paths of all files of the report.
+    """
     path = need(file, "name", str)
     tests = objects(file, "assertionResults")
     seen = Counter(need(test, "status", str) for test in tests)
@@ -135,7 +141,7 @@ def _file(found: Found, file: dict[str, Any], root: str | None) -> Counter[str]:
         found.outside(
             id=inside(path, root),
             file=inside(path, root),
-            line=_line(message, path),
+            line=_line(message, *_endings(path, names)),
             message=suite_words(message),
         )
     return seen
@@ -178,7 +184,30 @@ def _test(found: Found, test: dict[str, Any], path: str, root: str | None) -> No
     )
 
 
-def _line(text: str, path: str) -> int | None:
-    """Return the line of the test file in a stack trace."""
-    match = re.search(rf"{re.escape(path)}:(\d{{1,9}}):\d", text)
-    return int(match.group(1)) if match else None
+def _endings(path: str, names: list[str]) -> list[str]:
+    """Return a path and its shorter endings, the longest first.
+
+    Jest writes the path in a message relative to a root that the report does not
+    name. An ending that fits another file of the report too says nothing.
+    """
+    parts = re.split(r"[/\\]", path)
+    ends = [re.split(r"[/\\]", name) for name in names if name != path]
+    shorter = [
+        path[len(path) - len("/".join(parts[start:])) :]
+        for start in range(1, len(parts))
+        if parts[start:] not in [end[start - len(parts) :] for end in ends]
+    ]
+    return [path, *filter(None, shorter)]
+
+
+def _line(text: str, *paths: str) -> int | None:
+    """Return the line that a stack trace gives for the first path it names.
+
+    A path counts only as a whole, never as the end of another one.
+    """
+    for path in paths:
+        whole = rf"(?:(?<=file://)|(?<![\w./\\@~+-])){re.escape(path)}"
+        match = re.search(rf"{whole}:(\d{{1,9}}):\d", text)
+        if match:
+            return int(match.group(1))
+    return None

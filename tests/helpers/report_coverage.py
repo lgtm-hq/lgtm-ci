@@ -33,13 +33,18 @@ def shards(*texts: str, root: str | None = None) -> Any:
 
 
 def figures(coverage: Any) -> Figures:
-    """Return covered, total and percentage of every metric a coverage holds."""
+    """Return covered, total and percentage of every metric with a figure."""
     found = {name.value: coverage.figure(name) for name in declare.MetricName}
     return {
         name: (metric.covered, metric.total, metric.percent)
         for name, metric in found.items()
-        if metric
+        if metric and metric.total != 0
     }
+
+
+def none_of(coverage: Any) -> set[str]:
+    """Return the metrics of which a coverage says that the code has none."""
+    return {name.value for name in declare.MetricName if coverage.none_of(name)}
 
 
 def refused(text: str, reason: str) -> None:

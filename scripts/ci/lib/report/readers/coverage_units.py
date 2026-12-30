@@ -28,7 +28,7 @@ from typing import Any
 
 from .. import figures
 from ..declare import MAX_COUNT, PERCENT, CoverageState, MetricName
-from ..measured import Coverage, Metric, Metrics, Tool
+from ..measured import ALWAYS, Coverage, Metric, Metrics, Tool
 from .values import Unreadable, inside
 
 #: What identifies a unit: the file and, for example, the line.
@@ -60,6 +60,9 @@ class Held:
     #: The metrics the tool says it measured, where a format says so.
     measures: tuple[MetricName, ...] | None = None
     tool: Tool | None = None
+    #: What the tool says the code has none of. A total of 0 alone does not say it:
+    #: some tools write one for what they never measured.
+    none: set[MetricName] = field(default_factory=set)
     #: How the units of a source file are named, where a format knows two ways.
     ways: dict[tuple[MetricName, str], str] = field(default_factory=dict)
     size: int = 0
@@ -119,6 +122,8 @@ class Held:
             where: The place of the figure, for the reason.
         """
         name = words(metric)
+        if not total and percent is not None and Decimal(percent) == 100:
+            self.none.add(metric)
         if not 0 <= covered <= total <= MAX_COUNT:
             raise Unreadable(f"{name}: {where} says {covered} covered of {total}")
         found = Metric(covered=covered, total=total, percent=percent if total else None)
@@ -207,6 +212,7 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
     merged = Held(
         measures=parts[0].measures,
         tool=parts[0].tool if len({part.tool for part in parts}) == 1 else None,
+        none=set.intersection(*(part.none for part in parts)),
     )
     outside: list[set[str]] = []
     short: dict[str, str] = {}
@@ -299,6 +305,7 @@ def coverage(parts: Sequence[Held], form: str, root: str | None = None) -> Cover
     measured = {
         name.value: metric for name, metric in found.items() if figures.measured(metric)
     }
+    none = {name.value: Metric(covered=0, total=0) for name in held.none - {*ALWAYS}}
     if not measured:
         state = CoverageState.NOTHING_TO_MEASURE
         return Coverage(state=state, format=form, tool=held.tool)
@@ -306,5 +313,5 @@ def coverage(parts: Sequence[Held], form: str, root: str | None = None) -> Cover
         state=CoverageState.MEASURED,
         format=form,
         tool=held.tool,
-        metrics=Metrics(**measured),
+        metrics=Metrics(**{**none, **measured}),
     )

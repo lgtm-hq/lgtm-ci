@@ -58,6 +58,8 @@ def _rows(found: Coverage, *, judged: bool) -> list[dict[str, Safe]]:
     for name in MetricName:
         metric = found.figure(name)
         percentage = figures.percentage(metric)
+        if found.none_of(name) and name in thresholds:
+            rows.append(_none(name, thresholds[name]))
         if metric is None or percentage is None:
             continue
         row = _row(name, metric, percentage, thresholds.get(name))
@@ -65,6 +67,16 @@ def _rows(found: Coverage, *, judged: bool) -> list[dict[str, Safe]]:
             row["threshold"] = Safe("not set")
         rows.append(row)
     return rows
+
+
+def _none(name: MetricName, threshold: Threshold) -> dict[str, Safe]:
+    """Return the row of a threshold on what the code has none of."""
+    said = JUDGED[threshold.verdict][1]
+    return {
+        "metric": bold(Safe(name.value.capitalize())),
+        "covered": Safe(f"no {name.value} in this code"),
+        "threshold": Safe(f"{said} ({threshold.minimum}%)"),
+    }
 
 
 def _row(

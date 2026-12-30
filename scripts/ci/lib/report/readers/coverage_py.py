@@ -127,6 +127,8 @@ def _with_totals(found: Held, totals: dict[str, Any], branching: bool) -> Held:
     branches = _count(totals, BRANCHES, "totals")
     percent = digits(may(totals, "percent_branches_covered", Decimal), "its percentage")
     found.say(BRANCHES, *branches, percent, "totals")
+    if not branches[1]:  # measured, and older versions give no percentage of it
+        found.none.add(BRANCHES)
     both = (lines[0] + branches[0], lines[1] + branches[1])
     percent = digits(need(totals, "percent_covered", Decimal), "percent_covered")
     found.say(BOTH, *both, percent, "totals")

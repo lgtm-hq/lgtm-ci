@@ -77,6 +77,9 @@ def _differs(form: str, raw: bytes, coverage: Any) -> str:
     shown = {name: found for name, found in read.items() if name not in said.rates}
     if shown != expected:
         return f"{state} with {shown}, and the file says {expected}"
+    wrong = {name for name in sample.none_of(coverage) if name in {*expected, *read}}
+    if wrong:
+        return f"{state} without {wrong}, and the file says {expected}"
     return ""
 
 

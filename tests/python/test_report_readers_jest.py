@@ -92,3 +92,58 @@ def test_the_exit_code_explains_a_failure_of_the_tool_itself(
     assert_that(tests.counts.passed).is_equal_to(1)
     reason = "the tool reports a failure that the file does not explain"
     assert_that(tests.reason).is_equal_to(None if exit_code else reason)
+
+
+def test_the_line_of_an_error_outside_a_test_in_a_real_file() -> None:
+    """Jest names the file relative to its own root: ``after-ok.test.js:2:24``."""
+    errors = samples.read(samples.FOLDER / "jest-hooks.json").tests.errors
+    (error,) = errors.tests
+    assert_that(error.file).ends_with("after-ok.test.js")
+    assert_that((error.line, error.message)).is_equal_to((2, "after boom"))
+
+
+def _broken(name: str, trace: str) -> dict[str, Any]:
+    """Return a file with a hook that broke outside its tests."""
+    test = {"status": "passed", "title": "fine", "fullName": "fine"}
+    message = f"  ● Test suite failed to run\n\n    boom\n\n      at {trace}\n"
+    return {
+        "name": name,
+        "status": "failed",
+        "message": message,
+        "assertionResults": [test],
+    }
+
+
+@pytest.mark.parametrize(
+    ("trace", "line"),
+    [
+        ("Object.<anonymous> (/work/a/x.test.js:3:24)", 3),
+        ("file:///work/a/x.test.js:4:1", 4),
+        ("Object.<anonymous> (a/x.test.js:5:1)", 5),
+        # The longest ending counts, also when a shorter one stands before it.
+        ("one (x.test.js:9:9)\n      at two (a/x.test.js:6:1)", 6),
+        # Both files could be meant.
+        ("Object.<anonymous> (x.test.js:7:1)", None),
+        # The other file, and files whose name only ends alike.
+        ("Object.<anonymous> (b/x.test.js:8:1)", None),
+        ("Object.<anonymous> (/other/work/a/x.test.js:8:1)", None),
+        ("Object.<anonymous> (old-a/x.test.js:8:1)", None),
+        ("Object.<anonymous> (no place)", None),
+    ],
+    ids=[
+        *("whole", "address", "relative", "longest", "either", "other"),
+        *("deeper", "alike", "none"),
+    ],
+)
+def test_two_files_of_one_name_never_swap_their_lines(
+    trace: str, line: int | None
+) -> None:
+    """No line is better than a wrong one."""
+    files = [_broken("/work/a/x.test.js", trace), _broken("/work/b/x.test.js", "z")]
+    totals = {"numTotalTests": 2, "numPassedTests": 2, "numFailedTests": 0}
+    totals |= {"numPendingTests": 0, "numTodoTests": 0, "numTotalTestSuites": 2}
+    totals |= {"numFailedTestSuites": 2, "numRuntimeErrorTestSuites": 2}
+    data = {**totals, "success": False, "testResults": files}
+    errors = samples.text("jest-json", data, "/work").tests.errors
+    found = {error.file: error.line for error in errors.tests}
+    assert_that(found).is_equal_to({"a/x.test.js": line, "b/x.test.js": None})
