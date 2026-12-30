@@ -17,14 +17,14 @@
 #   publish-test-summary-description: No read-only variant of this workflow.
 #   comment-marker-default: Own comment marker, kept from before the overlay.
 #   outputs: No parsed test counts; passed is the aggregate verdict.
-#   matrix-count-output: Only the facade's results wait and summary read the leg count.
+#   matrix-count-output: Only the facade's results wait and summary read the leg count; the preview's id of the call.
 #   server-stop: Not `no` for Enterprise Server, so nothing stops it there (#2102).
 #   platform-label: Label in contract errors.
 #   test-job-id: Test job id.
 #   test-job-outputs: Test job outputs.
 #   run-tests: The custom command replaces build upload, vitest, parse, summary, gate and results upload.
 #   summary-gate-evidence: No coverage gate, so the staged summary is always coverage-summary-file.
-#   coverage-report-steps: upload-coverage: vitest only.
+#   coverage-report-steps: upload-coverage: vitest only; the preview's record of a report the caller names.
 #   fail-on-test-errors: Fail on the command's outcome and record the leg verdict.
 #   pages-status-condition: Its upload status is not held back on a server (#2102).
 #   pages-status-needs: Test job id.
@@ -51,6 +51,27 @@ name: Reusable Node.js Custom Test Workflow
           test:coverage). Runs in working-directory.
         required: true
         type: string
+      test-report-path:
+        description: >-
+          Result file the command writes, relative to working-directory; a glob
+          may name several. Empty: the command reports no counts. Read only by the
+          preview of the new report (#2123), docs/contract/report-preview.md
+        required: false
+        type: string
+        default: ""
+      test-report-format:
+        description: >-
+          Format of test-report-path: junit, jest-json (Jest and Vitest),
+          playwright-json or tap (node:test)
+        required: false
+        type: string
+        default: "junit"
+      test-tool:
+        description: >-
+          Name of the test tool for the report, such as jest or mocha
+        required: false
+        type: string
+        default: "tests"
 
 @@ coverage-description
         description: "Whether the custom command produces coverage output"
@@ -97,6 +118,8 @@ name: Reusable Node.js Custom Test Workflow
           && jobs.aggregate-tests.outputs.passed == 'true' }}
 
 @@ matrix-count-output
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
 
 @@ server-stop
 
@@ -110,6 +133,14 @@ name: Reusable Node.js Custom Test Workflow
       passed: ${{ steps.record.outputs.passed }}
 
 @@ run-tests
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true' && inputs.test-report-path != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run custom test command
         id: custom-run
         shell: bash
@@ -121,6 +152,46 @@ name: Reusable Node.js Custom Test Workflow
 @@ summary-gate-evidence
 
 @@ coverage-report-steps
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job. The
+        # command gives no exit code, so a failure is told by the step and the tests.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true' && inputs.test-report-path != ''
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          MATRIX_KEY: node-version
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          MATRIX_VALUE: ${{ matrix.node-version }}
+          RESULTS_RUNNER: run-command
+          TOOL: ${{ inputs.test-tool }}
+          RUNTIME: Node.js
+          RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
+          INSTALLER: ${{ inputs.package-manager }}
+          TESTS_FORMAT: ${{ inputs.test-report-format }}
+          TESTS_FILES: ${{ inputs.working-directory }}/${{ inputs.test-report-path }}
+          EXIT_CODE: ${{ steps.custom-run.outcome == 'success' && '0' || '' }}
+          STEPS: |
+            before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Run pre-test command | ${{ steps.pre-test.outcome }}
+            tests | Run custom test command | ${{ steps.custom-run.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          COVERAGE_FILES: ${{ inputs.working-directory }}/${{ inputs.coverage-summary-file }}
+          COVERAGE_FORMAT: istanbul
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
 
 @@ fail-on-test-errors
       - name: Fail on custom test command errors
@@ -173,6 +244,15 @@ name: Reusable Node.js Custom Test Workflow
       # A custom command reports no test counts (#1787): the comment says so
       # and keeps job-result instead of rendering zero counts.
       test-counts-unavailable: true
+      # Preview of the new report (#2123); read only with the variable set.
+      report-call: >-
+        ${{ needs.prepare.outputs.matrix != ''
+        && inputs.test-report-path != '' && inputs.artifact-prefix || '' }}
+      report-tool: ${{ inputs.test-tool }}
+      report-job-result: ${{ needs.test.result }}
+      report-call-id: ${{ needs.prepare.outputs.call-id }}
+      report-matrix-key: node-version
+      report-matrix: ${{ needs.prepare.outputs.matrix }}
 
 @@ publish-needs
     needs: [prepare, test, aggregate-tests]

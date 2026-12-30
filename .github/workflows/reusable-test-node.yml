@@ -1985,6 +1985,7 @@ jobs:
             coverage | ${{ inputs.artifact-prefix }}-coverage-${{ matrix.node-version }}
             | ${{ steps.upload-coverage.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      # lgtm-ci-overlay:coverage-report-steps:end
       - name: Upload test record
         if: >-
           always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
@@ -2001,7 +2002,6 @@ jobs:
           if-no-files-found: error
           # A rerun of this job replaces its own record.
           overwrite: true
-      # lgtm-ci-overlay:coverage-report-steps:end
       - name: Evaluate pages coverage upload gate
         id: pages-upload-gate
         if: always() && inputs.upload-pages-coverage-html && inputs.coverage

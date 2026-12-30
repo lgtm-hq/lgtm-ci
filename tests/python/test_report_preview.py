@@ -25,6 +25,7 @@ import yaml
 from assertpy import assert_that
 
 PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
+CUSTOM = "reusable-test-node-custom.yml"
 RUST, SHELL = "reusable-rust-test.yml", "reusable-test-shell.yml"
 COVERAGE, SITE = "reusable-coverage.yml", "reusable-site-quality.yml"
 E2E, E2E_MATRIX = "reusable-test-e2e-playwright.yml", "reusable-test-e2e-matrix.yml"
@@ -38,6 +39,7 @@ RUNNERS = {
     E2E: "test",
     COVERAGE: "coverage",
     SITE: "site-test",
+    CUSTOM: "test",
     RUST: "test",
     "reusable-rust-test-run.yml": "test",
 }
@@ -161,6 +163,17 @@ LANGUAGES = {
         {"vitest-report.json": "vitest-results.json"},
         ("adds wrongly", "mixed.test.js:13", "/job/99", "Node.js v22.21.0"),
     ),
+    "custom": Language(
+        CUSTOM,
+        Matrix("node-version", "22"),
+        "node_custom",
+        report_run.samples.RUNNERS / "jest" / "failed",
+        {
+            "junit.xml": "reports/junit.xml",
+            "coverage/coverage-summary.json": "coverage/coverage-summary.json",
+        },
+        ("<b>1. adds wrongly</b>", "Statements", "/job/99", "jest · Node.js v22.21.0"),
+    ),
 }
 
 
@@ -225,6 +238,9 @@ def _context(
         "needs.site-test.outputs.tests-passed": "2",
         "needs.site-test.outputs.tests-failed": "1",
         "needs.site-test.outputs.tests-total": "3",
+        "inputs.test-report-path": "reports/junit.xml",
+        "inputs.test-tool": "jest",
+        "steps.custom-run.outcome": "failure",
         "steps.test.outcome": "failure",
         "steps.test.outputs.exit-code": "1",
         "steps.run.outcome": "failure",
@@ -696,7 +712,10 @@ def test_without_a_matrix_there_is_no_preview() -> None:
     assert_that(given["inputs.report-call"]).is_empty()
 
 
-def test_the_custom_workflow_has_no_preview_yet() -> None:
-    """It shares its lines with the Node workflow and gets the preview later."""
-    text = (publisher.WORKFLOWS / "reusable-test-node-custom.yml").read_text("utf-8")
-    assert_that(text).does_not_contain("LGTM_CI_REPORT_SHADOW")
+def test_a_custom_command_without_a_report_has_no_preview() -> None:
+    """It says so today, and nothing is made up for it."""
+    context = _context("true", "custom") | {"inputs.test-report-path": ""}
+    given = publisher.publisher_inputs(publisher.publisher_job(CUSTOM), context)
+    assert_that(given["inputs.report-call"]).is_empty()
+    step = publisher.step(CUSTOM, "test", "Write test record")
+    assert_that(publisher.admitted(step["if"], context)).is_false()

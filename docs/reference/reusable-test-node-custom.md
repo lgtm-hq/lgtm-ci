@@ -27,6 +27,9 @@
 - `node-version` (string, optional, default `"22"`) — Node.js version to use
 - `node-versions` (string, optional, default `""`) — Comma-separated Node.js versions for a test matrix
 - `test-command` (string, required) — Shell command to run after dependency install (e.g. bun run test:coverage). Runs in working-directory.
+- `test-report-path` (string, optional, default `""`) — Result file the command writes, relative to working-directory; a glob may name several. Empty: the command reports no counts. Read only by the preview of the new report (#2123), docs/contract/report-preview.md
+- `test-report-format` (string, optional, default `"junit"`) — Format of test-report-path: junit, jest-json (Jest and Vitest), playwright-json or tap (node:test)
+- `test-tool` (string, optional, default `"tests"`) — Name of the test tool for the report, such as jest or mocha
 - `coverage` (boolean, optional, default `false`) — Whether the custom command produces coverage output
 - `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for Model B Pages bundling
 - `artifact-prefix` (string, optional, default `"node_custom"`) — Namespace for this call's artifacts (&lt;prefix&gt;-coverage); give a second call in the same run its own prefix so the two calls' coverage payloads do not overwrite each other (#1091). Defaults to node\_custom rather than node so a caller that also runs reusable-test-node.yml in the same run does not collide with it ('-' is the reserved separator, hence the underscore). Must match \[A-Za-z0-9\_.\]+

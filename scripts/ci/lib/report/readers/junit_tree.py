@@ -69,13 +69,13 @@ class TestCase:
 
     @property
     def name(self) -> str:
-        """Return the name as written."""
-        return self.attrs.get("name", "")
+        """Return the name; jest-junit puts a space before one without a group."""
+        return self.attrs.get("name", "").strip()
 
     @property
     def classname(self) -> str:
-        """Return the class as written."""
-        return self.attrs.get("classname", "")
+        """Return the class, without a space around it."""
+        return self.attrs.get("classname", "").strip()
 
     @property
     def key(self) -> tuple[str | None, ...]:

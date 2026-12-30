@@ -29,7 +29,8 @@ The comment is posted on pull requests of the same repository only, and so is th
 report. The record is also written on other events and for forks, and by the read-only variants
 (`reusable-test-node-run.yml`, `reusable-rust-test-run.yml`, `reusable-test-shell-run.yml`), which
 post nothing. When a job before the tests could not prepare the matrix, there is no preview.
-`reusable-test-node-custom.yml` has none yet.
+`reusable-test-node-custom.yml` has one when `test-report-path` names the result file of the
+command.
 
 `reusable-test-e2e-playwright.yml` and `reusable-coverage.yml` have the preview too, and so have
 the tests of `reusable-site-quality.yml` when `vitest-json-path` is set.
