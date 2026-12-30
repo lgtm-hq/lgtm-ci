@@ -10,57 +10,23 @@ table in docs/contract/results-v2-rules.md is generated from ``ROWS``.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 
 from .case import Case, Fact, Job
-from .declare import CoverageState, FlakyTests, TestsState, Verdict, Word
+from .declare import CoverageState, FlakyTests, TestsState, Verdict
+from .facts import STRENGTH, Among, Box, Row, Status
 
-__all__ = ["GOOD", "ROWS", "STRENGTH", "Among", "Box", "Case", "Fact", "Job", "Row"]
-
-
-class Box(Word):
-    """The kind of box around the headline, the strongest first."""
-
-    FAILED = "failed"
-    ATTENTION = "attention"
-    PASSED = "passed"
-    NOTE = "note"
-
-
-STRENGTH = tuple(Box)
-
-
-@dataclass(frozen=True)
-class Among:
-    """The words of a fact in a report about several jobs.
-
-    ``box`` stands in the box with the number of jobs, ``brief`` in the row of a job.
-    ``whole`` tells whether the row and the other tables say all of the fact; if not,
-    the details have the full sentence.
-    """
-
-    box: str
-    brief: str = ""
-    whole: Callable[[Case], bool] = lambda _: True
-
-
-@dataclass(frozen=True)
-class Row:
-    """One fact.
-
-    ``headline`` are its words when it leads, ``beside`` when another one does, and
-    ``among`` those for several jobs, where ``{where}`` is their number. A row
-    without a state never leads and changes no box; one without words for a place
-    is not said there. Rows with the same words for several jobs are one fact.
-    """
-
-    state: str
-    when: str
-    box: Box | None
-    headline: str
-    beside: str
-    among: Among
-    fits: Callable[[Case], bool]
+__all__ = [
+    "GOOD",
+    "ROWS",
+    "STRENGTH",
+    "Among",
+    "Box",
+    "Case",
+    "Fact",
+    "Job",
+    "Row",
+    "Status",
+]
 
 
 def _part(_case: Case) -> bool:
@@ -77,6 +43,7 @@ FAILURES = (
         "",
         Among("Failed", "{broken}"),
         lambda c: c.bad,
+        Status.FAILED,
     ),
     Row(
         "flaky-blocks",
@@ -86,6 +53,7 @@ FAILURES = (
         "{retried} passed on a retry, which counts as a failure here",
         Among("Blocked by flaky tests", "Flaky tests block", _part),
         lambda c: c.blocked,
+        Status.FAILED,
     ),
     Row(
         "below-threshold",
@@ -100,6 +68,7 @@ FAILURES = (
             lambda c: Verdict.NOT_MEASURED not in c.verdicts,
         ),
         lambda c: c.below,
+        Status.FAILED,
     ),
     Row(
         "job-failed",
@@ -110,6 +79,7 @@ FAILURES = (
         "{cause}",
         Among("Failed outside the tests", "Failed outside the tests", _part),
         lambda c: c.outside or (c.job is Job.FAILURE and c.unexplained),
+        Status.FAILED,
     ),
 )
 GAPS = (
@@ -121,6 +91,7 @@ GAPS = (
         "GitHub shows the job as cancelled",
         Among("Cancelled", "Cancelled"),
         lambda c: c.job is Job.CANCELLED,
+        Status.FAILED,
     ),
     Row(
         "timed-out",
@@ -130,6 +101,7 @@ GAPS = (
         "GitHub shows the job as timed out",
         Among("Ran out of time", "Timed out"),
         lambda c: c.job is Job.TIMED_OUT,
+        Status.FAILED,
     ),
     Row(
         "unreadable",
@@ -139,6 +111,7 @@ GAPS = (
         "the test report could not be read",
         Among("Unreadable test report", "Report unreadable"),
         lambda c: c.tests is TestsState.UNREADABLE,
+        Status.ERROR,
     ),
     Row(
         "not-finished",
@@ -148,6 +121,7 @@ GAPS = (
         "the run did not finish",
         Among("Did not finish", "Did not finish"),
         lambda c: c.unfinished,
+        Status.ERROR,
     ),
     Row(
         "no-report",
@@ -159,6 +133,7 @@ GAPS = (
         lambda c: c.tests is TestsState.MISSING
         and not c.unfinished
         and (c.record is not None or c.job in (None, Job.SUCCESS, Job.FAILURE)),
+        Status.ERROR,
     ),
     Row(
         "incomplete",
@@ -168,6 +143,7 @@ GAPS = (
         "the results are incomplete",
         Among("Incomplete results", "Results incomplete"),
         lambda c: c.tests is TestsState.PARTIAL,
+        Status.ERROR,
     ),
     Row(
         "coverage-unreadable",
@@ -177,15 +153,30 @@ GAPS = (
         "the coverage report could not be read",
         Among("Unreadable coverage report", "Coverage unreadable"),
         lambda c: c.coverage is CoverageState.UNREADABLE,
+        Status.ERROR,
+    ),
+    Row(
+        "no-coverage",
+        "a job without tests has no coverage",
+        Box.ATTENTION,
+        "There is no coverage report",
+        "there is no coverage report",
+        Among("No coverage report", "No coverage report"),
+        lambda c: c.coverage is CoverageState.MISSING
+        and c.tests is TestsState.NOT_A_TEST_JOB,
+        Status.ERROR,
     ),
     Row(
         "coverage-missing",
-        "a finished run was asked for coverage and has none",
+        "a finished run of tests was asked for coverage and has none; only a threshold "
+        "blocks it then",
         Box.ATTENTION,
         "{tests}there is no coverage report",
         "there is no coverage report",
         Among("No coverage report", "No coverage report"),
-        lambda c: c.coverage is CoverageState.MISSING and not c.unfinished,
+        lambda c: c.coverage is CoverageState.MISSING
+        and c.tests is not TestsState.NOT_A_TEST_JOB
+        and not c.unfinished,
     ),
     Row(
         "no-tests",
@@ -195,6 +186,7 @@ GAPS = (
         "no tests were found",
         Among("No tests found", "No tests found"),
         lambda c: c.tests is TestsState.NONE_FOUND and not c.bad,
+        Status.NO_TESTS,
     ),
     Row(
         "none-passed",
@@ -235,6 +227,7 @@ FINE = (
         "GitHub shows the job as skipped",
         Among("Skipped", "Skipped"),
         lambda c: c.job is Job.SKIPPED,
+        Status.FAILED,
     ),
     Row(
         "passed",
@@ -271,9 +264,15 @@ FINE = (
 GOOD = FINE[2:]
 
 
-def _note(when: str, beside: str, among: Among, fits: Callable[[Case], bool]) -> Row:
+def _note(
+    when: str,
+    beside: str,
+    among: Among,
+    fits: Callable[[Case], bool],
+    gate: Status | None = None,
+) -> Row:
     """Return a fact that never leads and changes no box."""
-    return Row("", when, None, "", beside, among, fits)
+    return Row("", when, None, "", beside, among, fits, gate)
 
 
 NOTES = (
@@ -286,6 +285,7 @@ NOTES = (
             lambda c: Verdict.NOT_MEASURED not in c.verdicts,
         ),
         lambda c: c.unmet and not c.below,
+        Status.FAILED,
     ),
     _note(
         "the run broke off before the tests",
@@ -298,6 +298,7 @@ NOTES = (
         "{cause}",
         Among("", "", _part),
         lambda c: c.broke and not c.outside,
+        Status.FAILED,
     ),
     _note(
         "a test passed on a retry, and the caller chose nothing",

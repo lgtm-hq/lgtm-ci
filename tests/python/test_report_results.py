@@ -468,7 +468,7 @@ def failing_everywhere(*tests: Any) -> str:
 
 def test_the_same_failures_everywhere_are_said_once() -> None:
     """The approved words, and only when every job names exactly these tests."""
-    same = [sample.failing("a", "b"), sample.failing("b", "a", message="other")]
+    same = [sample.failing("a", "b"), sample.failing("b", "a")]
     assert_that(failing_everywhere(*same)).is_equal_to(
         "Failed on both versions · the same 2 tests everywhere"
     )
@@ -480,6 +480,8 @@ def test_the_same_failures_everywhere_are_said_once() -> None:
     more = tested.Named(tests=(tested.Test(id="a"),), omitted=1)
     unclear = (
         sample.failing("c"),
+        # The list below the headline has two entries then.
+        sample.failing("a", message="other"),
         sample.counted(1, 1),
         replace(one, failed=cut),
         replace(sample.counted(1, 2), failed=more),

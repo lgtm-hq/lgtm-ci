@@ -33,8 +33,10 @@ others 0 whatever the tests did. A missing, damaged or old file is a result with
 
 ## Whether a run is red
 
-One place decides it, `lib/report/gate.py`, and it reads the record. Its reason is the headline of
-the report, so the log, the list of checks and the comment say the same. A run is red when
+One place decides it, for the gate and for the report: the
+[table of facts](results-v2-rules.md) says of each fact what the gate makes of it, and
+`lib/report/results.py` takes the worst. So the log, the list of checks and the comment say the
+same. A run is red when
 
 - a test failed, or an error happened outside a test,
 - the tool ended with an exit code, or a step of the job failed,
@@ -65,6 +67,10 @@ does not depend on it.
 - `COVERAGE`: `true` when coverage was asked for. `COVERAGE_FILES`: its files, as paths or globs,
   one on each line. `COVERAGE_FORMAT` and `COVERAGE_TOOL`, such as `kcov`, only where the content
   does not tell.
+- Every line of `TESTS_FILES` and `COVERAGE_FILES` needs a file that was written since
+  `STARTED_AT`. When one line has none and another has, the result is unreadable and red, because
+  the rest would be a part. `||` stands between names of which the first with such a file counts.
+  An old file of a glob beside new ones is left out, and the log says so.
 - `COVERAGE_ON_EMPTY`: `fail` or `not-applicable`.
 - `COVERAGE_THRESHOLD`: for the figure the tool calls its coverage. That is coverage.py's
   combined figure where its file has one, else the lines. 0 means that there is none. A
@@ -75,8 +81,9 @@ does not depend on it.
 A shard has only a part of the coverage, so `write` refuses thresholds and `COVERAGE_ON_EMPTY` for
 it. It puts the shard's coverage files into the folder `coverage` beside the record, with paths
 from the workspace. Upload the whole folder: `report` merges these files and judges the whole.
-When one of them did not arrive, there is no figure. A shard to which no test fell has nothing to
-measure.
+The record names each file with its checksum (`coverage.raw_files`). When one of them is missing,
+changed or not in that list, the coverage is unreadable and the run is red. A shard to which no test
+fell has nothing to measure.
 
 ## Variables of `write`
 

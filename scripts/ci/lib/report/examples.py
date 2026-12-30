@@ -253,6 +253,13 @@ def examples() -> tuple[Example, ...]:
             failed_step={"name": "Check types", "exit_code": 2, "phase": "after-tests"},
         ),
         one(
+            "no-coverage",
+            "Coverage without a report",
+            None,
+            NO_TESTS,
+            {"state": "missing", "reason": "coverage.json does not exist"},
+        ),
+        one(
             "coverage-missing",
             "The coverage is missing",
             success,

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 """Whether a job or a call is red, why, and the outputs its workflow gives (#2123).
 
-This is the one place that says so. The reason is the headline of the report, so the
-log, the list of checks and the comment never tell different things. A number that is
+``results.decide`` says so, for the gate and for the report: the log, the list of checks
+and the comment never tell different things. A number that is
 not known is 0 in an output, because callers compare outputs as numbers.
 """
 
@@ -13,16 +13,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from .case import Fact, Job
-from .declare import CoverageState, MetricName, TestsState, Verdict
+from .declare import CoverageState, MetricName
 from .figures import exact, measured, percentage
 from .measured import Metric
 from .model import Record
 from .results import decide
 
-GOOD = ("passed", "no-tests")
-WORST = ("error", "failed", "no-tests", "passed")
-UNMET = (Verdict.MISSED, Verdict.NOT_MEASURED)
-BROKEN = (TestsState.MISSING, TestsState.UNREADABLE, TestsState.PARTIAL)
 UNCOVERED = (CoverageState.NOT_REQUESTED, CoverageState.NOTHING_TO_MEASURE)
 MAIN = (MetricName.LINES_AND_BRANCHES, MetricName.LINES)
 
@@ -38,30 +34,12 @@ class Verdicts:
 
 def status(record: Record) -> str:
     """Return passed, failed, no-tests, or error when the results are not whole."""
-    tests, coverage = record.tests, record.coverage
-    alone = tests.state is TestsState.NOT_A_TEST_JOB
-    lost = (CoverageState.UNREADABLE, *((CoverageState.MISSING,) if alone else ()))
-    if tests.state in BROKEN or coverage.state in lost:
-        return "error"
-    counted = _counted(record)
-    rule, errors = tests.flaky_tests, tests.errors
-    red = (
-        any(item.verdict in UNMET for item in coverage.thresholds)
-        or counted["failed"]
-        or record.exit_code
-        or record.failed_step
-        or (errors and errors.number)
-        or (rule and rule.verdict is Verdict.MISSED)
-    )
-    if red:
-        return "failed"
-    told = tests.state not in (TestsState.NOT_A_TEST_JOB, TestsState.UNTOLD)
-    return "no-tests" if told and not counted["total"] else "passed"
+    return judge([Fact(record=record)]).status
 
 
 def passes(record: Record) -> bool:
     """Tell whether the gate lets this job through."""
-    return status(record) in GOOD
+    return judge([Fact(record=record)]).passed
 
 
 def judge(facts: Sequence[Fact], overall: Job | None = None) -> Verdicts:
@@ -72,16 +50,10 @@ def judge(facts: Sequence[Fact], overall: Job | None = None) -> Verdicts:
         overall: How all jobs ended together, when the workflow knows.
 
     Returns:
-        The verdict. ``result`` is the headline of the report on the same facts.
+        The decision the report shows, in the words of the outputs.
     """
-    found = [status(fact.record) if fact.record else "error" for fact in facts]
-    worst = min(found, key=WORST.index)
-    ended = [fact.job for fact in facts] + [overall]
-    stopped = any(job not in (None, Job.SUCCESS) for job in ended)
-    good = all(word in GOOD for word in found) and not stopped
-    if stopped and worst in GOOD:
-        worst = "failed"
-    return Verdicts(good, worst, decide(facts, overall).headline)
+    found = decide(facts, overall)
+    return Verdicts(found.passed, str(found.status), found.headline)
 
 
 def outputs(records: Sequence[Record], verdict: Verdicts) -> dict[str, str]:

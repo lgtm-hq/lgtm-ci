@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 """What the result of a run is, for one job or several (#2123).
 
-``decide`` takes facts only and returns the state, the headline and the kind of
-box. What can be true is in ``table.py``. These laws hold for all of it:
+``decide`` takes facts only and returns the state, the headline, the kind of box and
+what the gate makes of it. So the headline and the gate can never disagree: both come
+from the rows of ``table.py`` that fit. These laws hold for all of it:
 
 1. Every fact is said. How GitHub shows a job never hides what its record holds.
 2. The box is as strong as the strongest fact. Only where GitHub lets the pull
@@ -21,8 +22,9 @@ from dataclasses import dataclass, replace
 
 from .case import GREEN, Case, Fact, Job
 from .declare import TestsState
-from .model import Record
-from .table import GOOD, ROWS, STRENGTH, Box, Row
+from .merge import joined
+from .model import Leg, Record
+from .table import GOOD, ROWS, STRENGTH, Box, Row, Status
 
 SHOWN = {
     Job.SUCCESS: "passed",
@@ -53,6 +55,12 @@ class Result:
     state: str
     headline: str
     box: Box
+    status: Status
+
+    @property
+    def passed(self) -> bool:
+        """Tell whether the gate lets the run through."""
+        return self.status in (Status.PASSED, Status.NO_TESTS)
 
 
 @dataclass(frozen=True)
@@ -69,6 +77,9 @@ class _View:
     def __init__(self, fact: Fact, overall: Job | None) -> None:
         self.case = Case(fact, overall)
         rows = [row for row in ROWS if row.fits(self.case)]
+        # A job without a record proves nothing, whatever GitHub says of it.
+        nothing = [] if fact.record else [Status.ERROR]
+        self.status = _worst([*nothing, *(row.gate for row in rows if row.gate)])
         wrong = rows[0].box in WRONG
         self.rows = [row for row in rows if not (wrong and row in GOOD)]
         self.failed = any(row.box is Box.FAILED for row in self.rows)
@@ -110,8 +121,11 @@ def decide(facts: Sequence[Fact], overall: Job | None = None) -> Result:
         # These two words are true of each job, the others of at least one.
         facts = [replace(fact, job=fact.job or overall) for fact in facts]
     views = [_View(fact, overall) for fact in facts]
+    status = _worst([view.status for view in views])
+    if overall not in (None, Job.SUCCESS):
+        status = _worst([status, Status.FAILED])
     if len(views) == 1:
-        return _alone(views[0])
+        return replace(_alone(views[0]), status=status)
     box = min((view.box for view in views), key=STRENGTH.index)
     lead = next(
         row
@@ -129,7 +143,8 @@ def decide(facts: Sequence[Fact], overall: Job | None = None) -> Result:
         # What decides the box comes first.
         place = len(parts) if box is before else 0
         parts.insert(place, f"GitHub shows at least one job as {SHOWN[overall]}")
-    return Result(state=state, headline=" · ".join(parts), box=box)
+    headline = " · ".join(parts)
+    return Result(state=state, headline=headline, box=box, status=status)
 
 
 def among(fact: Fact, overall: Job | None = None) -> Result:
@@ -159,6 +174,11 @@ def brief(fact: Fact, overall: Job | None = None) -> Brief:
         facts.insert(1, f"GitHub: {SHOWN[view.unsaid]}")
     whole = len(facts) <= MOST_FACTS and all(row.among.whole(view.case) for row in said)
     return Brief(words=" · ".join(facts[:MOST_FACTS]), whole=whole)
+
+
+def _worst(found: Sequence[Status]) -> Status:
+    """Return the worst of what the gate makes of the facts."""
+    return min(found, key=tuple(Status).index, default=Status.PASSED)
 
 
 def _one_of(fact: Fact, overall: Job | None) -> _View:
@@ -205,7 +225,8 @@ def _alone(view: _View) -> Result:
         and row.state not in told
         and not (tallied and "{other}" in row.beside)
     ]
-    return Result(state=lead.state, headline=" · ".join(parts), box=view.box)
+    headline = " · ".join(parts)
+    return Result(lead.state, headline, view.box, view.status)
 
 
 def _parts(views: list[_View], box: Box, lead: Row) -> list[str]:
@@ -293,13 +314,14 @@ def _same_failures(views: list[_View]) -> int:
 
     Incomplete results may leave a failure out, so they are never the same.
     """
-    found = set()
-    for view in views:
-        failed = view.case.record.tests.failed if view.case.record else None
-        complete = view.case.tests is TestsState.COUNTED
-        if view.case.errors or failed is None or not complete:
+    records = [view.case.record for view in views if view.case.record]
+    for record in records:
+        failed, whole = record.tests.failed, record.tests.state is TestsState.COUNTED
+        if record.tests.errors or failed is None or failed.omitted or not whole:
             return 0
-        if failed.omitted or any("id" in test.cut for test in failed.tests):
-            return 0
-        found.add(tuple(sorted(test.id for test in failed.tests)))
-    return len(found.pop()) if len(found) == 1 else 0
+    if len(records) < len(views):
+        return 0
+    # Only the tests are compared, so any name does for the jobs.
+    placed = [replace(one, leg=Leg(leg_id=str(n))) for n, one in enumerate(records)]
+    found = joined(placed)
+    return len(found) if all(len(one.legs) == len(views) for one in found) else 0

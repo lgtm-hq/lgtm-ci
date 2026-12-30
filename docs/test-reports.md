@@ -309,7 +309,26 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
-**`coverage-missing`**: a finished run was asked for coverage and has none
+**`no-coverage`**: a job without tests has no coverage
+
+## 🧪 Coverage without a report
+
+> [!WARNING]
+> **⚠️ There is no coverage report**
+
+| | |
+| :-- | :-- |
+| 📈 **Coverage** | coverage.json does not exist |
+| 🐍 **Runner** | pytest 9.2.0 · Python 3.14.2 · uv |
+| 🔖 **Commit** | [`8c03896`](https://github.example.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
+| ⏱️ **Duration** | 1 min 3 s |
+| 🕒 **Finished** | 30 Dec 2026, 01:48 UTC |
+
+📄 [Job log](https://github.example.com/example/project/actions/runs/1648/job/1)
+
+---
+
+**`coverage-missing`**: a finished run of tests was asked for coverage and has none; only a threshold blocks it then
 
 ## 🧪 The coverage is missing
 

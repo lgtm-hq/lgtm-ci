@@ -157,7 +157,8 @@ class Case:
     @property
     def blocked(self) -> bool:
         """Tell whether a flaky test fails this run by the caller's choice."""
-        return bool(self.counts.flaky) and self.choice is FlakyTests.BLOCK
+        rule = self.record.tests.flaky_tests if self.record else None
+        return rule is not None and rule.verdict is Verdict.MISSED
 
     @property
     def undetected(self) -> bool:
