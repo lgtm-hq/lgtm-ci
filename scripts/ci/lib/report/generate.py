@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Generate the schema of results.v2 and the result table of its page (#2123).
+"""Generate the schema, the result table and the example reports (#2123).
 
 Usage: python3 -I scripts/ci/lib/report/generate.py [--check]
 
@@ -20,6 +20,7 @@ if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 
 codec = import_module("report.codec")
+examples = import_module("report.examples")
 table = import_module("report.table")
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -63,7 +64,11 @@ def page(current: str) -> str:
     return f"{before}{START}\n\n{chr(10).join(lines)}\n\n{END}{after}"
 
 
-FILES: dict[str, Callable[[str], str]] = {SCHEMA: schema, PAGE: page}
+FILES: dict[str, Callable[[str], str]] = {
+    SCHEMA: schema,
+    PAGE: page,
+    examples.PAGE: examples.page,
+}
 
 
 def main(

@@ -185,6 +185,11 @@ NOT_RENDERERS: dict[str, str] = {
     "lib/comment_sanitize.py": "the sanitiser itself",
     "lib/comment_report.py": "the sanitiser's report mode",
     "lib/comment_urls.py": "the sanitiser's URL rules",
+    "lib/report/render.py": (
+        "joins parts that lib/report/markup.py made safe; mypy refuses any other"
+        " text there, and test_report_render.py fills every text of a record with"
+        " text that wants to act (#2123)"
+    ),
     "catalog/render.py": "renders docs/catalog.md, not a pull request comment",
 }
 RENDERER_SH_MARKS = (

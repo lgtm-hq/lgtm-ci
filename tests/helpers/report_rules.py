@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: MIT
+"""The rules every rendered report keeps, as checks on its Markdown (#2123).
+
+``faults`` reads a report as a reader does, without the renderer's own code, and
+returns every broken rule. It works out percentages and bars again from the
+covered and total numbers in the table.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from importlib import import_module
+from typing import Any
+
+import report_build as sample
+
+codec: Any = import_module("report.codec")
+figures: Any = sample.figures
+declare: Any = sample.declare
+
+SQUARES = {"🟦", "🟩", "🟥"}
+ALERTS = {"CAUTION": "❌", "WARNING": "⚠️", "TIP": "✅", "NOTE": "ℹ️"}
+FENCE = re.compile(r"^(`{3,})[a-z]*\n.*?^\1$", re.MULTILINE | re.DOTALL)
+SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+LINK = re.compile(r"\[((?:`[^`]*`|[A-Za-z0-9.: ])+)\]\((https://[^\s()]+)\)")
+TAG = re.compile(r"</?(?:details|summary|b|code|sub)(?: open)?>")
+EMPTY = {"", "-", "–", "—", "n/a", "N/A", "None", "null"}
+
+
+def prose(report: str) -> str:
+    """Return the report without code, whose content cannot act."""
+    return SPAN.sub("CODE", FENCE.sub("CODE", report))
+
+
+def tables(report: str) -> Iterator[tuple[list[str], list[list[str]]]]:
+    """Yield the heading and the rows of each table."""
+    lines = FENCE.sub("CODE", report).split("\n")
+    block: list[list[str]] = []
+    for line in [*lines, ""]:
+        if line.startswith("|"):
+            block.append([cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]])
+        elif block:
+            yield block[0], block[2:]
+            block = []
+
+
+def faults(report: str, limit: int = 60_000) -> list[str]:
+    """Return every rule the report breaks; an empty list when it is right."""
+    text = prose(report)
+    return [
+        *_shape(report, text, limit),
+        *_box(text),
+        *(fault for head, rows in tables(report) for fault in _table(head, rows)),
+        *_inert(text),
+    ]
+
+
+def _shape(report: str, text: str, limit: int) -> list[str]:
+    """Check the title, the headings, the folds and the size."""
+    found = []
+    headings = re.findall(r"^#+ .*$", text, re.MULTILINE)
+    if not report.startswith("## ") or sum(h.startswith("## ") for h in headings) != 1:
+        found.append(f"not exactly one title: {headings}")
+    if len(set(headings)) < len(headings):
+        found.append(f"a heading appears twice: {headings}")
+    if re.search(r"^### .*\n+(?:###? |\Z)", text, re.MULTILINE):
+        found.append("an empty section")
+    if len(re.findall("<details", text)) != text.count("</details>"):
+        found.append("a fold is not closed")
+    if re.search(r"</summary>\s*</details>", text):
+        found.append("an empty fold")
+    if "\n\n\n" in text or not report.endswith("\n") or report.endswith("\n\n"):
+        found.append("stray blank lines")
+    if len(report.encode()) > limit:
+        found.append(f"{len(report.encode())} bytes")
+    for word in ("n/a", "N/A", "None", "{", "}"):
+        if word in text:
+            found.append(f"the text holds {word!r}")
+    return found
+
+
+def _box(text: str) -> list[str]:
+    """Check that there is one box and its icon fits its colour."""
+    boxes = re.findall(r"^> \[!(\w+)\]\n> \*\*(\S+) (.+?)\*\*", text, re.MULTILINE)
+    if len(boxes) != 1 or len(re.findall("^>", text, re.MULTILINE)) != 2:
+        return [f"not exactly one box: {boxes}"]
+    colour, icon, _ = boxes[0]
+    return [] if ALERTS[colour] == icon else [f"{colour} with {icon}"]
+
+
+def _table(head: list[str], rows: list[list[str]]) -> list[str]:
+    """Check that a table is whole and its numbers fit each other."""
+    found = [] if rows else [f"a table without a row: {head}"]
+    for row in rows:
+        if len(row) != len(head):
+            found.append(f"{len(row)} cells under {len(head)} headings: {row}")
+            continue
+        found += [f"an empty cell in {row}" for cell in row if cell in EMPTY]
+        cells = dict(zip(head, row, strict=True))
+        if "Covered" in cells:
+            found += _coverage(cells)
+        if "🧮 Total" in cells:
+            names = list(cells)
+            parts = names[: names.index("🧮 Total")]
+            total = sum(int(cells[name].strip("*")) for name in parts)
+            if total != int(cells["🧮 Total"]):
+                found.append(f"the counts do not add up: {row}")
+    return found
+
+
+def _coverage(cells: dict[str, str]) -> list[str]:
+    """Work out percentage, bar and colour again."""
+    covered, total = map(int, cells["Covered"].split(" / "))
+    whole = covered * 10_000 // total
+    found = []
+    if cells["Coverage"] != f"**{whole // 100}.{whole % 100:02d}%**":
+        found.append(f"{covered} of {total} is not {cells['Coverage']}")
+    full = [square for square in cells[""] if square in SQUARES]
+    if len(cells[""]) != 10 or len(full) * total > covered * 10:
+        found.append(f"the bar says more than {covered} of {total}")
+    if (len(full) + 1) * total <= covered * 10:
+        found.append(f"the bar says less than {covered} of {total}")
+    said = cells.get("Threshold", "not set")[:1]
+    colour = {"✅": "🟩", "❌": "🟥", "n": "🟦"}[said]
+    if set(full) - {colour}:
+        found.append(f"{full[0]} beside {cells.get('Threshold')}")
+    return found
+
+
+def _inert(text: str) -> list[str]:
+    """Check that no text of the run can act: only the report's own links do."""
+    # GitHub reads no Markdown in a <summary>, so brackets make no link there.
+    quiet = re.sub(
+        r"^<summary>.*$",
+        lambda line: line.group().replace("](", "] (").replace("![", "! ["),
+        text,
+        flags=re.MULTILINE,
+    )
+    left = TAG.sub("", LINK.sub("LINK", quiet))
+    acting = {
+        "a tag": r"<[A-Za-z/!?]",
+        "a mention": r"@[A-Za-z0-9_]",
+        "a reference": r"(?<![\\&])#[0-9]|\bGH-[0-9]",
+        "a link": r"(?<!\\)\]\(|(?<!&#8203;)://|\bwww\.",
+        "an image": r"(?<!\\)!\[(?!CAUTION|WARNING|TIP|NOTE)",
+        "a hidden character": "[\u200b-\u200f\u202a-\u202e\u2066-\u2069\x1b]",
+    }
+    return [f"{name} can act" for name, form in acting.items() if re.search(form, left)]
+
+
+def numbers(record: Any) -> set[str]:
+    """Return every number a report about this record may show."""
+    raw = codec.dumps(record)
+    known = set(re.findall(r"\d+", raw))
+    counts = record.tests.counts
+    if counts:
+        known.add(str(counts.total))
+    for name in declare.MetricName:
+        metric = record.coverage.figure(name)
+        value = figures.percentage(metric)
+        known |= set(re.findall(r"\d+", value or ""))
+    timing = record.timing
+    if timing and timing.duration_ms is not None:
+        known |= set(re.findall(r"\d+", figures.duration(timing.duration_ms)))
+    lists = ("errors", "failed", "skipped", "flaky", "expected_failures")
+    for kind in lists:
+        named = getattr(record.tests, kind)
+        known |= {str(named.number), str(named.omitted)} if named else set()
+    skipped = record.tests.skipped
+    reasons = Counter(test.reason for test in skipped.tests) if skipped else {}
+    known |= {str(number) for number in reasons.values()}
+    return known
+
+
+def strange_numbers(report: str, records: Sequence[Any], jobs: int) -> list[str]:
+    """Return every number a reader sees outside code that is in no record."""
+    known = {str(number) for number in range(1, jobs + 1)}
+    for record in records:
+        known |= numbers(record)
+    body = re.sub(r"\]\([^)]*\)", "]", prose(report)).partition("\n")[2]
+    return [number for number in re.findall(r"\d+", body) if number not in known]

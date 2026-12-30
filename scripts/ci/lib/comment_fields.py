@@ -80,6 +80,7 @@ __all__ = [
     "main",
     "parse",
     "render",
+    "rows",
 ]
 
 #: Render styles.
@@ -189,6 +190,11 @@ def _parts(parsed: Parsed, run_url: str, table: bool) -> list[tuple[str, str, st
     if cut:
         sections.append((": ", NOTE, f"{_count(cut)} {_CUT}{suffix}"))
     return sections
+
+
+def rows(parsed: Parsed, run_url: str = "") -> list[tuple[str, str]]:
+    """Return each field or note as heading and text of a table row (#2123)."""
+    return [(head, body) for _, head, body in _parts(parsed, run_url, table=True)]
 
 
 def render_block(parsed: Parsed, run_url: str = "") -> str:

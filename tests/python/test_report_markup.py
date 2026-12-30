@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: MIT
+"""The Markdown pieces of a report and the jobs it is about (#2123)."""
+
+from __future__ import annotations
+
+import pytest
+import report_build as sample
+from assertpy import assert_that
+from report import declare, markup, measured, model, view
+from report.markup import Safe
+from report.table import Job
+
+COLUMNS = {"a": ("A", ":--"), "b": ("", ":--"), "c": ("C", "--:")}
+
+
+def cells(**row: str) -> dict[str, Safe]:
+    """Return a row of a table."""
+    return {key: Safe(value) for key, value in row.items()}
+
+
+def test_a_column_that_no_row_fills_disappears() -> None:
+    """A 0 is a value; an absent or empty cell is none."""
+    rows = [cells(a="0", b="", c="1"), cells(a="2", c="3")]
+    wanted = "| A | C |\n| :-- | --: |\n| 0 | 1 |\n| 2 | 3 |"
+    assert_that(markup.tables(COLUMNS, rows)).is_equal_to(wanted)
+    assert_that(markup.tables(COLUMNS, [{}])).is_equal_to("")
+
+
+def test_rows_that_fill_other_columns_get_their_own_table() -> None:
+    """No cell is empty, and no value is lost."""
+    rows = [cells(a="1", b="2"), cells(a="3"), cells(a="4", b="5")]
+    wanted = "| A | |\n| :-- | :-- |\n| 1 | 2 |\n| 4 | 5 |\n\n| A |\n| :-- |\n| 3 |"
+    assert_that(markup.tables(COLUMNS, rows)).is_equal_to(wanted)
+
+
+@pytest.mark.parametrize(
+    ("shown", "number", "words"),
+    [
+        (3, 3, ""),
+        (3, 4, "**and 1 more test**"),
+        (3, 9, "**and 6 more tests**"),
+        (0, 1, "**1 test** not listed here"),
+        (0, 2, "**2 tests** not listed here"),
+    ],
+)
+def test_what_a_list_leaves_out_is_counted(shown: int, number: int, words: str) -> None:
+    """The count is the true rest."""
+    assert_that(markup.rest(shown, number, "test")).is_equal_to(words)
+
+
+def test_an_empty_part_has_no_heading_and_no_fold() -> None:
+    """Nothing is announced that is not there."""
+    assert_that(markup.section("A", markup.NOTHING)).is_equal_to("")
+    assert_that(markup.fold(Safe("A"), markup.NOTHING)).is_equal_to("")
+
+
+@pytest.mark.parametrize(
+    ("label", "wanted"),
+    [
+        ("Tests", "🧪 Tests"),
+        ("🧪 Tests", "🧪 Tests"),
+        ("⚙️ Build", "⚙️ Build"),
+        (":snake: Python", ":snake: Python"),
+        ("1️⃣ First", "1️⃣ First"),
+        ("1. First", "🧪 1. First"),
+    ],
+)
+def test_an_icon_is_added_only_when_there_is_none(label: str, wanted: str) -> None:
+    """A title never gets two icons."""
+    assert_that(markup.with_icon(label, "🧪")).is_equal_to(wanted)
+
+
+@pytest.mark.parametrize(
+    ("key", "runtime", "name", "wanted"),
+    [
+        ("python-version", "Python", "3.12", "Python 3.12"),
+        ("node-version", "Node.js", "22", "Node.js 22"),
+        ("django-version", "Python", "5.2", "5.2"),
+        ("python-version", "Python", "python3.12", "python3.12"),
+        ("os", "Python", "macos", "macos"),
+        (None, "Python", "a", "a"),
+    ],
+)
+def test_a_version_gets_only_its_own_name(
+    key: str | None, runtime: str, name: str, wanted: str
+) -> None:
+    """A version of a library is never shown as one of the language."""
+    leg = model.Leg(
+        leg_id=name, key=key, group=declare.Group.MATRIX, members=(name, "z")
+    )
+    job = sample.record(runtime=measured.Tool(name=runtime), leg=leg)
+    jobs = view.View(entries=view.line_up([job]), overall=None, options=view.Options())
+    assert_that(jobs.label(name)).is_equal_to(wanted)
+
+
+def test_shards_are_merged_before_they_are_shown() -> None:
+    """Rows of shards would hide that they are parts of one run."""
+    shard = sample.leg("1", ("1", "2"), group="shards")
+    with pytest.raises(ValueError, match="merge the shards first"):
+        view.line_up([shard])
+    with pytest.raises(ValueError, match="no job to report on"):
+        view.line_up([])
+
+
+def test_every_expected_job_has_its_place() -> None:
+    """A job without a record stays, in the order of the matrix."""
+    members = ("a", "b", "c")
+    records = [sample.leg("c", members), sample.leg("a", members)]
+    jobs = view.line_up(records, {"b": Job.CANCELLED, "c": Job.SUCCESS})
+    found = [(job.name, job.record is not None, job.job) for job in jobs]
+    assert_that(found).is_equal_to(
+        [("a", True, None), ("b", False, Job.CANCELLED), ("c", True, Job.SUCCESS)]
+    )
+
+
+def test_jobs_are_known_even_when_no_record_arrived() -> None:
+    """How a job ended is enough for a row."""
+    jobs = view.line_up([], {"a": Job.FAILURE, "b": Job.SKIPPED})
+    assert_that([(job.name, job.record) for job in jobs]).is_equal_to(
+        [("a", None), ("b", None)]
+    )

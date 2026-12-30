@@ -1,0 +1,19 @@
+## 🎨 Frontend Checks
+
+> [!TIP]
+> **✅ All tests passed**
+
+### 📊 Results
+
+| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total |
+| :-: | :-: | :-: | :-: |
+| **237** | 0 | 0 | 237 |
+
+### 📈 Coverage
+
+| Metric | Coverage | | Covered |
+| :-- | --: | :-- | --: |
+| **Lines** | **95.21%** | 🟦🟦🟦🟦🟦🟦🟦🟦🟦⬜ | 398 / 418 |
+| **Branches** | **88.57%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 217 / 245 |
+| **Functions** | **90.27%** | 🟦🟦🟦🟦🟦🟦🟦🟦🟦⬜ | 167 / 185 |
+| **Statements** | **94.48%** | 🟦🟦🟦🟦🟦🟦🟦🟦🟦⬜ | 411 / 435 |
