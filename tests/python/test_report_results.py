@@ -249,6 +249,10 @@ INSTALL = model.FailedStep(
 )
 INSIDE = model.FailedStep(name="Test", phase=declare.Phase.TESTS)
 LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TESTS)
+# A name with the headline's own words: it is never rewritten.
+RETRY = model.FailedStep(
+    name="Retry failed tests in the step", exit_code=1, phase=declare.Phase.TESTS
+)
 
 
 @pytest.mark.parametrize(
@@ -258,14 +262,26 @@ LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TEST
             "missing",
             Job.FAILURE,
             {"failed_step": INSTALL},
-            "The run did not finish · no test ran · "
-            "stopped at the step “Install dependencies” with exit code 1",
+            "The run did not finish · no test ran",
         ),
         (
             "missing",
             None,
             {"failed_step": INSIDE},
-            "The run did not finish · stopped at the step “Test”",
+            "The run did not finish",
+        ),
+        (
+            "passed",
+            Job.FAILURE,
+            {"failed_step": RETRY},
+            "All tests passed, but the step “Retry failed tests in the step” "
+            "failed with exit code 1",
+        ),
+        (
+            "missing",
+            Job.FAILURE,
+            {"failed_step": RETRY},
+            "The run did not finish",
         ),
         (
             "missing",
@@ -291,8 +307,7 @@ LINT = model.FailedStep(name="Lint", exit_code=2, phase=declare.Phase.AFTER_TEST
             "missing",
             Job.SUCCESS,
             {"failed_step": INSIDE},
-            "The run did not finish · GitHub shows the job as passed · "
-            "stopped at the step “Test”",
+            "The run did not finish · GitHub shows the job as passed",
         ),
         (
             "flaky-allowed",
@@ -412,6 +427,14 @@ def several(*names: str, overall: Job | None = None, key: str | None = None) -> 
             "Tests passed in both jobs · GitHub shows at least one job as cancelled",
         ),
         (("-", "-"), Job.SKIPPED, "skipped", "note", "Skipped in both jobs"),
+        (("-", "-"), None, "no-report", "attention", "No test report in either job"),
+        (
+            ("-", "-", "-"),
+            None,
+            "no-report",
+            "attention",
+            "No test report in any of the 3 jobs",
+        ),
     ],
 )
 def test_the_words_of_several_jobs(

@@ -98,7 +98,8 @@ PHRASES: dict[str, Judge] = {row.among: in_state(row.state) for row in ROWS} | {
     "no code to measure": covers("nothing-to-measure", "nothing-to-measure"),
 }
 WHERE = re.compile(
-    r"^(?P<what>.+?) (?:in|on) (?:(?P<both>both)|all (?P<all>\d+)|(?P<some>\d+) of "
+    r"^(?P<what>.+?) (?:in|on) (?:(?P<both>both|either)|(?:all|any of the) (?P<all>\d+)"
+    r"|(?P<some>\d+) of "
     r"(?P<of>\d+)) \w+(?P<rest>, .*)?$"
 )
 GITHUB = re.compile(r"GitHub shows (that job|them|\d+ of them) as ([a-z ]+?)(?:,|$)")

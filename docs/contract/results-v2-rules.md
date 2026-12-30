@@ -54,7 +54,8 @@ function, `decide`: how each job ended and its record. It never gives a verdict.
 - Red and green come only from the tool's result or from what the caller chose to
   block. Blue means that nothing was judged.
 - A failure the record knows of (a test, an exit code, a step, a rule of the
-  caller) comes before a gap, so a gap never turns a red run yellow.
+  caller) comes before incomplete results and unreadable coverage, so these never
+  turn a red run yellow.
 
 ## What stands beside the headline
 
@@ -71,9 +72,11 @@ list of checks:
   so.
 - **Coverage** without a report, unreadable or without code to measure is named,
   and so is a threshold that was skipped as configured.
-- The step that stopped the job, an exit code no failed test explains, expected
-  failures, tests expected to fail that passed, incomplete results and a met
-  threshold are named too.
+- A step that failed after the tests, an exit code no failed test explains,
+  expected failures, tests expected to fail that passed, incomplete results and a
+  met threshold are named too.
+- When the run did not finish, the headline stays short. The report's first table
+  names the step that stopped the job, with its exit code.
 
 ## How a job ended
 

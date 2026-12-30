@@ -7,6 +7,7 @@ box, by the rows of ``table.py``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
@@ -25,6 +26,8 @@ class Result:
     box: Box
 
 
+# Words that deny something for every job.
+NOTHING = re.compile(r"^no |cannot", re.IGNORECASE)
 # With these GitHub lets a pull request through, so the box is not red.
 GREEN = (Job.SUCCESS, Job.SKIPPED)
 SHOWN = {
@@ -138,12 +141,8 @@ def _notes(case: Case, row: Row) -> list[tuple[str, str]]:
     expected = counts.expected_failures or 0
     surprising = counts.unexpected_passes or 0
     before = bool(case.step and case.step.phase is Phase.BEFORE_TESTS)
-    step = (
-        case.cause().replace("the step", "stopped at the step").replace(" failed", "")
-    )
     known = (
         (state == "not-finished" and before, "no test ran", ""),
-        (state == "not-finished", step, ""),
         (
             case.tests is TestsState.PARTIAL and state != "incomplete",
             "" if "{tests}" in row.headline else "the results are incomplete",
@@ -235,9 +234,13 @@ def _parts(views: list[_View], box: Box) -> list[str]:
     """Return the headline of several jobs: how many had which result."""
     kind = kind_of([view.case.record for view in views if view.case.record])
 
-    def where(count: int) -> str:
-        """Say in how many jobs."""
+    def where(count: int, words: str) -> str:
+        """Say in how many jobs; "nothing in all jobs" would be ambiguous."""
         place = "in" if kind == "job" else "on"
+        if count == len(views) and NOTHING.search(words):
+            return f"{place} " + (
+                f"either {kind}" if count == 2 else f"any of the {count} {kind}s"
+            )
         if count == len(views):
             return f"{place} {'both' if count == 2 else f'all {count}'} {kind}s"
         return f"{place} {count} of {len(views)} {kind}s"
@@ -249,7 +252,7 @@ def _parts(views: list[_View], box: Box) -> list[str]:
         own = [view for view in views if view.row is row]
         if row.box is not Box.PASSED or box is Box.PASSED:
             words = _among(row, own, len(views))
-            parts.append(f"{words} {where(len(own))}{_github(own)}")
+            parts.append(f"{words} {where(len(own), words)}{_github(own)}")
     same = _same_failures(views)
     if same:
         tests = "test" if same == 1 else f"{same} tests"
@@ -257,7 +260,7 @@ def _parts(views: list[_View], box: Box) -> list[str]:
     notes = [among for view in views for _, among in view.notes if among]
     for note in dict.fromkeys(notes):
         words = note if "{where}" in note else f"{note} {{where}}"
-        parts.append(words.replace("{where}", where(notes.count(note))))
+        parts.append(words.replace("{where}", where(notes.count(note), note)))
     return parts
 
 
