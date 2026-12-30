@@ -247,6 +247,12 @@ def test_yes_is_accepted_where_no_gap_is_used(
             id="always-in-braces",
         ),
         pytest.param(
+            f"    steps:\n{UPLOAD_V7}        if: always()"
+            " && steps.server-stop.outcome != 'failure'\n",
+            ["no"],
+            id="always-but-silent-after-the-stop",
+        ),
+        pytest.param(
             f"    steps:\n{UPLOAD_V7}      # Before: uses: {ARTIFACT} # v3.2.2\n",
             ["no"],
             id="stale-version-in-a-comment",

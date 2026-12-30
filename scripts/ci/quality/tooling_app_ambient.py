@@ -186,6 +186,8 @@ PRE_MINT_BLOCKS = {
             "LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT",
         },
     ),
+    # #2102: compares the server's address and prints; reads no token and no file.
+    "stop-on-enterprise-server": frozenset({"SERVER_LACKS"}),
     "fail-unknown-egress-preset": frozenset({"EGRESS_PRESET"}),
     "select-app-credential": frozenset({"APP_ID", "APP_CLIENT_ID"}),
     # reusable-release-version-pr.yml (#1753): checks the hook inputs and

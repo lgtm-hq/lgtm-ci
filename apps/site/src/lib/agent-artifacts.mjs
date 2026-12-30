@@ -323,6 +323,8 @@ export function buildCatalogJson({ prov, entries, presets, deprecations, docs, c
             run: entry.evidence.run,
           }
         : null,
+      platforms: entry.platforms,
+      enterprise_server_lacks: entry.serverGaps,
       permissions: entry.permissions,
       runners: entry.runners,
       package_managers: entry.packageManagers,

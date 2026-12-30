@@ -1092,6 +1092,16 @@ select {
   font-size: 0.85rem;
 }
 
+.catalog-table .entry-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.9rem;
+  margin: 0.3rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
 .catalog-table tr:target td {
   background: var(--site-bg-raised);
 }

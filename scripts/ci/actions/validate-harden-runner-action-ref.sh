@@ -316,20 +316,48 @@ _check_checkout_and_harden() {
 	fi
 }
 
+# The one step that may come before harden-runner: the stop on GitHub Enterprise
+# Server (#2102), and only as server_stop.py writes it, compared as a whole.
+# Prints `file<TAB>first line<TAB>last line` per such step.
+_generated_stops() {
+	local python
+	for python in python3 "$REPO_ROOT/.venv/bin/python"; do
+		if "$python" -c 'import yaml' 2>/dev/null; then
+			WORKFLOWS_DIR="$WORKFLOWS_DIR" "$python" \
+				"$REPO_ROOT/scripts/ci/bootstrap/sync_inline_blocks.py" --server-stops
+			return
+		fi
+	done
+	echo "validate-harden-runner-action-ref: needs python3 with PyYAML to compare the server stop" >&2
+	return 1
+}
+
+GENERATED_STOPS=""
+if grep -rqF 'lgtm-ci-server-stop:begin' "$WORKFLOWS_DIR"; then
+	GENERATED_STOPS="$(_generated_stops)"
+fi
+
 _check_harden_is_first_step() {
 	local workflow="$1"
 	local wf_name="${workflow##*/}"
+	local stops
+	stops="$(awk -F'\t' -v wf="$wf_name" '$1 == wf { printf "%s-%s ", $2, $3 }' <<<"$GENERATED_STOPS")"
 
 	# step-security/harden-runner pre installs a stub policy at job start; its
 	# main step must run before any network (checkout). Require it as the first
-	# step in every job that hardens.
+	# step in every job that hardens, after the generated server stop at most.
 	while IFS= read -r msg; do
 		[[ -z "$msg" ]] && continue
 		echo "$msg" >&2
 		violations=$((violations + 1))
 	done < <(
-		awk -v wf="$wf_name" '
+		awk -v wf="$wf_name" -v stops="$stops" '
 			BEGIN {
+				count = split(stops, range, " ")
+				for (i = 1; i <= count; i++) {
+					split(range[i], line, "-")
+					for (n = line[1]; n <= line[2]; n++) skip[n] = 1
+				}
 				in_jobs = 0
 				in_steps = 0
 				job_indent = -1
@@ -347,6 +375,7 @@ _check_harden_is_first_step() {
 				first_is_harden = 0
 				job_has_harden = 0
 			}
+			NR in skip { next }
 			/^jobs:/ { in_jobs = 1; next }
 			!in_jobs { next }
 			{

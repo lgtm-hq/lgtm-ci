@@ -145,6 +145,7 @@ _base_ctx() {
 	local agg upstream multi pskip
 	read -r agg upstream multi pskip < <(_wiring "$1")
 	printf '%s\n' \
+		"github.server_url=https://github.com" \
 		"github.event_name=pull_request" \
 		"github.event.pull_request.draft:=false" \
 		"github.event.pull_request.head.repo.fork:=false" \

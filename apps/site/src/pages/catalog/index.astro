@@ -1,6 +1,6 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import { TIERS, catalogCounts, readDeprecations } from '../../lib/catalog-source.mjs';
+import { PLATFORMS, TIERS, catalogCounts, readDeprecations } from '../../lib/catalog-source.mjs';
 import { REPO_URL, withBase } from '../../lib/contract.mjs';
 import { docForCatalogEntry } from '../../lib/docs';
 import { allDocs, catalogEntries } from '../../lib/site-data';
@@ -105,6 +105,26 @@ const permissionText = (permissions: Record<string, string>) =>
                     <span class="entry-desc">
                       {entry.description || entry.title}
                     </span>
+                    <ul class="entry-platforms" aria-label={`Where ${entry.id} runs`}>
+                      {Object.entries(PLATFORMS).map(([key, name]) => (
+                        <li>
+                          {name}: <strong>{entry.platforms[key]}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                    {entry.serverGaps.length > 0 && (
+                      <span class="entry-desc">
+                        Enterprise Server lacks{' '}
+                        {entry.serverGaps.map((gap, index) => (
+                          <>
+                            {index > 0 && '; '}
+                            <a href={gap.source} rel="noopener">{gap.name}</a>
+                            {gap.since && ` (has it from ${gap.since})`}
+                          </>
+                        ))}
+                        .
+                      </span>
+                    )}
                   </td>
                   <td>
                     <span class={`tier tier-${entry.tier}`}>{entry.tier}</span>
@@ -167,8 +187,8 @@ const permissionText = (permissions: Record<string, string>) =>
     <section class="prose" aria-labelledby="platforms">
       <h2 id="platforms">Platforms</h2>
       <p>
-        The catalogue says for every entry whether it runs on github.com, GitHub Enterprise Cloud and
-        GitHub Enterprise Server.
+        Every entry above says whether it runs on github.com, GitHub Enterprise Cloud and GitHub
+        Enterprise Server.
       </p>
       <dl class="definition-list">
         <dt>yes</dt>
@@ -176,10 +196,13 @@ const permissionText = (permissions: Record<string, string>) =>
         <dt>untested</dt>
         <dd>No run there is recorded, or it uses something the server lacks only in some runs.</dd>
         <dt>no</dt>
-        <dd>It does not do its work there: a run fails, or ends green without it.</dd>
+        <dd>
+          It cannot do its work there. On Enterprise Server it stops in its first step and says
+          what is missing.
+        </dd>
       </dl>
       <p>
-        The value of each entry, and what a server lacks, is in{' '}
+        How the values are set, and everything a server lacks, is in{' '}
         <a href={`${REPO_URL}/blob/main/docs/catalog.md#platforms`} rel="noopener">docs/catalog.md</a>.
       </p>
     </section>

@@ -207,7 +207,7 @@ _assert_trigger_refused() {
 		# holds to its exact text.
 		/# lgtm-ci-inline:begin tooling-app-mint$/ { in_mint = 1 }
 		/# lgtm-ci-inline:end tooling-app-mint$/ { in_mint = 0 }
-		pending && !/# lgtm-ci-inline:begin ((verify|recheck)-harden-runner-agent|fail-unknown-egress-preset|refuse-untrusted-deploy-trigger)$/ { inline = 1 }
+		pending && !/# lgtm-ci-inline:begin ((verify|recheck)-harden-runner-agent|fail-unknown-egress-preset|refuse-untrusted-deploy-trigger|stop-on-enterprise-server)$/ { inline = 1 }
 		{ pending = 0 }
 		in_build && !in_mint && /run: \|/ { pending = 1 }
 		END { exit inline }

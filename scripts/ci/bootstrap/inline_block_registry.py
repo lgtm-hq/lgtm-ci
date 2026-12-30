@@ -40,6 +40,13 @@ BLOCKS: dict[str, Block] = {
         copies=107,
         reason=("it runs after harden-runner, before any checkout"),
     ),
+    # The "Stop on GitHub Enterprise Server" step of every workflow that is
+    # `no` there; scripts/ci/catalog/server_stop.py writes the step (#2102).
+    "stop-on-enterprise-server": Block(
+        script="scripts/ci/bootstrap/stop-on-enterprise-server.sh",
+        copies=28,
+        reason="it is the first step, before any checkout",
+    ),
     "prepare-trivyignore": Block(
         script="scripts/ci/bootstrap/prepare-trivyignore.sh",
         copies=4,

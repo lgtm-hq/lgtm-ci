@@ -106,7 +106,7 @@ def test_the_path_of_a_file(
         ("at file://{given}/a.mjs:3:1", "at a.mjs:3:1"),
         ("in /home/runner/_temp/x and /tmp/y", "in …/x and …/y"),
         ("/home/runner/.npmrc", "~/.npmrc"),
-        ("GET /home/runners returns 200", "GET /home/runners returns 200"),
+        ("GET /home/runner{s} returns 200", "GET /home/runner{s} returns 200"),
         ("https://example.com/home/runner/x", "https://example.com/home/runner/x"),
         ("/api/users returns ../x", "/api/users returns ../x"),
     ],
@@ -116,7 +116,8 @@ def test_a_text_keeps_everything_else(
 ) -> None:
     """Only folders the runner has are taken away, where a path begins."""
     both = {"given": tmp_path / "jobs" / "work", "real": tmp_path / "disk" / "work"}
-    assert_that(own.text(written.format(**both))).is_equal_to(shown)
+    words = {**both, "s": "s"}  # a longer name that begins like the runner's home
+    assert_that(own.text(written.format(**words))).is_equal_to(shown.format(**words))
 
 
 def test_a_path_the_workflow_names_outside_the_workspace(tmp_path: Path) -> None:

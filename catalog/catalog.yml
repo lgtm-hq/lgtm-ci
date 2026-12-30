@@ -1342,7 +1342,7 @@ entries:
       contents: read
       id-token: write
       pages: write
-    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
@@ -1449,7 +1449,7 @@ entries:
       contents: read
       id-token: write
       pages: write
-    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
     package-managers: []
     prerequisites: []
