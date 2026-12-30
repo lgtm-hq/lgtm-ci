@@ -35,6 +35,15 @@ from .values import Unreadable, inside
 Key = tuple[Any, ...]
 #: Units of all files together, looked at while reading: memory stays bounded.
 MAX_UNITS = 5_000_000
+#: What to do instead when shards give a metric only as totals, where a tool
+#: has no data of its own to merge or writes a report that can be merged.
+ADVICE = {
+    "lcov": (
+        "Run the tests in one job or hand in the reports one by one; llvm-cov can "
+        "merge its own data instead."
+    ),
+    "istanbul": "Hand in coverage-final.json or lcov.info, which can be merged.",
+}
 _COUNT = re.compile(r"[0-9]{1,9}")
 _HITS = re.compile(r"[0-9]{1,20}")
 _ABSOLUTE = re.compile(r"/|[A-Za-z]:/")
@@ -194,7 +203,7 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
     if len(parts) == 1:
         return parts[0]
     start = f"{len(parts)} {form} files cannot be merged: "
-    _mergeable(parts, start)
+    _mergeable(parts, form)
     merged = Held(
         measures=parts[0].measures,
         tool=parts[0].tool if len({part.tool for part in parts}) == 1 else None,
@@ -215,8 +224,9 @@ def joined(parts: Sequence[Held], form: str, root: str | None = None) -> Held:
     return merged
 
 
-def _mergeable(parts: Sequence[Held], start: str) -> None:
+def _mergeable(parts: Sequence[Held], form: str) -> None:
     """Refuse shards that give a metric only as a total, or measure differently."""
+    start = f"{len(parts)} {form} files cannot be merged: "
     lone = {
         name
         for part in parts
@@ -228,7 +238,7 @@ def _mergeable(parts: Sequence[Held], start: str) -> None:
         raise Unreadable(
             f"{start}they give {names} only as totals, and the totals of shards "
             "overlap",
-            "Merge the tool's own data and hand in one report.",
+            ADVICE.get(form, "Merge the tool's own data and hand in one report."),
         )
     kinds = {part.measures for part in parts}
     if len(kinds) > 1:

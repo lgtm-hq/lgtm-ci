@@ -1,0 +1,13 @@
+test_points_are_doubled (test_sample_cards.CardTest)
+Two points become four. ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+Wrote JSON report to /work/out/docstrings/coverage.json
+Name              Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------
+sample_cards.py       6      1      2      0    88%   15
+-------------------------------------------------------------
+TOTAL                 6      1      2      0    88%

@@ -19,10 +19,15 @@ names of rustc may count between the two ways, and only so: on each line at
 least one function and at most its names, the ones that ran and the others
 apart. Such a count stands, because the names cannot give it.
 
-llvm-cov also counts a line once for every function it lies in. A function
-begins on its line and no line says where it ends, so a line may lie in each
-function that begins on it or above it, and in no other. ``LF`` and ``LH`` of a
-record with names of rustc may be larger than the lines named by that much.
+llvm-cov also counts a line once for every function it lies in. Real files
+show where that is: on the first and the last line of a closure, when the
+function around it has code there too. ``LF`` and ``LH`` of a record with names
+of rustc may be larger than the lines named by that much: two for every nested
+function, and as lines that ran only where it ran.
+
+The readers catch a file that is cut off, broken or contradicts itself. Whoever
+changes such a count by hand so that the record still agrees with itself gets
+what the record says.
 """
 
 from __future__ import annotations
@@ -38,6 +43,11 @@ from .values import Unreadable
 _SYMBOL = re.compile(r"[0-9A-Za-z_.$]{6,512}")
 #: The crate at the root of every name in rustc's own mangling (v0).
 _CRATE = re.compile(r"C(?:s[0-9A-Za-z]{1,16}_)?[0-9]{1,3}[A-Za-z_]")
+#: A name of rustc for a closure or a function inside a function. Its older
+#: names do not tell, so there every function may be one.
+_NESTED = re.compile(r"_RI?N[Cv]I?N[Cv]")
+#: What tells the crates of two test binaries apart in a name of rustc.
+_CRATE_HASH = re.compile(r"Cs[0-9A-Za-z]{1,16}_")
 #: The hash that ends a name in rustc's older mangling.
 _HASH = re.compile(r"17h[0-9a-f]{16}E$")
 
@@ -134,29 +144,56 @@ class Functions:
         return "name", named
 
     def beyond(
-        self, named: dict[Key, int], lines: dict[Key, int], groups: int
+        self, named: dict[Key, int], lines: dict[Key, int], said: list[int]
     ) -> tuple[int, int] | None:
         """Return how much larger than the lines named llvm-cov's counts may be.
+
+        Real files show what llvm-cov counts twice: the first and the last line
+        of a closure, where the function around it has code too. Lines inside
+        the closure and a function written inside a function count once. So
+        each nested function gives at most two more counts, on lines from the
+        one it begins on, and they count as run only if it ran. A line lies in
+        no more functions than have begun on it or above it.
 
         Args:
             named: The hits of every function, by name and line.
             lines: The hits of every line the record names.
-            groups: How many functions the record says it has.
+            said: How many functions ran and how many there are, as the record
+                sums them up.
 
         Returns:
             The most that ``LH`` and ``LF`` may exceed the lines named, or None
             when nothing proves llvm-cov or a function has no line.
         """
-        begun = [line for _, line in named]
-        if not self.rust or None in begun:
+        if not self.rust or any(line is None for _, line in named):
             return None
-        starts = sorted(set(begun))
+        order = sorted({line for _, line in named})
+        begun, ran = _nested(named)
         most_hit = most = 0
         for (line,), hits in lines.items():
-            later = len(starts) - bisect_right(starts, line)
-            room = max(groups - later, 1) - 1
-            most, most_hit = most + room, most_hit + (room if hits else 0)
-        return most_hit, most
+            around = max(said[1] - (len(order) - bisect_right(order, line)), 1) - 1
+            inner = bisect_right(begun, line)  # nested functions begun up to here
+            most += min(around, inner)
+            if hits:
+                most_hit += max(min(around, said[0] - 1, ran[inner]), 0)
+        return min(most_hit, 2 * ran[-1]), min(most, 2 * len(begun))
+
+
+def _nested(named: dict[Key, int]) -> tuple[list[int], list[int]]:
+    """Return the lines on which nested functions begin, and how many of them ran.
+
+    Returns:
+        The lines in order, and for each number of them how many of those ran.
+    """
+    inner: dict[str, tuple[int, int]] = {}
+    for (name, line), hits in named.items():
+        if not name.startswith("_R") or _NESTED.match(name):
+            plain = _CRATE_HASH.sub("C", name)  # one name for two test binaries
+            inner[plain] = (line, max(hits, inner.get(plain, (0, 0))[1]))
+    spots, ran = sorted(inner.values()), [0]
+    for _, hits in spots:
+        ran.append(ran[-1] + bool(hits))
+    return [line for line, _ in spots], ran
 
 
 def _by_line(named: dict[Key, int]) -> dict[Key, int] | None:

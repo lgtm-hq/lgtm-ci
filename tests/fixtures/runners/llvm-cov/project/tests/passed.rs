@@ -1,4 +1,4 @@
-use calc::{add, divide, doubled, larger};
+use calc::{above, add, divide, doubled, larger};
 
 #[test]
 fn adds() {
@@ -19,4 +19,9 @@ fn compares() {
 #[test]
 fn doubles() {
     assert_eq!(doubled(&[1, 2]), vec![2, 4]);
+}
+
+#[test]
+fn filters() {
+    assert_eq!(above(&[1, 5], 2), vec![5]);
 }

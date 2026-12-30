@@ -27,6 +27,10 @@ RECORD = "SF:a.c\nLF:2\nLH:1\nend_of_record\n"
 TWINS = "FN:1,f\nFN:1,g\n"
 NESTED = ONE_MISSED.replace("<lines>", '<class filename="b"/><lines>')
 RUSTC = "FN:1,_RNvCs1a2b3c_4calc1f\nFN:1,_RNvCs1a2b3c_4calc1g\n"
+BELOW = (
+    "FN:1,_RNvCs1a2b3c_4calc1f\nFN:10,_RNvCs1a2b3c_4calc1g\n"
+    "FN:10,_RNvCs1a2b3c_4calc1h\nFNDA:1,_RNvCs1a2b3c_4calc1f\n"
+)
 #: One function on line 1 and two on line 3 ran, the two on line 2 did not.
 UNHIT = "".join(
     f"FN:{line},_RNvCs1a2b3c_4calc1{name}\nFNDA:{line % 2},_RNvCs1a2b3c_4calc1{name}\n"
@@ -69,6 +73,9 @@ CONTRADICTIONS = [
     ("lcov", f"SF:a.js\n{TWINS}FNF:2\nFNH:0\nDA:1,1\nLF:3\nLH:2\nend_of_record\n"),
     ("lcov", f"SF:a.rs\n{RUSTC}FNF:2\nFNH:0\nDA:1,0\nLF:2\nLH:1\nend_of_record\n"),
     ("lcov", f"SF:a.rs\n{UNHIT}FNF:3\nFNH:3\nend_of_record\n"),
+    # Round 7: one function has begun on line 1; and no function ran.
+    ("lcov", f"SF:a.rs\n{BELOW}FNF:3\nFNH:1\nDA:1,1\nLF:2\nLH:2\nend_of_record\n"),
+    ("lcov", f"SF:a.rs\n{RUSTC}FNF:2\nFNH:0\nDA:1,1\nLF:2\nLH:2\nend_of_record\n"),
     ("cobertura", f"<coverage {TEN_OF_11}>{TEN_LINES}</coverage>"),
     ("cobertura", f"<coverage {ALL_OF_100}>{CONDITIONS}</coverage>"),
     ("istanbul", SUMMARY % '{"total": 3, "covered": 1, "pct": "Unknown"}'),

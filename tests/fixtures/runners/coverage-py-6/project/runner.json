@@ -4,6 +4,7 @@
   "versions": ".venv/bin/python --version && .venv/bin/python -m coverage --version | head -1",
   "each": "cover() { .venv/bin/python -m coverage \"$@\"; }",
   "cases": {
-    "passed": "cover run --branch --include='sample_*.py' -m unittest -v test_sample_marks && cover json -o \"$OUT/coverage.json\" && cover report -m"
+    "passed": "cover run --branch --include='sample_*.py' -m unittest -v test_sample_marks && cover json -o \"$OUT/coverage.json\" && cover report -m",
+    "docstrings": "cover run --branch --include='sample_*.py' -m unittest -v test_sample_cards && cover json -o \"$OUT/coverage.json\" && cover report -m"
   }
 }

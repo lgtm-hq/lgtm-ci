@@ -31,3 +31,14 @@ pub fn larger<T: PartialOrd>(left: T, right: T) -> T {
 pub fn doubled(all: &[i64]) -> Vec<i64> {
     all.iter().map(|n| n * 2).filter(|n| *n > 0).collect()
 }
+
+/// Return the values above a limit: the closure ends on a line of its function.
+pub fn above(all: &[i64], limit: i64) -> Vec<i64> {
+    all.iter()
+        .filter(|n| {
+            let value = **n;
+            value > limit
+        })
+        .copied()
+        .collect()
+}

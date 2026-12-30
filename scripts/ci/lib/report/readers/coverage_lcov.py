@@ -153,7 +153,7 @@ class _Record:
         counts, lines = self.sums.get(LINES), self.units.get(LINES)
         if len(said) != 2 or lines is None or counts is None or None in counts:
             return
-        most = self.functions.beyond(named, lines, said[1])
+        most = self.functions.beyond(named, lines, said)
         more = [
             (given or 0) - own for given, own in zip(counts, tally(lines), strict=True)
         ]

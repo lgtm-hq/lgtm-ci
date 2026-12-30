@@ -18,7 +18,6 @@ far as its way of counting goes:
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -137,19 +136,21 @@ def _functions(record: Record) -> tuple[str, Units]:
 
 
 def _twice(record: Record, said: Pair) -> bool:
-    """Tell whether llvm-cov may count these lines, each once for a function."""
+    """Tell whether llvm-cov can count these lines, each once for a function.
+
+    This is no second copy of the reader's bound: it only says what no record
+    can exceed. A line lies in no more functions than there are, and counts as
+    run for no more functions than ran. The numbers of the real file are in the
+    tests of the readers.
+    """
     begun = [line for _, line in record.named()]
     sums = record.sums
     if not record.rust() or None in begun or "FNF" not in sums or "FNH" not in sums:
         return False
-    starts = sorted(set(begun))
-    most_hit = most = 0
-    for line, hits in record.lines.items():
-        above = bisect_right(starts, line)  # functions that begin on or above it
-        room = max(sums["FNF"] - (len(starts) - above), 1) - 1
-        most, most_hit = most + room, most_hit + (room if hits else 0)
-    more_hit, more = said[0] - tally(record.lines)[0], said[1] - len(record.lines)
-    return bool(0 <= more_hit <= most_hit and more_hit <= more <= most)
+    ran, lines = tally(record.lines)
+    more_hit, more = said[0] - ran, said[1] - lines
+    most_hit = ran * max(min(sums["FNF"], sums["FNH"]) - 1, 0)
+    return bool(0 <= more_hit <= most_hit and more_hit <= more <= lines * sums["FNF"])
 
 
 def _close(

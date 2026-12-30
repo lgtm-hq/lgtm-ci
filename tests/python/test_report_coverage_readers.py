@@ -89,6 +89,16 @@ TOTALS_ONLY = {
     ("simplecov", "cobertura.xml"): "branches",
     ("vitest", "coverage-summary.json"): "lines, branches, functions, statements",
 }
+#: What a person can do then: a tool with data of its own can merge that.
+OWN_DATA = "Merge the tool's own data and hand in one report."
+WAY_OUT = {
+    # Bun has no data of its own; llvm-cov has.
+    "lcov": (
+        "Run the tests in one job or hand in the reports one by one; llvm-cov can "
+        "merge its own data instead."
+    ),
+    "istanbul": "Hand in coverage-final.json or lcov.info, which can be merged.",
+}
 FILES = sorted(
     path
     for path in RUNNERS.glob("*/*/**/*")
@@ -177,10 +187,10 @@ def test_two_shards_of_the_same_file_never_add_up(path: Path) -> None:
         return
     assert_that(twice.state).is_equal_to(sample.STATE.UNREADABLE)
     assert_that(twice.metrics).is_none()
+    form = HELD[_kind(path)][0]
     assert_that(twice.reason).is_equal_to(
-        f"2 files: 2 {HELD[_kind(path)][0]} files cannot be merged: they give "
-        f"{lone} only as totals, and the totals of shards overlap. Merge the "
-        "tool's own data and hand in one report."
+        f"2 files: 2 {form} files cannot be merged: they give {lone} only as "
+        f"totals, and the totals of shards overlap. {WAY_OUT.get(form, OWN_DATA)}"
     )
 
 

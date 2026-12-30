@@ -11,10 +11,12 @@ from __future__ import annotations
 from importlib import import_module
 
 import pytest
+import report_build
 import report_coverage as sample
 from assertpy import assert_that
 
 lines, END = sample.lines, "end_of_record"
+RUNNERS = report_build.ROOT / "tests" / "fixtures" / "runners"
 #: One LCOV record: a function with a comma in its name and an end line.
 RECORD = ("SF:a.c", "FN:1,3,f(int, int)", "FNDA:2,f(int, int)", "FN:5,g", "FNDA:0,g")
 #: Two names that begin on line 1, of which one ran; one name on line 1.
@@ -23,6 +25,11 @@ ONE, BOTH = ("FN:1,f", "FNDA:1,f"), ("FNF:2", "FNH:1")
 #: Names as rustc writes them: they prove llvm-cov, which counts in its own way.
 F, G, H = (f"_RNvCs1a2b3c_4calc1{name}" for name in "fgh")
 RUSTC = (f"FN:1,{F}", f"FN:1,{G}", f"FNDA:1,{F}", f"FNDA:0,{G}")
+#: A closure in f, as rustc names it: it begins on the line of its function.
+CLOSURE = "_RNCNvCs1a2b3c_4calc1f0B3_"
+INSIDE = (f"FN:1,{F}", f"FN:1,{CLOSURE}", f"FNDA:1,{F}", "FNF:2")
+HUGE = "18446744073709551615"
+LLVM_COV = RUNNERS / "llvm-cov" / "passed" / "lcov.info"
 #: One function on line 1 that ran, two on line 2 that did not, two on line 3.
 THREE_LINES = (
     *(f"FN:1,{F}", f"FN:2,{G}", f"FN:2,{G}2", f"FN:3,{H}", f"FN:3,{H}2"),
@@ -95,6 +102,40 @@ UNREADABLE = [
     (
         lines("SF:a.rs", *RUSTC, "FNF:1", "FNH:1", "DA:1,1", "LF:2", "LH:1", END),
         "a.rs: the record counts 1 of 2 lines and holds 1 of 1",
+    ),
+    # Two functions that are not inside one another share no line.
+    (
+        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
+        "a.rs: the record counts 2 of 3 lines and holds 1 of 2",
+    ),
+    # A closure that did not run counts no line as run.
+    (
+        lines("SF:a.rs", *INSIDE, "FNH:1", "DA:1,2", "LF:2", "LH:2", END),
+        "a.rs: the record counts 2 of 2 lines and holds 1 of 1",
+    ),
+    # A closure shares its first and its last line, and no third one.
+    (
+        lines(
+            *("SF:a.rs", *INSIDE, f"FNDA:1,{CLOSURE}", "FNH:2"),
+            *("DA:1,1", "DA:2,1", "DA:3,1", "LF:6", "LH:6", END),
+        ),
+        "a.rs: the record counts 6 of 6 lines and holds 3 of 3",
+    ),
+    # One function ran, so no line ran in two of them.
+    (
+        lines(
+            *("SF:a.rs", *INSIDE, f"FNDA:1,{CLOSURE}", f"FN:1,{CLOSURE}2"),
+            *("FNH:1", "DA:1,1", "LF:2", "LH:2", END),
+        ),
+        "a.rs: the record counts 2 of 2 lines and holds 1 of 1",
+    ),
+    # Only one function has begun on line 1, whatever begins below.
+    (
+        lines(
+            *("SF:a.rs", f"FN:1,{F}", f"FN:10,{G}", f"FN:10,{CLOSURE}"),
+            *(f"FNDA:1,{F}", "FNF:3", "FNH:1", "DA:1,1", "LF:2", "LH:2", END),
+        ),
+        "a.rs: the record counts 2 of 2 lines and holds 1 of 1",
     ),
     # No name on line 2 ran, so at least one function did not run.
     (
@@ -169,8 +210,21 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     ),
     # llvm-cov counts line 1 for f and for g: the lines named are the figure.
     (
-        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
-        {"lines": (1, 2, None), "functions": (1, 2, None)},
+        lines(
+            *("SF:a.rs", *INSIDE, f"FNDA:1,{CLOSURE}", "FNH:2"),
+            *("DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
+        ),
+        {"lines": (1, 2, None), "functions": (2, 2, None)},
+    ),
+    # What ran very often: a function by FNDA, one by FNA, a block of Go.
+    (lines("SF:a.c", "FN:1,f", f"FNDA:{HUGE},f", END), {"functions": (1, 1, None)}),
+    (
+        lines("SF:a.c", "FNL:0,1", f"FNA:0,{HUGE},f", END),
+        {"functions": (1, 1, None)},
+    ),
+    (
+        lines("mode: count", f"a.go:1.1,2.2 1 {HUGE}"),
+        {"statements": (1, 1, None)},
     ),
     # A block named twice is the same statements; a second profile may follow.
     (
@@ -276,6 +330,49 @@ def test_shards_count_a_function_once_however_each_names_it() -> None:
         "2 files: 2 lcov files cannot be merged: a.rs: its functions are named by "
         "line here and by name there, so they cannot be counted together"
     )
+
+
+def test_functions_counted_by_name_stay_functions_that_shards_can_merge() -> None:
+    """Names of rustc that the record counts one by one are no count that stands."""
+    by_name = lines("SF:a.rs", *RUSTC, *BOTH, END)
+    assert_that(sample.figures(sample.shards(by_name, by_name))).is_equal_to(
+        {"functions": (1, 2, None)}
+    )
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        # The file as cargo-llvm-cov wrote it: 3 more lines than it names.
+        (("LF:32", "LH:27"), (24, 29)),
+        (("LF:29", "LH:24"), (24, 29)),
+        # Three closures: two more counts for each, and never more.
+        (("LF:35", "LH:30"), (24, 29)),
+        (("LF:36", "LH:30"), None),
+        (("LF:35", "LH:31"), None),
+        (("LF:32", "LH:28"), None),
+        (("LF:28", "LH:24"), None),
+    ],
+)
+def test_llvm_cov_counts_no_more_lines_than_its_closures_allow(
+    counts: tuple[str, str], expected: tuple[int, int] | None
+) -> None:
+    """The real file of cargo-llvm-cov, with the counts it could and could not give."""
+    real = LLVM_COV.read_text("utf-8")
+    changed = real.replace("LF:32", counts[0]).replace("LH:27", counts[1])
+    coverage = sample.read(changed)
+    figure = sample.figures(coverage).get("lines") if coverage.metrics else None
+    assert_that(figure and figure[:2]).is_equal_to(expected)
+
+
+def test_lines_cut_from_the_real_file_of_llvm_cov_are_missed_beyond_its_room() -> None:
+    """One line gone stays inside what three closures allow; five do not."""
+    real = LLVM_COV.read_text("utf-8")
+    one = sample.read(real.replace("DA:11,0\n", ""))
+    assert_that(sample.figures(one)["lines"][:2]).is_equal_to((24, 28))
+    for line in (11, 17, 18, 19, 24):
+        real = real.replace(f"DA:{line},0\n", "")
+    sample.refused(real, "the record counts 27 of 32 lines and holds 24 of 24")
 
 
 def test_a_file_over_a_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

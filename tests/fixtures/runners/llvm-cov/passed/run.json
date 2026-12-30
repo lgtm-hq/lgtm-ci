@@ -3,8 +3,8 @@
   "command": "cover --no-report -- --test-threads=1 && cover report && cover report --cobertura --output-path \"$OUT/cobertura.xml\" && cover report --lcov --output-path \"$OUT/lcov.info\"",
   "exit_code": 0,
   "files": {
-    "cobertura.xml": "3584e3684b45d081ea45a7d5ad6da65983f396ad04c7e23f23dd417814dac250",
-    "lcov.info": "ebc1e8ebb6ea8ab09be172418579466d36a6789d60504198adf8757545fa21a5",
-    "terminal.txt": "d591a19e390a343e420c007236b46136d1693cd6a51b695f6dd2320fdbdfe429"
+    "cobertura.xml": "e49363c58260cfa5c48d5aa3c542f4d9c058577f4f6cfe2cc33222439845f4e2",
+    "lcov.info": "5cb820027ed8b946f26ad3d7428d7f1744d3ef4ca774f5a7bb1287ddc410a40f",
+    "terminal.txt": "b6e8570395775fa1341334a2c7a29c6c1d5ed209242940b0c6307772a8a26ccf"
   }
 }
