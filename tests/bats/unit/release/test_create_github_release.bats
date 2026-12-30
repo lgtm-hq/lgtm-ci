@@ -514,7 +514,7 @@ _sha256() {
 	assert_failure
 	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
 	# Git refuses a checkout of another user: that is not a missing checkout.
-	GIT_TEST_ASSUME_DIFFERENT_OWNER=1 TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEST_ASSUME_DIFFERENT_OWNER=1 TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
 	assert_failure
 	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
 	BROKEN=tag TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
