@@ -10,9 +10,9 @@ a reason. The rule is in ``docs/source-standard.md``.
 
 A file counts as tested when
 
-- a ``*.bats`` file under ``tests/`` names it. A name that several files share
-  counts only with its folder (``cargo/version.sh``); or
-- a ``test_*.py`` file under ``tests/python`` declares it at module level:
+- a ``*.bats`` file under ``tests/`` names it, with as many folders as it takes
+  to tell it from every other file (``cargo/version.sh``); or
+- a ``test_*.py`` file under ``tests/python`` has exactly this line:
   ``BASH_UNDER_TEST = "scripts/ci/<path>"``.
 
 ``untested-script``
@@ -25,8 +25,10 @@ A file counts as tested when
     An entry whose file is gone or is tested by now.
 ``register-logic``
     A listed file that is more than glue: over ``LIMIT`` lines, or a line that
-    calls ``jq`` or embeds an awk or Python program. Comment lines are skipped.
-    Quoted text is not, so a message that names ``jq`` counts as well.
+    mentions jq, awk or Python, quoted text included. Only comment lines without
+    ``$(`` and these plain forms are allowed:
+    ``python3 [-I] <file>.py``, ``awk -f <file>.awk`` and
+    ``command -v <tool> >/dev/null``.
 
 Standard library only.
 """
@@ -34,7 +36,6 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
-import ast
 import re
 import sys
 from collections import Counter
@@ -52,22 +53,23 @@ from standard_ratchet import read  # noqa: E402
 SOURCE = "scripts/ci"
 TESTS = "tests"
 REGISTER = "scripts/ci/quality/script-test-coverage-allowlist.txt"
-DECLARATION = "BASH_UNDER_TEST"
 LIMIT = 50
 
 _ENTRY = re.compile(r"(?P<path>[^\s#]+) # (?P<reason>\S.*)")
-_NAMED = re.compile(r"[\w./-]+\.sh(?![\w-])")
-_JQ = re.compile(r"(?<![\w.])jq(?![\w.-])")
-_AWK = re.compile(r"(?<![\w.-])[gmn]?awk(?![\w.-])(?P<rest>[^|;&]*)")
-_AWK_FILE = re.compile(r"\s(?:-f|--file)\b")
-_PYTHON = re.compile(
-    r"(?P<pipe>\|\s*)?(?<![\w.])(?<!\w-)(?:python[\d.]*|\$\{?PYTHON\w*)\}?[\"']?"
-    r"(?P<rest>(?:\s[^|;&)]*)?)(?=[|;&)]|$)",
+# "foo.sh.bak" does not name foo.sh; "foo.sh." at the end of a sentence does.
+_NAMED = re.compile(r"[\w./-]+\.sh(?![\w/~-]|\.\S)")
+_DECLARED = re.compile(rf'BASH_UNDER_TEST = "({SOURCE}/[^"]+)"')
+_TOOL = re.compile(r"jq|awk|python", re.IGNORECASE)
+# The output of "command -v" must be dropped: "$(command -v jq)" runs jq. No
+# option may follow the awk file: it could add a program.
+_PLAIN = re.compile(
+    r"""(?<![^\s(])(?:
+        python3\ (?:-I\ )?["']?[\w./${}-]+\.py["']?(?=[\s;|&)]|$)
+        | awk\ -f\ ["']?[\w./${}-]+\.awk["']?(?=[\s;|&)]|$)(?!\s+-)
+        | command\ -v\ \w+\s*&?>\s*/dev/null
+    )""",
+    re.VERBOSE,
 )
-# In a group of short options the first c or m takes the rest of the command.
-_PYTHON_CODE = re.compile(r"-[^\W\dcmXW]*c.*|-|<<.*")
-_PYTHON_MODULE = re.compile(r"-[^\W\dcmXW]*m.*")
-_OUTPUT = re.compile(r"\d*>>?\s*[^\s<]*")
 
 
 def script_files(repo: Path) -> dict[str, Path]:
@@ -97,8 +99,7 @@ def bats_names(tests: Path) -> set[str]:
     for path in tests.rglob("*.bats"):
         text = path.read_text(encoding="utf-8", errors="replace")
         for named in set(_NAMED.findall(text)):
-            parts = named.split("/")
-            names.update("/".join(parts[start:]) for start in range(len(parts)))
+            names.update(endings(named))
     return names
 
 
@@ -109,28 +110,20 @@ def declared_scripts(tests: Path) -> set[str]:
         tests: The tests root.
 
     Returns:
-        The repository-relative paths in module-level ``BASH_UNDER_TEST``.
-
-    Raises:
-        ValueError: When a module with the declaration does not parse.
+        The repository-relative paths in ``BASH_UNDER_TEST`` lines.
     """
     declared: set[str] = set()
     for path in (tests / "python").rglob("test_*.py"):
         text = path.read_text(encoding="utf-8", errors="replace")
-        if DECLARATION not in text:
-            continue
-        try:
-            tree = ast.parse(text)
-        except SyntaxError as error:
-            raise ValueError(f"cannot parse {path}: {error}") from error
-        for node in tree.body:
-            if (
-                isinstance(node, ast.Assign)
-                and [ast.unparse(target) for target in node.targets] == [DECLARATION]
-                and isinstance(node.value, ast.Constant)
-            ):
-                declared.add(str(node.value.value))
+        matches = map(_DECLARED.fullmatch, text.splitlines())
+        declared.update(match[1] for match in matches if match)
     return declared
+
+
+def endings(path: str) -> list[str]:
+    """Return a path and each shorter ending of it, shortest first."""
+    parts = path.split("/")
+    return ["/".join(parts[start:]) for start in range(len(parts) - 1, -1, -1)]
 
 
 def tested_scripts(scripts: Sequence[str], tests: Path) -> set[str]:
@@ -144,13 +137,12 @@ def tested_scripts(scripts: Sequence[str], tests: Path) -> set[str]:
         The tested ones among ``scripts``.
     """
     named, declared = bats_names(tests), declared_scripts(tests)
-    shared = Counter(script.rsplit("/", 1)[-1] for script in scripts)
+    paths = {script: f"{SOURCE}/{script}" for script in scripts}
+    shared = Counter(ending for path in paths.values() for ending in endings(path))
     tested = set()
-    for script in scripts:
-        # The path from "ci" down, so a file at the top has a folder too.
-        parts = f"ci/{script}".split("/")
-        name = parts[-1] if shared[parts[-1]] == 1 else "/".join(parts[-2:])
-        if name in named or f"{SOURCE}/{script}" in declared:
+    for script, path in paths.items():
+        unique = next((end for end in endings(path) if shared[end] == 1), path)
+        if unique in named or path in declared:
             tested.add(script)
     return tested
 
@@ -184,19 +176,6 @@ def parse_register(text: str, name: str) -> tuple[dict[str, int], list[Offence]]
     return listed, offences
 
 
-def _runs_python_code(match: re.Match[str]) -> bool:
-    """Return whether a Python call takes its program from the command line."""
-    words = iter(_OUTPUT.sub("", match["rest"]).split())
-    for word in words:
-        if _PYTHON_CODE.fullmatch(word):
-            return True
-        if word in ("-X", "-W"):
-            next(words, None)
-        elif not word.startswith("-") or _PYTHON_MODULE.fullmatch(word):
-            return False
-    return match["pipe"] is not None  # echo "..." | python3
-
-
 def logic(text: str) -> list[tuple[int, str]]:
     """Return what makes a Bash file more than glue.
 
@@ -210,23 +189,13 @@ def logic(text: str) -> list[tuple[int, str]]:
     found = []
     if len(lines) > LIMIT:
         found.append((LIMIT + 1, f"has {len(lines)} lines, over the limit of {LIMIT}"))
-    start, command = 1, ""
     for number, line in enumerate(lines, start=1):
-        if line.lstrip().startswith("#"):
+        # In a heredoc, "# $(...)" is text that runs a command, not a comment.
+        if line.lstrip().startswith("#") and "$(" not in line:
             continue
-        if not command:
-            start = number
-        if line.endswith("\\"):
-            command += f"{line[:-1]} "
-            continue
-        command += line
-        if _JQ.search(command):
-            found.append((start, "calls jq"))
-        if any(not _AWK_FILE.search(call["rest"]) for call in _AWK.finditer(command)):
-            found.append((start, "embeds an awk program"))
-        if any(_runs_python_code(call) for call in _PYTHON.finditer(command)):
-            found.append((start, "embeds a Python program"))
-        command = ""
+        tool = _TOOL.search(_PLAIN.sub("", line))
+        if tool:
+            found.append((number, f"mentions {tool[0]}"))
     return found
 
 
@@ -284,8 +253,8 @@ def check(repo: Path, register: Path) -> tuple[list[Offence], str]:
     listed, offences = parse_register(read(register, "register"), name)
     for script in scripts.keys() - tested - listed.keys():
         what = (
-            f'add a pytest module with {DECLARATION} = "{SOURCE}/{script}", or, for '
-            f"glue only, list it with a reason in {REGISTER}"
+            f'add a pytest module with BASH_UNDER_TEST = "{SOURCE}/{script}", or, '
+            f"for glue only, list it with a reason in {name}"
         )
         offences.append(Offence(f"{SOURCE}/{script}", 1, "untested-script", what))
     offences += entry_offences(

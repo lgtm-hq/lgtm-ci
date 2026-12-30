@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Ratchet check — every scripts/ci entrypoint must be referenced by a BATS test.
+# Purpose: Ratchet check — every scripts/ci entrypoint must be referenced by a test.
 #
 # For each shell entrypoint under scripts/ci (excluding scripts/ci/lib, which
 # holds sourced libraries, not entrypoints), require its basename to appear in
@@ -39,14 +39,15 @@ if [[ ! -d "${TESTS_DIR}" ]]; then
 fi
 
 # Load allowlist (comments and blank lines ignored), entries are paths
-# relative to SCRIPTS_DIR (e.g. release/create-tag.sh).
+# relative to SCRIPTS_DIR (e.g. release/create-tag.sh). Listed libraries are
+# left to validate_bash_register.py: this check does not scan lib/.
 declare -a allowlist=()
 if [[ -f "${ALLOWLIST_FILE}" ]]; then
 	while IFS= read -r line; do
 		line="${line%%#*}"
 		line="${line#"${line%%[![:space:]]*}"}"
 		line="${line%"${line##*[![:space:]]}"}"
-		[[ -n "$line" ]] && allowlist+=("$line")
+		[[ -n "$line" && "$line" != lib/* ]] && allowlist+=("$line")
 	done <"${ALLOWLIST_FILE}"
 fi
 
@@ -81,12 +82,12 @@ while IFS= read -r script; do
 	if is_tested "$rel"; then
 		tested_count=$((tested_count + 1))
 		if allowlisted "$rel"; then
-			violations+=("stale allowlist entry (script now has a BATS test, remove it): $rel")
+			violations+=("stale allowlist entry (script now has a test, remove it): $rel")
 		fi
 	else
 		untested+=("$rel")
 		if ! allowlisted "$rel"; then
-			violations+=("new untested script (add a BATS test referencing '$(basename "$script")'): $rel")
+			violations+=("new untested script (add a pytest module with BASH_UNDER_TEST = \"scripts/ci/${rel}\", or name '$(basename "$script")' in the BATS test that runs it): $rel")
 		fi
 	fi
 done < <(find "${SCRIPTS_DIR}" -type f -name '*.sh' -not -path "${SCRIPTS_DIR}/lib/*" | sort)

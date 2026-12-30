@@ -16,9 +16,9 @@ files, no dependence on order. BATS stays for the Bash that stays.
 **Every Bash file under `scripts/ci`, libraries in `scripts/ci/lib` included, is tested or listed
 with a reason.** It counts as tested when one of these holds:
 
-- a `.bats` file names it. A name that several files share needs its folder, as in
+- a `.bats` file names it, with as many folders as it takes to tell it from every other file, as in
   `cargo/version.sh`;
-- a pytest module declares the script it runs, on one line at module level:
+- a pytest module declares the script it runs, with exactly this line:
   `BASH_UNDER_TEST = "scripts/ci/actions/example.sh"`. `tests/helpers/bash_script.py` runs it.
 
 The list is the register, `scripts/ci/quality/script-test-coverage-allowlist.txt`. Each line is a
@@ -29,8 +29,10 @@ actions/example.sh # runs one command and decides nothing
 ```
 
 Only glue belongs there. A listed file fails the check when it has a test, is gone, is over 50
-lines, calls `jq`, or embeds an awk or Python program (`awk -f file` and `python3 file.py` are
-fine). Test the script and remove the entry, or move the logic to Python.
+lines, or mentions `jq`, awk or Python. Comment lines do not count, unless they hold a `$(`, which
+runs inside a heredoc. Three plain forms are allowed: `python3 file.py` (also with `-I`),
+`awk -f file.awk` and `command -v tool >/dev/null`.
+Test the script and remove the entry, or move the logic to Python.
 
 The Python test jobs run the check. Run it alone with:
 

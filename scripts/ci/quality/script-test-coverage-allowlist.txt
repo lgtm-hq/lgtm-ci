@@ -9,7 +9,8 @@
 #   actions/example.sh # runs one command and decides nothing
 #
 # A line that starts with "#" is a comment. List glue only: an entry fails when
-# its script has a test, is gone, is over 50 lines, calls jq, or embeds an awk
-# or Python program. Test such a script and remove the entry.
+# its script has a test, is gone, is over 50 lines, or mentions jq, awk or
+# Python outside the plain forms the rule allows. Test such a script and remove
+# the entry.
 actions/run-command.sh # runs the caller's command in the caller's directory
 testing/rust/build-workspace.sh # runs two fixed cargo build commands

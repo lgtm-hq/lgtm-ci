@@ -102,7 +102,7 @@ run_fixture_validator() {
 
 	run_fixture_validator
 	assert_failure
-	assert_output --partial "stale allowlist entry (script now has a BATS test"
+	assert_output --partial "stale allowlist entry (script now has a test"
 }
 
 @test "script-test-coverage: flags stale allowlist entry for removed script" {
@@ -121,6 +121,15 @@ run_fixture_validator() {
 	run_fixture_validator
 	assert_success
 	assert_output --partial "0 allowlisted"
+}
+
+@test "script-test-coverage: leaves listed libraries to validate_bash_register.py" {
+	mkdir -p "${FIXTURE_SCRIPTS}/lib"
+	printf '#!/usr/bin/env bash\n' >"${FIXTURE_SCRIPTS}/lib/glue.sh"
+	echo "lib/glue.sh # reason" >"${FIXTURE_ALLOWLIST}"
+
+	run_fixture_validator
+	assert_success
 }
 
 @test "script-test-coverage: tolerates trailing slash in SCRIPTS_DIR override" {

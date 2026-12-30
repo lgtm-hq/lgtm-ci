@@ -96,7 +96,21 @@ def test_tested_or_listed_bash_passes(
     [
         ({GLUE: ""}, GLUE, "untested-script"),
         ({"scripts/ci/lib/x.sh": ""}, "scripts/ci/lib/x.sh", "untested-script"),
-        ({GLUE: "", BATS: "other-glue.sh glue.shell"}, GLUE, "untested-script"),
+        (
+            {GLUE: "", BATS: "my-glue.sh glue.shell glue.sh.bak glue.sh.in"},
+            GLUE,
+            "untested-script",
+        ),
+        ({GLUE: "", PYTEST: f"BASH_UNDER_TEST = '{GLUE}'\n"}, GLUE, "untested-script"),
+        (
+            {
+                "scripts/ci/actions/docker/x.sh": "",
+                "scripts/ci/lib/docker/x.sh": "",
+                BATS: "docker/x.sh, then lib/docker/x.sh.",
+            },
+            "scripts/ci/actions/docker/x.sh",
+            "untested-script",
+        ),
         ({GLUE: "", PYTEST: f"# {GLUE}\n"}, GLUE, "untested-script"),
         (
             {"scripts/ci/a/x.sh": "", "scripts/ci/lib/x.sh": "", BATS: "a/x.sh"},
@@ -126,51 +140,67 @@ def test_offence_names_the_file_and_the_rule(
 
 
 @pytest.mark.parametrize(
-    ("line", "finding"),
+    "line",
     [
-        ("jq -r .a data.json", "calls jq"),
-        ("x=$(/usr/bin/jq . <f)", "calls jq"),
-        ("gh api path --jq .name", "calls jq"),
-        ("bundle --version | awk '{print $3}'", "awk"),
-        ("gawk -F: \\\n  '{print $1}' f", "awk"),
-        ("python3 -c 'print(1)'", "Python"),
-        ("uv run python -I -c 'print(1)'", "Python"),
-        ("python3 -X dev -Ic 'print(1)'", "Python"),
-        ('"${PYTHON:-python3}" -c "print(1)"', "Python"),
-        ('"$PYTHON" - <<EOF', "Python"),
-        ("python3 >out <<'EOF'", "Python"),
-        ("x=$(echo 'print(1)' | python3)", "Python"),
+        "jq -r .a data.json",
+        "gh api path --jq .name",
+        'x="$(command -v jq)"',
+        "# Title $(jq -r .title f)",
+        "awk '{print $1}' f # -f",
+        "awk '{print \" -f \"}' f",
+        "gawk -F: '{print $1}' f",
+        "awk -f report.awk -e 'BEGIN {}'",
+        "awk -f - f",
+        "python3 -c 'print(1)'",
+        "python3 2>&1 -c 'print(1)'",
+        "python3<<'EOF'",
+        "python3<<<'print(1)'",
+        "echo 'print(1)' | /usr/bin/python3",
+        "echo 'print(1)' | uv run python3",
+        "python3 tool.py | python3",
+        '"$PYTHON" "$program"',
+        "jq . \\",
     ],
 )
-def test_logic_in_a_listed_file_is_found(
-    check: ModuleType,
-    line: str,
-    finding: str,
-) -> None:
-    """The finding names the line the command starts on."""
+def test_logic_in_a_listed_file_is_found(check: ModuleType, line: str) -> None:
+    """A mention of jq, awk or Python is reported once, on its line."""
     found = check.logic(f"#!/usr/bin/env bash\n{line}\n")
-    assert_that(found).is_length(1)
-    assert_that(found[0][0]).is_equal_to(2)
-    assert_that(found[0][1]).contains(finding)
+    assert_that([number for number, _ in found]).is_equal_to([2])
 
 
 @pytest.mark.parametrize(
     "line",
     [
         "# jq, awk '{print}' and python3 -c in a comment",
-        "bash jq.sh my.jq",
         "awk -f report.awk data",
+        'awk -f "$DIR/report.awk" <data',
         "python3 scripts/ci/tool.py -c config",
-        'python3 -I "$tool" <<<"$data"',
-        "python3 -m compileall .",
-        "python3 -Im pytest -c pytest.ini",
-        "command -v python3 >/dev/null",
-        "bash setup-python.sh -c",
+        'python3 -I "${DIR}/python_tool.py" <<<"$data"',
+        "x=$(python3 tool.py)",
+        "command -v awk >/dev/null",
+        "command -v jq >/dev/null 2>&1 || exit 1",
+        "command -v python3 &>/dev/null",
     ],
 )
-def test_glue_is_not_logic(check: ModuleType, line: str) -> None:
-    """Calling a script file, in any language, is what glue is for."""
+def test_plain_forms_are_glue(check: ModuleType, line: str) -> None:
+    """Running a script file and looking for a tool are allowed by name."""
     assert_that(check.logic(f"{line}\n" * check.LIMIT)).is_empty()
+
+
+def test_messages_name_the_register_in_use(
+    check: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With --register, the advice names that file and not the default."""
+    for directory in ("scripts/ci", "tests"):
+        (tmp_path / directory).mkdir(parents=True)
+    (tmp_path / "scripts/ci/glue.sh").touch()
+    (tmp_path / "other.txt").touch()
+    argv = ["--repo-root", str(tmp_path), "--register", str(tmp_path / "other.txt")]
+    assert_that(check.main(argv)).is_equal_to(1)
+    printed = capsys.readouterr().out
+    assert_that(printed).contains("in other.txt").does_not_contain(REGISTER)
 
 
 @pytest.mark.parametrize("missing", ["scripts/ci", "tests", REGISTER])
@@ -195,7 +225,6 @@ def test_missing_input_fails(
         {GLUE: "", PYTEST: f"# {GLUE}\n"},
         {GLUE: "", BATS: "glue.sh", REGISTER: ENTRY},
         {"scripts/ci/x": "", REGISTER: ENTRY},
-        {"scripts/ci/lib/x.sh": "", REGISTER: "lib/x.sh # reason\n", BATS: "x.sh"},
     ],
 )
 def test_check_fails_where_the_shell_check_fails(
