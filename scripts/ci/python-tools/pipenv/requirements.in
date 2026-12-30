@@ -4,4 +4,4 @@
 # Renovate's pip-compile manager can rerun). --only-binary keeps the compile
 # to wheels; pm.sh installs with --only-binary :all: --require-hashes too.
 --only-binary :all:
-pipenv==2026.16.0
+pipenv==2026.20.3
