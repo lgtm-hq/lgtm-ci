@@ -177,14 +177,13 @@ if [[ "$RELEASE_EXISTS" != "true" ]]; then
 			# A root commit has no previous tag. A failed read is different.
 			parents=$(_release_git "" "$tag_ref" log -1 --format=%P "$tag_ref^{commit}" --)
 			FROM_REF=""
-			if [[ -n "$parents" ]]; then
-				FROM_REF=$(latest_stable_tag "${parents%% *}" "$TAG_PREFIX")
-			fi
+			[[ -z "$parents" ]] || FROM_REF=$(latest_stable_tag "${parents%% *}" "$TAG_PREFIX")
 			CHANGELOG=$(generate_release_notes "$FROM_REF" "$tag_ref" "${TAG#v}")
 		elif [[ $? == 1 ]] || ! git rev-parse --git-dir >/dev/null 2>&1; then
 			echo "::notice::The release tag is not in the checkout. The commit list has been left out."
 			CHANGELOG="## [${TAG#v}] - $(date +%Y-%m-%d)"
 		else
+			log_error "Could not look up $tag_ref in the checkout"
 			exit 1
 		fi
 		GH_ARGS+=("--notes" "$CHANGELOG")
