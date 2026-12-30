@@ -1,5 +1,8 @@
 {
   "versions": "bun 1.4.4",
   "command": "bun test ./tests/none $REPORTS",
-  "exit_code": 1
+  "exit_code": 1,
+  "files": {
+    "terminal.txt": "0c598262e7fc584b67ea56b230e313a6482d08ee00c94de4a798b876265c2fbd"
+  }
 }

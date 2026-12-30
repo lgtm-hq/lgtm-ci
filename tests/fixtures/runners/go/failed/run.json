@@ -1,5 +1,11 @@
 {
   "versions": "go version go1.27.4 linux/arm64\ngotestsum version v1.13.0",
   "command": "run_go -- -coverprofile=$OUT/cover.out -run 'TestAdd$|TestDivide$|TestAddWrongly|TestIsSkipped' ./...",
-  "exit_code": 1
+  "exit_code": 1,
+  "files": {
+    "cover.out": "218970c902e9c223ab18ece36c56d97a3285665455d68c12b492ce14a5e484ee",
+    "go-test.json": "7a16774a88cc690fa69e68d417c99131e9248887af27e6d051ec59bc3aec1812",
+    "junit.xml": "24fdf4ce47edc95c012ff9fe4db490f6b1cbee92cf30751bf9d63ebfdcaca672",
+    "terminal.txt": "275424fb91bf92d2519d90767ce8378a15567d72ee72fb0be1c969a3911cab00"
+  }
 }

@@ -6,9 +6,9 @@
     {
       "id": "tests/test_flaky.py::test_passes_on_second_try",
       "file": "tests/test_flaky.py",
-      "line": 16
+      "line": 13
     }
   ],
   "duration": true,
-  "note": "pytest counts the retried test among its 2 passed; the terminal names it without a line, which is the failing assertion of the first attempt."
+  "note": "pytest counts the retried test among its 2 passed; the terminal names it without a line. The line is where the test begins: lineno 12 in pytest-report.json, which counts from 0."
 }

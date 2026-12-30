@@ -1,5 +1,9 @@
 {
   "versions": "cargo 1.99.1 (5f94df478 2026-08-27)\ncargo-nextest 0.9.154 (9849ad241 2026-12-14)",
   "command": "run_nextest --test flaky --retries 1",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "junit.xml": "92e2a63b004e3fc10f52bb197d21a485a6dc6b39d3b1dc9cec9688a4bc567aa1",
+    "terminal.txt": "0d6d025fa9a746210ab53b9e6f21ba706822812810254c00d53ae4e51d006b6e"
+  }
 }

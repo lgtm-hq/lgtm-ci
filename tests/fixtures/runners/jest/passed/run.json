@@ -1,5 +1,13 @@
 {
   "versions": "v26.14.0\njest 30.5.2",
   "command": "npx jest tests/passed.test.js $REPORTS $COVERAGE",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "coverage/coverage-final.json": "28f7c31cec068e4a476e04d3cf23f073d2f4baffbdfcd1eac15293a1469442e4",
+    "coverage/coverage-summary.json": "405bbc6001d810018f59020418d5d9865bd03bf69d278026556e5509e2f6fef4",
+    "coverage/lcov.info": "4935fc55d5d2eccd0e680b1b04f80a55789ea00e4155d7613287f0f396c006cb",
+    "jest-report.json": "d776ea95b0580f617b62cd39af8bb28b78180c79afc470f762e9a4b1f9c5788f",
+    "junit.xml": "61da860462f892b9e1fa0a5c53772e441b69629076b2737778fb5e07d88b27a5",
+    "terminal.txt": "5418280ff47bc954fe4f7bf2e24e8a6ca41fa060b6cd860308cea40e77d0ef63"
+  }
 }

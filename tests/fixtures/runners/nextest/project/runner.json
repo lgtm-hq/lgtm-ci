@@ -1,7 +1,6 @@
 {
-  "needs": ["cargo", "curl", "shasum"],
-  "image": "docker.io/library/rust:1.99.1-bookworm",
-  "setup": "case \"$(uname -sm)\" in Darwin*) asset=universal-apple-darwin sum=0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8 ;; 'Linux aarch64') asset=aarch64-unknown-linux-gnu sum=991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80 ;; *) asset=x86_64-unknown-linux-gnu sum=4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31 ;; esac && mkdir -p .bin && curl -fsSL -o nextest.tar.gz https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-$asset.tar.gz && echo \"$sum  nextest.tar.gz\" | shasum -a 256 -c - && tar -xzf nextest.tar.gz -C .bin && cargo build --tests --quiet",
+  "image": "docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c",
+  "setup": "case \"$(uname -sm)\" in 'Linux aarch64') asset=aarch64-unknown-linux-gnu sum=991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80 ;; *) asset=x86_64-unknown-linux-gnu sum=4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31 ;; esac && mkdir -p .bin && curl -fsSL -o nextest.tar.gz https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-$asset.tar.gz && echo \"$sum  nextest.tar.gz\" | shasum -a 256 -c - && tar -xzf nextest.tar.gz -C .bin && cargo build --tests --quiet",
   "versions": "cargo --version && .bin/cargo-nextest nextest --version | head -1",
   "each": "run_nextest() { .bin/cargo-nextest nextest run --profile ci --test-threads 1 --no-tests=fail \"$@\"; code=$?; cp target/nextest/ci/junit.xml \"$OUT/junit.xml\" 2>/dev/null; rm -f target/nextest/ci/junit.xml; return $code; }",
   "cases": {

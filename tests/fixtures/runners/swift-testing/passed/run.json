@@ -1,5 +1,9 @@
 {
   "versions": "Swift version 6.2.4 (swift-6.2.4-RELEASE)",
   "command": "run_swift --filter CalcTests.Passed",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "junit-swift-testing.xml": "f7916b98b69020b4700c0e08ff15705ac8dad1b9c89a797b7707054e0b015487",
+    "terminal.txt": "0381fb4c9d8eede147aa1ac2e345e615f76187f31388bc29bbbecfc9e107d80c"
+  }
 }

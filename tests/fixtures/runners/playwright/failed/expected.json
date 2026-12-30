@@ -19,5 +19,6 @@
       "line": 11
     }
   ],
-  "duration": true
+  "duration": true,
+  "note": "Lines 7 and 11, where the tests begin, are in the terminal and playwright-report.json; both also hold the failed assertions, 8 and 12. junit.xml holds 7 and 8 and no line of the flaky test."
 }

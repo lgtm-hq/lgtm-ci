@@ -1,5 +1,10 @@
 {
   "versions": "v26.14.0\nVersion 1.66.1",
   "command": "npx playwright test tests/flaky.spec.js",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "junit.xml": "f81122e99556ef6acfcbaacdda9d753f0e583421203f6479cd327cc504f560c7",
+    "playwright-report.json": "4731b8998f1d56ccd94fab968ab1b959b01da0085cab073436f4145c992433ae",
+    "terminal.txt": "fea32bad303d94afcb737aa008736c12cf5636c96c9f8df6f220607c4c695daf"
+  }
 }

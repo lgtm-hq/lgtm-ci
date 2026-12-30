@@ -1,5 +1,10 @@
 {
   "versions": "Bats 1.14.0\nkcov v44-12-g785f",
   "command": "mkdir -p tests/none && run_bats tests/none",
-  "exit_code": 1
+  "exit_code": 1,
+  "files": {
+    "report.xml": "36617d0adccefd6b3d758bbad4765288169818d76c2c926b2d5614847dfdd25f",
+    "results.tap": "ce9d7957120ac706d0166ba9b669e0448a049c84becf82f8cb461b050bd73f33",
+    "terminal.txt": "2c96e46fd1a4b9afab246c91ff3a184e5bb6217fcf29bc3ff835c68d16f8a06d"
+  }
 }

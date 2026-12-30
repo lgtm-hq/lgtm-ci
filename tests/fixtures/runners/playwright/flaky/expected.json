@@ -9,5 +9,6 @@
       "line": 7
     }
   ],
-  "duration": true
+  "duration": true,
+  "note": "Line 7, where the test begins, is in the terminal and playwright-report.json; both also hold the failed assertion, 8. junit.xml shows neither the retry nor a line."
 }

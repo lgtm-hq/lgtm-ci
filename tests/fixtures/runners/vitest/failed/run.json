@@ -1,5 +1,13 @@
 {
   "versions": "v26.14.0\nvitest/5.1.2 linux-arm64 node-v26.14.0",
   "command": "npx vitest run tests/mixed.test.js $REPORTS $COVERAGE",
-  "exit_code": 1
+  "exit_code": 1,
+  "files": {
+    "coverage/coverage-final.json": "ed61327f2f007c447af9b63bd72fdcc1cae77749aa87d56cfb8331282ab643a3",
+    "coverage/coverage-summary.json": "53ffebac7ffb4e44030237b261339401f701ee9878152971569a0f98f05034ab",
+    "coverage/lcov.info": "2f6ef267aea41564e416b82cde9bc15965ff923bb96342add60c003faeaabb49",
+    "junit.xml": "c852b281ddcab754b15f23d50770f963739374986f0b4dd49e6044346d1438bc",
+    "terminal.txt": "08118ab63434a61e6277794f3b4485cec8bf5376bcadf42f6817ac931c309d2c",
+    "vitest-report.json": "e675dd53b247146734747cca69e8c4ea3033d4576b59f01ddfeeed31e1d93b49"
+  }
 }

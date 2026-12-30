@@ -1,7 +1,6 @@
 {
-  "needs": ["bats", "kcov"],
   "image": "docker.io/kcov/kcov@sha256:c19d92794ffe8075850a48c186aa7911d17a807fc70865e9a4e7fb6e8e6308a7",
-  "setup": "command -v bats >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl && curl -fsSL -o /tmp/bats.tar.gz https://github.com/bats-core/bats-core/archive/refs/tags/v1.14.0.tar.gz && echo 'bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177  /tmp/bats.tar.gz' | sha256sum -c - && tar -xzf /tmp/bats.tar.gz -C /opt && ln -s /opt/bats-core-1.14.0/bin/bats /usr/local/bin/bats; }",
+  "setup": "apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl && curl -fsSL -o /tmp/bats.tar.gz https://github.com/bats-core/bats-core/archive/refs/tags/v1.14.0.tar.gz && echo 'bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177  /tmp/bats.tar.gz' | sha256sum -c - && tar -xzf /tmp/bats.tar.gz -C /opt && ln -s /opt/bats-core-1.14.0/bin/bats /usr/local/bin/bats",
   "versions": "bats --version && kcov --version",
   "each": "run_bats() { bats --timing --formatter tap --report-formatter junit --output \"$OUT\" \"$@\" >\"$OUT/results.tap\"; code=$?; cat \"$OUT/results.tap\"; return $code; }",
   "cases": {

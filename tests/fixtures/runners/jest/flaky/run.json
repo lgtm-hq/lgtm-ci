@@ -1,5 +1,10 @@
 {
   "versions": "v26.14.0\njest 30.5.2",
   "command": "npx jest tests/flaky.test.js $REPORTS",
-  "exit_code": 0
+  "exit_code": 0,
+  "files": {
+    "jest-report.json": "1e9df2c7d7141586ec22fc0e73644d94d96b7d4c33aed566963039d813ec1efd",
+    "junit.xml": "efef8b11c7ce7d83e7f1c55401aadc1fb3251e83d923ebbcd42ec20c78377c59",
+    "terminal.txt": "91b6b2f5ac300f2cb37a7532fb46408ffcef0c8e4db23909311bf449db85e636"
+  }
 }
