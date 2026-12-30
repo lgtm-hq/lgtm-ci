@@ -42,9 +42,13 @@ def number(value: Any, name: str) -> float:
     """Return a JSON number that is finite and not negative."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise GovernorError(f"Invalid {name}")
-    if not 0 <= value < float("inf"):
+    try:
+        found = float(value)
+    except OverflowError as exc:
+        raise GovernorError(f"Invalid {name}") from exc
+    if not 0 <= found < float("inf"):
         raise GovernorError(f"Invalid {name}")
-    return float(value)
+    return found
 
 
 def settings(env: Any) -> tuple[str, int]:
@@ -60,24 +64,44 @@ def settings(env: Any) -> tuple[str, int]:
     return label, int(budget)
 
 
-def runner_limits(answer: Any) -> list[dict[str, Any]]:
-    """Return the spend limits that cover GitHub Actions runners."""
+def runner_limits(answer: Any) -> list[Any]:
+    """Return the spend limits that cover GitHub Actions runners.
+
+    An entry without a readable group stays in, because it could be one of them.
+    """
     limits = answer.get("limits") if isinstance(answer, dict) else None
-    if not isinstance(limits, list) or not all(isinstance(x, dict) for x in limits):
+    if not isinstance(limits, list):
         raise GovernorError("Unreadable Blacksmith spend limits")
-    runners = [x for x in limits if x.get("group") == "runners"]
-    if not runners:
+    groups = [x.get("group") if isinstance(x, dict) else None for x in limits]
+    if "runners" not in groups:
         raise GovernorError("No GitHub Actions entry in the Blacksmith spend limits")
-    return runners
+    return [
+        limit
+        for limit, group in zip(limits, groups, strict=True)
+        if group == "runners" or not group or not isinstance(group, str)
+    ]
 
 
-def paid_use_risk(limits: list[dict[str, Any]]) -> str:
+def limit_reached(usage: Any) -> bool:
+    """Return whether one spend is blocked or above $0."""
+    if not isinstance(usage, dict):
+        raise GovernorError("Unreadable Blacksmith spend")
+    blocked = usage.get("blocked")
+    if blocked is True or number(usage.get("spent_usd"), "spend") > 0:
+        return True
+    if blocked is not False:
+        raise GovernorError("Unreadable Blacksmith spend")
+    return False
+
+
+def paid_use_risk(limits: list[Any]) -> str:
     """Say why Blacksmith could cost money or refuse jobs; empty when neither.
 
     One clear sign is enough: another value that cannot be read must not keep
     the jobs on a runner that could cost money.
     """
-    for limit in limits:
+    entries = [x for x in limits if isinstance(x, dict)]
+    for limit in entries:
         # Name the condition only: the log is public.
         for name, held in (
             ("set", limit.get("set") is True),
@@ -87,16 +111,17 @@ def paid_use_risk(limits: list[dict[str, Any]]) -> str:
         ):
             if not held:
                 return f"the Blacksmith spend limit is not {name}"
-    for limit in limits:
+    unreadable = [x for x in limits if x not in entries or x.get("group") != "runners"]
+    for limit in entries:
         spending = limit.get("usage")
-        if not isinstance(spending, list) or not spending:
-            raise GovernorError("Unreadable Blacksmith spend")
-        for usage in spending:
-            blocked = usage.get("blocked") if isinstance(usage, dict) else None
-            if not isinstance(blocked, bool):
-                raise GovernorError("Unreadable Blacksmith spend")
-            if blocked or number(usage.get("spent_usd"), "spend"):
-                return "the Blacksmith spend limit is reached"
+        for usage in spending if isinstance(spending, list) and spending else [None]:
+            try:
+                if limit_reached(usage):
+                    return "the Blacksmith spend limit is reached"
+            except GovernorError:
+                unreadable.append(limit)
+    if unreadable:
+        raise GovernorError("Unreadable Blacksmith spend limit")
     return ""
 
 

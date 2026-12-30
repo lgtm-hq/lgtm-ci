@@ -26,6 +26,7 @@ PERIOD = {
     "resets_at": "2027-01-01T00:00:00+00:00",
 }
 WINDOW = ("2026-12-01T00:00:00Z", "2026-12-29T10:17:03Z")
+REACHED = [{"blocked": True, "spent_usd": 0}]
 
 
 def limits(**changes: Any) -> dict[str, Any]:
@@ -274,6 +275,9 @@ def test_possible_cost_leaves_blacksmith_even_without_usage(
         ("limits", limits(usage=[])),
         ("limits", limits(usage=None)),
         ("limits", limits(usage=5)),
+        ("limits", limits(usage=[{"spent_usd": 10**400, "blocked": False}])),
+        ("limits", {"limits": [None, *limits()["limits"]]}),
+        ("limits", {"limits": limits()["limits"] + limits(group="")["limits"]}),
         ("limits", limits(period=None)),
         ("limits", limits(period={**PERIOD, "window": "day"})),
         ("limits", limits(period={**PERIOD, "start": "soon"})),
@@ -657,6 +661,14 @@ def test_installer_platform_guard(tmp_path: Path, platform: str) -> None:
         ),
         {"limits": limits(usage=[])["limits"] + limits(limit_usd=5)["limits"]},
         two_limits(period=None, enforced=False),
+        {"limits": [None, *limits(limit_usd=5)["limits"]]},
+        {"limits": ["x", *limits(set=False)["limits"]]},
+        {"limits": limits(usage=[])["limits"] + limits(usage=REACHED)["limits"]},
+        {"limits": limits(usage=None)["limits"] + limits(usage=REACHED)["limits"]},
+        limits(usage=[{"blocked": "x", "spent_usd": 0}, *REACHED]),
+        limits(usage=[{"blocked": False, "spent_usd": -1}, *REACHED]),
+        # The entry could cover our runners although it does not say so.
+        {"limits": limits()["limits"] + limits(group=None, limit_usd=50)["limits"]},
     ],
 )
 def test_an_unreadable_value_does_not_hide_a_possible_cost(

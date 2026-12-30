@@ -224,11 +224,14 @@ def guard_fails(step: dict[str, Any], context: dict[str, Value]) -> bool:
         return False
     if not evaluate(str(step.get("if", "success()")), context):
         return False
+    # A leading text makes the helper write each value as the runner does.
     env = {
-        key: str(render(value, context)) for key, value in step.get("env", {}).items()
+        key: str(render(f"={value}", context))[1:]
+        for key, value in step.get("env", {}).items()
     }
-    env["GITHUB_SERVER_URL"] = SERVER
-    return run_shell(step=step, env=env).returncode == 1
+    env |= {"PATH": os.environ["PATH"], "GITHUB_SERVER_URL": SERVER}
+    result = run_shell(step=step, env=env)
+    return result.returncode == 1 and "::error" in result.stdout + result.stderr
 
 
 def fails_by_itself(steps: list[dict[str, Any]], context: dict[str, Value]) -> bool:
