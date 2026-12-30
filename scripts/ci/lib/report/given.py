@@ -106,37 +106,28 @@ class Given:
         """Return the job's workspace."""
         return Path(self.text("GITHUB_WORKSPACE") or ".").resolve()
 
-    def files(self, name: str) -> tuple[list[Path], list[str]]:
-        """Return the regular files that paths or globs name, from the workspace.
+    def options(self, name: str) -> list[list[str]]:
+        """Return the names each line of a value has, the best first.
 
-        The second list says which line names no such file. A folder or a pipe is
-        never opened: it would be no report, or never end. ``||`` stands between
-        names of which the first with a file counts.
+        A line is a path or glob from the workspace. ``||`` stands between names of
+        which the first with a file of this run counts.
         """
-        found: dict[Path, Path] = {}
-        empty = []
-        for line in self.lines(name):
-            options = [option.strip() for option in line.split("||")]
-            for option in options:
-                files = self._regular(option)
-                if files:
-                    break
-            else:
-                empty.append(" and ".join(map(self._why_none, options)))
-                continue
-            for file in files:
-                found.setdefault(file.resolve(), file)  # a link to it is no second one
-        return list(found.values()), empty
+        return [
+            [option.strip() for option in line.split("||")] for line in self.lines(name)
+        ]
 
-    def _regular(self, name: str) -> list[Path]:
-        """Return the regular files that one path or glob names."""
+    def regular(self, name: str) -> list[Path]:
+        """Return the regular files that one path or glob names.
+
+        A folder or a pipe is never opened: it would be no report, or never end.
+        """
         if (self.root / name).exists():
             names = [name]
         else:
             names = sorted(glob.glob(name, root_dir=self.root, recursive=True))
         return [self.root / item for item in names if (self.root / item).is_file()]
 
-    def _why_none(self, name: str) -> str:
+    def why_none(self, name: str) -> str:
         """Say why a path or glob names no regular file."""
         path = self.root / name
         why = "is not a regular file" if path.exists() else "does not exist"

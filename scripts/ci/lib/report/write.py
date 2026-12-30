@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 from . import evidence, github, limits, strict
@@ -28,7 +30,7 @@ from .declare import (
 from .figures import judge_flaky
 from .folders import Folders
 from .given import OWN_NAME, Given, Misuse
-from .measured import Coverage, Tool
+from .measured import Coverage, RawFile, Tool
 from .model import (
     Artifact,
     Claim,
@@ -77,7 +79,8 @@ def record(given: Given) -> Record:
         if given.flag("STRICT"):
             got, exit_code = _strictly(given, got, exit_code)
         got = replace(got, tests=_judged(given, got, form, exit_code))
-    coverage, covered = evidence.coverage(given, since, unknown)
+    covered = raw_files(given)
+    coverage = evidence.coverage(given, covered)
     coverage = strict.covered(given, coverage)
     if (
         leg.group is Group.SHARDS
@@ -91,6 +94,7 @@ def record(given: Given) -> Record:
     if given.flag("INTERRUPTED"):
         got = replace(got, tests=_stopped(got.tests))
         coverage = _unfinished(given, coverage)
+    coverage = replace(coverage, raw_files=named(raw_coverage(given, covered)))
     whole = Record(
         schema="results.v2",
         source=Source(
@@ -162,7 +166,10 @@ def _unfinished(given: Given, coverage: Coverage) -> Coverage:
 
 def each_file(given: Given, base: str) -> dict[str, Record]:
     """Return a record of each test file alone, by its path from a folder."""
-    paths, _ = given.files("TESTS_FILES")
+    lines = given.options("TESTS_FILES")
+    paths = [
+        path for line in lines for name in line[:1] for path in given.regular(name)
+    ]
     folder = Path(os.path.normpath(given.root / base))
     found = {}
     for path in paths:
@@ -173,7 +180,28 @@ def each_file(given: Given, base: str) -> dict[str, Record]:
     return found
 
 
-def raw_coverage(given: Given) -> dict[str, bytes]:
+def raw_files(given: Given) -> evidence.Found:
+    """Return the coverage files of this job as its tool left them."""
+    if not given.flag("COVERAGE"):
+        return evidence.Found()
+    return evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
+
+
+def left_out(given: Given, covered: evidence.Found) -> list[str]:
+    """Say which files of a glob are not of this run and lie beside others that are."""
+    tests = evidence.find(given, "TESTS_FILES", *evidence.began(given))
+    return [f"{why} and is not used" for why in (*tests.old, *covered.old)]
+
+
+def named(files: Mapping[str, bytes]) -> tuple[RawFile, ...]:
+    """Return files as a record names them, so that nobody passes over one."""
+    return tuple(
+        RawFile(name=name, sha256=sha256(raw).hexdigest())
+        for name, raw in files.items()
+    )
+
+
+def raw_coverage(given: Given, found: evidence.Found) -> dict[str, bytes]:
     """Return the coverage files of a shard, which ``report`` merges.
 
     Totals of shards overlap, so its record alone is not enough. The files lose the
@@ -182,7 +210,6 @@ def raw_coverage(given: Given) -> dict[str, bytes]:
     shard = place(given).group is Group.SHARDS and given.flag("COVERAGE")
     if not shard or given.flag("INTERRUPTED"):
         return {}
-    found = evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
     folders = Folders(given)
     return {
         f"{number}-{name.rpartition('/')[2]}": folders.relative(raw)

@@ -508,7 +508,7 @@ def test_a_coverage_file_that_did_not_arrive_is_named(tmp_path: Path) -> None:
     workflow = _shards(tmp_path, "passed", "passed")
     shutil.rmtree(tmp_path / "records" / "2" / "coverage")
     report = workflow.report(COVERAGE="true", COVERAGE_THRESHOLD="50")
-    assert_that(report).contains("The coverage file did not arrive with: 2")
+    assert_that(report).contains("shard 2: 1-cobertura.xml did not arrive")
     assert_that(report).contains("line coverage was not measured (threshold 50%)")
     assert_that(report).does_not_contain("57.14%")
 

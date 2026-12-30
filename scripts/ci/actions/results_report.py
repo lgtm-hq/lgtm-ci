@@ -107,7 +107,10 @@ def write_record(given: Any) -> None:
     path = given.root / place
     record = write.record(given)
     write.save(path, codec.dumps(record))
-    for name, raw in write.raw_coverage(given).items():
+    covered = write.raw_files(given)
+    for why in write.left_out(given, covered)[:MOST_WARNINGS]:
+        say("warning", "file not used", why)
+    for name, raw in write.raw_coverage(given, covered).items():
         beside = path.parent / publish.RAW / name
         beside.parent.mkdir(exist_ok=True)
         beside.write_bytes(raw)
@@ -166,12 +169,16 @@ def write_report(given: Any) -> None:
     used = [record for record in records if record.source != publish.STAND_IN]
     verdict = gate.judge(entries, overall)
     line = renderer.history_line(entries, overall)
-    if len(used) == 1:
+    # A figure of the jobs that arrived would hide the one that did not.
+    whole = len(used) == len(entries)
+    if whole and len(used) == 1:
         put(given, gate.figures(used[0]))
     more = {
         "history-summary": line,
         "job-counts": gate.job_counts(publish.alone(given)),
     }
+    if not whole:
+        more["coverage-percent"] = ""
     put(given, gate.outputs(used, verdict) | more)
     if place := given.text("RESULTS_V2_OUTPUT"):
         _keep_whole(given, place, records)

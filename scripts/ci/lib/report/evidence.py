@@ -52,10 +52,14 @@ METRICS = {
 
 @dataclass(frozen=True)
 class Found:
-    """The files of this run, why there are none, and why one cannot be read."""
+    """The files of this run, why there are none, and why one cannot be read.
+
+    ``old`` names files of a glob that are left out beside others of this run.
+    """
 
     files: tuple[tuple[str, bytes], ...] = ()
     lost: tuple[str, ...] = ()
+    old: tuple[str, ...] = ()
     broken: str = ""
     written: float | None = None
 
@@ -111,33 +115,75 @@ def find(given: Given, name: str, since: float = 0, unknown: str = "") -> Found:
         unknown: Why no file can be trusted; none is opened then.
 
     Returns:
-        The files. When one line of several finds nothing, the others alone would
-        hide what is missing, so this is a file that cannot be read.
+        The files. Every line needs one of this run: when one of several has none,
+        the others alone would hide what is missing, so this is a file that cannot
+        be read.
     """
-    paths, empty = given.files(name)
+    lines = given.options(name)
     if unknown:
+        paths = [
+            path for line in lines for part in line for path in given.regular(part)
+        ]
         named = [f"{given.shown(path)} is not read: {unknown}" for path in paths[:1]]
         return Found(lost=tuple(named or [unknown]))
-    if paths and empty:
-        return Found(broken=empty[0])
-    files, old, times = [], [], []
-    for path in paths:
-        shown = given.shown(path)
-        try:
-            about = path.stat()
-            if about.st_size > MAX_JSON_BYTES:
-                return Found(broken=f"{shown}: larger than {MAX_JSON_BYTES} bytes")
-            raw = path.read_bytes()
+    files: dict[Path, tuple[str, bytes, float]] = {}
+    lost: list[str] = []
+    old: list[str] = []
+    try:
+        for line in lines:
+            own, late = _of_line(given, line, since)
+            if own:
+                old += late
+            else:
+                lost.append(" and ".join(late))
+            for path, content in own.items():
+                files.setdefault(path, content)
+    except Unreadable as error:
+        return Found(broken=str(error))
+    if files and lost:
+        return Found(broken="; ".join(lost[:MOST_LOST]))
+    return Found(
+        tuple((shown, raw) for shown, raw, _ in files.values()),
+        tuple(lost[:MOST_LOST]),
+        tuple(old),
+        written=max((written for *_, written in files.values()), default=None),
+    )
+
+
+def _of_line(
+    given: Given, options: list[str], since: float
+) -> tuple[dict[Path, tuple[str, bytes, float]], list[str]]:
+    """Return the files of this run that a line names, and why others are none.
+
+    The files are those of the first name that has any. A link to a file is no
+    second one.
+    """
+    whys: list[str] = []
+    old: list[str] = []
+    for option in options:
+        paths = given.regular(option)
+        found: dict[Path, tuple[str, bytes, float]] = {}
+        for path in paths:
+            shown = given.shown(path)
+            try:
+                about = path.stat()
+                if about.st_size > MAX_JSON_BYTES:
+                    raise Unreadable(f"{shown}: larger than {MAX_JSON_BYTES} bytes")
+                raw = path.read_bytes()
+            except OSError as error:
+                why = f"{shown}: {error.strerror or 'cannot be read'}"
+                raise Unreadable(why) from error
             made = _made(raw) if given.text("STARTED_AT") == JOB else None
             if (about.st_mtime if made is None else made) < since:
                 old.append(f"{shown} is older than this run")
-                continue
-            files.append((shown, raw))
-            times.append(about.st_mtime)
-        except OSError as error:
-            return Found(broken=f"{shown}: {error.strerror or 'cannot be read'}")
-    lost = tuple([*empty, *old][:MOST_LOST])
-    return Found(tuple(files), lost, written=max(times, default=None))
+                whys.append(old[-1])
+            else:
+                found.setdefault(path.resolve(), (shown, raw, about.st_mtime))
+        if found:
+            return found, old
+        if not paths:
+            whys.append(given.why_none(option))
+    return {}, whys
 
 
 def _made(raw: bytes) -> float | None:
@@ -200,14 +246,11 @@ def _reasons(given: Given, found: Tests) -> Tests:
     return found
 
 
-def coverage(
-    given: Given, since: float = 0, unknown: str = ""
-) -> tuple[Coverage, Found]:
+def coverage(given: Given, found: Found) -> Coverage:
     """Return what the coverage files say, with the caller's thresholds judged."""
     if not given.flag("COVERAGE"):
-        return Coverage(state=CoverageState.NOT_REQUESTED), Found()
+        return Coverage(state=CoverageState.NOT_REQUESTED)
     form = given.pick("COVERAGE_FORMAT", coverage_read.Format)
-    found = find(given, "COVERAGE_FILES", since, unknown)
     root = Folders(given).root_in(raw for _, raw in found.files)
     got = _read(
         found,
@@ -223,7 +266,7 @@ def coverage(
         on_empty=given.pick("COVERAGE_ON_EMPTY", OnEmpty),
         tool=Tool(name=measured_by) if measured_by else got.tool,
     )
-    return marked(given, got.judged(minimums(given, got))), found
+    return marked(given, got.judged(minimums(given, got)))
 
 
 def minimums(given: Given, found: Coverage) -> dict[MetricName, str]:

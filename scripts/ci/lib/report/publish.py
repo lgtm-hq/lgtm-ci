@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from pathlib import Path
 
 from . import adopt, evidence, github, rows
@@ -28,6 +29,7 @@ from .view import Entry, Options
 RECORD, RAW = "results.v2.json", "coverage"
 STAND_IN = Source(runner="report", version="unknown")  # no job wrote such a record
 MOST_NAMED = 5
+ELSEWHERE = "it is from another run or commit"
 
 
 @dataclass
@@ -66,6 +68,10 @@ def _others(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
         return (Entry(nothing, adopt.ended(given)),), None, refused
     jobs, tool = adopt.jobs_of(records), next(iter(records.values())).tool
     found, overall, more = _together(given, jobs, Tool(name=tool.name), folder)
+    lost = adopt.lost(given, len(records), "results-artifact-pattern")
+    if lost and overall is None:
+        overall = adopt.ended(given)
+    found += tuple(Entry(None, None, f"record {number}") for number in lost)
     return found, overall, [*refused, *more]
 
 
@@ -78,7 +84,7 @@ def _all(given: Given, folder: Path) -> tuple[dict[str, Record], list[str]]:
         if isinstance(found, Record) and found.leg and _here(found, run):
             records[str(path)] = found
         else:
-            why = found if isinstance(found, str) else "it is from another run"
+            why = found if isinstance(found, str) else ELSEWHERE
             refused.append(f"{path.relative_to(folder).as_posix()}: {why}")
     return records, refused
 
@@ -232,8 +238,11 @@ def _loaded(path: Path, folders: Folders) -> Record | str:
 
 
 def _here(found: Record, run: Run) -> bool:
-    """Tell whether a record is from this run and this commit."""
-    same = ("id", "server_url", "repository", "head_commit")
+    """Tell whether a record is from this run and these commits.
+
+    In a pull request the tested commit is a merge, so one head can have several.
+    """
+    same = ("id", "server_url", "repository", "head_commit", "tested_commit")
     own = found.run
     return own is not None and all(
         getattr(own, name) == getattr(run, name) for name in same
@@ -247,7 +256,7 @@ def _foreign(found: Record, jobs: Leg, run: Run) -> str:
         return "it does not say which job it is from"
     theirs = (leg.group_name or "").partition("#")[0]
     checks = (
-        (not _here(found, run), "it is from another run"),
+        (not _here(found, run), ELSEWHERE),
         (own.attempt > run.attempt, "it is from a later attempt"),
         (
             leg.group_name != jobs.group_name,
@@ -267,41 +276,65 @@ def _foreign(found: Record, jobs: Leg, run: Run) -> str:
 
 def _why(refused: list[str]) -> str:
     """Say why a job has no record that can be used."""
-    more = len(refused) - MOST_NAMED
-    named = [*refused[:MOST_NAMED], *([f"{more} more"] if more > 0 else [])]
-    return bounded("; ".join(["No usable record of this job arrived", *named]))[0]
+    return bounded(_list(["No usable record of this job arrived", *refused]))[0]
+
+
+def _list(whys: list[str]) -> str:
+    """Return the first reasons and how many more there are."""
+    more = len(whys) - MOST_NAMED - 1
+    return "; ".join([*whys[: MOST_NAMED + 1], *([f"{more} more"] if more > 0 else [])])
 
 
 def _merged(given: Given, arrived: Arrived) -> Coverage:
     """Return the coverage of all shards, from the files that came with their records.
 
-    ``COVERAGE_FILES`` names them where they lie somewhere else.
+    Each record names its files. When they are not exactly those that arrived, there
+    is no figure: that of the rest would be of a part.
     """
-    if not given.flag("COVERAGE") or given.text("COVERAGE_FILES"):
-        return evidence.coverage(given)[0]
-    files, lost, tools = [], [], set()
+    if not given.flag("COVERAGE"):
+        return Coverage(state=CoverageState.NOT_REQUESTED)
+    files, wrong, tools = [], [], set()
     for name, record in arrived.records.items():
-        own = sorted((arrived.folders[name] / RAW).glob("*"))
-        files += [str(path) for path in own if path.is_file()]
+        own, gaps = _raw(given, arrived.folders[name] / RAW, record)
+        files += own
+        wrong += [f"shard {name}: {why}" for why in gaps]
         if record.coverage.tool:
             tools.add(record.coverage.tool.name)
-        if record.coverage.state is CoverageState.MEASURED and not own:
-            lost.append(name)
-    more = {"COVERAGE_FILES": "\n".join(files)}
     if len(tools) == 1:
-        more["COVERAGE_TOOL"] = tools.pop()
-    given = Given({**given.env, **more})
-    found, _ = evidence.coverage(given)
+        given = Given({**given.env, "COVERAGE_TOOL": tools.pop()})
+    broken = bounded(_list(wrong))[0]
+    found = evidence.coverage(given, evidence.Found(tuple(files), broken=broken))
     states = {record.coverage.state for record in arrived.records.values()}
-    if lost:
-        why = f"The coverage file did not arrive with: {', '.join(lost)}"
-        found = Coverage(state=CoverageState.MISSING, reason=bounded(why)[0])
-    elif not files and states == {CoverageState.NOTHING_TO_MEASURE}:
+    if not files and not broken and states == {CoverageState.NOTHING_TO_MEASURE}:
         found = Coverage(state=CoverageState.NOTHING_TO_MEASURE)
     else:
         return found
     found = replace(found, on_empty=given.pick("COVERAGE_ON_EMPTY", OnEmpty))
     return evidence.marked(given, found.judged(evidence.minimums(given, found)))
+
+
+def _raw(
+    given: Given, folder: Path, record: Record
+) -> tuple[list[tuple[str, bytes]], list[str]]:
+    """Return the coverage files beside a record, and how they differ from its list."""
+    wanted = {file.name: file.sha256 for file in record.coverage.raw_files}
+    there = {path.name: path for path in folder.glob("*") if path.is_file()}
+    files, gaps = [], [f"{name} did not arrive" for name in wanted if name not in there]
+    for name, path in sorted(there.items()):
+        if name not in wanted:
+            gaps.append(f"{name} is not in the record")
+            continue
+        try:
+            raw = path.read_bytes()
+        except OSError as error:
+            gaps.append(f"{name}: {error.strerror or 'cannot be read'}")
+            continue
+        if sha256(raw).hexdigest() != wanted[name]:
+            gaps.append(f"{name} is not the file the record was made with")
+        files.append((given.shown(path), raw))
+    if record.coverage.state is CoverageState.MEASURED and not wanted and not gaps:
+        gaps.append("the record names no coverage file")
+    return files, gaps
 
 
 def whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:

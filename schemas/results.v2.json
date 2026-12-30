@@ -223,6 +223,14 @@
           "items": {
             "$ref": "#/$defs/Threshold"
           }
+        },
+        "raw_files": {
+          "description": "All files a shard's part is in; the job that adds them up needs each",
+          "type": "array",
+          "maxItems": 12800,
+          "items": {
+            "$ref": "#/$defs/RawFile"
+          }
         }
       }
     },
@@ -544,6 +552,27 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 999999999
+        }
+      }
+    },
+    "RawFile": {
+      "description": "A coverage file of a shard, in the folder ``coverage`` beside the record.",
+      "type": "object",
+      "required": ["name", "sha256"],
+      "properties": {
+        "name": {
+          "description": "Its name in that folder",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^([^/\\\\]+)$(?!\\n)"
+        },
+        "sha256": {
+          "description": "Its checksum",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^([0-9a-f]{64})$(?!\\n)"
         }
       }
     },

@@ -11,6 +11,7 @@ from . import figures
 from .declare import (
     LONG,
     MAX_COUNT,
+    MAX_FILES,
     PERCENT,
     SHORT,
     CoverageState,
@@ -84,6 +85,14 @@ class Threshold:
 
 
 @dataclass(frozen=True, kw_only=True)
+class RawFile:
+    """A coverage file of a shard, in the folder ``coverage`` beside the record."""
+
+    name: Annotated[str, Say("Its name in that folder", max=LONG, pattern=r"[^/\\]+")]
+    sha256: Annotated[str, Say("Its checksum", max=64, pattern=r"[0-9a-f]{64}")]
+
+
+@dataclass(frozen=True, kw_only=True)
 class Coverage:
     """The coverage: a state, the figures and the thresholds."""
 
@@ -99,6 +108,13 @@ class Coverage:
     ] = None
     thresholds: Annotated[
         tuple[Threshold, ...], Say("Judged thresholds", items=len(MetricName))
+    ] = ()
+    raw_files: Annotated[
+        tuple[RawFile, ...],
+        Say(
+            "All files a shard's part is in; the job that adds them up needs each",
+            items=MAX_FILES,
+        ),
     ] = ()
 
     def __post_init__(self) -> None:

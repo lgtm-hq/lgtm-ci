@@ -118,13 +118,14 @@ def _junit(given: Given, folder: Path) -> Found:
     if len(names) > MAX_MEMBERS:
         raise Misuse(f"junit-artifact names more than {MAX_MEMBERS} artifacts")
     covered = _has_coverage(given)
-    lost = [f"artifact {number}" for number in _lost(given, len(names))]
-    several = len(names) + len(lost) > 1
-    members = [*names, *lost, *([COVERAGE] if covered and several else [])]
+    missing = lost(given, len(names), "junit-artifact")
+    gone = [f"artifact {number}" for number in missing]
+    several = len(names) + len(gone) > 1
+    members = [*names, *gone, *([COVERAGE] if covered and several else [])]
     job = ended(given)
     found = []
     for name in members:
-        if name in lost:
+        if name in gone:
             found.append(Entry(None, None, name))
             continue
         env = {"COVERAGE": str(covered and (not several or name == COVERAGE)).lower()}
@@ -185,10 +186,12 @@ def _files(artifact: Path, pattern: str) -> str:
     """Return the files of an artifact, one on each line.
 
     A link could show a file of the runner, so only files that lie in the artifact
-    count.
+    count. One that leads out has a line that finds nothing: it is no silent gap.
     """
     root = artifact.resolve()
-    there = list(islice(artifact.glob(pattern), MOST_ENTRIES))
+    there = list(islice(artifact.glob(pattern), MOST_ENTRIES + 1))
+    if len(there) > MOST_ENTRIES:
+        raise Misuse(f"junit-path names more than {MOST_ENTRIES} in {artifact.name}")
     if not there:
         return f"{escape(str(artifact))}/{pattern}"  # the reader says that none matches
     found = [
@@ -196,16 +199,21 @@ def _files(artifact: Path, pattern: str) -> str:
     ]
     if len(found) > MOST_FILES:
         raise Misuse(f"{artifact.name} has more than {MOST_FILES} files of junit-path")
+    out = [path for path in there if path.is_symlink() and path not in found]
     named = sorted(escape(str(path)) for path in found)
+    named += [f"{escape(str(path))}/a link that leads out" for path in out]
     return "\n".join(named) or f"{escape(str(artifact))}/a file, and no link or folder"
 
 
-def _lost(given: Given, number: int) -> range:
-    """Return the places of the artifacts the caller expects and that are not there."""
+def lost(given: Given, number: int, name: str) -> range:
+    """Return the places of the artifacts the caller expects and that are not there.
+
+    ``number`` is how many the input ``name`` found.
+    """
     expected = given.whole("EXPECTED_COUNT", MAX_MEMBERS) or number
     if number > expected:
         raise Misuse(
-            f"junit-artifact names {number} artifacts, and results-expected-count "
+            f"{name} names {number} artifacts, and results-expected-count "
             f"is {expected}; narrow the one or correct the other"
         )
     return range(number + 1, expected + 1)
