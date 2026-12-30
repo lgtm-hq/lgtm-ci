@@ -78,7 +78,7 @@ CATALOG_BLOCK = re.compile(
     re.MULTILINE,
 )
 PUBLIC_EXAMPLE = re.compile(
-    r"^Public example from `(?P<repository>[^`\r\n]+)`:\r?\n\r?\n"
+    r"^Public example from `(?P<repository>[^`\r\n]+)`:[ \t]*\r?\n(?:[ \t]*\r?\n)*"
     r"[ \t]*(?P<fence>`{3,}|~{3,})[^\r\n]*\r?\n"
     # A longer fence also ends the example, but only when no exact one follows.
     r"(?:[\s\S]*?^[ \t]*(?P=fence)[ \t]*\r?$"

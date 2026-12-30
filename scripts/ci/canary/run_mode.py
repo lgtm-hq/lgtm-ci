@@ -90,6 +90,10 @@ def file_reason(
     for name in (item["filename"], item.get("previous_filename") or ""):
         if name.startswith(prefixes):
             return f"pull request touches {name!r}"
+    if item.get("status") in ("renamed", "copied") and not item.get(
+        "previous_filename"
+    ):
+        return "GitHub did not say where a renamed file came from"
     # Pages can come from different heads even with the right count (#2148).
     url = item.get("contents_url")
     if not isinstance(url, str) or not url:

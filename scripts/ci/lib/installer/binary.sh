@@ -159,8 +159,6 @@ installer_download_binary() {
 
 		ensure_directory "${BIN_DIR:-$HOME/.local/bin}"
 
-		log_verbose "Downloading from: $url"
-
 		local archive_file="$tmpdir/archive"
 		if ! download_with_retries "$url" "$archive_file" 3; then
 			exit 1

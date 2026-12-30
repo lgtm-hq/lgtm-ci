@@ -301,3 +301,14 @@ EOF
 		assert_output --partial "git log"
 	done
 }
+
+@test "analyze_commits_for_bump: the display settings of the machine change nothing" {
+	tag_mock_repo "v1.0.0"
+	add_commit "fix: correct a bug"
+	git -C "$MOCK_GIT_REPO" config color.ui always
+	git -C "$MOCK_GIT_REPO" config log.decorate true
+
+	run bash -c 'cd "$1" && source "$2/release/analyze.sh" && analyze_commits_for_bump v1.0.0 HEAD' _ "$MOCK_GIT_REPO" "$LIB_DIR"
+	assert_success
+	assert_output "patch"
+}
