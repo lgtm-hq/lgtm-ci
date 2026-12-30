@@ -139,6 +139,36 @@ refused: two machines name one file in two ways, and it would count twice.
   A count does not say which branch ran, so two of them cannot be merged.
 - kcov writes 0 branches of 0 into Cobertura. That is no figure, and such reports can be merged.
 - llvm-cov's JSON and Clover are not read yet. They are named in the reason.
+- Shards must measure the same: a coverage.py report with branches and one without are refused
+  together.
+- A report may name 5 million lines, branches and functions. A block of Go counts once, however
+  many statements it holds.
+
+### What a coverage file says twice
+
+Every number a file gives about itself is compared with what was read. A difference is a reason,
+never a number, and each source file counts once. A foreign `<coverage>` or `<report>` is not a
+report of nothing: Cobertura needs its `line-rate`, and a JaCoCo report holds nothing but
+JaCoCo's own elements.
+
+| Format           | What is compared                                                                                                       | Known limits: not compared                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| LCOV             | the counts of each record with its lines, branches and functions                                                       | a record that only counts; it may stand once for a source file   |
+| Go cover profile | the size of a block wherever it is named again                                                                         | the profile has no totals                                        |
+| coverage.py JSON | totals and each file's `summary` with the lines and branches of the files; the three percentages of `totals`           | percentages of single files; the parts for functions and classes |
+| Istanbul summary | `total` with the sum of the files; every percentage with its counts                                                    | `skipped` and `branchesTrue`                                     |
+| Istanbul full    | `statementMap`, `fnMap` and `branchMap` with `s`, `f` and `b`; the arms of a branch with its locations                 | the report has no totals                                         |
+| Cobertura XML    | the root's lines with the lines of the classes; its branches with their `condition-coverage`; rates with counts        | counts and rates of packages and classes; lines under methods    |
+| JaCoCo XML       | the report's instructions, branches and methods with the counters of the methods; its lines with the `<line>` elements | counters of groups, packages, classes and source files           |
+
+- JaCoCo: a class compiled without the name of its source file has no `<line>` elements. Its own
+  `LINE` counter stands for them, so such a report is read and cannot be merged.
+- Cobertura: a line that several classes list is one line of its source file. A root that counts
+  it more than once is refused.
+- Cobertura: a root with a rate and neither counts nor lines keeps a rate between 0 and 1 as the
+  only figure. A rate of exactly 0 or 1 is what tools write for no code and is no figure.
+- A total that holds a metric without the lines to check it is refused: a Cobertura or JaCoCo
+  report of totals alone cannot be told from a damaged one.
 
 <!-- End guidance -->
 

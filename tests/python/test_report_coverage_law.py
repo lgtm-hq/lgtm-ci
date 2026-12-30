@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: MIT
+"""No coverage file gets a number that it does not say itself (#2123).
+
+The generator in ``report_coverage_damage.py`` changes every real coverage file
+in many ways and counts each result with a counter of its own. The cases below
+it are the ones a review found first, each in the smallest form.
+"""
+
+from __future__ import annotations
+
+from importlib import import_module
+from pathlib import Path
+
+import pytest
+import report_coverage as sample
+import report_coverage_damage as damage
+import report_coverage_scan as counter
+from assertpy import assert_that
+
+CHANGES = 300  # for each file; many more by hand, see report_coverage_damage.py
+FILES = damage.real_files()
+IDS = [str(path.relative_to(damage.RUNNERS)) for _, path in FILES]
+MISSED = '<class filename="a"><lines><line number="1" hits="0"/></lines></class>'
+ONE_MISSED = f"<packages><package><classes>{MISSED}</classes></package></packages>"
+ALL_OF_100 = 'line-rate="1" lines-valid="100" lines-covered="100"'
+RECORD = "SF:a.c\nLF:2\nLH:1\nend_of_record\n"
+SUMMARY = '{"total": {"lines": %s}, "a.js": {"lines": {"total": 3, "covered": 1}}}'
+REPORT = '<report name="r"><counter type="%s" missed="0" covered="3"/></report>'
+TOTALS = (
+    '{"meta": {}, "totals": {"covered_lines": %d, "num_statements": 8}, "files": {}}'
+)
+#: What the review found: each file gave a number that it contradicts itself.
+CONTRADICTIONS = [
+    ("cobertura", f"<coverage {ALL_OF_100}>{ONE_MISSED}</coverage>"),
+    ("jacoco", REPORT % "LINE"),
+    ("jacoco", REPORT % "INSTRUCTION"),
+    ("coverage.py", TOTALS % 5),
+    ("coverage.py", TOTALS % -1),
+    ("lcov", "SF:a.c\nLF:5\nLH:10\nend_of_record\nSF:b.c\nDA:1,0\nend_of_record\n"),
+    ("lcov", "SF:a.c\nFNF:0\nFNH:1\nend_of_record\n"),
+    ("lcov", RECORD + RECORD),
+    ("lcov", "DA:1,1\nend_of_record\nSF:b.c\nDA:1,0\nend_of_record\n"),
+    ("istanbul", SUMMARY % '{"total": 4, "covered": 1}'),
+    ("istanbul", '{"total": {"lines": {"total": 1000000000000000, "covered": 1}}}'),
+    ("go-cover", "mode: set\na.go:1.1,2.2 1 1\na.go:1.1,2.2 2 1\n"),
+]
+#: What is no report of its format at all, and so no report of nothing either.
+FOREIGN = [
+    ("cobertura", "<coverage><project/></coverage>"),
+    ("jacoco", "<report><table/></report>"),
+    ("istanbul", '{"a.js": {"s": {}}}'),
+    ("coverage.py", '{"totals": {"covered_lines": 1, "num_statements": 1}}'),
+    ("go-cover", "mode: maybe\n"),
+]
+
+
+@pytest.mark.parametrize(("form", "path"), FILES, ids=IDS)
+def test_no_change_to_a_real_file_gives_a_number_it_does_not_say(
+    form: str, path: Path
+) -> None:
+    """The law holds for the file as it is and for each damaged one."""
+    broken, read = damage.violations(form, path, CHANGES)
+    assert_that(broken[:5]).described_as(f"{len(broken)} in all").is_empty()
+    # Many changes are harmless, so the law is tried on numbers, not on refusals.
+    assert_that(read).is_greater_than(CHANGES // 20)
+
+
+@pytest.mark.parametrize(("form", "raw"), CONTRADICTIONS)
+def test_a_file_that_contradicts_itself_gives_a_reason(form: str, raw: str) -> None:
+    """The counter sees the contradiction, and the reader gives no number."""
+    with pytest.raises(counter.Wrong):
+        counter.scan(form, raw.encode())
+    coverage = sample.read(raw)
+    assert_that(coverage.state).is_equal_to(sample.STATE.UNREADABLE)
+    assert_that(coverage.reason).is_not_empty()
+    assert_that(damage.broken_law(form, raw.encode())).is_empty()
+
+
+@pytest.mark.parametrize(("form", "raw"), FOREIGN)
+def test_a_file_of_no_format_is_no_report_of_nothing(form: str, raw: str) -> None:
+    """What only looks like a format is unreadable, never "nothing to measure"."""
+    assert_that(counter.scan(form, raw.encode())).is_none()
+    assert_that(sample.read(raw).state).is_equal_to(sample.STATE.UNREADABLE)
+
+
+def test_the_counter_gives_the_figures_of_a_real_file() -> None:
+    """A blind counter would find every reader without a fault."""
+    forms = {form: path for form, path in FILES if "passed" in path.parts}
+    assert_that(set(forms)).is_equal_to(set(damage.FORMS.values()))
+    for form, path in forms.items():
+        said = counter.scan(form, path.read_bytes())
+        read = sample.figures(sample.read(path.read_text("utf-8")))
+        counted = {name: found for name, found in said.figures.items() if found[1]}
+        assert_that(counted).is_equal_to(
+            {name: found[:2] for name, found in read.items()}
+        )
+
+
+def test_a_reader_that_compares_nothing_is_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the comparison of totals and lines the generator finds numbers."""
+    units = import_module("report.readers.coverage_units")
+    monkeypatch.setattr(units.Held, "settle", lambda self: self)
+    found = [
+        damage.violations(form, path, 500)[0]
+        for form, path in FILES
+        if path.name == "coverage.json"
+    ]
+    assert_that(sum(map(len, found))).is_greater_than(3)

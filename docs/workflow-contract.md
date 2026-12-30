@@ -222,6 +222,8 @@ steps:
 
 ### [Coverage files](contract/results-v2-readers.md#coverage-files)
 
+### [What a coverage file says twice](contract/results-v2-readers.md#what-a-coverage-file-says-twice)
+
 ## [Related docs](contract/related.md)
 
 ## [Release failure reporting](contract/release-reporting.md)
