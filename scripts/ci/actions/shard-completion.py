@@ -346,7 +346,8 @@ def unreadable_reports(root: Path, expected: int, run: RunIdentity) -> str:
             cobertura.read_kcov(report)
         except (cobertura.Unreadable, OSError) as exc:
             shown = cobertura.safe_name(report.relative_to(root).as_posix())
-            reason = cobertura.safe_name(str(exc))
+            text = exc.strerror if isinstance(exc, OSError) else str(exc)
+            reason = cobertura.safe_name(text or "cannot be read")
             named += f"; unreadable: {shown} ({reason})"
     return named
 

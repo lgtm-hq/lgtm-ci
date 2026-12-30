@@ -23,6 +23,7 @@ pytestmark = pytest.mark.skipif(
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTING = ROOT / "scripts" / "ci" / "lib" / "testing"
+ABSENT = object()
 #: One covered line in ten million, as a per-file Istanbul report holds it.
 ISTANBUL_MAP = {"a.js": {"lines": {"total": 10**7, "covered": 1, "pct": 0}}}
 READ_METRICS = (
@@ -84,7 +85,10 @@ def test_the_pytest_parsers_read_a_tiny_line_percentage_as_zero(tmp_path: Path) 
         pytest.param(-1e-07, "invalid", id="tiny-negative"),
         pytest.param(500, "invalid", id="above-100"),
         pytest.param("oops", "invalid", id="text"),
-        pytest.param(None, "0", id="absent-stays-0"),
+        pytest.param(None, "invalid", id="null"),
+        pytest.param(False, "invalid", id="false"),
+        pytest.param(True, "invalid", id="true"),
+        pytest.param(ABSENT, "0", id="absent-stays-0"),
     ],
 )
 def test_the_older_pytest_parser_never_turns_an_invalid_percentage_into_zero(
@@ -92,13 +96,26 @@ def test_the_older_pytest_parser_never_turns_an_invalid_percentage_into_zero(
     value: object,
     expected: str,
 ) -> None:
-    """Only a missing percentage is 0, as before."""
+    """Only totals without the key are 0, as before."""
     program = (
         'source "$1/parse/pytest.sh"; parse_pytest_coverage "$2"; '
         'echo "$COVERAGE_PERCENT"'
     )
-    report = {"totals": {"percent_covered": value}}
-    assert_that(_bash(program, tmp_path, report)).is_equal_to(expected)
+    totals = {} if value is ABSENT else {"percent_covered": value}
+    assert_that(_bash(program, tmp_path, {"totals": totals})).is_equal_to(expected)
+
+
+def test_the_older_pytest_parser_refuses_a_report_without_totals(
+    tmp_path: Path,
+) -> None:
+    """A bare null or an empty object holds no measurement."""
+    program = (
+        'source "$1/parse/pytest.sh"; parse_pytest_coverage "$2"; '
+        'echo "$COVERAGE_PERCENT"'
+    )
+    reports: list[object] = [None, {}]
+    for report in reports:
+        assert_that(_bash(program, tmp_path, report)).is_equal_to("invalid")
 
 
 def test_the_shared_reader_keeps_a_negative_number(tmp_path: Path) -> None:

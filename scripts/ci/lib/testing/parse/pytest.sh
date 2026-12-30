@@ -70,9 +70,10 @@ parse_pytest_coverage() {
 		return 1
 	fi
 
-	# coverage.py JSON format. A missing percentage is 0; one that is not a
-	# number from 0 to 100 is COVERAGE_INVALID, never 0 (#1720).
-	COVERAGE_PERCENT=$(_json_percent "$file" '.totals.percent_covered // 0')
+	# coverage.py JSON format. Totals without the key are 0; a value that is not
+	# a number from 0 to 100, null and false included, is COVERAGE_INVALID (#1720).
+	COVERAGE_PERCENT=$(_json_percent "$file" \
+		'.totals | if type == "object" and (has("percent_covered") | not) then 0 else .percent_covered end')
 	COVERAGE_LINES=$(jq -r '.totals.covered_lines // 0' "$file" 2>/dev/null || echo "0")
 	COVERAGE_BRANCHES=$(jq -r '.totals.covered_branches // 0' "$file" 2>/dev/null || echo "0")
 
