@@ -23,11 +23,14 @@ import report_run
 from assertpy import assert_that
 
 PYTHON, NODE = "reusable-test-python.yml", "reusable-test-node.yml"
+RUST = "reusable-rust-test.yml"
 VARIABLE = "vars.LGTM_CI_REPORT_SHADOW"
 RUNNERS = {
     PYTHON: "test",
     NODE: "test-vitest",
     "reusable-test-node-run.yml": "test-vitest",
+    RUST: "test",
+    "reusable-rust-test-run.yml": "test",
 }
 JOBS = (*RUNNERS.items(), (publisher.PUBLISHER, "publish-test-summary"))
 OURS = ("results_report.py", "-report-")
@@ -56,7 +59,7 @@ class Language:
     @property
     def coverage(self) -> str:
         """Return where the coverage lies."""
-        return [path for path in self.files.values() if "coverage" in path][0]
+        return next((path for path in self.files.values() if "coverage" in path), "")
 
 
 LANGUAGES = {
@@ -80,6 +83,15 @@ LANGUAGES = {
             "coverage/coverage-summary.json": "coverage/coverage-summary.json",
         },
         ("adds wrongly", "Statements", "/job/99", "vitest · Node.js v22.21.0 · npm"),
+    ),
+    "rust": Language(
+        RUST,
+        "rust-toolchain",
+        "stable",
+        "rust",
+        report_run.samples.RUNNERS / "nextest" / "failed",
+        {"junit.xml": "target/nextest/ci/junit.xml"},
+        ("adds_wrongly", "/job/99", "cargo-nextest · Rust 1.92.0", "were skipped"),
     ),
 }
 
@@ -105,7 +117,7 @@ def _context(
     """Return a finished test job of one version, as the expressions see it."""
     own = LANGUAGES[language]
     found: dict[str, Any] = publisher.facade_context(
-        own.workflow, {"inputs.coverage": True}
+        own.workflow, {"inputs.coverage": bool(own.coverage)}
     )
     matrix = json.dumps({"include": [{own.key: own.version}]})
     return found | {
@@ -127,6 +139,9 @@ def _context(
         "steps.egress.outcome": "success",
         "steps.node-setup.outputs.node-version": "v22.21.0",
         "steps.tests-start.outputs.started-at": "1",
+        "steps.rust.outputs.rustc-version": "1.92.0",
+        "steps.run-nextest.outcome": "failure",
+        "steps.run-coverage.outcome": "skipped",
         "steps.run.outcome": "failure",
         "steps.run.outputs.exit-code": "1",
         "steps.run.outputs.coverage-file": own.coverage,
@@ -219,11 +234,13 @@ def _written(root: Path, context: dict[str, Any], language: str = "python") -> P
 
 def _artifacts(root: Path, own: Language) -> dict[str, dict[str, Path]]:
     """Return what the test job uploads today."""
-    covered = next(key for key, path in own.files.items() if path == own.coverage)
-    return {
-        f"{own.prefix}-results-{own.version}": {"results.json": root / "results.json"},
-        f"{own.prefix}-coverage": {own.coverage: own.case / covered},
+    found = {
+        f"{own.prefix}-results-{own.version}": {"results.json": root / "results.json"}
     }
+    for name, path in own.files.items():
+        if path == own.coverage:
+            found[f"{own.prefix}-coverage"] = {path: own.case / name}
+    return found
 
 
 def _published(

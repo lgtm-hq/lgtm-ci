@@ -82,7 +82,7 @@ def record(given: Given) -> Record:
         leg=leg,
         timing=_timing(given, got.timing, found.written or covered.written),
         exit_code=got.exit_code if exit_code is None else exit_code,
-        failed_step=_failed_step(given, exit_code),
+        failed_step=_failed_step(given, exit_code, got.tests),
         tests=got.tests,
         coverage=coverage,
         artifacts=_artifacts(given, found, covered),
@@ -152,13 +152,20 @@ def _timing(given: Given, own: Timing | None, written: float | None) -> Timing |
     return replace(timing, started=start, finished=end or None)
 
 
-def _failed_step(given: Given, exit_code: int | None) -> FailedStep | None:
+def _failed_step(
+    given: Given, exit_code: int | None, tests: Tests
+) -> FailedStep | None:
     """Return the first step that failed, from what GitHub says about each.
 
-    The step of the tests is told by the exit code of the tool when there is one.
+    The step of the tests is told by the exit code of the tool when there is one, or
+    explained by the tests that failed in it.
     """
+    counts = tests.counts
+    explained = tests.state is TestsState.COUNTED and bool(
+        tests.errors or (counts and counts.failed)
+    )
     for phase, name, outcome in evidence.steps(given):
-        told = phase is Phase.TESTS and exit_code is not None
+        told = phase is Phase.TESTS and (exit_code is not None or explained)
         if outcome == "failure" and not told:
             return FailedStep(name=bounded(name, SHORT)[0], phase=phase)
     return None

@@ -358,6 +358,8 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
+      # Tells the records of this call from those of another (#2123).
+      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1484,16 +1486,26 @@ jobs:
             schemas/
             scripts/ci/
       - name: Setup Rust
+        id: rust
         uses: ./.lgtm-ci-tooling/.github/actions/setup-rust
         with:
           toolchain: ${{ matrix.rust-toolchain }}
       - name: Setup nextest toolchain
+        id: nextest-setup
         shell: bash
         env:
           RAW_SCRIPT_PATH: ${{ inputs.setup-script }}
           DEFAULT_SCRIPT_PATH: .lgtm-ci-tooling/scripts/ci/testing/rust/setup-rust-nextest.sh
           INSTALL_COVERAGE_TOOLS: ${{ inputs.coverage }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-caller-script.sh
+      - name: Note when the tests begin
+        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        id: tests-start
+        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run Rust tests (nextest)
         id: run-nextest
         if: ${{ !inputs.coverage }}
@@ -1653,6 +1665,71 @@ jobs:
           if-no-files-found: error
           # This upload's outcome is recorded and gates the Pages bundle, so it
           # keeps its own failure semantics — overwrite only.
+          overwrite: true
+      - name: Write test record
+        # Preview of the new report (#2123): nothing below reads it, and a mistake
+        # in it never changes the result of this job. The script gives no exit
+        # code, so a failure is told by the step and by the tests.
+        id: test-record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.egress.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          MATRIX_KEY: rust-toolchain
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          MATRIX_VALUE: ${{ matrix.rust-toolchain }}
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          RESULTS_RUNNER: run-rust-nextest
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          TOOL: cargo-nextest
+          RUNTIME: Rust
+          RUNTIME_VERSION: ${{ steps.rust.outputs.rustc-version }}
+          TESTS_FORMAT: junit
+          TESTS_FILES: ${{ inputs.working-directory }}/target/nextest/ci/junit.xml
+          EXIT_CODE: >-
+            ${{ (steps.run-nextest.outcome == 'success' || steps.run-coverage.outcome == 'success')
+            && '0' || '' }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          STEPS: |
+            before-tests | Setup Rust | ${{ steps.rust.outcome }}
+            before-tests | Setup nextest toolchain | ${{ steps.nextest-setup.outcome }}
+            tests | Run Rust tests (nextest) | ${{ steps.run-nextest.outcome }}
+            tests | Run Rust tests with coverage (llvm-cov nextest) | ${{ steps.run-coverage.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          COVERAGE_FILES: ${{ inputs.working-directory }}/rust-coverage.lcov
+          COVERAGE_TOOL: cargo-llvm-cov
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
+          ARTIFACTS: >-
+            coverage | ${{ inputs.artifact-prefix }}-coverage-lcov
+            | ${{ steps.upload-summary-lcov.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: >-
+          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
+          && steps.test-record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # The id of the call keeps two calls apart that share a prefix.
+          name: ${{ inputs.artifact-prefix }}-report-${{ needs.prepare.outputs.call-id }}-${{ matrix.rust-toolchain }}
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
           overwrite: true
       - name: Fail on test errors
         if: >-
@@ -2494,6 +2571,13 @@ jobs:
         && needs.aggregate.outputs.passed == 'true'
         && 'success' || 'failure' }}
       rich-coverage-comment: ${{ inputs.coverage }}
+      # Preview of the new report (#2123); read only with the variable set.
+      report-call: ${{ inputs.artifact-prefix }}
+      report-call-id: ${{ needs.prepare.outputs.call-id }}
+      report-tool: cargo-nextest
+      report-matrix-key: rust-toolchain
+      report-matrix: ${{ needs.prepare.outputs.matrix }}
+      report-job-result: ${{ needs.test.result }}
       # Same name the test job uploaded (#1091): the rich coverage comment
       # must read this call's LCOV, not a sibling call's.
       coverage-artifact-name: >-

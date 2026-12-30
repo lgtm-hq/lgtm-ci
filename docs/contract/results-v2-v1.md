@@ -44,6 +44,8 @@ set, as today. The new report shows such a run in yellow.
 
 The numbers:
 
+- **Exit code of Rust tests.** Today's document has 1 for every failure. The workflow does not
+  know the code of a run that failed, so it is left out.
 - **Durations.** Where today's script writes 0 although the tool reported one, as
   with Vitest, v1 has it. For shards it is the time from the first start to the
   last end when the records have starts. Today it is the sum.

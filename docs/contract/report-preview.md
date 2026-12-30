@@ -2,10 +2,10 @@
 
 <!-- Begin guidance -->
 
-`reusable-test-python.yml` and `reusable-test-node.yml` can write [the new record and
-report](results-v2-commands.md) beside today's, so that both can be compared on real runs before
-the new one replaces the old. It is off unless a repository or organisation sets the variable
-`LGTM_CI_REPORT_SHADOW` to `true`.
+`reusable-test-python.yml`, `reusable-test-node.yml` and `reusable-rust-test.yml` can write [the
+new record and report](results-v2-commands.md) beside today's, so that both can be compared on
+real runs before the new one replaces the old. It is off unless a repository or organisation sets
+the variable `LGTM_CI_REPORT_SHADOW` to `true`.
 
 ## Without the variable
 
@@ -24,10 +24,11 @@ more. The steps are listed as skipped in the log of the job.
   `continue-on-error: true` and a time limit of its own, and nothing outside the preview reads
   what they leave behind. A job that is red stays red.
 
-The comment is posted on pull requests of the same repository only, and so is the preview of
-the report. The record is also written on other events and for forks, and by the read-only
-`reusable-test-node-run.yml`, which posts nothing. When a job before the tests could not prepare
-the matrix, there is no preview. `reusable-test-node-custom.yml` has none yet.
+The comment is posted on pull requests of the same repository only, and so is the preview of the
+report. The record is also written on other events and for forks, and by the read-only
+`reusable-test-node-run.yml` and `reusable-rust-test-run.yml`, which post nothing. When a job
+before the tests could not prepare the matrix, there is no preview.
+`reusable-test-node-custom.yml` has none yet.
 
 ## Compare a run
 
@@ -61,6 +62,8 @@ needs.
 ## Workflow reference
 
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
+- [`reusable-rust-test`](../reference/reusable-rust-test.md)
+- [`reusable-rust-test-run`](../reference/reusable-rust-test-run.md)
 - [`reusable-test-node`](../reference/reusable-test-node.md)
 - [`reusable-test-node-custom`](../reference/reusable-test-node-custom.md)
 - [`reusable-test-node-run`](../reference/reusable-test-node-run.md)

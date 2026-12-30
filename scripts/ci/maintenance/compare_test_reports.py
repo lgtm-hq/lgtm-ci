@@ -96,6 +96,8 @@ def known(place: str, today: Any, new: Any) -> bool:
     """Tell whether docs/contract/results-v2-v1.md explains a difference."""
     if place == "duration_ms":
         return bool(today == 0)
+    if place == "exit_code":
+        return (today, new) == (1, None)
     return place in ("counts.xfailed", "counts.xpassed") and (today, new) == (0, None)
 
 

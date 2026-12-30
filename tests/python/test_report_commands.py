@@ -142,6 +142,18 @@ def test_the_step_that_stopped_the_job_is_named(workflow: run.Workflow) -> None:
     assert_that(report).contains("The run did not finish", "no test ran", "Install")
 
 
+@pytest.mark.parametrize(("name", "said"), [("failed", False), ("passed", True)])
+def test_a_failed_step_of_the_tests_without_an_exit_code(
+    workflow: run.Workflow, name: str, said: bool
+) -> None:
+    """Failed tests explain it; when none failed, it is what failed."""
+    case = run.samples.RUNNERS / "nextest" / name
+    workflow.write_case(case, EXIT_CODE="", STEPS="tests | Run nextest | failure")
+    assert_that(workflow.outputs()["passed"]).is_equal_to("false")
+    report = workflow.report(JOB_RESULT="failure")
+    assert_that("the step “Run nextest” failed" in report).is_equal_to(said)
+
+
 def test_flaky_tests_block_only_by_choice(workflow: run.Workflow) -> None:
     """The gate and the record say the same."""
     for choice, passed in (("pass", "true"), ("fail", "false"), ("", "true")):
