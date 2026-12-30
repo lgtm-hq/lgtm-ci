@@ -109,6 +109,10 @@ set -euo pipefail
 
 # shellcheck source=../lib/annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
+# shellcheck source=../lib/log.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/log.sh"
+# shellcheck source=../lib/github/comment_sanitize.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/comment_sanitize.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 
@@ -202,7 +206,9 @@ write_bats_step_summary() {
 	if [[ "$has_plan" == "true" ]]; then
 		label=" (approximate)"
 	fi
+	# The reason can quote file and element names of a shard report (#1720).
 	incomplete="$(results_v1_incomplete_reason "$file")"
+	incomplete="$(printf '%s' "$incomplete" | comment_sanitize text)"
 	{
 		echo "### Test Results"
 		echo ""
@@ -1184,6 +1190,7 @@ if [[ "$STEP" == "merge-coverage" ]]; then
 			"${SHARD_COVERAGE_DOWNLOAD_OUTCOME:-}" "${SHARD_COVERAGE_PATTERN:-}")"
 		if [[ -n "$incomplete" ]]; then
 			github_annotation "::error::${incomplete}"
+			incomplete="$(printf '%s' "$incomplete" | comment_sanitize text)"
 			{
 				echo ""
 				echo "### Coverage"
@@ -1216,7 +1223,7 @@ if [[ "$STEP" == "merge-coverage" ]]; then
 		fi
 		if [[ -n "$xml" ]]; then
 			xml_files+=("$xml")
-			echo "merge-coverage input=${xml}"
+			log_info "merge-coverage input=${xml}"
 		elif [[ -n "$(find "$shard_dir" -type f -name 'EMPTY_SHARD' | head -n 1)" ]]; then
 			github_annotation "::notice::merge-coverage skipping empty shard $(basename "$shard_dir") (EMPTY_SHARD marker)"
 		else
