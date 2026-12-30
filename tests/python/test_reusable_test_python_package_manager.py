@@ -122,7 +122,7 @@ def test_default_uv_path_matches_golden(
     """With uv, named or by default, every step that runs is unchanged."""
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     workflow = load_workflow()
-    inputs = {} if manager is None else {"package-manager": manager}
+    inputs: dict[str, Any] = {} if manager is None else {"package-manager": manager}
     ran = running(workflow, context_for(workflow, scenario, "uv", inputs))
     assert_that([step["name"] for step in ran]).is_equal_to(
         golden["scenarios"][key_of(scenario)]

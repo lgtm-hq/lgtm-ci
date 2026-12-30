@@ -123,6 +123,24 @@ def present(lines: list[str], after: int) -> tuple[int, int]:
     return at, next(ends, at) + 1
 
 
+def top_nodes(text: str) -> dict[str, Any]:
+    """Return the YAML nodes at the top of a workflow or action, by key.
+
+    Args:
+        text: The file's text.
+
+    Returns:
+        The node of each top-level key.
+
+    Raises:
+        ValueError: When the file is empty.
+    """
+    document = catalog_lib.yaml.compose(text)
+    if document is None:
+        raise ValueError("the file is empty")
+    return {key.value: value for key, value in document.value}
+
+
 def rewrite(text: str, step: list[str]) -> str:
     """Return a workflow or action with the step where it belongs, else without.
 
@@ -136,7 +154,7 @@ def rewrite(text: str, step: list[str]) -> str:
     Raises:
         ValueError: When a marker is somewhere the generator does not write.
     """
-    top = {key.value: value for key, value in catalog_lib.yaml.compose(text).value}
+    top = top_nodes(text)
     if "runs" in top:
         owners = [(top["runs"], True)]
     else:
