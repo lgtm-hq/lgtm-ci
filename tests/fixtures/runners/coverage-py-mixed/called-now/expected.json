@@ -1,0 +1,31 @@
+{
+  "terminal": [
+    "ok called",
+    "sample_choice.py       4      1      2      1    67%   8"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      3,
+      4
+    ],
+    "branches": [
+      1,
+      2
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "lines_and_branches": [
+      4,
+      6
+    ]
+  },
+  "note": "The script prints its own result. project/sample_choice.py has 4 statements, one check with 2 branches and one function. coverage.py 7.18.1 measured a run that calls choose(True): the last return and one branch did not run. Its LCOV report lets the function begin on line 5, its docstring. Only coverage.lcov counts functions."
+}

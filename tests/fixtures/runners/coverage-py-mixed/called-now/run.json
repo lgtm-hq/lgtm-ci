@@ -1,0 +1,10 @@
+{
+  "versions": "Python 3.13.18\nCoverage.py, version 7.18.1 with C extension\nCoverage.py, version 7.10.7 with C extension",
+  "command": "now run check_choice.py called && reports now",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "4fd4c936f6b7b677b9aaa55b71ecf277784d1bc6d5bd269258590edbc887688d",
+    "coverage.lcov": "da1a32281ae19eac87fbf6ca7d6ecc1268475371aadc2611910b1d3ffd988e00",
+    "terminal.txt": "003c11a43f74e235a69af7582da4d3cad42e3a2edd95f8bd9a78e50452d67063"
+  }
+}

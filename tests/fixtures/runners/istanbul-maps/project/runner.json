@@ -8,6 +8,12 @@
     "merged": "node measure.js merged \"$OUT\"",
     "one-line-first": "node measure.js first \"$OUT\" one-line",
     "one-line-last": "node measure.js last \"$OUT\" one-line",
-    "one-line-merged": "node measure.js merged \"$OUT\" one-line"
+    "one-line-merged": "node measure.js merged \"$OUT\" one-line",
+    "pair-first": "node measure.js first \"$OUT\" one-line pair.js",
+    "pair-last": "node measure.js last \"$OUT\" one-line pair.js",
+    "pair-merged": "node measure.js merged \"$OUT\" one-line pair.js",
+    "root-a": "node roots.js a \"$OUT\"",
+    "root-b": "node roots.js b \"$OUT\"",
+    "roots-merged": "node roots.js both \"$OUT\""
   }
 }

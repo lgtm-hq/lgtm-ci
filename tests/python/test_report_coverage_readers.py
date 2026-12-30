@@ -34,6 +34,8 @@ HELD = {
     ("coverage-py", "coverage.lcov"): ("lcov", "lines branches functions"),
     ("coverage-py", "coverage.xml"): ("cobertura", "lines branches"),
     ("coverage-py-6", "coverage.json"): ("coverage.py", PY),
+    ("coverage-py-mixed", "coverage.json"): ("coverage.py", PY),
+    ("coverage-py-mixed", "coverage.lcov"): ("lcov", "lines branches functions"),
     ("coverlet", "cobertura.xml"): ("cobertura", "lines branches"),
     ("dart", "lcov.info"): ("lcov", "lines"),
     ("deno", "lcov.info"): ("lcov", "lines branches functions"),
@@ -44,6 +46,7 @@ HELD = {
     ("go-coverpkg", "cover.out"): ("go-cover", "statements"),
     ("istanbul-cobertura", "cobertura.xml"): ("cobertura", "lines branches"),
     ("jacoco-gradle", "jacoco.xml"): ("jacoco", JACOCO),
+    ("istanbul-maps", "cobertura-coverage.xml"): ("cobertura", "lines branches"),
     ("istanbul-maps", "coverage-final.json"): ("istanbul", ALL_FOUR),
     ("istanbul-maps", "lcov.info"): ("lcov", "lines branches functions"),
     ("jest", "coverage-final.json"): ("istanbul", ALL_FOUR),
@@ -81,6 +84,9 @@ DIGITS = {
 ONLY_COUNTED = {
     "coverage-py-6": "lines branches lines_and_branches",
     "coverage-py/no-branch": "branches lines_and_branches",
+    "coverage-py/credit": "branches lines_and_branches",
+    "coverage-py/credit-combined": "branches lines_and_branches",
+    "coverage-py-mixed/imported-then": "lines lines_and_branches",
 }
 ORDER = [name.value for name in report_build.declare.MetricName]
 FILES = sorted(

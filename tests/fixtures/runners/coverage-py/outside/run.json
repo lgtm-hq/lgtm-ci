@@ -1,0 +1,9 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "aside /tmp/elsewhere/packages/alpha && printf '\"\"\"Another util.py, outside the workspace.\"\"\"\\n\\n\\ndef triple(value):\\n    \"\"\"Return three times the value.\"\"\"\\n    return value * 3\\n' > util.py && printf 'import util\\n\\nprint(\"ok\", util.__name__)\\n' > run_outside.py && \"$PY\" -m coverage run --include=\"$PWD/util.py\" run_outside.py && \"$PY\" -m coverage xml -q -o \"$OUT/coverage.xml\" && \"$PY\" -m coverage report",
+  "exit_code": 0,
+  "files": {
+    "coverage.xml": "228d3d470278804c48556b684754e64c3d4151c4263aeef29ff29e83d51cdce7",
+    "terminal.txt": "f5ede12f17d7d0bd234b535f87d144751f9ca70a7d9a6daa93392736028d31c5"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "terminal": [
+    "ok credit",
+    "sample_credit.py       9      0      6      2    87%   9->11, 11->13"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      9,
+      9
+    ],
+    "branches": [
+      4,
+      6
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "lines_and_branches": [
+      13,
+      15
+    ]
+  },
+  "note": "coverage.py's own combination of the data of two runs of the same script. project/sample_credit.py has 9 statements and three checks of one flag, 6 branches. The flag is true, so each check takes one branch; the first is marked with pragma: no branch, and coverage.py counts its other branch as taken without listing it: 4 of 6 branches, 13 of 15 lines and branches, which coverage.py prints as 87%. Two runs mean what one means."
+}

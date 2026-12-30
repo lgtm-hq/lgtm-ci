@@ -1,0 +1,16 @@
+SF:sample_choice.py
+DA:4,1
+DA:6,0
+DA:7,0
+DA:8,0
+LF:4
+LH:1
+FN:4,8,choose
+FNDA:0,choose
+FNF:1
+FNH:0
+BRDA:6,0,jump to line 7,-
+BRDA:6,0,jump to line 8,-
+BRF:2
+BRH:0
+end_of_record

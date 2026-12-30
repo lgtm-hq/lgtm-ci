@@ -1,5 +1,6 @@
-// Instrument shape.js with one method left out, run it and write Istanbul's
-// coverage of that run as JSON and as LCOV. Two such runs number their counters
+// Instrument shape.js, or the file named last, with one method left out, run
+// it and write Istanbul's coverage of that run as JSON and as LCOV. Two such
+// runs number their counters
 // differently, which Istanbul's own merge knows and a sum of counters does not.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -9,11 +10,10 @@ import { createInstrumenter } from "istanbul-lib-instrument";
 import libReport from "istanbul-lib-report";
 import reports from "istanbul-reports";
 
-const file = resolve("shape.js");
 // What each run leaves out, and which way it takes through the method middle.
 const RUNS = { first: true, last: false };
 
-function measured(skipped, oneLine) {
+function measured(skipped, oneLine, file) {
   const written = readFileSync(file, "utf8");
   const source = oneLine ? written.replace(/\n\s*/g, " ") : written;
   const instrumenter = createInstrumenter({ ignoreClassMethods: [skipped] });
@@ -29,11 +29,12 @@ function summary(map) {
     .join(", ");
 }
 
-const [which, out, shape] = process.argv.slice(2);
+const [which, out, shape, name = "shape.js"] = process.argv.slice(2);
 const oneLine = shape === "one-line";
-const both = measured("first", oneLine);
-both.merge(measured("last", oneLine));
-const map = which === "merged" ? both : measured(which, oneLine);
+const file = resolve(name);
+const both = measured("first", oneLine, file);
+both.merge(measured("last", oneLine, file));
+const map = which === "merged" ? both : measured(which, oneLine, file);
 const context = libReport.createContext({ dir: out, coverageMap: map });
 for (const kind of ["json", "lcovonly"]) {
   reports.create(kind, { projectRoot: resolve(".") }).execute(context);

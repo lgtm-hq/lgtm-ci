@@ -1,0 +1,32 @@
+{
+  "terminal": [
+    "ok imported",
+    "ok called",
+    "sample_choice.py       4      1      2      1    67%   8"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      3,
+      4
+    ],
+    "branches": [
+      1,
+      2
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "lines_and_branches": [
+      4,
+      6
+    ]
+  },
+  "note": "project/sample_choice.py has 4 statements, one check with 2 branches and one function. coverage.py 7.18.1 combined the data of two runs: one of coverage.py 7.10.7 that only loads the module, and one of its own that calls choose(True). There is one function, and it ran. This is what the two runs mean together."
+}

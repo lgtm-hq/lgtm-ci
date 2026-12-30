@@ -1,7 +1,11 @@
-// One shard of a run: it takes one way through target.cjs, or never loads it.
-const way = process.argv[2];
+// One shard of a run: it takes one way through a file, only loads it, or
+// never loads it.
+const [way, file = "target.cjs"] = process.argv.slice(2);
 
 if (way !== "none") {
-  require("./target.cjs")(way === "yes");
+  const loaded = require(`./${file}`);
+  if (typeof loaded === "function") {
+    loaded(way === "yes");
+  }
 }
 console.log(`ok ${way}`);

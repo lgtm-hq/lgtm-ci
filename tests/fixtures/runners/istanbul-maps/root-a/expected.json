@@ -1,0 +1,17 @@
+{
+  "terminal": [
+    "a: lines 2/2"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "total": 0
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      2,
+      2
+    ]
+  },
+  "note": "No test tool ran: project/roots.js instruments a/util.js and b/util.js of the project, runs both and calls only the function of a. Each file has 2 lines with a statement: the return on line 2 and the last line. This is the report of package a alone, written from its folder a/tests: the file is ../util.js below the source folder /work/a/tests. Both lines ran."
+}

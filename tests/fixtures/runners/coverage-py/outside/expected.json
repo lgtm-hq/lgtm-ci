@@ -1,0 +1,19 @@
+{
+  "terminal": [
+    "ok util",
+    "util.py       2      1    50%"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      1,
+      2
+    ]
+  },
+  "note": "The script prints its own result. The case writes a util.py of its own into /tmp/elsewhere/packages/alpha, outside the workspace /work, and runs coverage.py there: the function is loaded and never called, so 1 of its 2 statements ran. The report names the file util.py below that source folder. It is another file than packages/alpha/util.py of the project, and has its statements on the same two lines."
+}

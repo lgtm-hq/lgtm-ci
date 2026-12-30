@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nistanbul-lib-instrument 6.0.3, istanbul-lib-coverage 3.2.2, istanbul-lib-report 3.0.1",
+  "command": "node measure.js last \"$OUT\" one-line pair.js",
+  "exit_code": 0,
+  "files": {
+    "coverage-final.json": "fdd217f69331ec15fe35bfad0ab94b1d960c9c7f12f74be4ebafeca2d5b1098a",
+    "lcov.info": "96d1876ba11e6e2544a1bb8dcc09ca93aefa885c383c858f1f8fdb4f101f7653",
+    "terminal.txt": "26a8b5feebfdbbe5dc8dc652e56a5731a0a9c46ec5b3af285a2df309c2350167"
+  }
+}

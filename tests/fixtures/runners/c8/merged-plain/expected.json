@@ -1,0 +1,29 @@
+{
+  "terminal": [
+    "ok load",
+    "ok none",
+    "Functions    : 100% ( 0/0 )",
+    "Lines        : 100% ( 1/1 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      1,
+      1
+    ],
+    "branches": [
+      1,
+      1
+    ],
+    "statements": [
+      1,
+      1
+    ]
+  },
+  "note": "c8's own merge of the raw data of two runs, one that loads project/plain.cjs and one that never does. The run that loaded it is all that counts: 0 of 0 functions, as in that run alone."
+}

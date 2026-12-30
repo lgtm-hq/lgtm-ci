@@ -1,0 +1,30 @@
+{
+  "terminal": [
+    "last left out: statements 1/2, branches 0/2, functions 0/1, lines 1/1",
+    "Istanbul's own merge of both runs: statements 2/3, branches 1/4, functions 1/2, lines 1/1"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "total": 0
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      1,
+      1
+    ],
+    "branches": [
+      0,
+      2
+    ],
+    "functions": [
+      0,
+      1
+    ],
+    "statements": [
+      1,
+      2
+    ]
+  },
+  "note": "No test tool ran: project/measure.js instruments project/pair.js with istanbul-lib-instrument and runs it. The whole class stands on one line and has two methods, first and last; the run always calls last. The method last is left out, so what is counted is first, which never runs: 0 of 1 method and 0 of 2 branches. In LCOV it is (anonymous_0) on line 1 too: the same name and line as the other method in the other run."
+}

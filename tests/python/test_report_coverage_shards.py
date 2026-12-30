@@ -277,6 +277,19 @@ def test_what_a_tool_does_not_measure_is_not_judged_as_none() -> None:
         ),
         # coverage.py names a branch in words; the rule is the same for all.
         ("coverage-py/arm-one coverage-py/arm-two", "coverage-py/arms-combined"),
+        # Two methods on one line, each (anonymous_0) in its own file: 1 of 2.
+        (
+            "istanbul-maps/pair-first istanbul-maps/pair-last",
+            "istanbul-maps/pair-merged",
+        ),
+        # c8 lists a function on line 1 for a file no test loaded; the real one
+        # begins on line 2 and is the only one.
+        ("c8/strict-called c8/strict-listed", "c8/merged-strict"),
+        # coverage.py 7.10.7 begins a function at its def, 7.18.1 at its docstring.
+        (
+            "coverage-py-mixed/imported-then coverage-py-mixed/called-now",
+            "coverage-py-mixed/combined",
+        ),
     ],
 )
 def test_no_function_of_lcov_is_judged_across_files(shards: str, merged: str) -> None:
@@ -293,3 +306,12 @@ def test_no_function_of_lcov_is_judged_across_files(shards: str, merged: str) ->
     for metric in (BRANCHES, FUNCTIONS):
         verdict = together.judged({metric: "90.00"}).thresholds[0].verdict
         assert_that(verdict).is_equal_to(NOT_MEASURED)
+
+
+def test_a_space_before_a_name_is_part_of_the_name() -> None:
+    """coverage.py measured util.py and a file whose name begins with a space."""
+    spaced = _raw("coverage-py/spaced/coverage.lcov")
+    alone = sample.coverage_read.read([spaced])
+    assert_that(_figures(alone)).is_equal_to({"lines": (3, 4), "functions": (1, 2)})
+    twice = sample.coverage_read.read([spaced, spaced])
+    assert_that(_figures(twice)).is_equal_to({"lines": (3, 4)})

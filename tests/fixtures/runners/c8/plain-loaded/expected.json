@@ -1,0 +1,28 @@
+{
+  "terminal": [
+    "ok load",
+    "Functions    : 100% ( 0/0 )",
+    "Lines        : 100% ( 1/1 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      1,
+      1
+    ],
+    "branches": [
+      1,
+      1
+    ],
+    "statements": [
+      1,
+      1
+    ]
+  },
+  "note": "The script prints its own result and loads project/plain.cjs, which is one line without a function. V8 counts the file itself as one branch that ran, and c8 says 0 of 0 functions."
+}

@@ -2,12 +2,18 @@
   "image": "docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c",
   "setup": "npm install --no-audit --no-fund --no-package-lock --loglevel=error",
   "versions": "node --version && npx c8 --version",
-  "each": "REPORTS=\"--all --include=target.cjs --reporter=json --reporter=lcovonly --reporter=text-summary --reports-dir=$OUT\"; shard() { npx c8 $REPORTS --temp-directory=\"/tmp/raw-$1\" node check.cjs \"$1\"; }; raw() { npx c8 --all --include=target.cjs --reporter=json --reports-dir=\"/tmp/alone-$1\" --temp-directory=\"/tmp/raw-$1\" node check.cjs \"$1\"; }; merged() { raw \"$1\" && raw \"$2\" && rm -rf /tmp/both && mkdir /tmp/both && cp \"/tmp/raw-$1\"/* \"/tmp/raw-$2\"/* /tmp/both/ && npx c8 report $REPORTS --temp-directory=/tmp/both; }",
+  "each": "reports() { echo \"--all --include=$1 --reporter=json --reporter=lcovonly --reporter=text-summary --reports-dir=$OUT\"; }; shard() { npx c8 $(reports \"${2:-target.cjs}\") --temp-directory=\"/tmp/raw-$1\" node check.cjs \"$1\" \"${2:-target.cjs}\"; }; raw() { npx c8 --all --include=\"$2\" --reporter=json --reports-dir=\"/tmp/alone-$1\" --temp-directory=\"/tmp/raw-$1\" node check.cjs \"$1\" \"$2\"; }; merged() { raw \"$1\" \"${3:-target.cjs}\" && raw \"$2\" \"${3:-target.cjs}\" && rm -rf /tmp/both && mkdir /tmp/both && cp \"/tmp/raw-$1\"/* \"/tmp/raw-$2\"/* /tmp/both/ && npx c8 report $(reports \"${3:-target.cjs}\") --temp-directory=/tmp/both; }",
   "cases": {
     "yes": "shard yes",
     "no": "shard no",
     "none": "shard none",
     "merged-yes-no": "merged yes no",
-    "merged-yes-none": "merged yes none"
+    "merged-yes-none": "merged yes none",
+    "plain-loaded": "shard load plain.cjs",
+    "plain-listed": "shard none plain.cjs",
+    "merged-plain": "merged load none plain.cjs",
+    "strict-called": "shard yes strict.cjs",
+    "strict-listed": "shard none strict.cjs",
+    "merged-strict": "merged yes none strict.cjs"
   }
 }
