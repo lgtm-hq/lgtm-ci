@@ -128,8 +128,7 @@ lintro_pull_image() {
 		status=$?
 		sleep "$wait"
 	done
-	[[ "$source" == "workflow default" ]] || reason=""
-	reason=$(request_detail <<<"${reason//$'\n'/ }")
+	reason=$([[ "$source" != "workflow default" ]] || request_detail <<<"${reason//$'\n'/ }")
 	log_error "Failed to pull Lintro image (exit $status)${reason:+: $reason}"
 	lintro_summary_append "Lintro not run (image pull failed)"
 	return "$status"
