@@ -29,7 +29,8 @@ original tag and the original attested artifacts. Tiers come from the
   workflow built from the new commit. Enforce a repository ruleset that
   forbids updating and deleting release tags (`v*`), as the
   [release security policy](release-security-policy.md) requires for
-  same-bytes-same-version, before relying on recovery.
+  same-bytes-same-version, before relying on recovery. The rules and their
+  rollout are in [release-tag-protection.md](release-tag-protection.md).
 - **Pin `tooling-ref`.** The reusable checks lgtm-ci tooling out at
   `tooling-ref` (required; the same SHA as the `uses:` line). Unlike the other
   reusables it does not default to `job.workflow_sha`, so the tooling an
