@@ -26,7 +26,7 @@
 #   check-names  workflows: callee job names with input defaults applied, in job
 #                order; GitHub prefixes the caller job name and appends matrix values
 #   replacement  deprecated only: id of the entry to migrate to
-#   results      optional: the results.v1 document the entry uploads (#1080)
+#   results      optional: the results the entry uploads (#1080, #2123)
 #
 # `deprecations` (after the entries, #1082) lists every deprecated input, output
 # and entry point; docs/governance.md describes the lifecycle. Each record has:
@@ -197,8 +197,8 @@ entries:
       fixture: coverage-lcov.yml
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062463
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) in artifact
-              `<coverage-artifact-name>-results`"
+    results: "Test record (`results.v2.json`, #2123) in artifact
+              `<coverage-artifact-name>-results-<id>-merged`"
     permissions:
       contents: read
       pull-requests: write
@@ -988,8 +988,8 @@ entries:
       fixture: rust.yml
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062859
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact
-              `<prefix>-results-<rust-toolchain>`"
+    results: "Test record (`results.v2.json`, #2123) per job in artifact
+              `<prefix>-results-<id>-<rust-toolchain>`"
     permissions:
       actions: read
       contents: read
@@ -1034,8 +1034,8 @@ entries:
       fixture: readonly-rust.yml
       last-green: 00a4db8bf8bc9f0eb3ec7798a9913eb26d5271ab
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37857465432
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact
-              `<prefix>-results-<rust-toolchain>`"
+    results: "Test record (`results.v2.json`, #2123) per job in artifact
+              `<prefix>-results-<id>-<rust-toolchain>`"
     permissions:
       actions: read
       contents: read
@@ -1049,9 +1049,8 @@ entries:
           its check names without `publish-test-summary / Publish test summary`: when switching,
           remove `comment-marker` from `with:` and drop that context from required checks"
       - "No PR comment. To post one, call `reusable-publish-test-summary.yml` from a separate job
-          with `pull-requests: write`, `results-artifact-pattern: <artifact-prefix>-results-*` and
-          `tests-total-excludes-skipped: true` (as the facade does); see docs/reusable-workflows.md
-          \"Read-only variants\" for the LCOV coverage inputs"
+          with `pull-requests: write` and `results-artifact-pattern: <artifact-prefix>-results-*`;
+          see docs/reusable-workflows.md \"Read-only variants\""
       - "Every other prerequisite of `reusable-rust-test` applies unchanged: `.config/nextest.toml`
           with a `ci` profile, digest-verified nextest / llvm-cov installs, egress block mode,
           distinct `artifact-prefix` per sibling call"
@@ -1238,8 +1237,8 @@ entries:
       fixture: playwright.yml
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062637
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) in artifact
-              `results-artifact-name` (default `playwright-results-<run_id>`)"
+    results: "Test record (`results.v2.json`, #2123) in artifact
+              `<results-artifact-name>-<id>-tests` (default `playwright-results-<run_id>-<id>-tests`)"
     permissions:
       contents: read
       pull-requests: write
@@ -1276,8 +1275,8 @@ entries:
       fixture: node-bun.yml
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062303
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact
-              `<prefix>-results-<node-version>`"
+    results: "Test record (`results.v2.json`, #2123) per job in artifact
+              `<prefix>-results-<id>-<node-version>`"
     permissions:
       actions: read
       contents: read
@@ -1357,8 +1356,8 @@ entries:
       fixture: readonly-node.yml
       last-green: 16aa956ba3ef2680c0b521ea0299b4282fedbf89
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37852212819
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact
-              `<prefix>-results-<node-version>`"
+    results: "Test record (`results.v2.json`, #2123) per job in artifact
+              `<prefix>-results-<id>-<node-version>`"
     permissions:
       actions: read
       contents: read
@@ -1393,8 +1392,8 @@ entries:
       fixture: python.yml
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062309
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact
-              `<prefix>-results-<python-version>`"
+    results: "Test record (`results.v2.json`, #2123) per job in artifact
+              `<prefix>-results-<id>-<python-version>`"
     permissions:
       actions: read
       contents: read
@@ -1482,7 +1481,7 @@ entries:
     reason: "No external-fixture run of the facade itself (only its publish job differs from the stable
               `reusable-test-shell-run`, whose jobs the fixture proves); input or check-name changes
               here also change that stable variant and need a migration note"
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) in artifact `<prefix>-results`
+    results: "Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests`
               (single and sharded path)"
     permissions:
       actions: read
@@ -1514,7 +1513,7 @@ entries:
       fixture: readonly-shell.yml
       last-green: 524235714721697ff0f1e3c4bb8feb207dd991f2
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37854613092
-    results: "`results.v1` document (`schemas/results.v1.json`, #1080) in artifact `<prefix>-results`
+    results: "Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests`
               (single and sharded path)"
     permissions:
       actions: read
@@ -2053,11 +2052,9 @@ entries:
           a run of no tests), so a collection error is published as `failed`, never `no-tests` or
           `passed`; a failed collector with no failing exit code fails the action, and so does
           `exit-code: 0` with a failed collector"
-      - "A report with an outcome a plugin adds, such as pytest-rerunfailures' `rerun`, fails: the
-          results document has no count for it"
       - "Uploads nothing: upload `results-json` yourself and pass the artifact to
           `reusable-publish-test-summary.yml` with `results-artifact-pattern`"
-      - "Writes `results/pytest/<matrix-value or default>/results.json` under the workspace; two
+      - "Writes `results/pytest/<matrix-value or default>/results.v2.json` under the workspace; two
           calls in one job need distinct `matrix-value`s"
       - "Copies `.github/actions`, `scripts` and `schemas` of its own repository into
           `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a

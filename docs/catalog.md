@@ -199,7 +199,7 @@ Coverage Workflow
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Coverage`, `Publish test summary / Publish test summary`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) in artifact `<coverage-artifact-name>-results`
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<coverage-artifact-name>-results-<id>-merged`
 - **Deprecated:** [output `pages-url`](#deprecation-coverage-pages-url), [input `publish-pages`](#deprecation-coverage-publish-pages), [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -367,7 +367,7 @@ Rust Test Workflow
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
 - **Check names:** `Prepare Rust Matrix`, `Rust Tests`, `Aggregate Rust Results`, `publish-test-summary / Publish test summary`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<rust-toolchain>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<rust-toolchain>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -400,14 +400,14 @@ Rust Test Workflow (read-only)
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
 - **Check names:** `Prepare Rust Matrix`, `Rust Tests`, `Aggregate Rust Results`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<rust-toolchain>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<rust-toolchain>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
 
 - Grant the caller job `actions: read` and `contents: read`; the aggregate job's artifact-availability wait needs `actions: read` (#803)
 - Same inputs, outputs and artifacts as `reusable-rust-test.yml` without `comment-marker`, and its check names without `publish-test-summary / Publish test summary`: when switching, remove `comment-marker` from `with:` and drop that context from required checks
-- No PR comment. To post one, call `reusable-publish-test-summary.yml` from a separate job with `pull-requests: write`, `results-artifact-pattern: <artifact-prefix>-results-*` and `tests-total-excludes-skipped: true` (as the facade does); see docs/reusable-workflows.md "Read-only variants" for the LCOV coverage inputs
+- No PR comment. To post one, call `reusable-publish-test-summary.yml` from a separate job with `pull-requests: write` and `results-artifact-pattern: <artifact-prefix>-results-*`; see docs/reusable-workflows.md "Read-only variants"
 - Every other prerequisite of `reusable-rust-test` applies unchanged: `.config/nextest.toml` with a `ci` profile, digest-verified nextest / llvm-cov installs, egress block mode, distinct `artifact-prefix` per sibling call
 
 **Limitations:**
@@ -459,7 +459,7 @@ Playwright E2E Test Workflow
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`
 - **Check names:** `${{ inputs.job-name }}`, `publish-test-summary / Publish test summary`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) in artifact `results-artifact-name` (default `playwright-results-<run_id>`)
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<results-artifact-name>-<id>-tests` (default `playwright-results-<run_id>-<id>-tests`)
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -488,7 +488,7 @@ Node.js Vitest Test Workflow
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
 - **Check names:** `Prepare Node Matrix`, `Node.js Tests`, `Pages coverage upload status`, `Aggregate Node.js Results`, `publish-test-summary / Publish test summary`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<node-version>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<node-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -520,7 +520,7 @@ Node.js Vitest Test Workflow (read-only)
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
 - **Check names:** `Prepare Node Matrix`, `Node.js Tests`, `Pages coverage upload status`, `Aggregate Node.js Results`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<node-version>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<node-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -548,7 +548,7 @@ Python Test Workflow
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`, `pipenv`, `poetry`
 - **Check names:** `Validate Python inputs`, `Prepare Python Matrix`, `Python Tests`, `Collect Python Results`, `Aggregate Python Results`, `publish-test-summary / Publish test summary`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) per leg in artifact `<prefix>-results-<python-version>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<python-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -582,7 +582,7 @@ Shell Test Workflow (read-only)
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Shell Tests`, `Coverage shard matrix`, `${{ inputs.job-name }} (shard ${{ matrix.shard }}/${{ inputs.coverage-shards }})`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) in artifact `<prefix>-results` (single and sharded path)
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests` (single and sharded path)
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -1375,7 +1375,7 @@ Shell Test Workflow
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Shell Tests`, `Coverage shard matrix`, `${{ inputs.job-name }} (shard ${{ matrix.shard }}/${{ inputs.coverage-shards }})`, `publish-test-summary / Publish test summary`
-- **Results:** `results.v1` document (`schemas/results.v1.json`, #1080) in artifact `<prefix>-results` (single and sharded path)
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests` (single and sharded path)
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -1657,7 +1657,7 @@ Validate Lintro Version
 | [`prepare-pypi-upload`](#prepare-pypi-upload) | `preview` | Download a workflow artifact, optionally validate with twine, and expose dist metadata for a caller-level pypa/gh-action-pypi-publish step |
 | [`publish-gem`](#publish-gem) | `preview` | Build and publish Ruby gem to RubyGems using OIDC trusted publishing |
 | [`publish-test-results`](#publish-test-results) | `preview` | Publish test results and coverage to GitHub Pages |
-| [`pytest-results`](#pytest-results) | `preview` | Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a validated results.v1 document and expose its counts |
+| [`pytest-results`](#pytest-results) | `preview` | Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a test record (results.v2), show its report on the page of the run and expose its counts |
 | [`run-quality`](#run-quality) | `preview` | Run lintro via full ghcr.io/lgtm-hq/py-lintro image (all bundled tools) |
 | [`run-tests`](#run-tests) | `preview` | Generic test runner that delegates to language-specific runners |
 | [`scan-vulnerabilities`](#scan-vulnerabilities) | `preview` | Scan for vulnerabilities using Grype |
@@ -2196,7 +2196,7 @@ Publish test results and coverage to GitHub Pages
 
 #### `pytest-results`
 
-Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a validated results.v1 document and expose its counts
+Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a test record (results.v2), show its report on the page of the run and expose its counts
 
 > [!WARNING]
 > **Preview.** No external-fixture run yet
@@ -2217,9 +2217,8 @@ Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into 
 
 - Fails on a missing or unusable report, JUnit or coverage file, naming the file: the report must be one pytest-json-report document whose summary `total` is the sum of its outcome counts, the JUnit file must read whole, and coverage must be coverage.py JSON, Cobertura XML or LCOV that reads whole. A valid report of a failing run still yields a document with status `failed` (#1834)
 - Without an `exit-code` input the report's own `exitcode` is recorded (except 0, and 5 for a run of no tests), so a collection error is published as `failed`, never `no-tests` or `passed`; a failed collector with no failing exit code fails the action, and so does `exit-code: 0` with a failed collector
-- A report with an outcome a plugin adds, such as pytest-rerunfailures' `rerun`, fails: the results document has no count for it
 - Uploads nothing: upload `results-json` yourself and pass the artifact to `reusable-publish-test-summary.yml` with `results-artifact-pattern`
-- Writes `results/pytest/<matrix-value or default>/results.json` under the workspace; two calls in one job need distinct `matrix-value`s
+- Writes `results/pytest/<matrix-value or default>/results.v2.json` under the workspace; two calls in one job need distinct `matrix-value`s
 - Copies `.github/actions`, `scripts` and `schemas` of its own repository into `.lgtm-ci-tooling` in the workspace and replaces any directory already at that path as a whole; a warning is logged when the action did not stage it (#1451)
 - pytest only; other test runners are out of scope
 

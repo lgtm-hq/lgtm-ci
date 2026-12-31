@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import publisher_run as base
 import pytest
 import report_scenes as scenes
 from assertpy import assert_that
-from workflow_run import Done, Scene, Stand
+from workflow_run import STAMPED, Done, Scene, Stand
 
 PYTEST = scenes.RUNNERS / "pytest"
 PLAYWRIGHT = scenes.RUNNERS / "playwright"
@@ -29,7 +30,211 @@ def _scene(tmp_path: Path) -> Scene:
     return Scene(tmp_path, "reusable-test-e2e.yml", package_manager="npm")
 
 
+# --- pytest-results -----------------------------------------------------------------
+def report(case: str = "passed", change: Change | None = None) -> str:
+    """Return the JSON report of a real pytest run, made in this job."""
+    data = json.loads((PYTEST / case / "pytest-report.json").read_text("utf-8"))
+    data["created"] = STAMPED + 60.5
+    if change:
+        change(data)
+    return json.dumps(data)
+
+
+def results(
+    scene: Scene, content: str | None, files: Any = None, **inputs: str
+) -> Done:
+    """Use pytest-results on a report and on other files of the same run."""
+
+    def lay(workspace: Path) -> None:
+        """Leave what the caller's pytest left."""
+        if content is not None:
+            (workspace / "report.json").write_text(content, "utf-8")
+        for name, source in (files or {}).items():
+            data = source.read_bytes() if isinstance(source, Path) else source
+            data = re.sub(
+                rb'timestamp="[^"]*"', b'timestamp="2099-01-01T00:00:00"', data
+            )
+            (workspace / name).write_bytes(data)
+
+    given = {"report": "report.json"} | inputs
+    return scene.action("pytest-results", before=lay, **given)
+
+
+def _summary(**counts: Any) -> Change:
+    """Replace the summary of a report, and forget its tests."""
+    return lambda data: (data.update(summary=counts), data.pop("tests"))
+
+
+def _exit(code: Any) -> Change:
+    """Replace the exit code of a report; None takes it away."""
+    if code is None:
+        return lambda data: data.pop("exitcode")
+    return lambda data: data.update(exitcode=code)
+
+
+def _collector(code: int | None, name: str = "tests/a.py") -> Change:
+    """Let a file fail to load."""
+
+    def change(data: dict[str, Any]) -> None:
+        """Add the failed collector and set the exit code."""
+        broken = {"nodeid": name, "outcome": "failed", "longrepr": "ImportError"}
+        data["collectors"] = [*data.get("collectors", []), {**broken, "result": []}]
+        _exit(code)(data)
+
+    return change
+
+
+def _both(*changes: Change) -> Change:
+    """Make several changes."""
+    return lambda data: [change(data) for change in changes]
+
+
 JUNIT = PYTEST / "failed" / "junit.xml"
+REFUSED: dict[str, tuple[Any, dict[str, Any], str]] = {
+    "no report": (None, {}, "report.json does not exist"),
+    "no JSON": ("{", {}, "report.json"),
+    "an empty file": ("", {}, "report.json"),
+    "a list": ("[]", {}, "not a JSON object"),
+    "another JSON": ('{"tests": []}', {}, "report.json"),
+    "two reports": (report() + report(), {}, "report.json"),
+    "tests that are no list": (
+        report(change=lambda d: d.update(tests={})),
+        {},
+        "tests",
+    ),
+    "no counts": (report(change=_summary()), {}, "report.json"),
+    "a negative count": (report(change=_summary(passed=-1, total=-1)), {}, "below 0"),
+    "a broken count": (
+        report(change=_summary(passed=1.5, total=1.5)),
+        {},
+        "whole number",
+    ),
+    "a count in words": (
+        report(change=_summary(passed="1", total=1)),
+        {},
+        "report.json",
+    ),
+    "a huge count": (
+        report(change=_summary(passed=10**10, total=10**10)),
+        {},
+        "passed",
+    ),
+    "a wrong total": (report(change=_summary(passed=1, total=2, collected=2)), {}, "2"),
+    "a lost test": (report(change=lambda d: d["tests"].pop()), {}, "report.json"),
+    "a strange exit code": (report(change=_exit(-1)), {}, "exit"),
+    "0 for a failed run": (report("failed"), {"exit_code": "0"}, "exit-code is 0"),
+    "5 with tests": (report(), {"exit_code": "5"}, "exit code 5 means no tests"),
+    "its own 5 with tests": (report(change=_exit(5)), {}, "exit code 5 means no tests"),
+    "a broken file and 0": (report(change=_collector(0)), {}, "did not load"),
+    "a broken file, no code": (report(change=_collector(None)), {}, "no exit code"),
+    "a nameless broken file": (report(change=_collector(0, "")), {}, "did not load"),
+    "0 hides a broken file": (
+        report(change=_collector(2)),
+        {"exit_code": "0"},
+        "did not load",
+    ),
+    "no JUnit file": (report(), {"junit": "junit.xml"}, "junit.xml does not exist"),
+    "a broken JUnit file": (
+        report(),
+        {"junit": "junit.xml", "files": {"junit.xml": b"<testsuite>"}},
+        "no JUnit report",
+    ),
+    "no coverage file": (report(), {"coverage": "cov.json"}, "cov.json does not exist"),
+    "a strange coverage file": (
+        report(),
+        {"coverage": "cov.json", "files": {"cov.json": b'{"a": 1}'}},
+        "cov.json",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", REFUSED)
+def test_pytest_results_refuses_what_it_cannot_trust(scene: Scene, name: str) -> None:
+    """The action is red and its report says why; it never shows a green one."""
+    content, given, words = REFUSED[name]
+    done = results(scene, content, **given)
+    assert_that(done.result).is_equal_to("failure")
+    assert_that(done.page).contains("[!WARNING]").contains(words)
+    assert_that(done.page).does_not_contain("[!TIP]")
+    assert_that(done.outputs["status"]).is_equal_to("error")
+
+
+@pytest.mark.parametrize(
+    ("given", "words"),
+    [
+        ({"report": ""}, "report"),
+        ({"report": "a\nb.json"}, "line break"),
+        ({"junit": "a\rb.xml"}, "line break"),
+        ({"coverage": "a\nb.xml"}, "line break"),
+        ({"exit_code": "256"}, "EXIT_CODE"),
+        ({"exit_code": "-1"}, "EXIT_CODE"),
+        ({"matrix_key": "python"}, "together"),
+        ({"matrix_value": "3.13"}, "together"),
+        ({"matrix_key": "python", "matrix_value": "../x"}, "matrix-value"),
+        ({"flaky_tests": "maybe"}, "FLAKY_TESTS"),
+    ],
+)
+def test_pytest_results_refuses_wrong_inputs(
+    scene: Scene, given: dict[str, str], words: str
+) -> None:
+    """The message names the input, and nothing is written."""
+    done = results(scene, report(), **given)
+    assert_that(done.result).is_equal_to("failure")
+    assert_that(done.log).contains("::error").contains(words)
+    assert_that(done.outputs["results-json"]).is_empty()
+
+
+ACCEPTED: dict[str, tuple[str, dict[str, Any], str]] = {
+    "passed": (report(), {}, "passed"),
+    "failed": (report("failed"), {}, "failed"),
+    "a summary alone": (
+        report(change=_summary(passed=2, failed=1, total=3, collected=3)),
+        {"exit_code": "1"},
+        "failed",
+    ),
+    "no tests": (report("no-tests"), {}, "no-tests"),
+    "no tests and 5": (report("no-tests"), {"exit_code": "5"}, "no-tests"),
+    "a broken import": (report("import-error"), {}, "failed"),
+    "no exit code": (report(change=_exit(None)), {}, "passed"),
+    "a given exit code": (report(), {"exit_code": "3"}, "failed"),
+    "a padded exit code": (report(), {"exit_code": "00"}, "passed"),
+    "a retry": (report("flaky"), {}, "passed"),
+    "a retry that blocks": (report("flaky"), {"flaky_tests": "fail"}, "failed"),
+}
+
+
+@pytest.mark.parametrize("name", ACCEPTED)
+def test_pytest_results_publishes_every_real_run(scene: Scene, name: str) -> None:
+    """A run with failed tests is a result, so the action itself is green."""
+    content, given, status = ACCEPTED[name]
+    done = results(scene, content, **given)
+    assert_that(done.result).described_as(done.log).is_equal_to("success")
+    assert_that(done.outputs["status"]).is_equal_to(status)
+    red = "[!CAUTION]" in done.page
+    assert_that(red).is_equal_to(status == "failed")
+
+
+def test_pytest_results_with_everything(scene: Scene) -> None:
+    """Counts, reasons, coverage and the place of the record."""
+    files = {"junit.xml": JUNIT, "cov.xml": PYTEST / "failed" / "coverage.xml"}
+    given = {"junit": "junit.xml", "coverage": "cov.xml"}
+    leg = {"matrix_key": "python-version", "matrix_value": "3.13"}
+    done = results(scene, report("failed"), files, **given, **leg)
+    assert_that(done.page).contains("pytest (3.13)", "known rounding bug")
+    place = "results/pytest/3.13/results.v2.json"
+    assert_that(done.outputs["results-json"]).is_equal_to(place)
+    assert_that((done.workspace / place).is_file()).is_true()
+    assert_that(done.outputs).contains_entry(
+        {"tests-xfailed": "1"}, {"coverage-percent": "75"}
+    )
+
+
+def test_a_report_of_an_earlier_run_is_refused(scene: Scene) -> None:
+    """The checkout makes an old file new on the disk; its own date tells."""
+    old = report(change=lambda data: data.update(created=STAMPED - 60.5))
+    done = results(scene, old)
+    assert_that(done.result).is_equal_to("failure")
+    assert_that(done.page).contains("older than this run")
 
 
 # --- run-pytest, run-vitest, run-playwright, run-tests --------------------------------

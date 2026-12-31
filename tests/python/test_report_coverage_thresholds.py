@@ -7,6 +7,7 @@ coverage.py itself says about the same runs.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ import report_coverage as sample
 import report_coverage_workers as workers
 from assertpy import assert_that
 from report import declare, gate, measured, render, view
+from workflow_run import Scene
 
 METRIC, VERDICT = declare.MetricName, declare.Verdict
 BOTH = METRIC.LINES_AND_BRANCHES
@@ -162,3 +164,43 @@ def test_what_the_job_without_branch_coverage_could_not_say() -> None:
     flat = workers.real("coverage-py/modes-flat/coverage.json")
     alone = sample.coverage_read.read([("flat", flat)])
     assert_that(alone.none_of(METRIC.BRANCHES)).is_true()
+
+
+#: One of 500 million lines ran. JSON writes such a percentage with an exponent.
+#: coverage.py lists every line, so its file would have to be gigabytes long.
+TINY = {
+    "Istanbul": {"total": {"lines": {"total": 500_000_000, "covered": 1, "pct": 2e-7}}},
+    "a figure alone": {"coverage": 1e-7},
+}
+
+
+@pytest.mark.parametrize("tool", TINY)
+def test_a_tiny_percentage_is_the_same_number_everywhere(
+    tmp_path: Path, tool: str
+) -> None:
+    """The comment and the threshold read it just above 0 (#2151)."""
+    scene = Scene(tmp_path, "reusable-test-shell.yml")
+
+    def lay(workspace: Path) -> None:
+        """Leave the coverage file."""
+        text = json.dumps(TINY[tool])
+        assert_that(text).contains("e-07")
+        (workspace / "cov.json").write_text(text, encoding="utf-8")
+
+    said = scene.action(
+        "generate-coverage-comment", before=lay, coverage_file="cov.json"
+    )
+    assert_that(said.result).described_as(said.log).is_equal_to("success")
+    assert_that(said.outputs["lines-coverage"]).is_equal_to("0")
+    assert_that(said.outputs["comment-body"]).contains("**0.00%**")
+    for threshold, result in (("0.0000001", "success"), ("0.00000021", "failure")):
+        judged = scene.action(
+            "check-coverage-threshold",
+            before=lay,
+            coverage_file="cov.json",
+            threshold=threshold,
+        )
+        assert_that(judged.result).described_as(judged.log).is_equal_to(result)
+        assert_that(judged.context["steps.check.outputs.coverage-percent"]).is_equal_to(
+            "0"
+        )

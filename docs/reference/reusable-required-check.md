@@ -23,8 +23,8 @@
 - `passed-output` (string, optional, default `""`) — When non-empty, must be the string true (e.g. needs.test.outputs.passed)
 - `status-output` (string, optional, default `""`) — When non-empty, must equal status-expected (e.g. needs.quality.outputs.status)
 - `status-expected` (string, optional, default `"passed"`) — Expected status-output value when status-output is set
-- `results-artifact-pattern` (string, optional, default `""`) — Artifact name or glob of results.v1 documents (#1080) to verify: every results.json must validate against schemas/results.v1.json and report status "passed" or "no-tests" (an empty leg is not a failure, like the passed output). Empty skips the document check.
-- `results-expected-count` (string, optional, default `""`) — Number of results.v1 legs results-artifact-pattern must yield (empty: any non-zero number)
+- `results-artifact-pattern` (string, optional, default `""`) — Name or glob of the artifacts with the results to verify: the test records (results.v2.json, #2123) of the test workflows, such as python-results-\*, and the results.json of the audits. Every one must be readable and green, every job of each call must have a record, and a run that found no test is green when its tool said so. Empty skips this check
+- `results-expected-count` (string, optional, default `""`) — Number of results that results-artifact-pattern must find (empty: any number but 0)
 - `draft-pr-skip` (boolean, optional, default `false`) — Skip this gate on draft pull requests
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).

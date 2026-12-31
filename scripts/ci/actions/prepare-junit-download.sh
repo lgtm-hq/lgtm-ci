@@ -12,8 +12,8 @@
 # uploads the sentinel before the download, so every download matches at least
 # two artifacts when the caller's pattern matches one or more, and exactly one
 # (the sentinel, extracted into <path>) when it matches none.
-# render-test-summary.sh reads JUNIT_SENTINEL to tell the two apart and leaves
-# the sentinel out of the legs. No permission or egress host is added: the
+# The report (lib/report/adopt.py) reads JUNIT_SENTINEL to tell the two apart and
+# leaves the sentinel out of the jobs. No permission or egress host is added: the
 # upload uses the same Actions artifact service as the download.
 #
 # Leading and trailing blanks of the input are trimmed, and a blank input is
@@ -38,7 +38,7 @@ set -euo pipefail
 # shellcheck source=../lib/github/output.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
 
-# The file inside the sentinel artifact; render-test-summary.sh knows it too.
+# The file inside the sentinel artifact; lib/report/adopt.py knows it too.
 readonly SENTINEL_FILE="lgtm-ci-junit-sentinel"
 
 refuse() {

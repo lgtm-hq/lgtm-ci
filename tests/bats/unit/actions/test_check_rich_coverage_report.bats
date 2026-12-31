@@ -138,13 +138,3 @@ report=${DOWNLOAD}/coverage/coverage-summary.json"
 	assert_success
 	assert_unavailable
 }
-
-@test "check-rich-coverage-report: the workflow hands it the fresh directory and reads its outcome, never a conclusion" {
-	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	run grep -c 'DOWNLOAD_OUTCOME: ${{ steps.download-coverage.outcome }}' "$workflow"
-	assert_output "1"
-	run grep -c 'DOWNLOAD_DIR: ${{ steps.coverage-dir.outputs.path }}' "$workflow"
-	assert_output "1"
-	run grep -c 'coverage-test-summary' "$workflow"
-	assert_output "0"
-}

@@ -3,13 +3,13 @@
 # Purpose: Fail when an upstream reusable job did not pass required outputs.
 #
 # Two sources of truth, both optional beyond UPSTREAM_RESULT:
-#   PASSED_OUTPUT / STATUS_OUTPUT   legacy job-output gate
-#   RESULTS_DIR                     results.v1 documents (#1080): every
-#                                   <...>/results.json under it must validate
-#                                   and carry status "passed" or "no-tests"
-#                                   (an empty leg is not a failure, matching
-#                                   the passed output); EXPECTED_COUNT pins
-#                                   how many legs must be present.
+#   PASSED_OUTPUT / STATUS_OUTPUT   the outputs of the upstream job
+#   RESULTS_DIR                     every result under it: the records of test
+#                                   runs (results.v2.json, #2123) are judged as
+#                                   the report judges them, and the results.json
+#                                   of an audit must be valid and "passed" or
+#                                   "no-tests". EXPECTED_COUNT pins how many
+#                                   results must be there.
 #   RESULTS_ARTIFACT_PATTERN        when set, requires a resolved RESULTS_DIR.
 
 set -euo pipefail
@@ -71,26 +71,33 @@ if [[ -n "${RESULTS_DIR:-}" ]]; then
 		write_gate_outputs 1 failed
 		exit 1
 	fi
+	# Test workflows leave records (results.v2, #2123), the audits results.v1 documents.
 	legs=()
 	while IFS= read -r leg; do legs+=("$leg"); done < <(
 		find "${RESULTS_DIR}" -type f -name 'results.json' | LC_ALL=C sort
 	)
+	records="$(find "${RESULTS_DIR}" -type f -name 'results.v2.json' | wc -l | tr -d ' ')"
+	count=$((${#legs[@]} + records))
 	if [[ -n "${EXPECTED_COUNT:-}" && ! "${EXPECTED_COUNT}" =~ ^[0-9]+$ ]]; then
 		github_annotation "::error::EXPECTED_COUNT must be a non-negative integer (got '${EXPECTED_COUNT}')"
 		write_gate_outputs 1 failed
 		exit 1
 	fi
-	if [[ -n "${EXPECTED_COUNT:-}" && "${#legs[@]}" -ne "${EXPECTED_COUNT}" ]]; then
-		github_annotation "::error::Expected ${EXPECTED_COUNT} results.json legs under ${RESULTS_DIR}, found ${#legs[@]}"
+	if [[ -n "${EXPECTED_COUNT:-}" && "${count}" -ne "${EXPECTED_COUNT}" ]]; then
+		github_annotation "::error::Expected ${EXPECTED_COUNT} results under ${RESULTS_DIR}, found ${count}"
 		write_gate_outputs 1 failed
 		exit 1
 	fi
-	if [[ "${#legs[@]}" -eq 0 ]]; then
-		github_annotation "::error::No results.json found under ${RESULTS_DIR}"
+	if [[ "${count}" -eq 0 ]]; then
+		github_annotation "::error::No results.v2.json and no results.json found under ${RESULTS_DIR}"
 		write_gate_outputs 1 failed
 		exit 1
 	fi
-	for leg in "${legs[@]}"; do
+	if [[ "$records" -gt 0 ]] && ! python3 -I "$SCRIPT_DIR/results_report.py" require; then
+		write_gate_outputs 1 failed
+		exit 1
+	fi
+	for leg in ${legs[@]+"${legs[@]}"}; do
 		if ! results_v1_validate "$leg"; then
 			github_annotation "::error::${leg} does not conform to results.v1"
 			write_gate_outputs 1 failed
@@ -103,7 +110,7 @@ if [[ -n "${RESULTS_DIR:-}" ]]; then
 			exit 1
 		fi
 	done
-	echo "results.v1: ${#legs[@]} leg(s) passed"
+	echo "${count} result(s) passed"
 fi
 
 echo "Required check satisfied (upstream=${UPSTREAM_RESULT})"

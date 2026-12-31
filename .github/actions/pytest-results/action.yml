@@ -4,11 +4,12 @@
 name: "pytest results"
 description: >-
   Turn a pytest JSON report (pytest-json-report) that the caller's job wrote
-  into a validated results.v1 document and expose its counts. Sets up no
+  into a test record (results.v2), show its report on the page of the run and
+  expose its counts. Sets up no
   Python, installs nothing and runs no test: use it after a job that runs
   pytest itself, with pipenv, poetry or after starting services. Fails when
   the report is missing or unusable; a run with failing tests still yields a
-  document. Copies its own repository's tooling from the runner's download
+  record. Copies its own repository's tooling from the runner's download
   of the action into .lgtm-ci-tooling in the workspace, replacing any
   directory already there; it names no repository and clones nothing.
 author: "lgtm-hq"
@@ -29,10 +30,23 @@ inputs:
   coverage:
     description: >-
       Optional path of a coverage report of the same run (coverage.py JSON,
-      Cobertura XML or LCOV); its rates are recorded in the document. The
+      Cobertura XML or LCOV); its figures are in the record. The
       action fails on another format or a metric that is not a percentage
     required: false
     default: ""
+  flaky-tests:
+    description: >-
+      What a test that failed and passed on a retry means for the result: pass
+      (default: the run stays green and the report names each one) or fail (the
+      run is red)
+    required: false
+    default: "pass"
+  job-summary:
+    description: >-
+      Write the report of this run on the page of the workflow run (true/false).
+      Set false when the caller writes one itself
+    required: false
+    default: "true"
   matrix-key:
     description: >-
       Matrix field this leg belongs to (for example python-version); set
@@ -42,8 +56,8 @@ inputs:
   matrix-value:
     description: >-
       Matrix value of this leg (for example 3.12): letters, digits, '.', '_'
-      and '-'. It names the document's directory,
-      results/pytest/<matrix-value>/results.json (default when empty)
+      and '-'. It names the record's directory,
+      results/pytest/<matrix-value>/results.v2.json (default when empty)
     required: false
     default: ""
   exit-code:
@@ -57,32 +71,32 @@ inputs:
 
 outputs:
   results-json:
-    description: "Workspace-relative path of the results.v1 document"
-    value: ${{ steps.parse.outputs.results-json }}
+    description: "Workspace-relative path of the test record (results.v2)"
+    value: ${{ steps.record.outputs.results-json }}
   status:
-    description: "Status recorded in the document: passed, failed or no-tests"
-    value: ${{ steps.parse.outputs.status }}
+    description: "Result of the run: passed, failed or no-tests"
+    value: ${{ steps.record.outputs.status }}
   tests-passed:
     description: "Number of tests passed"
-    value: ${{ steps.parse.outputs.tests-passed }}
+    value: ${{ steps.record.outputs.tests-passed }}
   tests-failed:
     description: "Number of tests failed (errors included)"
-    value: ${{ steps.parse.outputs.tests-failed }}
+    value: ${{ steps.record.outputs.tests-failed }}
   tests-skipped:
     description: "Number of tests skipped"
-    value: ${{ steps.parse.outputs.tests-skipped }}
+    value: ${{ steps.record.outputs.tests-skipped }}
   tests-total:
     description: "Total number of tests"
-    value: ${{ steps.parse.outputs.tests-total }}
+    value: ${{ steps.record.outputs.tests-total }}
   tests-xfailed:
     description: "Number of expected failures (tests marked to fail that failed; not in tests-passed)"
-    value: ${{ steps.parse.outputs.tests-xfailed }}
+    value: ${{ steps.record.outputs.tests-xfailed }}
   tests-xpassed:
     description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
-    value: ${{ steps.parse.outputs.tests-xpassed }}
+    value: ${{ steps.record.outputs.tests-xpassed }}
   coverage-percent:
     description: "Line coverage percentage, empty without a coverage report"
-    value: ${{ steps.parse.outputs.coverage-percent }}
+    value: ${{ steps.record.outputs.coverage-percent }}
 
 runs:
   using: "composite"
@@ -97,75 +111,43 @@ runs:
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"
 
-    # Fail closed (#1834): a missing or unusable report stops here, naming
-    # the file. The shared parse step below only warns about it. Its
-    # exit-code output is the exit-code input, or else the report's own
-    # exitcode, so a collection error is recorded as failed.
-    - name: Check the report
-      id: check
-      shell: bash
-      env:
-        STEP: check
-        REPORT: ${{ inputs.report }}
-        JUNIT: ${{ inputs.junit }}
-        COVERAGE: ${{ inputs.coverage }}
-        EXIT_CODE: ${{ inputs.exit-code }}
-        MATRIX_KEY: ${{ inputs.matrix-key }}
-        MATRIX_VALUE: ${{ inputs.matrix-value }}
-      run: bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"
-
-    # The parse step of run-pytest and reusable-test-python.yml, unchanged:
-    # one code path writes and validates every pytest results.v1 document.
+    # Fail closed (#1834): a report that is missing or cannot be used is an error of
+    # this action, named in its report. A run with failing tests is not: publishing it
+    # is the point of the action.
     - name: Write results
-      id: parse
+      id: record
       shell: bash
       env:
-        STEP: parse
-        RESULTS_FILE: ${{ steps.check.outputs.report }}
-        COVERAGE_FILE: ${{ steps.check.outputs.coverage }}
-        JUNIT_FILE: ${{ steps.check.outputs.junit }}
-        EXIT_CODE: ${{ steps.check.outputs.exit-code }}
-        MATRIX_KEY: ${{ inputs.matrix-key }}
-        MATRIX_VALUE: ${{ inputs.matrix-value }}
-        RESULTS_RUNNER: pytest-results
-      run: bash "$SCRIPTS_DIR/ci/actions/run-pytest.sh"
-
-    - name: Verify results
-      shell: bash
-      env:
-        STEP: verify
-        REPORT: ${{ steps.check.outputs.report }}
-        RESULTS_JSON: ${{ steps.parse.outputs.results-json }}
-      run: bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"
-
-    # Preview of the new report (#2123), in the summary of the caller's job. An action
-    # cannot read repository variables, so the job passes it on:
-    # `env: LGTM_CI_REPORT_SHADOW: ${{ vars.LGTM_CI_REPORT_SHADOW }}`. A mistake in it
-    # never changes the result. See docs/contract/report-preview.md.
-    - name: Preview the new report
-      if: always() && env.LGTM_CI_REPORT_SHADOW == 'true' && env.SCRIPTS_DIR != ''
-      continue-on-error: true
-      shell: bash
-      env:
-        REPORT_PREVIEW: "true"
+        STRICT: "true"
         REPORT_CALL: pytest-results
         REPORT_CALL_ID: ${{ job.check_run_id }}
         JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
-        RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+        RESULTS_V2_OUTPUT: results/pytest/${{ inputs.matrix-value || 'default' }}/results.v2.json
         RESULTS_RUNNER: pytest-results
         RESULTS_SOURCE_VERSION: ${{ github.action_ref }}
         COMMENT_TITLE: ${{ inputs.matrix-value != '' && format('pytest ({0})', inputs.matrix-value) || 'pytest' }}
+        PAGE: ${{ inputs.job-summary }}
+        ACTION_KEY: ${{ inputs.matrix-key }}
+        ACTION_VALUE: ${{ inputs.matrix-value }}
         TOOL: pytest
         TESTS_FORMAT: pytest-json
         TESTS_FILES: ${{ inputs.report }}
         JUNIT_FILE: ${{ inputs.junit }}
-        EXIT_CODE: ${{ inputs.exit-code || steps.check.outputs.exit-code }}
+        EXIT_CODE: ${{ inputs.exit-code }}
+        FLAKY_TESTS: ${{ inputs.flaky-tests }}
         # The tests ran in a step of the caller, some time after the job began.
         STARTED_AT: job
         COVERAGE: ${{ inputs.coverage != '' }}
         COVERAGE_FILES: ${{ inputs.coverage }}
       run: python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" write
 
+    - name: Verify results
+      if: steps.record.outputs.status == 'error'
+      shell: bash
+      env:
+        PASSED: "false"
+        RESULT: ${{ steps.record.outputs.result }}
+      run: python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" gate
 branding:
   icon: "check-circle"
   color: "yellow"

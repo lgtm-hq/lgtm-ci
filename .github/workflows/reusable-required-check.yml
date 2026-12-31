@@ -31,17 +31,18 @@ on:
         default: "passed"
       results-artifact-pattern:
         description: >-
-          Artifact name or glob of results.v1 documents (#1080) to verify:
-          every results.json must validate against schemas/results.v1.json
-          and report status "passed" or "no-tests" (an empty leg is not a
-          failure, like the passed output). Empty skips the document check.
+          Name or glob of the artifacts with the results to verify: the test records
+          (results.v2.json, #2123) of the test workflows, such as python-results-*,
+          and the results.json of the audits. Every one must be readable and green,
+          every job of each call must have a record, and a run that found no test is
+          green when its tool said so. Empty skips this check
         required: false
         type: string
         default: ""
       results-expected-count:
         description: >-
-          Number of results.v1 legs results-artifact-pattern must yield
-          (empty: any non-zero number)
+          Number of results that results-artifact-pattern must find (empty: any
+          number but 0)
         required: false
         type: string
         default: ""
@@ -640,7 +641,7 @@ jobs:
             schemas/
             scripts/ci/
       # No matches leave the destination untouched. Start empty outside the
-      # caller's checkout so a committed results.json cannot satisfy the gate.
+      # caller's checkout so a committed result cannot satisfy the gate.
       - name: Create results download directory
         id: results-dir
         if: inputs.results-artifact-pattern != ''

@@ -28,6 +28,9 @@
 #   HISTORY_LIMIT - Earlier runs kept with HISTORY=true (default 3; 0 = unlimited)
 #   HISTORY_SUMMARY - Optional one-line text for this run's archived entry
 #   GITHUB_SHA, EVENT_PULL_REQUEST_HEAD_SHA - Commit stamped on the result
+#   SKIP_OUTDATED_COMMIT - "true" writes nothing once the pull request has a
+#     newer head than EVENT_PULL_REQUEST_HEAD_SHA (#2123): the run of the newer
+#     commit owns the comment. Without a head in the event nothing is asked
 #   GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_RUN_NUMBER, GITHUB_SERVER_URL -
 #     Run metadata stamped on the result with HISTORY=true
 #   COMMENT_FIELDS - Optional caller `Label: value` lines (#1677), shown as a
@@ -55,6 +58,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/github/output.sh
 source "${SCRIPT_DIR}/../lib/github/output.sh"
+# shellcheck source=../lib/github/summary.sh
+source "${SCRIPT_DIR}/../lib/github/summary.sh"
 # shellcheck source=../lib/github/comment_body_file.sh
 source "${SCRIPT_DIR}/../lib/github/comment_body_file.sh"
 
@@ -735,6 +740,25 @@ body_is_empty() {
 	[[ -z "${COMMENT_BODY:+x}" && "$BODY_OVERSIZED" != "true" ]]
 }
 
+# Stop when a newer commit was pushed since this run began (#2123). A head that
+# cannot be read fails the step, as a failed listing does: nothing is written
+# that could hide the result of the newer commit.
+leave_to_newer_commit() {
+	local ours="${EVENT_PULL_REQUEST_HEAD_SHA:-}" head
+	[[ "${SKIP_OUTDATED_COMMIT:-}" == "true" && -n "$ours" ]] || return 0
+	head=$(gh api -H "Accept: application/vnd.github+json" --jq .head.sha \
+		"/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}") || head=""
+	if [[ ! "$head" =~ ^[0-9a-f]{40,64}$ ]]; then
+		github_annotation "::error::Could not read the head of PR #${PR_NUMBER}; refusing to post a report that may be outdated"
+		exit 1
+	fi
+	[[ "$head" != "$ours" ]] || return 0
+	add_github_summary "Replaced by a newer commit: the comment on the pull request is left to the run of ${head:0:7}."
+	echo "action-taken=skipped" >>"$GITHUB_OUTPUT"
+	echo "Skipped: ${ours:0:7} was replaced by a newer commit (${head:0:7})"
+	exit 0
+}
+
 # create mode with a body never reads existing comments.
 if [[ "$MODE" != "create" ]] || body_is_empty; then
 	resolve_poster
@@ -774,6 +798,9 @@ if [[ "$HISTORY_ENABLED" == "true" ]]; then
 else
 	EXISTING_COMMENT_ID=$(head -1 <<<"$EXISTING_COMMENT_IDS")
 fi
+
+# After the last read and before the first write, so little can change between.
+leave_to_newer_commit
 
 # Handle empty body
 if body_is_empty; then

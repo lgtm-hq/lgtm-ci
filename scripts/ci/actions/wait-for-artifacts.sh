@@ -26,8 +26,8 @@
 # answers 404 may retry past 90 seconds (#1995). A 404 and a 5xx on the
 # same artifact still share one backoff schedule.
 #
-# Aggregation itself is NOT performed here; aggregate-results.sh then runs once
-# against the downloaded set with its existing strictness (#1058).
+# Nothing is judged here: the report of all jobs reads the downloaded set, and a
+# record that is missing makes the run red (#1058).
 #
 # Usage:
 #   wait-for-artifacts.sh EXPECTED_COUNT PATTERN

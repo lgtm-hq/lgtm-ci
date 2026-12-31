@@ -250,18 +250,6 @@ YAML
 	assert_output --partial "action staged-thing: stages its tooling"
 }
 
-@test "results-schema sparse: the repository's pytest-results action is a staged results.sh consumer (#1834)" {
-	# Without the copy line the real tree must fail, naming the action, so the
-	# check above is not vacuous for it.
-	local scripts="${BATS_TEST_TMPDIR}/scripts-ci"
-	cp -R "${PROJECT_ROOT}/scripts/ci" "$scripts"
-	sed -i.bak '/\/schemas" "\${staging}\/schemas"/d' "${scripts}/actions/stage-action-tooling.sh"
-	SCRIPTS_CI_DIR="$scripts" run "${VALIDATOR}"
-	assert_failure
-	assert_output --partial "action pytest-results: stages its tooling"
-	refute_output --partial "action prepare-pypi-upload"
-}
-
 @test "results-schema sparse: the repository's staging script really stages the schema (#1834)" {
 	# The validator ran the real script on a scratch repository; check the
 	# same thing directly so a pass is not an artefact of the validator.

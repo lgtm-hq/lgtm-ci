@@ -114,6 +114,36 @@ _uploads_missing_overwrite() {
 	assert_output --partial 'default: "coverage-report"'
 }
 
+# Upload and the summary publisher must both resolve the same name, or an
+# override splits the handoff. Asserted per step block, not by file-wide grep: a
+# hardcoded name inside the real step would otherwise hide behind matching text
+# elsewhere in the file.
+#
+# The third consumer, the Pages publisher's download, moved out of this file in
+# #770 and is asserted in test_reusable_publish_split.bats — it now takes the
+# name as its own `artifact-name` input, which the caller wires up.
+@test "reusable-coverage: every consumer of the artifact reuses the input" {
+	local step
+	for step in "Upload coverage report"; do
+		run awk -v step="      - name: ${step}" '
+			$0 == step { seen = 1; in_step = 1; next }
+			in_step && /^      - name: / { exit }
+			in_step && /^          name: / {
+				line = $0
+				sub(/^          name: /, "", line)
+				resolved = (line == "${{ inputs.coverage-artifact-name }}")
+				exit
+			}
+			END { exit !(seen && resolved) }
+		' "${WORKFLOW_DIR}/reusable-coverage.yml"
+		assert_success
+	done
+	# The publish-test-summary caller job reads the record named after the same input.
+	run grep -cF 'results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-${{ needs.coverage.outputs.call-id }}-*' \
+		"${WORKFLOW_DIR}/reusable-coverage.yml"
+	assert_output "1"
+}
+
 @test "reusable-link-check: report publisher reuses link-report-artifact-name" {
 	run grep -F 'artifact-name: ${{ inputs.link-report-artifact-name }}' \
 		"${WORKFLOW_DIR}/reusable-link-check.yml"
@@ -135,6 +165,40 @@ _uploads_missing_overwrite() {
 	run grep -F 'playwright-report-${{ github.run_id }}' \
 		"${WORKFLOW_DIR}/reusable-test-e2e.yml"
 	assert_failure
+}
+
+# Convenience/report payloads only: their verdict lives in a separate step, and
+# every in-repo consumer already tolerates a missing artifact. A storage hiccup
+# must not redden an otherwise green job (#696 pattern).
+@test "reusable workflows: convenience report uploads are non-fatal and warn" {
+	local entry wf step
+	for entry in \
+		"reusable-link-check.yml:Upload link report" \
+		"reusable-site-quality.yml:Upload lychee report" \
+		"reusable-security-audit.yml:Upload comment artifact" \
+		"reusable-validate.yml:Upload validation report" \
+		"reusable-test-shell.yml:Upload test results" \
+		"reusable-test-shell.yml:Upload coverage report" \
+		"reusable-test-e2e.yml:Upload report" \
+		"reusable-test-e2e-playwright.yml:Upload Playwright report"; do
+		wf="${entry%%:*}"
+		step="${entry#*:}"
+		run awk -v step="      - name: ${step}" '
+			$0 == step { in_step = 1; next }
+			in_step && /^      - name: / { exit }
+			in_step && /^        continue-on-error: true$/ { found = 1 }
+			END { exit !found }
+		' "${WORKFLOW_DIR}/${wf}"
+		assert_success
+		# The warn step directly follows the upload it reports on.
+		run awk -v step="      - name: ${step}" '
+			$0 == step { in_step = 1; next }
+			in_step && /^      - name: Warn on/ { found = 1; exit }
+			in_step && /^      - name: / { exit }
+			END { exit !found }
+		' "${WORKFLOW_DIR}/${wf}"
+		assert_success
+	done
 }
 
 # The uploads these warnings report on are always()-gated, so the warning must be
@@ -164,6 +228,40 @@ _uploads_missing_overwrite() {
 	}
 }
 
+# The inverse guard: these artifacts are a job's verdict or a downstream job's
+# required input, so continue-on-error would turn a real failure green.
+@test "reusable workflows: verdict uploads stay fatal" {
+	local entry wf step
+	for entry in \
+		"reusable-build-artifact.yml:Upload build artifact" \
+		"reusable-build-python-dist.yml:Upload Python distribution" \
+		"reusable-build-rust-binaries.yml:Upload binaries" \
+		"reusable-coverage.yml:Upload coverage report" \
+		"reusable-docker-multiplatform-publish.yml:Upload staging digest" \
+		"reusable-site-quality.yml:Upload site artifact" \
+		"reusable-test-e2e-matrix.yml:Upload merged report" \
+		"reusable-test-node.yml:Upload build artifact" \
+		"reusable-test-node.yml:Upload test record" \
+		"reusable-test-node-custom.yml:Upload test record" \
+		"reusable-test-python.yml:Upload test record" \
+		"reusable-test-shell.yml:Upload test record" \
+		"reusable-test-e2e-playwright.yml:Upload test record" \
+		"reusable-test-e2e-matrix.yml:Upload test record" \
+		"reusable-coverage.yml:Upload test record" \
+		"reusable-site-quality.yml:Upload test record" \
+		"reusable-rust-test.yml:Upload test record"; do
+		wf="${entry%%:*}"
+		step="${entry#*:}"
+		run awk -v step="      - name: ${step}" '
+			$0 == step { seen = 1; in_step = 1; next }
+			in_step && /^      - name: / { exit }
+			in_step && /^        continue-on-error: true$/ { bad = 1; exit }
+			END { exit (!seen || bad) }
+		' "${WORKFLOW_DIR}/${wf}"
+		assert_success
+	done
+}
+
 # --- reusable-test-e2e-matrix artifact namespacing (#739) -------------------
 #
 # The merge job collects shards with a glob. Before #739 every site was the
@@ -188,17 +286,6 @@ _e2e_matrix_with_value() {
 		return 1
 	fi
 	printf '%s' "$value"
-}
-
-# Substitutes a candidate prefix (and a representative matrix leg) into one of
-# those templates.
-_e2e_matrix_render() {
-	local template="$1" prefix="$2"
-	template="${template//'${{ inputs.artifact-prefix }}'/$prefix}"
-	template="${template//'${{ matrix.suite }}'/smoke}"
-	template="${template//'${{ matrix.browser }}'/chromium}"
-	template="${template//'${{ matrix.shard }}'/1}"
-	printf '%s' "$template"
 }
 
 @test "reusable-test-e2e-matrix: artifact-prefix defaults to playwright" {
@@ -254,6 +341,17 @@ _e2e_matrix_render() {
 	run grep -cF 'reporter: ${{ steps.reporter.outputs.reporter }}' "$E2E_MATRIX"
 	assert_output "1"
 	run grep -cF 'json-results: ${{ steps.reporter.outputs.json-results }}' "$E2E_MATRIX"
+	assert_output "1"
+}
+
+# The fixture's verify job reads per-shard counts from the workflow outputs.
+@test "reusable-test-e2e-matrix: shard-counts comes from the records" {
+	run grep -cF 'shard-counts: ${{ steps.report.outputs.job-counts }}' "$E2E_MATRIX"
+	assert_output "1"
+	run grep -cF 'value: ${{ jobs.merge.outputs.shard-counts }}' "$E2E_MATRIX"
+	assert_output "1"
+	run grep -cF 'value: ${{ steps.record.outputs.job-counts }}' \
+		"${PROJECT_ROOT}/.github/actions/merge-playwright-reports/action.yml"
 	assert_output "1"
 }
 
@@ -390,125 +488,6 @@ _lang_with_value() {
 	printf '%s' "$value"
 }
 
-# Folded value of the publish-test-summary job's coverage-artifact-name handoff.
-_lang_publish_coverage_name() {
-	local file="$1" value
-	value="$(awk '
-		/^  publish-test-summary:$/ { in_job = 1; next }
-		in_job && /^  [a-zA-Z0-9_-]+:$/ { exit }
-		in_job && folded {
-			if ($0 ~ /^        /) {
-				line = $0
-				sub(/^ +/, "", line)
-				out = (out == "" ? line : out " " line)
-				next
-			}
-			exit
-		}
-		in_job && /^      coverage-artifact-name: / {
-			v = $0
-			sub(/^      coverage-artifact-name: /, "", v)
-			if (v == ">-") { folded = 1; next }
-			print v
-			exit
-		}
-		END { if (folded) print out }
-	' "${WORKFLOW_DIR}/${file}")"
-	if [[ -z "$value" ]]; then
-		echo "no coverage-artifact-name handoff in publish-test-summary of ${file}" >&2
-		return 1
-	fi
-	printf '%s' "$value"
-}
-
-# Substitutes a candidate prefix and representative leg coordinates into a
-# template taken from the YAML (either an expression or the shell-quoted glob
-# handed to wait-for-artifacts.sh).
-_lang_render() {
-	local t="$1" prefix="$2"
-	t="${t//'${{ inputs.artifact-prefix }}'/$prefix}"
-	t="${t//'${{ inputs.comment-marker }}'/shell-test-results}"
-	t="${t//'${{ matrix.python-version }}'/3.12}"
-	t="${t//'${{ matrix.node-version }}'/22}"
-	t="${t//'${{ matrix.rust-toolchain }}'/stable}"
-	t="${t//'${{ matrix.shard }}'/1}"
-	t="${t//'${ARTIFACT_PREFIX}'/$prefix}"
-	t="${t//'${COMMENT_MARKER}'/shell-test-results}"
-	printf '%s' "$t"
-}
-
-# Resolves the node variants' coverage-name expression (override, else
-# <artifact-prefix>-coverage). Only that exact shape is understood: any other
-# text fails rather than being rendered by guesswork.
-_lang_render_coverage_name() {
-	local t="$1" prefix="$2" override="$3"
-	local shape="\${{ inputs.coverage-artifact-name != '' && inputs.coverage-artifact-name || format('{0}-coverage', inputs.artifact-prefix) }}"
-	if [[ "$t" != "$shape" ]]; then
-		echo "unexpected coverage name expression: ${t}" >&2
-		return 1
-	fi
-	if [[ -n "$override" ]]; then
-		printf '%s' "$override"
-	else
-		printf '%s-coverage' "$prefix"
-	fi
-}
-
-# Emits "<line>\t<value>" for the artifact name of every upload-artifact step
-# and the name/pattern of every download-artifact step in the file.
-_lang_artifact_sites() {
-	local file="$1"
-	awk '
-		/uses: actions\/(upload|download)-artifact@/ { in_block = 1; start = NR; next }
-		in_block && folded {
-			if ($0 ~ /^            /) {
-				line = $0
-				sub(/^ +/, "", line)
-				out = (out == "" ? line : out " " line)
-				next
-			}
-			print start "\t" out
-			folded = 0
-			in_block = 0
-		}
-		in_block && /^      - name: / { in_block = 0 }
-		in_block && /^          (name|pattern): / {
-			line = $0
-			sub(/^          (name|pattern): /, "", line)
-			if (line == ">-") { folded = 1; out = ""; next }
-			print start "\t" line
-			in_block = 0
-		}
-		END { if (folded) print start "\t" out }
-	' "${WORKFLOW_DIR}/${file}"
-}
-
-# Emits "<wired|unwired>\t<glob>" for every wait-for-artifacts.sh call in the
-# job: the glob argument that follows "$EXPECTED_COUNT", and whether the same
-# step put the input into ARTIFACT_PREFIX.
-_lang_wait_globs() {
-	local file="$1" job="$2"
-	awk -v job="  ${job}:" '
-		$0 == job { in_job = 1; next }
-		in_job && /^  [a-zA-Z0-9_-]+:$/ { exit }
-		in_job && /^      - name: / { wired = 0 }
-		in_job && /ARTIFACT_PREFIX: \$\{\{ inputs\.artifact-prefix \}\}$/ { wired = 1 }
-		# #1080: the pattern lives in the step env; its multi-version branch
-		# is the prefixed glob (the single-version branch is an exact name,
-		# asserted separately).
-		in_job && /format\(.\{0\}-results-\*., inputs\.artifact-prefix\)/ { pattern_env = 1 }
-		in_job && /wait-for-artifacts\.sh$/ { want = 1; next }
-		want {
-			line = $0
-			sub(/^ *"\$EXPECTED_COUNT" /, "", line)
-			gsub(/"/, "", line)
-			if (line == "$RESULTS_PATTERN" && pattern_env) line = "${ARTIFACT_PREFIX}-results-*"
-			print (wired ? "wired" : "unwired") "\t" line
-			want = 0
-		}
-	' "${WORKFLOW_DIR}/${file}"
-}
-
 _lang_job_validates_prefix() {
 	local file="$1" job="$2"
 	# Both facts must hold for the *same* step, as in the E2E test above.
@@ -596,42 +575,48 @@ _lang_job_validates_prefix() {
 	assert_success
 }
 
-# Every producer and every consumer, or the input is incomplete (#728/#752):
-# a flat upload would collide again, and an unprefixed download glob would
-# collect the other call's artifacts. The Pages HTML bundle is the one
-# documented exemption: `pages-coverage-artifact-name` is already a per-call
-# name input whose default is baked into consumers' Pages bundles.
-@test "language test reusables: every artifact name and download glob is built from the input" {
-	local entry wf sites line value count min
-	for entry in "${LANGUAGE_TEST_WORKFLOWS[@]}"; do
-		IFS=: read -r wf _ _ <<<"$entry"
-		sites="$(_lang_artifact_sites "$wf")"
-		count=0
-		while IFS=$'\t' read -r line value; do
-			[[ -n "$line" ]] || continue
-			count=$((count + 1))
-			case "$value" in
-			*'inputs.artifact-prefix'*) ;;
-			'${{ inputs.pages-coverage-artifact-name }}') ;;
-			*)
-				echo "${wf}:${line}: artifact site not built from artifact-prefix: ${value}" >&2
-				return 1
-				;;
-			esac
-		done <<<"$sites"
-		# Non-vacuous: the sweep must have seen every site the workflow has.
-		case "$wf" in
-		reusable-test-python.yml) min=2 ;;
-		reusable-test-node.yml) min=6 ;;
-		reusable-test-node-custom.yml) min=3 ;;
-		reusable-rust-test.yml) min=3 ;;
-		reusable-test-shell.yml) min=7 ;;
-		esac
-		[ "$count" -ge "$min" ] || {
-			echo "${wf}: expected at least ${min} artifact sites, swept ${count}" >&2
+# The *-publish workflows are consumers in a separate caller job: they must
+# take the same input, validate it before the download, and download the
+# prefixed name/glob, or a non-default prefix on the producer strands the
+# Pages publish on a 404 (#1091).
+@test "reusable-test-*-publish: the publish consumers accept and apply the prefix" {
+	local entry wf prefix key expected value
+	for entry in \
+		"reusable-test-python-publish.yml|python|name|\${{ inputs.artifact-prefix }}-coverage" \
+		"reusable-test-node-publish.yml|node|pattern|\${{ inputs.artifact-prefix }}-coverage-!(*-shard-*)"; do
+		IFS='|' read -r wf prefix key expected <<<"$entry"
+		run awk '/^      artifact-prefix:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
+			"${WORKFLOW_DIR}/${wf}"
+		assert_success
+		assert_output --partial "default: \"${prefix}\""
+		run _lang_job_validates_prefix "$wf" publish
+		assert_success
+		value="$(_lang_with_value "$wf" publish "Download coverage" "$key")"
+		[ "$value" = "$expected" ] || {
+			echo "${wf}: Download coverage ${key} is ${value}, expected ${expected}" >&2
 			return 1
 		}
+		# The validator precedes the download in the same job.
+		run awk '
+			/^  publish:$/ { in_job = 1 }
+			in_job && /validate-artifact-prefix\.sh$/ { v = NR }
+			in_job && /^      - name: Download coverage$/ { d = NR }
+			END { exit !(v && d && v < d) }
+		' "${WORKFLOW_DIR}/${wf}"
+		assert_success
 	done
+	# The Node merge script receives the prefix the glob was built from.
+	run awk '
+		/^      - name: Merge coverage report$/ { in_step = 1; next }
+		in_step && /^      - name: / { exit }
+		in_step && /^          ARTIFACT_PREFIX: \$\{\{ inputs\.artifact-prefix \}\}$/ { ok = 1 }
+		END { exit !ok }
+	' "${WORKFLOW_DIR}/reusable-test-node-publish.yml"
+	assert_success
+	run grep -nE "name: python-coverage$|pattern: node-coverage-\*$" \
+		"${WORKFLOW_DIR}/reusable-test-python-publish.yml" \
+		"${WORKFLOW_DIR}/reusable-test-node-publish.yml"
+	assert_failure
 }
 
 # Every job that runs a script sourcing results.sh validates against
@@ -644,13 +629,37 @@ _lang_job_validates_prefix() {
 			echo "${wf}: runs a results.v1 script but its sparse-checkout-extra lacks schemas/" >&2
 			return 1
 		}
-	done < <(grep -l -E 'run-vitest\.sh|run-pytest\.sh|run-playwright-tests\.sh|run-bats-tests\.sh|parse-rust-test-results\.sh|run-lintro-audit\.sh|aggregate-results\.sh|render-test-summary\.sh|assert-required-check\.sh|results-update\.sh|write-coverage-results\.sh' "${WORKFLOW_DIR}"/*.yml)
+	done < <(grep -l -E 'run-lintro-audit\.sh|assert-required-check\.sh|results-update\.sh|write-coverage-results\.sh' "${WORKFLOW_DIR}"/*.yml)
 }
 
 # Two sibling Playwright calls that already keep their reports apart through
-# report-artifact-name must keep their results.v1 documents apart too (#752).
+# report-artifact-name must keep their test records apart too (#752).
 @test "reusable-test-e2e-playwright: results name follows report-artifact-name for sibling calls" {
 	local wf="${WORKFLOW_DIR}/reusable-test-e2e-playwright.yml"
 	run grep -c "inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)" "$wf"
 	assert_output "2"
+}
+
+# What a job uploads is what its gate judged (#2123): the record is written with the
+# verdict of every threshold, uploaded also when it is red, and only then does the
+# gate stop the job.
+@test "test workflows: the record is uploaded before the gate stops the job" {
+	local entry wf job
+	for entry in "reusable-test-python.yml:test" "reusable-test-node.yml:test-vitest" \
+		"reusable-test-node-custom.yml:test" "reusable-rust-test.yml:test" "reusable-test-shell.yml:test" \
+		"reusable-test-shell.yml:aggregate" "reusable-test-e2e-playwright.yml:test" \
+		"reusable-test-e2e-matrix.yml:test" "reusable-coverage.yml:coverage" "reusable-site-quality.yml:site-test"; do
+		wf="${entry%%:*}"
+		job="${entry##*:}"
+		run awk -v job="  ${job}:" '
+			$0 == job { in_job = 1; next }
+			in_job && /^  [a-zA-Z0-9_-]+:$/ { exit }
+			in_job && /results_report\.py (write|report)$/ && !record { record = NR }
+			in_job && /^      - name: Upload test record$/ { upload = NR; want = 1; next }
+			want && /^        if: / { always = /always\(\)/ || />-$/; want = 0 }
+			in_job && /results_report\.py gate$/ { gate = NR }
+			END { exit !(record && upload && gate && always && record < upload && upload < gate) }
+		' "${WORKFLOW_DIR}/${wf}"
+		[[ "$status" -eq 0 ]] || fail "${wf}: ${job} does not write, upload and judge in this order"
+	done
 }
