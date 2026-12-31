@@ -46,6 +46,36 @@ PY
 	assert_success
 }
 
+@test "kcov: the list measures those scripts alone, also one that no test ran (#2178)" {
+	mkdir -p "$BATS_TEST_TMPDIR/checkout/lib"
+	cd "$BATS_TEST_TMPDIR/checkout"
+	printf '#!/usr/bin/env bash\nprintf "ran\\n"\n' >lib/a.sh
+	printf '#!/usr/bin/env bash\nprintf "never\\n"\n' >lib/unrun.pyramid.sh
+	printf '#!/usr/bin/env python3\nprint("sh")\n' >lib/a.sh.py
+	printf '# How to share\n' >lib/README.md
+	printf '#!/usr/bin/env bash\nbash lib/a.sh\n' >driver.sh
+	chmod +x driver.sh
+	GITHUB_WORKSPACE="$PWD" COVERAGE_INCLUDE_PATHS=lib python3 -I \
+		"$PROJECT_ROOT/scripts/ci/actions/bats_coverage_scope.py" >scope.json
+	local -a args=()
+	while IFS= read -r arg; do args+=("$arg"); done < <(
+		python3 -c 'import json, sys
+sys.path.insert(0, sys.argv[1])
+import bats_coverage_scope as scopes
+print(*scopes.kcov_args(scopes.Scope(**json.load(open("scope.json")))), sep="\n")' \
+			"$PROJECT_ROOT/scripts/ci/actions"
+	)
+
+	run env -u BASH_ENV -u BASH_XTRACEFD -u LD_PRELOAD -u KCOV_BASH_USE_DEBUG_TRAP \
+		timeout --kill-after=2s 30s kcov --cobertura "${args[@]}" out ./driver.sh
+	assert_success
+
+	run grep -o 'filename="[^"]*"' out/cov.xml
+	assert_line 'filename="a.sh"'
+	assert_line 'filename="unrun.pyramid.sh"'
+	assert_equal "${#lines[@]}" 2
+}
+
 @test "kcov: one comma-separated --include-path measures every listed directory" {
 	# Repeated --include-path flags keep only the last one (#1450); the list
 	# form run-bats-tests.sh builds must instrument both directories.

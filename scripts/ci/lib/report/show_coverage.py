@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 from . import figures
-from .declare import MetricName, Verdict
+from .declare import MetricName, Unmeasured, Verdict
 from .markup import (
     LEFT,
+    NOTHING,
     RIGHT,
     SQUARES,
     Safe,
     bold,
+    cell_code,
+    fold,
     joined,
     rest,
     section,
@@ -19,10 +22,20 @@ from .markup import (
     text,
     unbroken,
 )
-from .measured import Coverage, Metric, Threshold
+from .measured import Coverage, Metric, Scope, Threshold
+from .model import Record
 from .view import Room, View
 
 BLUE = "🟦"
+WHY = {
+    Unmeasured.UNSEEN: "No test ran it, and kcov cannot see it. With "
+    "`#!/usr/bin/env bash` as its first line it counts",
+    Unmeasured.OTHER_SHELL: "It is not written for Bash, and kcov follows only Bash",
+    Unmeasured.SH: "It is written for `sh`, and none of its lines ran in Bash. kcov "
+    "follows it only when Bash sources it or runs `bash <file>`. Its lines count as "
+    "not run",
+}
+MOST_NOT_MEASURED = 50
 JUDGED = {Verdict.MET: ("🟩", "✅ met"), Verdict.MISSED: ("🟥", "❌ missed")}
 
 
@@ -43,13 +56,35 @@ def coverage(view: View, room: Room) -> Safe:
         "percentage": ("Coverage", RIGHT),
         "bar": ("", LEFT),
         "covered": ("Covered", RIGHT),
+        "files": ("Files", LEFT),
         "threshold": ("Threshold", LEFT),
     }
     shown = rows[: room.coverage]
     left = rest(len(shown), len(rows), "figure", view.log())
-    return section(
-        "📈 Coverage", joined([tables(columns, shown, one=view.several), left], "\n\n")
-    )
+    table = tables(columns, shown, one=view.several)
+    folds = [_not_measured(view, record, room) for record in view.records]
+    return section("📈 Coverage", joined([table, left, *folds], "\n\n"))
+
+
+def _missing(scope: Scope) -> str:
+    """Say how many files are not measured."""
+    number = len(scope.not_measured)
+    return f"{number} {'file' if number == 1 else 'files'} not measured"
+
+
+def _not_measured(view: View, record: Record, room: Room) -> Safe:
+    """Name the files the figures say nothing true about, each with the reason."""
+    scope = record.coverage.scope
+    if scope is None or not scope.not_measured:
+        return NOTHING
+    shown = scope.not_measured[: min(room.coverage, MOST_NOT_MEASURED)]
+    rows = [{"file": cell_code(one.file), "why": Safe(WHY[one.why])} for one in shown]
+    title = Safe(_missing(scope))
+    if view.several and record.leg:
+        title = Safe(f"{text(view.label(record.leg.leg_id))}: {title}")
+    left = rest(len(shown), len(scope.not_measured), "file", view.log())
+    table = tables({"file": ("File", LEFT), "why": ("Why", LEFT)}, rows)
+    return fold(title, joined([table, left], "\n\n"))
 
 
 def _rows(found: Coverage, *, judged: bool) -> list[dict[str, Safe]]:
@@ -67,6 +102,9 @@ def _rows(found: Coverage, *, judged: bool) -> list[dict[str, Safe]]:
         if judged and "threshold" not in row:
             row["threshold"] = Safe("not set")
         rows.append(row)
+    if rows and found.scope and found.scope.not_measured:
+        missing = bold(Safe(f"{len(found.scope.not_measured)} not measured"))
+        rows[0]["files"] = Safe(f"{found.scope.files}, {missing}")
     return rows
 
 

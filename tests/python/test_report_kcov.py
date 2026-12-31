@@ -9,6 +9,8 @@ that are none (#1692).
 
 from __future__ import annotations
 
+import re
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -20,6 +22,7 @@ from workflow_run import Done, Scene, Stand
 
 REAL = (scenes.RUNNERS / "bats/passed/cobertura.xml").read_text("utf-8")
 SHARD = base.FIXTURES / "coverage/kcov-shards/merged-1-4.xml"
+STEP = "Run BATS tests with coverage"
 PAGE = '<td class="covered">99%</td>\n'
 
 
@@ -170,3 +173,89 @@ def test_a_report_nobody_can_trust_is_red(tmp_path: Path, text: str) -> None:
         assert_that(done.outputs["coverage-percent"]).is_empty()
         assert_that(done.result).is_equal_to("failure")
         assert_that(done.page).contains("could not be read")
+
+
+SCOPE = base.FIXTURES / "coverage/kcov-scope"
+SH_WHY = "It is written for `sh`, and none of its lines ran in Bash"
+
+
+def _lay(name: str) -> Stand:
+    """Return the step of a real run: kcov's report and its list."""
+
+    def lay(workspace: Path) -> None:
+        """Leave both beside the results of BATS."""
+        stand = scenes.ran(scenes.LANGUAGES["shell"], "passed")
+        if stand.does:
+            stand.does(workspace)
+        folder = workspace / "coverage-report"
+        folder.mkdir()
+        shutil.copy(SCOPE / f"{name}.xml", folder / "cov.xml")
+        if (SCOPE / f"{name}.json").is_file():
+            shutil.copy(SCOPE / f"{name}.json", folder / "not-measured.json")
+
+    return Stand(outputs={"exit-code": "0"}, does=lay)
+
+
+def _named(report: str) -> dict[str, str]:
+    """Return the files in the fold, each with its reason."""
+    return dict(re.findall(r"^\| `(lib/[^`]+)` \| (.*) \|$", report, re.MULTILINE))
+
+
+def test_files_that_are_not_measured_stand_beside_the_percentage(
+    tmp_path: Path,
+) -> None:
+    """They are named with their reason, and do not fail a threshold that is met."""
+    given = {"coverage": True, "coverage_threshold": 69.0}
+    scene = Scene(tmp_path, "reusable-test-shell.yml", **given)
+    done = scene.job("test", {STEP: _lay("whole")})
+    for name in ("shard-setup", "test-sharded", "aggregate"):
+        scene.job(name)
+    scene.publish()
+    assert_that(done.result if done else "").is_equal_to("success")
+    for report in (scene.comment or "", done.page if done else ""):
+        assert_that(report).contains("**69.23%**", "| 9 / 13 | 6, **3 not measured** |")
+        named = _named(report)
+        assert_that(list(named)).is_equal_to(
+            ["lib/colours.bash", "lib/posix.sh", "lib/prompt.zsh"]
+        )
+        assert_that(named["lib/colours.bash"]).contains("No test ran it")
+        assert_that(named["lib/posix.sh"]).contains(SH_WHY)
+        assert_that(named["lib/prompt.zsh"]).contains("not written for Bash")
+
+
+def test_shards_name_only_what_none_of_them_measured(tmp_path: Path) -> None:
+    """A script that one shard ran is measured, and the figures are those of one job."""
+    given = {"coverage": True, "coverage_shards": 2.0, "coverage_threshold": 69.0}
+    scene = Scene(tmp_path, "reusable-test-shell.yml", **given)
+    scene.job("test")
+    setup = "Generate coverage shard matrix"
+    scene.job(
+        "shard-setup", {setup: Stand(outputs={"matrix": '{"shard": ["0", "1"]}'})}
+    )
+    for number in ("0", "1"):
+        shard = scene.job("test-sharded", {STEP: _lay(f"shard-{number}")}, shard=number)
+        page = shard.page if shard else ""
+        assert_that("lib/sourced.sh" in _named(page)).is_equal_to(number == "1")
+    done = scene.job("aggregate")
+    scene.publish()
+    assert_that(done.outputs["coverage-percent"] if done else "").is_equal_to("69.23")
+    assert_that(done.result if done else "").is_equal_to("success")
+    comment = scene.comment or ""
+    assert_that(comment).contains("| 9 / 13 | 6, **3 not measured** |")
+    assert_that(_named(comment)).is_length(3)
+    assert_that(comment).does_not_contain("lib/sourced.sh")
+
+
+def test_a_run_that_measured_every_file_says_nothing_more(tmp_path: Path) -> None:
+    """A project with only Bash scripts sees no change."""
+    files = {"cov.xml": _root(5, 5), "not-measured.json": '{"not_measured": []}'}
+    page = _judge(tmp_path, files).page
+    assert_that(page).contains("| 5 / 5 |").does_not_contain("not measured")
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"not_measured": [{"file": "a"}]}'])
+def test_a_list_nobody_can_read_leaves_no_percentage(tmp_path: Path, text: str) -> None:
+    """The figure alone would look like one about every file."""
+    done = _judge(tmp_path, {"cov.xml": FULL, "not-measured.json": text})
+    assert_that(done.outputs["coverage-percent"]).is_empty()
+    assert_that(done.result).is_equal_to("failure")

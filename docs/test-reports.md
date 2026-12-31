@@ -525,10 +525,24 @@ Skipped: only on Windows (1)
 
 ### 📈 Coverage
 
+| Metric | Coverage | | Covered | Files | Threshold |
+| :-- | --: | :-- | --: | :-- | :-- |
+| **Lines** | **96.00%** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | 1273 / 1326 | 106, **3 not measured** | ✅ met (95%) |
+
 | Metric | Coverage | | Covered | Threshold |
 | :-- | --: | :-- | --: | :-- |
-| **Lines** | **96.00%** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | 1273 / 1326 | ✅ met (95%) |
 | **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 | not set |
+
+<details>
+<summary>3 files not measured</summary>
+
+| File | Why |
+| :-- | :-- |
+| `lib/colours.bash` | No test ran it, and kcov cannot see it. With `#!/usr/bin/env bash` as its first line it counts |
+| `lib/posix.sh` | It is written for `sh`, and none of its lines ran in Bash. kcov follows it only when Bash sources it or runs `bash <file>`. Its lines count as not run |
+| `lib/prompt.zsh` | It is not written for Bash, and kcov follows only Bash |
+
+</details>
 
 ### 📋 Run details
 

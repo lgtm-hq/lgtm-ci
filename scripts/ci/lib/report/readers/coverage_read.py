@@ -25,8 +25,8 @@ from collections.abc import Callable, Sequence
 from decimal import Decimal
 from typing import Any
 
-from ..declare import CoverageState, MetricName, Word, bounded
-from ..measured import Coverage, Metric
+from ..declare import CoverageState, MetricName, Unmeasured, Word, bounded
+from ..measured import Coverage, Metric, NotMeasured
 from . import (
     coverage_cobertura,
     coverage_go,
@@ -37,7 +37,7 @@ from . import (
 )
 from .coverage_join import coverage
 from .coverage_units import Held, digits
-from .values import MAX_JSON_BYTES, Unreadable, load
+from .values import MAX_JSON_BYTES, Unreadable, load, need, objects
 
 FORMATS = "LCOV, Go's cover profile, coverage.py, Istanbul, Cobertura and JaCoCo"
 _NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_.:-]*")
@@ -161,6 +161,20 @@ def read(files: Sequence[tuple[str, bytes]], form: Format | None = None) -> Cove
     except Unreadable as error:
         several = f"{len(files)} files" if len(files) > 1 else files[0][0]
         return _unreadable(several, error)
+
+
+def source_files(files: Sequence[tuple[str, bytes]]) -> int:
+    """Return how many source files the coverage files of one run have lines of."""
+    held = [recognise(raw)[1]() for _, raw in files]
+    return len({key[0] for one in held for key in one.units.get(MetricName.LINES, ())})
+
+
+def not_measured(raw: bytes) -> tuple[NotMeasured, ...]:
+    """Read the list ``bats_coverage.py`` leaves beside kcov's report."""
+    return tuple(
+        NotMeasured(file=need(one, "file", str), why=Unmeasured(need(one, "why", str)))
+        for one in objects(load(raw), "not_measured")
+    )
 
 
 def _unreadable(name: str, error: Exception) -> Coverage:

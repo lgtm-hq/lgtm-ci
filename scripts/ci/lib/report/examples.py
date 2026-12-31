@@ -166,6 +166,17 @@ def version(
     return codec.build(found)
 
 
+#: The files of a shell coverage that kcov could not all measure.
+SHELL = {
+    "files": 106,
+    "not_measured": [
+        {"file": "lib/colours.bash", "why": "unseen"},
+        {"file": "lib/posix.sh", "why": "sh-not-followed"},
+        {"file": "lib/prompt.zsh", "why": "other-shell"},
+    ],
+}
+
+
 def examples() -> tuple[Example, ...]:
     """Return one example for every state, then those for several jobs."""
     failure, success = Job.FAILURE, Job.SUCCESS
@@ -301,7 +312,7 @@ def examples() -> tuple[Example, ...]:
             "Coverage alone",
             success,
             NO_TESTS,
-            measured,
+            measured | {"format": "cobertura", "scope": SHELL},
             minimums={"lines": "95"},
         ),
         one(

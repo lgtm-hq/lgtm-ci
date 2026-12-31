@@ -65,10 +65,9 @@
 # EXIT_CODE and INTERRUPTED are those outputs. An empty shard writes its
 # manifest from run-coverage itself.
 #   MERGED_COVERAGE_FILE - Destination for merge-coverage XML.
-#   COVERAGE_INCLUDE_PATHS - Comma-separated repo-relative paths kcov
-#              instruments (run-coverage; default scripts/ci/lib). Each entry
-#              is joined into one --include-path and one --bash-parse-files-in-dir list.
-#              Fails when none exists in the checkout.
+#   COVERAGE_INCLUDE_PATHS - Comma-separated repo-relative paths whose Bash
+#              scripts kcov measures (run-coverage; default scripts/ci/lib);
+#              see bats_coverage_scope.py.
 #   COVERAGE_ON_EMPTY - Policy when the kcov report has zero instrumented
 #              lines (run-coverage): "fail" (default) or "not-applicable".
 #
@@ -699,61 +698,20 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	# Never pass --jobs: parallel bats inside one kcov process hangs. The files
 	# run in several kcov processes instead (bats_coverage.py, #1431).
 
-	REPO_ROOT="$(pwd)"
-
-	# #1373: every existing COVERAGE_INCLUDE_PATHS entry is instrumented. kcov
-	# keeps only the last --include-path / --bash-parse-files-in-dir it is
-	# given, so the entries go in one comma-separated list per option (#1450).
 	COVERAGE_ON_EMPTY="${COVERAGE_ON_EMPTY:-fail}"
 	if [[ "$COVERAGE_ON_EMPTY" != "fail" && "$COVERAGE_ON_EMPTY" != "not-applicable" ]]; then
 		github_annotation "::error::coverage-on-empty must be 'fail' or 'not-applicable', got: ${COVERAGE_ON_EMPTY}"
 		exit 1
 	fi
-	KCOV_PATH_ARGS=()
-	KCOV_DIRS=()
-	REQUESTED_PATHS=()
-	IFS=',' read -r -a _include_entries <<<"${COVERAGE_INCLUDE_PATHS:-scripts/ci/lib}"
-	for _entry in "${_include_entries[@]}"; do
-		_entry="${_entry#"${_entry%%[![:space:]]*}"}"
-		_entry="${_entry%"${_entry##*[![:space:]]}"}"
-		_entry="${_entry#./}"
-		_entry="${_entry%/}"
-		[[ -n "$_entry" ]] || continue
-		# Reject absolute paths and '..' as a whole path segment only, so names
-		# that merely contain two dots (lib/foo..bar) stay valid.
-		if [[ "$_entry" == /* || "$_entry" == .. || "$_entry" == ../* || "$_entry" == */../* || "$_entry" == */.. ]]; then
-			github_annotation "::error::coverage-include-path entries must be repo-relative paths without '..' segments, got: ${_entry}"
-			exit 1
-		fi
-		REQUESTED_PATHS+=("$_entry")
-		if [[ -e "${REPO_ROOT}/${_entry}" ]]; then
-			KCOV_DIRS+=("${REPO_ROOT}/${_entry}")
-		else
-			github_annotation "::warning::coverage-include-path entry not found in the checkout, skipped: ${_entry}"
-		fi
-	done
-	if [[ ${#KCOV_DIRS[@]} -gt 0 ]]; then
-		_kcov_list="$(
-			IFS=,
-			echo "${KCOV_DIRS[*]}"
-		)"
-		KCOV_PATH_ARGS=(
-			"--bash-parse-files-in-dir=${_kcov_list}"
-			"--include-path=${_kcov_list}"
-		)
-	fi
-	if [[ ${#KCOV_PATH_ARGS[@]} -eq 0 ]]; then
-		github_annotation "::error::None of the coverage-include-path entries exist in the checkout (${REQUESTED_PATHS[*]:-none}); set the coverage-include-path input to your library path (COVERAGE_INCLUDE_PATHS)"
-		exit 1
-	fi
+	# Which files kcov measures, before the output guard: a wrong path or list
+	# stops here with its own message (#2178).
+	COVERAGE_SCOPE="$(mktemp)"
+	COVERAGE_ON_EMPTY="$COVERAGE_ON_EMPTY" python3 -I "$SCRIPT_DIR/bats_coverage_scope.py" >"$COVERAGE_SCOPE" || exit 1
 
 	echo "coverage-start suite files=${#TEST_FILES[@]} timeout=${SUITE_TIMEOUT_MINUTES}m"
 	start_ts="$(date +%s)"
 
 	# Note: kcov instruments bash scripts via PS4/DEBUG trap
-	# --bash-parse-files-in-dir / --include-path: each takes the comma list of
-	# COVERAGE_INCLUDE_PATHS entries (pre-parse and restrict the report)
-	# --exclude-pattern: Skip test infrastructure files
 	# --kill-after: if bats/kcov ignore SIGTERM, SIGKILL after grace so timeout(1)
 	# itself cannot hang waiting on an uninterruptible child (#556 / Greptile).
 	begin_bats_output_guard
@@ -762,11 +720,11 @@ if [[ "$STEP" == "run-coverage" ]]; then
 		--files "$BATS_FILES_LIST" --coverage-dir "$COVERAGE_DIR" \
 		--tap-file bats-output.tap --report-dir "$BATS_REPORT_DIR" \
 		--processes "$PARALLEL" --durations "${BATS_DURATIONS_FILE:-}" \
-		--kcov-arg=--cobertura "${KCOV_PATH_ARGS[@]/#/--kcov-arg=}" \
-		--kcov-arg="--exclude-pattern=/tests/,/tmp/,/bats-" \
+		--kcov-arg=--cobertura --scope "$COVERAGE_SCOPE" \
 		"${BATS_ARGS[@]/#/--bats-arg=}" 2>&1
 	EXIT_CODE=$?
 	end_bats_output_guard
+	rm -f "$COVERAGE_SCOPE"
 
 	end_ts="$(date +%s)"
 	elapsed=$((end_ts - start_ts))
@@ -781,7 +739,7 @@ if [[ "$STEP" == "run-coverage" ]]; then
 
 	# #1373: nothing instrumented. "fail" keeps the 0% result for the gate.
 	if keep_empty_kcov_report "$COVERAGE_DIR" && [[ "$COVERAGE_ON_EMPTY" == "not-applicable" ]]; then
-		github_annotation "::notice::Coverage not applicable: kcov instrumented 0 lines under ${REQUESTED_PATHS[*]} (coverage-on-empty=not-applicable)"
+		github_annotation "::notice::Coverage not applicable: kcov instrumented 0 lines under ${COVERAGE_INCLUDE_PATHS:-scripts/ci/lib} (coverage-on-empty=not-applicable)"
 		echo "coverage-percent=n/a" >>"$GITHUB_OUTPUT"
 	fi
 

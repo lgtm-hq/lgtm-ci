@@ -172,6 +172,7 @@ def _unfinished(given: Given, coverage: Coverage) -> Coverage:
         reason=reason,
         metrics=None,
         thresholds=(),
+        scope=None,
     )
     return evidence.marked(given, found.judged(evidence.minimums(given, found)))
 

@@ -118,7 +118,16 @@ def full_record(place: Any = None) -> Any:
         run=model.Run(id=1, attempt=2, head_commit=sample.COMMIT),
         failed_step=model.FailedStep(name="s", exit_code=1),
         coverage=measured.Coverage(
-            state=declare.CoverageState.UNREADABLE, reason="r", tool=tool, format="f"
+            state=declare.CoverageState.UNREADABLE,
+            reason="r",
+            tool=tool,
+            format="f",
+            scope=measured.Scope(
+                files=1,
+                not_measured=(
+                    measured.NotMeasured(file="f", why=declare.Unmeasured.UNSEEN),
+                ),
+            ),
         ),
         artifacts=tuple(
             model.Artifact(

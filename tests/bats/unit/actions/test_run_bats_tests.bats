@@ -37,6 +37,7 @@ setup() {
 	export ImageOS=ubuntu24 RUNNER_ARCH=X64
 
 	mkdir -p "$BATS_TEST_TMPDIR/scripts/ci/lib"
+	echo 'echo one' >"$BATS_TEST_TMPDIR/scripts/ci/lib/one.sh"
 	mkdir -p "$BATS_TEST_TMPDIR/tests"
 	# Write fixture .bats via echo so the parent file's bats gather does not
 	# treat embedded @test lines in a heredoc as real tests.

@@ -135,6 +135,13 @@ uv run python scripts/ci/lib/report/generate.py --check
   that tests ran and the workflow names no report of theirs. `coverage.state` is
   `measured`, `not-requested`, `nothing-to-measure`, `missing` or `unreadable`.
   Partial, missing and unreadable need a `reason`.
+- **A percentage says which files it is about, where the run chose them.** Shell coverage has
+  `coverage.scope`: `files`, how many the figures count, and `not_measured`, the shell files of the
+  chosen folders without a true figure, each with `why`. `unseen` is a script that no test ran and
+  kcov cannot find, `other-shell` one that is not for Bash. Both have no lines in any figure, and no
+  number is made up for them. `sh-not-followed` is a script for `sh` of which no line ran in Bash:
+  kcov counts its lines as not run. Of several shards a file is named when none of them measured it.
+  No threshold is judged by it.
 - **A metric can be left out of a measured coverage.** `coverage.left_out` names each
   metric that the files hold and that several files could not join, such as `branches`.
   It has no figure, `reason` says why, and a threshold on it is not measured and blocks.

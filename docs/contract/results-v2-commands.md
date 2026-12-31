@@ -73,6 +73,9 @@ does not depend on it.
 - `FILES_FROM`: the folder in which the relative names in `TESTS_FILES`, `COVERAGE_FILES` and
   `JUNIT_FILE` start, such as the caller's working directory. Without it that is the workspace.
   An absolute path stays as it is.
+- `COVERAGE_NOT_MEASURED`: for shell coverage, the `not-measured.json` that `bats_coverage.py`
+  leaves beside kcov's report. Without the file the record says nothing about it; one that cannot be
+  read makes the coverage unreadable, because the percentage would stand alone.
 - Every line of `TESTS_FILES` and `COVERAGE_FILES` needs a file that was written since
   `STARTED_AT`. When one line has none and another has, the result is unreadable and red, because
   the rest would be a part. `||` stands between names of which the first with such a file counts.

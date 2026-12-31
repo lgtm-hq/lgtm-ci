@@ -1,0 +1,1 @@
+{"not_measured": [{"file": "lib/colours.bash", "why": "unseen"}, {"file": "lib/posix.sh", "why": "sh-not-followed"}, {"file": "lib/prompt.zsh", "why": "other-shell"}, {"file": "lib/sourced.sh", "why": "sh-not-followed"}]}

@@ -254,9 +254,27 @@ def _merged(given: Given, arrived: Arrived) -> Coverage:
     if not files and not broken and states == {CoverageState.NOTHING_TO_MEASURE}:
         found = Coverage(state=CoverageState.NOTHING_TO_MEASURE)
     else:
-        return found
+        return _scoped(found, files, arrived)
     found = replace(found, on_empty=given.pick("COVERAGE_ON_EMPTY", OnEmpty))
     return evidence.marked(given, found.judged(evidence.minimums(given, found)))
+
+
+def _scoped(
+    found: Coverage, files: list[tuple[str, bytes]], arrived: Arrived
+) -> Coverage:
+    """Return the coverage of all shards with what none of them measured.
+
+    One shard can run a script that another only names. A shard without tests ran no
+    kcov, so it says nothing about any file.
+    """
+    scopes = [record.coverage.scope for record in arrived.records.values()]
+    known = [scope.not_measured for scope in scopes if scope]
+    if not known:
+        return found
+    missing = set(known[0]).intersection(*known[1:])
+    return evidence.scoped(
+        found, files, tuple(sorted(missing, key=lambda one: one.file))
+    )
 
 
 def _raw(

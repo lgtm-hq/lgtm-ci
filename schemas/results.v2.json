@@ -239,6 +239,10 @@
           "items": {
             "$ref": "#/$defs/RawFile"
           }
+        },
+        "scope": {
+          "description": "The files behind the figures; only shell coverage has it",
+          "$ref": "#/$defs/Scope"
         }
       }
     },
@@ -540,6 +544,23 @@
         }
       }
     },
+    "NotMeasured": {
+      "description": "A file of the chosen folders that the figures say nothing true about.",
+      "type": "object",
+      "required": ["file", "why"],
+      "properties": {
+        "file": {
+          "description": "Path in the repository",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "why": {
+          "description": "Why the tool could not measure it",
+          "$ref": "#/$defs/Unmeasured"
+        }
+      }
+    },
     "OnEmpty": {
       "description": "The caller's choice for nothing to measure (``coverage-on-empty``).",
       "type": "string",
@@ -641,6 +662,27 @@
           "minLength": 1,
           "maxLength": 64,
           "pattern": "^([0-9a-f]{40}([0-9a-f]{24})?)$(?!\\n)"
+        }
+      }
+    },
+    "Scope": {
+      "description": "Which files the figures are about, where the run itself chose them.",
+      "type": "object",
+      "required": ["files"],
+      "properties": {
+        "files": {
+          "description": "Files the figures count",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "not_measured": {
+          "description": "Files without a true figure; no lines are counted up",
+          "type": "array",
+          "maxItems": 12800,
+          "items": {
+            "$ref": "#/$defs/NotMeasured"
+          }
         }
       }
     },
@@ -902,6 +944,11 @@
           "maxLength": 200
         }
       }
+    },
+    "Unmeasured": {
+      "description": "Why the coverage has no true figure for a file.",
+      "type": "string",
+      "enum": ["unseen", "other-shell", "sh-not-followed"]
     },
     "Unreported": {
       "description": "What the file of a tool is known not to say (``limits.py``).",

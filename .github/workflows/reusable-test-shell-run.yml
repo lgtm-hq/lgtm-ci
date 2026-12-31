@@ -45,18 +45,19 @@ on:
         default: 0
       coverage-include-path:
         description: >-
-          Comma-separated repo-relative paths kcov instruments (one
-          --include-path and --bash-parse-files-in-dir each). Default is
-          lgtm-ci's own library; set it to your shell library path. Fails
-          when none exists in the checkout
+          Comma-separated repo-relative files and folders whose Bash scripts
+          are measured, and nothing else in them. Default is lgtm-ci's own
+          library; set it to your shell library path. Fails when none exists
+          in the checkout or none holds a Bash script
         required: false
         type: string
         default: "scripts/ci/lib"
       coverage-on-empty:
         description: >-
-          Policy when kcov instruments zero lines: "fail" (default) keeps the
-          0% result for the threshold gate; "not-applicable" reports coverage
-          as n/a and skips the threshold check
+          Policy when there is nothing to measure: "fail" (default) stops
+          without a Bash script, and keeps the 0% result of scripts without a
+          line; "not-applicable" reports coverage as n/a and skips the
+          threshold check
         required: false
         type: string
         default: "fail"
@@ -1038,6 +1039,8 @@ jobs:
             ${{ inputs.working-directory }}/coverage-report/cov.xml
             || ${{ inputs.working-directory }}/coverage-report/cobertura.xml
           COVERAGE_TOOL: kcov
+          # Shell files the percentage says nothing true about (#2178).
+          COVERAGE_NOT_MEASURED: ${{ inputs.working-directory }}/coverage-report/not-measured.json
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           ARTIFACTS: >-
@@ -2566,6 +2569,8 @@ jobs:
             || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cov.xml
             || ${{ inputs.working-directory }}/coverage-report/cobertura.xml
           COVERAGE_TOOL: kcov
+          # Shell files the percentage says nothing true about (#2178).
+          COVERAGE_NOT_MEASURED: ${{ inputs.working-directory }}/coverage-report/not-measured.json
           # The thresholds are for all shards together: the report judges them.
           ARTIFACTS: >-
             coverage | ${{ inputs.artifact-prefix }}-coverage-${{ inputs.comment-marker }}-shard-${{ matrix.shard }}

@@ -80,6 +80,14 @@ class OnEmpty(Word):
     NOT_APPLICABLE = "not-applicable"
 
 
+class Unmeasured(Word):
+    """Why the coverage has no true figure for a file."""
+
+    UNSEEN = "unseen"
+    OTHER_SHELL = "other-shell"
+    SH = "sh-not-followed"
+
+
 class Phase(Word):
     """When a step ran."""
 

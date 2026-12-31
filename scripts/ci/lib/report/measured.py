@@ -18,6 +18,7 @@ from .declare import (
     MetricName,
     OnEmpty,
     Say,
+    Unmeasured,
     Verdict,
     refuse,
 )
@@ -90,6 +91,25 @@ class RawFile:
 
     name: Annotated[str, Say("Its name in that folder", max=LONG, pattern=r"[^/\\]+")]
     sha256: Annotated[str, Say("Its checksum", max=64, pattern=r"[0-9a-f]{64}")]
+
+
+@dataclass(frozen=True, kw_only=True)
+class NotMeasured:
+    """A file of the chosen folders that the figures say nothing true about."""
+
+    file: Annotated[str, Say("Path in the repository", max=LONG)]
+    why: Annotated[Unmeasured, Say("Why the tool could not measure it")]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Scope:
+    """Which files the figures are about, where the run itself chose them."""
+
+    files: Annotated[int, Say("Files the figures count", max=MAX_COUNT)]
+    not_measured: Annotated[
+        tuple[NotMeasured, ...],
+        Say("Files without a true figure; no lines are counted up", items=MAX_FILES),
+    ] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -176,6 +196,9 @@ class Coverage(Measurement):
             items=MAX_FILES,
         ),
     ] = ()
+    scope: Annotated[
+        Scope | None, Say("The files behind the figures; only shell coverage has it")
+    ] = None
 
     def __post_init__(self) -> None:
         """Check each verdict against its figure too."""

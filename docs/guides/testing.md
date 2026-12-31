@@ -75,10 +75,11 @@ jobs:
 kcov coverage (#1373):
 
 - `coverage-include-path` (default `scripts/ci/lib`): comma-separated
-  repo-relative paths kcov instruments, one `--include-path` and one
-  `--bash-parse-files-in-dir` per entry. The default is lgtm-ci's own library
-  location; callers set it to their own shell library path (for example
-  `scripts/lib,scripts/ci/lib`). The run fails with an `::error::` naming the
+  repo-relative files and folders whose Bash scripts are measured, and nothing
+  else in them. See [which files count](#which-files-shell-coverage-measures).
+  The default is lgtm-ci's own library location; callers set it to their own
+  shell library path (for example `scripts/lib,scripts/ci/lib`). The run fails
+  with an `::error::` naming the
   paths when none of them exists in the checkout; missing entries next to an
   existing one only warn. Migration: before this input existed the run always
   pointed kcov at `scripts/ci/lib` and reported 0% when that directory was
@@ -86,7 +87,8 @@ kcov coverage (#1373):
   `coverage-include-path` to its library path (or `coverage-on-empty:
 not-applicable` when it has no library) instead of relying on a 0% result.
 - `coverage-on-empty` (`fail` default, or `not-applicable`): what to do when
-  kcov instruments zero lines. `fail` keeps the 0% result, so a
+  there is nothing to measure. With `fail` the run stops when the paths hold no
+  Bash script, and scripts without a single line keep the 0% result, so a
   `coverage-threshold` above 0 fails. `not-applicable` reports
   `coverage-percent` as `n/a`, skips the threshold check with a `::notice::`,
   and the PR summary shows `n/a` with no percent sign or threshold verdict.
@@ -127,6 +129,35 @@ The comment is made from [the test records](../contract/results-v2.md) that
 
 Quality lint-only checks use `reusable-quality-lint.yml`; PR lint summaries use
 `reusable-publish-quality-summary.yml` (called directly by the caller workflow).
+
+## Which files shell coverage measures
+
+lgtm-ci chooses the files and gives kcov the exact list (#2178), the same for every
+process and shard. A file is a Bash script when one of these says so, in this order:
+
+1. its first line, such as `#!/usr/bin/env bash` or `#!/usr/bin/env -S bash -e`;
+2. a comment at its start: `# shellcheck shell=bash`;
+3. its ending: `.sh` or `.bash`.
+
+Text, YAML, JSON and scripts for other programs never count, whatever letters they hold.
+Templates (`.sh.in`), links, and paths with `/tests/`, `/tmp/` or `/bats-` in them are left
+out on purpose.
+
+**A library without an ending and without a first line** looks like any other text. Add
+`.sh`, `.bash` or the line `# shellcheck shell=bash`, and it is measured.
+
+Some shell files have no true figure. The report names them with the reason, beside the
+percentage, and they do not fail a threshold:
+
+| File                                                               | Why                                                                                                                                                        | What helps                                |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| A `.bash` file without `sh` in its first 80 bytes that no test ran | kcov 44 finds unused scripts by those letters                                                                                                              | `#!/usr/bin/env bash` as its first line   |
+| A script for `zsh`, `ksh` or another shell                         | kcov follows only Bash                                                                                                                                     | Nothing. It is not part of the percentage |
+| A script for `sh` of which no line ran in Bash                     | kcov follows it only when Bash sources it or a test runs `bash <file>`, not `sh <file>` or `./<file>`, even where `sh` is Bash. Its lines count as not run | Source it, or run it with `bash`          |
+
+Two things stop the run before the tests, each with its own message: a script with a comma
+in its name, because kcov splits the list there, and a list longer than the 128 KiB Linux
+allows for one argument. The list is never cut short.
 
 <!-- End guidance -->
 

@@ -7,7 +7,7 @@ the job fail, and an old file is never taken for one of this run.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from fractions import Fraction
@@ -18,7 +18,7 @@ from . import fresh
 from .declare import CoverageState, MetricName, OnEmpty, Phase, TestsState, bounded
 from .folders import Folders
 from .given import Given, Misuse
-from .measured import Coverage, Tool
+from .measured import Coverage, NotMeasured, Scope, Tool
 from .readers import Format, coverage_read, pytest_json, read
 from .readers.gather import Report
 from .readers.values import MAX_JSON_BYTES, Unreadable
@@ -246,6 +246,8 @@ def coverage(given: Given, found: Found) -> Coverage:
     if got.state is CoverageState.MISSING and found.lost:
         why = "; ".join([got.reason or "", *found.lost])
         got = replace(got, reason=bounded(why)[0])
+    if given.text("COVERAGE_NOT_MEASURED"):
+        got = _scoped(given, got, found)
     named = given.name("COVERAGE_TOOL")
     same = got.tool and named and got.tool.name.casefold() == named.casefold()
     got = replace(
@@ -255,6 +257,35 @@ def coverage(given: Given, found: Found) -> Coverage:
         tool=Tool(name=named) if named and not same else got.tool,
     )
     return marked(given, got.judged(minimums(given, got)))
+
+
+def _scoped(given: Given, got: Coverage, found: Found) -> Coverage:
+    """Return the coverage with the files that the run could not measure.
+
+    A list that is there and cannot be read makes the coverage unreadable: the
+    percentage would stand alone, as if it were about every file.
+    """
+    beside = find(given, "COVERAGE_NOT_MEASURED", *began(given))
+    if not beside.files:
+        return got
+    name, raw = beside.files[0]
+    try:
+        return scoped(got, found.files, coverage_read.not_measured(raw))
+    except UNFORESEEN as error:
+        why = bounded(f"{name}: {error}")[0]
+        return Coverage(state=CoverageState.UNREADABLE, reason=why)
+
+
+def scoped(
+    got: Coverage,
+    files: Sequence[tuple[str, bytes]],
+    missing: tuple[NotMeasured, ...],
+) -> Coverage:
+    """Return the coverage with what its files count and what they do not."""
+    if got.state not in (CoverageState.MEASURED, CoverageState.NOTHING_TO_MEASURE):
+        return got
+    counted = coverage_read.source_files(files)
+    return replace(got, scope=Scope(files=counted, not_measured=missing))
 
 
 def minimums(given: Given, found: Coverage) -> dict[MetricName, str]:

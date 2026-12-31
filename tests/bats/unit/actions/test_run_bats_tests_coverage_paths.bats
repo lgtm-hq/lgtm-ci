@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # SPDX-License-Identifier: MIT
-# Purpose: Tests for run-bats-tests.sh kcov include paths and the
-#          coverage-on-empty policy (#1373)
+# Purpose: Tests that run-bats-tests.sh hands kcov the list of scripts, and of
+#          the coverage-on-empty policy (#1373). Which paths and scripts are in
+#          it: tests/python/test_bats_coverage_scope.py (#2178)
 
 load "../../../helpers/common"
 
@@ -15,9 +16,12 @@ setup() {
 	export SHARD_INDEX=0
 	export SHARD_TOTAL=1
 	# kcov sees the physical cwd, which can differ from BATS_TEST_TMPDIR (a "//").
-	REPO="$(cd "$BATS_TEST_TMPDIR" && pwd)"
+	REPO="$(cd "$BATS_TEST_TMPDIR" && pwd -P)"
 
 	mkdir -p "$BATS_TEST_TMPDIR/scripts/ci/lib" "$BATS_TEST_TMPDIR/tests"
+	export GITHUB_WORKSPACE="$REPO"
+	echo 'echo one' >"$BATS_TEST_TMPDIR/scripts/ci/lib/one.sh"
+	echo 'About the shell' >"$BATS_TEST_TMPDIR/scripts/ci/lib/README.md"
 	{
 		echo '#!/usr/bin/env bats'
 		echo '@test "alpha" { true; }'
@@ -86,35 +90,8 @@ run_coverage() {
 
 	assert_success
 	run cat "$KCOV_CALLS"
-	assert_output --partial "--include-path=${REPO}/scripts/ci/lib "
+	assert_output --partial "--include-path=${REPO}/scripts/ci/lib/one.sh "
 	assert_output --partial "--bash-parse-files-in-dir=${REPO}/scripts/ci/lib "
-}
-
-@test "run-coverage: joins comma-separated paths into one include and one parse list" {
-	# kcov keeps only the last --include-path it is given, so several paths
-	# must travel as one comma-separated value per option (#1450).
-	mkdir -p "$BATS_TEST_TMPDIR/src/shell" "$BATS_TEST_TMPDIR/bin-lib"
-
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		"COVERAGE_INCLUDE_PATHS=src/shell, ./bin-lib/ ,scripts/ci/lib"
-
-	assert_success
-	run cat "$KCOV_CALLS"
-	local list="${REPO}/src/shell,${REPO}/bin-lib,${REPO}/scripts/ci/lib"
-	assert_output --partial "--include-path=${list} "
-	assert_output --partial "--bash-parse-files-in-dir=${list} "
-	run grep -o -- "--include-path=" "$KCOV_CALLS"
-	assert_output "--include-path="
-}
-
-@test "run-coverage: warns on a missing entry when another exists" {
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		"COVERAGE_INCLUDE_PATHS=nope/lib,scripts/ci/lib"
-
-	assert_success
-	assert_output --partial "::warning::coverage-include-path entry not found in the checkout, skipped: nope/lib"
-	run cat "$KCOV_CALLS"
-	refute_output --partial "nope/lib"
 }
 
 @test "run-coverage: fails with ::error:: naming the paths when none exists" {
@@ -125,20 +102,6 @@ run_coverage() {
 	assert_output --partial "::error::None of the coverage-include-path entries exist in the checkout (nope/lib other/lib)"
 	assert_output --partial "coverage-include-path input"
 	[[ ! -s "$KCOV_CALLS" ]]
-}
-
-@test "run-coverage: rejects a '..' path segment but accepts names that contain two dots" {
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		COVERAGE_INCLUDE_PATHS="scripts/ci/lib,../outside"
-	assert_failure
-	assert_output --partial "without '..' segments, got: ../outside"
-
-	# A name that merely contains two dots passes the traversal check; it then
-	# falls through to the existence check like any other missing path.
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		COVERAGE_INCLUDE_PATHS="lib/foo..bar"
-	refute_output --partial "without '..' segments"
-	assert_output --partial "entry not found in the checkout, skipped: lib/foo..bar"
 }
 
 @test "run-coverage: rejects an invalid COVERAGE_ON_EMPTY" {
