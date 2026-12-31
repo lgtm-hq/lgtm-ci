@@ -14,10 +14,10 @@ its units are merged. Counts cannot be merged, so a source file whose metric is
 only counted may have one record that says so. A line of a record that stands
 outside every record makes the file unreadable: its numbers would be lost.
 
-A function is its name and its line; how records count them, and what
-llvm-cov may count beyond the lines it names, is in ``coverage_lcov_functions``.
-Where ``LF`` and ``LH`` are larger for that reason, they are the figure, as the
-tool's own: the lines named cannot give it, so such a record only counts them.
+A function is its name and its line; how records count them is in
+``coverage_lcov_functions``. llvm-cov makes its counts in another way than its
+units, see ``coverage_llvm``. Where they differ for that reason, its counts are the
+figure, as the tool's own: the units cannot give it, so such a record only counts them.
 
 The name of a source file is all that follows ``SF:`` up to the end of the
 line: a space is part of a name. How often a line ran may be a very large
@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 
 from ..declare import MAX_COUNT, MetricName
 from .coverage_lcov_functions import Functions, tally
+from .coverage_llvm import branches_fit, ends, lines_fit
 from .coverage_paths import shown
 from .coverage_units import Held, Key, count, times
 from .values import Unreadable, xml
@@ -126,16 +127,20 @@ class _Record:
         self._room(key not in units)
         units[key] = min(units.get(key, 0) + ran, MAX_COUNT)
 
-    def close(self, once: Once, ways: Ways) -> None:
+    def close(self, once: Once, ways: Ways, *, llvm: bool) -> None:
         """Check the record's counts against its units and hand both on.
 
         Args:
             once: What earlier records gave for each source file and metric. A
                 source file whose metric is only counted counts once.
             ways: How earlier records count the functions of each source file.
+            llvm: Whether llvm-cov wrote the record.
         """
         source = shown(self.source)
+        self.functions.llvm = self.functions.llvm or llvm
         self._functions(ways)
+        if llvm:
+            self._as_llvm()
         for metric, (hit, found) in self.sums.items():
             if hit is None or found is None:
                 raise Unreadable(f"{source}: half a count of {metric}")
@@ -161,7 +166,7 @@ class _Record:
                 self.held.hit(metric, (self.source, *key), ran)
 
     def _functions(self, ways: Ways) -> None:
-        """Count the functions as the record does, and its lines as llvm-cov may."""
+        """Count the functions as the record does."""
         named = self.functions.named()
         said = [part for part in self.sums.get(FUNCTIONS, []) if part is not None]
         if named:
@@ -174,16 +179,28 @@ class _Record:
                 )
             if units is not None:
                 self.units[FUNCTIONS] = units
-        counts, lines = self.sums.get(LINES), self.units.get(LINES)
-        if len(said) != 2 or lines is None or counts is None or None in counts:
-            return
-        most = self.functions.beyond(named, lines, said)
-        more = [
-            (given or 0) - own for given, own in zip(counts, tally(lines), strict=True)
-        ]
-        allowed = most and 0 <= more[0] <= most[0] and more[0] <= more[1] <= most[1]
-        if allowed and any(more):
-            del self.units[LINES]  # llvm-cov's own count is the figure
+
+    def _as_llvm(self) -> None:
+        """Let the counts of llvm-cov stand where its units differ, as they may."""
+        said = {
+            metric: (hit, found)
+            for metric, (hit, found) in self.sums.items()
+            if hit is not None and found is not None and hit <= found
+        }
+        begins = self.functions.places()
+        for metric in (LINES, BRANCHES):
+            units = self.units.get(metric)
+            if not units or metric not in said or list(said[metric]) == tally(units):
+                continue
+            if metric is BRANCHES:
+                fits = branches_fit(said[metric][0], units)
+            else:
+                known = FUNCTIONS in said and begins is not None
+                fits = known and lines_fit(
+                    said[metric], said[FUNCTIONS], units, begins or []
+                )
+            if fits:
+                del self.units[metric]
 
     def _once(
         self, once: Once, metric: MetricName, counts: tuple[int, int] | None
@@ -209,7 +226,9 @@ def read(raw: bytes) -> Held:
     """
     held, record, records = Held(), None, 0
     known: tuple[Once, Ways] = ({}, {})
-    for number, line in enumerate(xml.decode_strict(raw).split("\n"), start=1):
+    rows = xml.decode_strict(raw).split("\n")
+    llvm = ends(rows)
+    for number, line in enumerate(rows, start=1):
         tag, _, rest = line.strip().partition(":")
         try:
             if tag == "SF":
@@ -220,7 +239,7 @@ def read(raw: bytes) -> Held:
             elif record is None and (tag in DATA or tag in SUMS or tag == END):
                 raise Unreadable(f"{tag} stands outside every record")
             elif tag == END and record is not None:
-                record.close(*known)
+                record.close(*known, llvm=number in llvm)
                 record = None
             elif record is not None:
                 record.take(tag, rest)
@@ -230,14 +249,17 @@ def read(raw: bytes) -> Held:
         raise Unreadable("the file is cut off: its last record has no end_of_record")
     if not records:
         raise Unreadable("no record of a source file (SF:)")
+    _say(held, known[0])
+    return held
+
+
+def _say(held: Held, once: Once) -> None:
+    """Add what records only count to the units that others name."""
     for metric in (LINES, BRANCHES, FUNCTIONS):
-        counts = [
-            pair for (_, name), pair in known[0].items() if name is metric and pair
-        ]
+        counts = [pair for (_, name), pair in once.items() if name is metric and pair]
         if counts:
             own = held.count(metric)
             held.units.pop(metric, None)
             covered = sum(hit for hit, _ in counts) + (own.covered or 0)
             total = sum(found for _, found in counts) + (own.total or 0)
             held.say(metric, covered, total)
-    return held

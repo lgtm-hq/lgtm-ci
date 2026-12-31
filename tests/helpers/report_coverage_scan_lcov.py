@@ -7,12 +7,11 @@ far as its way of counting goes:
 
 - **lcov 2 and llvm-cov** count the names that begin on one line as one
   function, **Istanbul** as several: ``FNF`` and ``FNH`` are one of the two.
-- **llvm-cov** counts functions by line and column. Only a record with a name
-  of rustc may count between the two: at least one function for a line, at most
-  its names, the ones that ran and the others apart.
-- **llvm-cov** counts a line once for every function it lies in. Only a record
-  with a name of rustc may give more lines than it names, and no more than the
-  functions that begin on or above each line allow.
+- **llvm-cov** counts functions by line and column. Only its records, or one with
+  a name of rustc, may count between the two: at least one function for a line, at
+  most its names, the ones that ran and the others apart.
+- **llvm-cov** sums lines and branches over functions, so its records may give more
+  or fewer than they name. Its records are known by the order of their lines.
 """
 
 from __future__ import annotations
@@ -39,13 +38,19 @@ COUNTS = tuple(tag for tags in SUMS.values() for tag in tags)
 UNITS = ("DA", "BRDA", "FN", "FNDA", "FNL", "FNA")
 _CRATE = re.compile(r"C(?:s[0-9A-Za-z]{1,16}_)?[0-9]{1,3}[A-Za-z_]")
 _HASH = re.compile(r"17h[0-9a-f]{16}E$")
+#: The record of llvm-cov, line by line, without any blanks.
+_ORDER = re.compile(
+    r"SF:.*?(FN:[0-9].*?)*(FNDA:[0-9].*?)*FNF:\d+FNH:\d+(DA:[\d,]+)*"
+    r"(BRDA:[\d,-]+)*(BRF:\d+BRH:\d+)?LF:\d+LH:\d+"
+)
 
 
 @dataclass
 class Record:
     """What one record of a tracefile holds."""
 
-    source: str
+    #: Everything from the record before to its end.
+    text: str
     sums: dict[str, int] = field(default_factory=dict)
     lines: Units = field(default_factory=dict)
     branches: Units = field(default_factory=dict)
@@ -87,6 +92,16 @@ class Record:
         """Tell whether every branch is named in words, as coverage.py names them."""
         return all(re.search("[A-Za-z]{2}", key[2]) for key in self.branches)
 
+    @property
+    def source(self) -> str:
+        """Return the name of the source file: all up to the end of its line."""
+        found = re.search(r"^\s*SF:(.*?)\r?$", self.text, re.MULTILINE)
+        return found[1] if found else ""
+
+    def llvm(self) -> bool:
+        """Tell whether the lines have the order that only llvm-cov writes."""
+        return _ORDER.fullmatch("".join(self.text.split())) is not None
+
     def rust(self) -> bool:
         """Tell whether a name that begins here is one of rustc."""
         for name in self.begins:
@@ -120,7 +135,7 @@ def _between(record: Record, said: Pair, low: Pair, high: Pair) -> bool:
     """Tell whether llvm-cov may count so, between lines and names."""
     missed = (low[1] - low[0], said[1] - said[0], high[1] - high[0])
     inside = low[0] <= said[0] <= high[0] and missed[0] <= missed[1] <= missed[2]
-    return record.rust() and said != high and inside
+    return (record.rust() or record.llvm()) and said != high and inside
 
 
 def _functions(record: Record) -> tuple[str, Units]:
@@ -139,27 +154,27 @@ def _functions(record: Record) -> tuple[str, Units]:
     return "name", named
 
 
-def _twice(record: Record, said: Pair) -> bool:
-    """Tell whether llvm-cov can count these lines, each once for a function.
+def _summed(record: Record, metric: str, said: Pair) -> bool:
+    """Tell whether llvm-cov can count these lines or branches over its functions.
 
-    This is no second copy of the reader's bound: it only says what no record
-    can exceed. A line lies in no more functions than there are, and counts as
-    run for no more functions than ran. The numbers of the real file are in the
-    tests of the readers.
+    This is no second copy of the reader's bound: it only says what no record can
+    exceed. A function has a line, one that ran has one that ran, and none has more
+    lines than there are from the first to the last. The numbers of the real files are
+    in the tests of the readers.
     """
-    begun = [line for _, line, _ in record.named()]
-    sums = record.sums
-    if not record.rust() or None in begun or "FNF" not in sums or "FNH" not in sums:
+    named = record.lines if metric == "lines" else record.branches
+    if not record.llvm() or tuple(said) == tuple(tally(named)):
         return False
-    ran, lines = tally(record.lines)
-    more_hit, more = said[0] - ran, said[1] - lines
-    most_hit = ran * max(min(sums["FNF"], sums["FNH"]) - 1, 0)
-    return bool(0 <= more_hit <= most_hit and more_hit <= more <= lines * sums["FNF"])
-
-
-def _beyond(record: Record, said: Pair) -> bool:
-    """Tell whether llvm-cov counts more lines than the record names."""
-    return tuple(said) != tuple(tally(record.lines)) and _twice(record, said)
+    if metric == "branches":
+        return not said[0] or tally(named)[0] > 0
+    begun = [line for _, line, _ in record.named()]
+    if None in begun:
+        return False
+    span = max(named) - min([*named, *begun]) + 1
+    ran, functions = record.sums["FNH"], record.sums["FNF"]
+    known = not said[0] or tally(named)[0] > 0
+    most = functions * span
+    return known and ran <= said[0] <= ran * span and functions <= said[1] <= most
 
 
 def _credited(record: Record, said: Pair) -> bool:
@@ -192,8 +207,8 @@ def _close(
         )
         if named and said and metric == "branches" and _credited(record, said):
             named = {}  # coverage.py's count of a branch it does not name stands
-        elif named and metric == "lines" and said and _beyond(record, said):
-            named = {}  # llvm-cov's count of lines it names once stands
+        elif metric != "functions" and named and said and _summed(record, metric, said):
+            named = {}  # llvm-cov's own count stands
         elif named:
             same(said, tally(named))
             said = None
@@ -221,13 +236,12 @@ def lcov(text: str) -> Said | None:
     counts: dict[tuple[str, str], Pair | None] = {}
     ways: dict[str, str] = {}
     record: Record | None = None
+    bodies = re.split(r"^\s*end_of_record\s*$", text, flags=re.MULTILINE)
     sources = 0
     for line in text.split("\n"):
         tag, _, rest = line.strip().partition(":")
         if tag == "SF" and record is None:
-            # A name is all that follows up to the end of its line, spaces too.
-            name = line.removesuffix("\r").partition(":")[2]
-            record, sources = Record(name), sources + 1
+            record, sources = Record(bodies[sources]), sources + 1
         elif tag == "SF" or (record is None and tag in (*UNITS, "end_of_record")):
             raise Wrong(f"{tag} in the wrong place")
         elif record is None and tag in COUNTS:

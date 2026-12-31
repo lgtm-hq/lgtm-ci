@@ -8,6 +8,7 @@ contradictory files, a total of 0, and how shards are merged by their paths.
 
 from __future__ import annotations
 
+import re
 from importlib import import_module
 
 import pytest
@@ -29,6 +30,8 @@ RUSTC = (f"FN:1,{F}", f"FN:1,{G}", f"FNDA:1,{F}", f"FNDA:0,{G}")
 CLOSURE = "_RNCNvCs1a2b3c_4calc1f0B3_"
 INSIDE = (f"FN:1,{F}", f"FN:1,{CLOSURE}", f"FNDA:1,{F}", "FNF:2")
 HUGE = "18446744073709551615"
+SPLIT, THREE = ("DA:1,1", "DA:2,0", "DA:3,1"), ("LF:3", "LH:2")
+TAKEN = ("BRF:2", "BRH:1", "LF:1", "LH:1")
 LLVM_COV = RUNNERS / "llvm-cov" / "passed" / "lcov.info"
 #: One function on line 1 that ran, two on line 2 that did not, two on line 3.
 THREE_LINES = (
@@ -104,9 +107,41 @@ UNREADABLE = [
         lines("SF:a.rs", *RUSTC, "FNF:1", "FNH:1", "DA:1,1", "LF:2", "LH:1", END),
         "a.rs: the record counts 1 of 2 lines and holds 1 of 1",
     ),
-    # Two functions that are not inside one another share no line.
+    # Two functions have four lines at most, and the one that ran has two.
     (
-        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
+        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:5", "LH:2", END),
+        "a.rs: the record counts 2 of 5 lines and holds 1 of 2",
+    ),
+    (
+        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:4", "LH:3", END),
+        "a.rs: the record counts 3 of 4 lines and holds 1 of 2",
+    ),
+    # Every function has a line, and one that ran has a line that ran.
+    (
+        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:1", "LH:1", END),
+        "a.rs: the record counts 1 of 1 lines and holds 1 of 2",
+    ),
+    (
+        lines("SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", "LF:2", "LH:0", END),
+        "a.rs: the record counts 0 of 2 lines and holds 1 of 2",
+    ),
+    # One function has no more lines than there are.
+    (
+        lines("SF:a.c", *ONE, "FNF:1", "FNH:1", *SPLIT, "LF:4", "LH:2", END),
+        "a.c: the record counts 2 of 4 lines and holds 2 of 3",
+    ),
+    # No branch ran in the list, so none did.
+    (
+        lines("SF:a.c", *ONE, "FNF:1", "FNH:1", "DA:1,1", "BRDA:1,0,0,-", *TAKEN, END),
+        "a.c: the record counts 1 of 2 branches and holds 0 of 1",
+    ),
+    # Only the order of the lines proves llvm-cov: here a title, there another order.
+    (
+        lines("TN:", "SF:a.rs", *RUSTC, *BOTH, "DA:1,2", "DA:2,0", *THREE, END),
+        "a.rs: the record counts 2 of 3 lines and holds 1 of 2",
+    ),
+    (
+        lines("SF:a.rs", *RUSTC, "DA:1,2", "DA:2,0", *BOTH, *THREE, END),
         "a.rs: the record counts 2 of 3 lines and holds 1 of 2",
     ),
     # A closure that did not run counts no line as run.
@@ -212,7 +247,7 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     # llvm-cov counts line 1 for f and for g: its own count is the figure.
     (
         lines(
-            *("SF:a.rs", *INSIDE, f"FNDA:1,{CLOSURE}", "FNH:2"),
+            *("SF:a.rs", *INSIDE[:-1], f"FNDA:1,{CLOSURE}", "FNF:2", "FNH:2"),
             *("DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
         ),
         {"lines": (2, 3, None), "functions": (2, 2, None)},
@@ -343,15 +378,17 @@ def test_shards_never_join_functions_however_each_names_them() -> None:
         # The file as cargo-llvm-cov wrote it: 3 more lines than it names.
         (("LF:32", "LH:27"), (27, 32)),
         (("LF:29", "LH:24"), (24, 29)),
-        # Three closures: two more counts for each, and never more.
-        (("LF:35", "LH:30"), (30, 35)),
-        (("LF:36", "LH:30"), None),
-        (("LF:35", "LH:31"), None),
-        (("LF:32", "LH:28"), None),
-        (("LF:28", "LH:24"), None),
+        # Nine functions of which eight ran: each has a line, and none has more than
+        # there are from its beginning to the end of the file.
+        (("LF:9", "LH:8"), (8, 9)),
+        (("LF:8", "LH:8"), None),
+        (("LF:9", "LH:7"), None),
+        (("LF:212", "LH:166"), (166, 212)),
+        (("LF:213", "LH:166"), None),
+        (("LF:212", "LH:167"), None),
     ],
 )
-def test_llvm_cov_counts_no_more_lines_than_its_closures_allow(
+def test_llvm_cov_counts_no_more_lines_than_its_functions_allow(
     counts: tuple[str, str], expected: tuple[int, int] | None
 ) -> None:
     """The real file of cargo-llvm-cov, with the counts it could and could not give."""
@@ -363,14 +400,15 @@ def test_llvm_cov_counts_no_more_lines_than_its_closures_allow(
 
 
 def test_lines_cut_from_the_real_file_of_llvm_cov_are_missed_beyond_its_room() -> None:
-    """One line gone stays inside what three closures allow, and the record's
-    own count stands; five do not."""
+    """The totals can be larger than the list, so with one line gone they stand.
+
+    The lines that are left must have room for them.
+    """
     real = LLVM_COV.read_text("utf-8")
     one = sample.read(real.replace("DA:11,0\n", ""))
     assert_that(sample.figures(one)["lines"][:2]).is_equal_to((27, 32))
-    for line in (11, 17, 18, 19, 24):
-        real = real.replace(f"DA:{line},0\n", "")
-    sample.refused(real, "the record counts 27 of 32 lines and holds 24 of 24")
+    left = re.sub(r"^DA:(?!4,).*\n", "", real, flags=re.MULTILINE)
+    sample.refused(left, "the record counts 27 of 32 lines and holds 1 of 1")
 
 
 def test_a_file_over_a_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
