@@ -67,7 +67,7 @@ def test_a_text_that_does_not_fit_is_cut_and_said_to_be() -> None:
     test = found.cases[0].test
     assert_that(test.cut).is_equal_to(("id", "message", "variant"))
     assert_that((len(test.id), len(test.variant))).is_equal_to((2000, 200))
-    assert_that(test.message).is_equal_to("\ufffd broken")
+    assert_that(test.message).is_equal_to("\ufffd broken\nmore")
 
 
 def test_impossible_lines_and_empty_texts_are_absent() -> None:

@@ -47,6 +47,16 @@ def percentage(metric: Metric | None) -> str | None:
     return f"{hundredths // 100}.{hundredths % 100:02d}%"
 
 
+def limit(minimum: str) -> str:
+    """Return a threshold in words: at most two decimals, cut, never rounded.
+
+    ``…`` stands where digits other than 0 were cut; the verdict is on all of them.
+    """
+    whole, _, decimals = minimum.partition(".")
+    kept = f"{whole}.{decimals[:2]}" if decimals else whole
+    return f"{kept}{'…' if decimals[2:].strip('0') else ''}%"
+
+
 def judge(metric: Metric | None, minimum: str) -> Verdict:
     """Judge a metric by its exact value, never by the figure that is shown."""
     if metric is None or not measured(metric):

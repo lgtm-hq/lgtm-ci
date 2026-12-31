@@ -210,6 +210,24 @@ steps:
 
 ## [Python on the runner](contract/python.md)
 
+## [Readers of test results for the record (#2123)](contract/results-v2-readers.md)
+
+### [No failure is hidden](contract/results-v2-readers.md#no-failure-is-hidden)
+
+### [When a test counts as retried](contract/results-v2-readers.md#when-a-test-counts-as-retried)
+
+### [What is a failed test and what is an error](contract/results-v2-readers.md#what-is-a-failed-test-and-what-is-an-error)
+
+### [What a file does not say](contract/results-v2-readers.md#what-a-file-does-not-say)
+
+### [Coverage files](contract/results-v2-readers.md#coverage-files)
+
+### [What is shown, and what a threshold gives](contract/results-v2-readers.md#what-is-shown-and-what-a-threshold-gives)
+
+### [What a coverage file says twice](contract/results-v2-readers.md#what-a-coverage-file-says-twice)
+
+### [Where a real tool counts differently](contract/results-v2-readers.md#where-a-real-tool-counts-differently)
+
 ## [Related docs](contract/related.md)
 
 ## [Release failure reporting](contract/release-reporting.md)
@@ -239,6 +257,18 @@ steps:
 ### [Layout and artifact names](contract/results.md#layout-and-artifact-names)
 
 ### [Parsers and renderers](contract/results.md#parsers-and-renderers)
+
+## [Rules for the results of test reports (#2123)](contract/results-v2-rules.md)
+
+### [The laws](contract/results-v2-rules.md#the-laws)
+
+### [The facts](contract/results-v2-rules.md#the-facts)
+
+### [How a job ended](contract/results-v2-rules.md#how-a-job-ended)
+
+### [Several jobs](contract/results-v2-rules.md#several-jobs)
+
+### [Shards](contract/results-v2-rules.md#shards)
 
 ## [Runner policy tiers {#runner-policy-tiers}](contract/runner-policy.md)
 

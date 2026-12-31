@@ -22,7 +22,9 @@ from decimal import Decimal
 from typing import Any
 
 from ..declare import Clock
+from .forms import JAVASCRIPT, JEST, without_stack
 from .gather import Found, Outcome
+from .messages import together
 from .values import (
     Unreadable,
     agree,
@@ -34,7 +36,6 @@ from .values import (
     need,
     objects,
     plain,
-    suite_words,
     timing,
     xml,
 )
@@ -66,17 +67,17 @@ def read(raw: bytes, root: str | None = None) -> Found:
     files = objects(data, "testResults")
     seen: Counter[str] = Counter()
     found = Found()
+    names = [need(file, "name", str) for file in files]
     for file in files:
-        seen.update(_file(found, file, root))
+        seen.update(_file(found, file, root, names))
     agree("numTotalTests", count(data, "numTotalTests"), sum(seen.values()))
     for name, statuses in TOTALS.items():
         agree(name, count(data, name), sum(seen[status] for status in statuses))
     _suites(found, data, files)
     if may(data, "wasInterrupted", bool):
         found.missing("the run was interrupted")
-    # Without a test there is nothing that could look complete.
-    whole = bool(found.cases) and may(data, "success", bool) is False
-    if whole and not (seen["failed"] or found.errors or found.unnamed_errors):
+    failed = may(data, "success", bool) is False
+    if failed and not (seen["failed"] or found.errors or found.unnamed_errors):
         why = "the tool reports a failure that the file does not explain"
         found.about.unexplained = why
     start = may(data, "startTime", Decimal)
@@ -122,8 +123,13 @@ def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> 
         found.must_fail(f"{broken} suite(s) failed and none of them is in the file")
 
 
-def _file(found: Found, file: dict[str, Any], root: str | None) -> Counter[str]:
-    """Add the tests of one file, and an error in the file outside its tests."""
+def _file(
+    found: Found, file: dict[str, Any], root: str | None, names: list[str]
+) -> Counter[str]:
+    """Add the tests of one file, and an error in the file outside its tests.
+
+    ``names`` are the paths of all files of the report.
+    """
     path = need(file, "name", str)
     tests = objects(file, "assertionResults")
     seen = Counter(need(test, "status", str) for test in tests)
@@ -135,8 +141,8 @@ def _file(found: Found, file: dict[str, Any], root: str | None) -> Counter[str]:
         found.outside(
             id=inside(path, root),
             file=inside(path, root),
-            line=_line(message, path),
-            message=suite_words(message),
+            line=_line(message, *_endings(path, names)),
+            message=without_stack(message, JEST),
         )
     return seen
 
@@ -151,10 +157,12 @@ def _test(found: Found, test: dict[str, Any], path: str, root: str | None) -> No
     reason = None
     if status == "passed":
         kind = Outcome.PASSED
-        if may(test, "failing", bool):
-            kind = Outcome.EXPECTED_FAILURE
-        elif texts or (runs or 1) > 1:
+        declared = may(test, "failing", bool)
+        if texts or (runs or 1) > 1:
             kind = Outcome.FLAKY
+            reason = "failing: true" if declared else None
+        elif declared:
+            kind = Outcome.EXPECTED_FAILURE
     elif status == "failed":
         kind = Outcome.FAILED
     elif status in SKIPPED:
@@ -172,13 +180,36 @@ def _test(found: Found, test: dict[str, Any], path: str, root: str | None) -> No
         name=may(test, "title", str),
         file=inside(path, root),
         line=lines[0] if lines else may(location, "line", int),
-        message=texts[0] if texts else None,
+        message=together(without_stack(text, JAVASCRIPT) for text in texts),
         reason=reason,
         attempts=runs if kind in (Outcome.FLAKY, Outcome.FAILED) else None,
     )
 
 
-def _line(text: str, path: str) -> int | None:
-    """Return the line of the test file in a stack trace."""
-    match = re.search(rf"{re.escape(path)}:(\d{{1,9}}):\d", text)
-    return int(match.group(1)) if match else None
+def _endings(path: str, names: list[str]) -> list[str]:
+    """Return a path and its shorter endings, the longest first.
+
+    Jest writes the path in a message relative to a root that the report does not
+    name. An ending that fits another file of the report too says nothing.
+    """
+    parts = re.split(r"[/\\]", path)
+    ends = [re.split(r"[/\\]", name) for name in names if name != path]
+    shorter = [
+        path[len(path) - len("/".join(parts[start:])) :]
+        for start in range(1, len(parts))
+        if parts[start:] not in [end[start - len(parts) :] for end in ends]
+    ]
+    return [path, *filter(None, shorter)]
+
+
+def _line(text: str, *paths: str) -> int | None:
+    """Return the line that a stack trace gives for the first path it names.
+
+    A path counts only as a whole, never as the end of another one.
+    """
+    for path in paths:
+        whole = rf"(?:(?<=file://)|(?<![\w./\\@~+-])){re.escape(path)}"
+        match = re.search(rf"{whole}:(\d{{1,9}}):\d", text)
+        if match:
+            return int(match.group(1))
+    return None

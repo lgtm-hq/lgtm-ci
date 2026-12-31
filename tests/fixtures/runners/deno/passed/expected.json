@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "ok | 2 passed | 0 failed",
+    "| calc.js   |     50.0 |       66.7 |   68.8 |",
+    "cover file:///work/calc.js ... 68.750% (11/16)"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [11, 16], "branches": [1, 2], "functions": [2, 3] },
+  "note": "The terminal counts the lines and gives branches and functions as percentages. Deno counts every line of a JavaScript file, the comment, the empty lines and the end of the file included: 16 for the 15 lines of project/calc.js. The two lines of the block that throws and the three of unused are not run. The zero check has two branches, of which the one that throws is not taken; add and divide are called and unused is not."
+}

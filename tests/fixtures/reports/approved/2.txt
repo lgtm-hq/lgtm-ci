@@ -1,0 +1,29 @@
+## 🧪 Python Tests
+
+> [!TIP]
+> **✅ All tests passed** · coverage threshold met
+
+### 📊 Results
+
+| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total | ⏱️ Duration |
+| :-: | :-: | :-: | :-: | :-: |
+| **3608** | 0 | 135 | 3743 | 4 min 3 s |
+
+### 📈 Coverage
+
+| Metric | Coverage | | Covered | Threshold |
+| :-- | --: | :-- | --: | :-- |
+| **Lines** | **96.02%** | 🟦🟦🟦🟦🟦🟦🟦🟦🟦⬜ | 12731 / 13258 | not set |
+| **Branches** | **84.62%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 3033 / 3584 | not set |
+| **Lines and branches** | **93.59%** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | 15764 / 16842 | ✅ met (85%) |
+
+### 📋 Run details
+
+| | |
+| :-- | :-- |
+| 🌍 **Environment** | staging |
+| 🐍 **Runner** | pytest · Python 3.13 · uv |
+| 🔖 **Commit** | [`db9c474`](https://github.com/example/project/pull/1000) |
+| 🕒 **Finished** | 30 Dec 2026, 01:03 UTC |
+
+📄 [Job log](https://github.com/example/project/actions/runs/52650120638) · 🧪 [Test report](https://github.com/example/project/actions/runs/52650120638) · 📈 [Coverage report](https://github.com/example/project/actions/runs/52650120638) · 📦 [Download all files](https://github.com/example/project/actions/runs/52650120638)

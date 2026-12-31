@@ -1,0 +1,8 @@
+{
+  "terminal": ["ℹ tests 1", "ℹ fail 1", "test at tests/message.test.js:3:1", "✖ knows the time"],
+  "exit_code": 1,
+  "tests": { "passed": 0, "failed": 1, "total": 1 },
+  "failed": [{ "id": "knows the time", "file": "tests/message.test.js", "line": 4 }],
+  "duration": true,
+  "note": "Line 4, where the error is thrown, is in every file; the terminal and results.tap also hold line 3, where the test begins."
+}

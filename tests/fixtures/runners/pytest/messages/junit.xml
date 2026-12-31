@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="4" skipped="0" tests="5" time="0.040" timestamp="2026-12-31T15:40:38.210095+00:00" hostname="host"><testcase classname="tests.test_messages" name="test_time_of_day" time="0.001"><failure message="ValueError: the shop is closed&#10;at 09:00&#10;expected: open&#10;actual: closed">def test_time_of_day() -&gt; None:
+        """A line of the message begins with "at"."""
+&gt;       raise ValueError("the shop is closed\nat 09:00\nexpected: open\nactual: closed")
+E       ValueError: the shop is closed
+E       at 09:00
+E       expected: open
+E       actual: closed
+
+tests/test_messages.py:8: ValueError</failure></testcase><testcase classname="tests.test_messages" name="test_many_lines" time="0.001"><failure message="ValueError: line 1 of the order is wrong&#10;line 2 of the order is wrong&#10;line 3 of the order is wrong&#10;line 4 of the order is wrong&#10;line 5 of the order is wrong&#10;line 6 of the order is wrong&#10;line 7 of the order is wrong&#10;line 8 of the order is wrong&#10;line 9 of the order is wrong&#10;line 10 of the order is wrong&#10;line 11 of the order is wrong&#10;line 12 of the order is wrong&#10;line 13 of the order is wrong&#10;line 14 of the order is wrong&#10;line 15 of the order is wrong&#10;line 16 of the order is wrong&#10;[+8 more lines; full report in element text]">def test_many_lines() -&gt; None:
+        """pytest keeps the first 500 characters in the JUnit attribute."""
+&gt;       raise ValueError("\n".join(f"line {n} of the order is wrong" for n in range(1, 25)))
+E       ValueError: line 1 of the order is wrong
+E       line 2 of the order is wrong
+E       line 3 of the order is wrong
+E       line 4 of the order is wrong
+E       line 5 of the order is wrong
+E       line 6 of the order is wrong
+E       line 7 of the order is wrong
+E       line 8 of the order is wrong
+E       line 9 of the order is wrong
+E       line 10 of the order is wrong
+E       line 11 of the order is wrong
+E       line 12 of the order is wrong
+E       line 13 of the order is wrong
+E       line 14 of the order is wrong
+E       line 15 of the order is wrong
+E       line 16 of the order is wrong
+E       line 17 of the order is wrong
+E       line 18 of the order is wrong
+E       line 19 of the order is wrong
+E       line 20 of the order is wrong
+E       line 21 of the order is wrong
+E       line 22 of the order is wrong
+E       line 23 of the order is wrong
+E       line 24 of the order is wrong
+
+tests/test_messages.py:13: ValueError</failure></testcase><testcase classname="tests.test_messages" name="test_long_line" time="0.000"><failure message="ValueError: a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong ...&#10;[truncated; full report in element text]">def test_long_line() -&gt; None:
+        """It cuts a line that is longer than that."""
+&gt;       raise ValueError("a wrong piece, " * 40 + "at the very end")
+E       ValueError: a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, at the very end
+
+tests/test_messages.py:18: ValueError</failure></testcase><testcase classname="tests.test_messages" name="test_set_up" time="0.000"><error message="failed on setup with &quot;ValueError: no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no sto...&#10;[truncated; full report in element text]">@pytest.fixture
+    def broken() -&gt; None:
+        """Fail before the test, with a long message."""
+&gt;       raise ValueError("no stock, " * 60 + "says the store")
+E       ValueError: no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, says the store
+
+tests/test_messages.py:24: ValueError</error></testcase><testcase classname="tests.test_messages" name="test_two_errors" time="0.000"><failure message="ValueError: the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, th...&#10;[truncated; full report in element text]">def test_two_errors() -&gt; None:
+        """The second error comes from the first."""
+        try:
+&gt;           raise KeyError("the first error")
+E           KeyError: 'the first error'
+
+tests/test_messages.py:35: KeyError
+
+The above exception was the direct cause of the following exception:
+
+    def test_two_errors() -&gt; None:
+        """The second error comes from the first."""
+        try:
+            raise KeyError("the first error")
+        except KeyError as error:
+&gt;           raise ValueError("the second error, " * 40 + "the end") from error
+E           ValueError: the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the end
+
+tests/test_messages.py:37: ValueError</failure></testcase></testsuite></testsuites>

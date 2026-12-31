@@ -86,7 +86,7 @@ def test_named_tests_are_the_truth(path: Path) -> None:
     for item, line in zip(wanted, lines, strict=True):
         title = item["id"].replace("::", " ").split()[-1].rpartition(".")[2]
         found = [test for test in listed if test.id.rstrip().endswith(title)]
-        if name.startswith("pytest/import-error"):
+        if name.startswith("pytest/import-"):
             found = listed
         assert_that(found).described_as(item["id"]).is_length(1)
         assert_that(found[0].line).described_as(item["id"]).is_equal_to(line)
@@ -106,6 +106,17 @@ def test_no_time_is_made_up(path: Path) -> None:
         return
     ran = _truth(path)["duration"] and _truth(path)["tests"]["total"]
     assert_that(known).is_equal_to(bool(ran) and "no-tests" not in str(path))
+
+
+def test_every_listed_difference_is_still_one() -> None:
+    """A difference that is gone leaves the list."""
+    assert_that(samples.DIFFERENCES).is_not_empty()
+    for name, difference in samples.DIFFERENCES.items():
+        assert_that((samples.RUNNERS / name).is_file()).described_as(name).is_true()
+        truth = _truth(samples.RUNNERS / name)["tests"]
+        changes = difference[0]
+        same = [key for key, value in changes.items() if truth.get(key, 0) == value]
+        assert_that(same).described_as(name).is_empty()
 
 
 @pytest.mark.parametrize("name", NAMES)

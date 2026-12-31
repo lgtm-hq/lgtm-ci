@@ -1,0 +1,56 @@
+## 🧪 Python Tests
+
+> [!CAUTION]
+> **❌ 2 tests failed** · coverage threshold met
+
+### 📊 Results
+
+| ✅ Passed | ❌ Failed | ⏭️ Skipped | 🧮 Total | ⏱️ Duration |
+| :-: | :-: | :-: | :-: | :-: |
+| 10368 | **2** | 413 | 10783 | 7 min 17 s |
+
+### ❌ Failed tests (2)
+
+<details>
+<summary><b>1. test_the_table_was_read_at_the_pinned_lgtm_ci_commit</b> · <code>tests/test_caller_egress_presets_workflow.py:176</code></summary>
+
+```text
+assertpy.AssertionFailure: Expected <{'cb1e7283…'}> to be equal to <{'802555b6…'}>, but was not.
+```
+
+</details>
+
+<details>
+<summary><b>2. test_preset_hosts_were_read_at_the_pinned_lgtm_ci_commit</b> · <code>tests/test_workflow_egress_allowlists.py:360</code></summary>
+
+```text
+assertpy.AssertionFailure: Expected <{'cb1e7283…'}> to be equal to <{'802555b6…'}>, but was not.
+```
+
+</details>
+
+### 📈 Coverage
+
+| Metric | Coverage | | Covered | Threshold |
+| :-- | --: | :-- | --: | :-- |
+| **Lines** | **98.29%** | 🟦🟦🟦🟦🟦🟦🟦🟦🟦⬜ | 20708 / 21067 | not set |
+| **Branches** | **96.30%** | 🟦🟦🟦🟦🟦🟦🟦🟦🟦⬜ | 6117 / 6352 | not set |
+| **Lines and branches** | **97.83%** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | 26825 / 27419 | ✅ met (85%) |
+
+### 📋 Run details
+
+| | |
+| :-- | :-- |
+| 🌍 **Environment** | staging |
+| 🏷️ **Build** | 1648 |
+| 🐍 **Runner** | pytest · Python 3.13 · uv |
+| 🔖 **Commit** | [`8c03896`](https://github.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
+| 🕒 **Finished** | 30 Dec 2026, 01:47 UTC |
+
+📄 [Job log](https://github.com/example/project/actions/runs/52656218842) · 🧪 [Test report](https://github.com/example/project/actions/runs/52656218842) · 📈 [Coverage report](https://github.com/example/project/actions/runs/52656218842) · 📦 [Download all files](https://github.com/example/project/actions/runs/52656218842)
+
+<details><summary>⏭️ Skipped tests (413)</summary>
+
+Every skipped test with its reason.
+
+</details>

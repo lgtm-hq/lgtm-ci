@@ -1,0 +1,20 @@
+<testsuite name="Mocha Tests" tests="5" failures="0" errors="2" skipped="1" timestamp="Wed, 30 Dec 2026 08:23:00 GMT" time="0.003">
+<testcase classname="calc" name="adds" file="/work/js/mocha/a.js" time="0"/>
+<testcase classname="calc" name="adds wrongly" file="/work/js/mocha/a.js" time="0.001"><failure>4 == 5
+
+      + expected - actual
+
+      -4
+      +5
+      
+AssertionError [ERR_ASSERTION]: 4 == 5
+    at Context.&#x3C;anonymous&#x3E; (mocha/a.js:4:35)
+    at process.processImmediate (node:internal/timers:574:21)</failure></testcase>
+<testcase classname="calc" name="is skipped" file="/work/js/mocha/a.js" time="0"><skipped/></testcase>
+<testcase classname="calc" name="is still to be written" file="/work/js/mocha/a.js" time="0"><skipped/></testcase>
+<testcase classname="calc nested" name="adds" file="/work/js/mocha/a.js" time="0"/>
+<testcase classname="broken hook" name="&#x22;before all&#x22; hook for &#x22;never runs&#x22;" file="/work/js/mocha/a.js" time="0"><failure>hook boom
+Error: hook boom
+    at Context.&#x3C;anonymous&#x3E; (mocha/a.js:10:24)
+    at process.processImmediate (node:internal/timers:574:21)</failure></testcase>
+</testsuite>

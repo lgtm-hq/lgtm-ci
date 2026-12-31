@@ -1,0 +1,12 @@
+## 🧪 Python Tests
+
+> [!WARNING]
+> **⚠️ The run did not finish** · no test ran
+
+| | |
+| :-- | :-- |
+| 🛑 **Stopped at** | step “Install dependencies”, exit code 1 |
+| 🔖 **Commit** | [`8c03896`](https://github.com/example/project/commit/8c03896712e689978e81ab63954bc88cfe83d485) |
+| 🕒 **Stopped** | 30 Dec 2026, 01:47 UTC |
+
+📄 [Job log at the failed step](https://github.com/example/project/actions/runs/52656218842)

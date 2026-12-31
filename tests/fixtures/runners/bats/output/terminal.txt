@@ -1,0 +1,17 @@
+1..2
+not ok 1 divides by zero # in 29 ms
+# (from function `assert_success' in file /opt/bats-assert/src/assert_success.bash, line 45,
+#  in test file tests/output.bats, line 10)
+#   `assert_success' failed
+# 
+# -- command failed --
+# status : 1
+# output : division by zero
+# --
+# 
+not ok 2 prints before it fails # in 18 ms
+# (in test file tests/output.bats, line 15)
+#   `false' failed
+# first
+# 
+#   third, indented

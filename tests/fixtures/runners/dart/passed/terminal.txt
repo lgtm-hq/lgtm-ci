@@ -1,0 +1,4 @@
+00:00 +0: loading test/calc_test.dart
+00:00 +0: test/calc_test.dart: adds
+00:00 +1: test/calc_test.dart: divides
+00:01 +2: All tests passed!

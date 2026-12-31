@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="sample.BrokenTest" tests="2" skipped="0" failures="2" errors="0" timestamp="2026-12-30T08:38:02.526Z" hostname="host" time="0.878">
+  <properties/>
+  <testcase name="initializationError" classname="sample.BrokenTest" time="0.002">
+    <failure message="java.lang.IllegalStateException: no set-up" type="java.lang.IllegalStateException">java.lang.IllegalStateException: no set-up
+	at sample.BrokenTest.up(MixedTest.java:14)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+</failure>
+  </testcase>
+  <testcase name="initializationError" classname="sample.BrokenTest" time="0.003">
+    <failure message="java.lang.IllegalStateException: no set-up" type="java.lang.IllegalStateException">java.lang.IllegalStateException: no set-up
+	at sample.BrokenTest.up(MixedTest.java:14)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+</failure>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

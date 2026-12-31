@@ -1,0 +1,7 @@
+{
+  "terminal": ["collected 2 items / 1 skipped", "2 passed, 1 skipped"],
+  "exit_code": 0,
+  "tests": { "total": 3, "passed": 2, "skipped": 1 },
+  "duration": true,
+  "note": "The whole file is one skipped test for the terminal and for JUnit. The JSON report has it only as a skipped collector; its summary says 2 and does not count it."
+}

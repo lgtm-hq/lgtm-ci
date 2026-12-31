@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0
+rootdir: /work
+plugins: cov-7.1.0, json-report-1.5.0, metadata-3.1.1, rerunfailures-16.7
+collected 2 items / 1 skipped
+
+tests/test_passed.py ..                                                  [100%]
+
+------------- generated xml file: /work/out/skipped-file/junit.xml -------------
+--------------------------------- JSON report ----------------------------------
+report saved to: /work/out/skipped-file/pytest-report.json
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_skipped_file.py:5: could not import 'a_module_nobody_has': No module named 'a_module_nobody_has'
+========================= 2 passed, 1 skipped in 0.02s =========================

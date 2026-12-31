@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="calc" time="0.001708" disabled="0" errors="0" tests="5" failures="2" skipped="2" timestamp="2026-12-30T08:23:02.122Z" hostname="host">
+		<testcase name="adds" time="0.000341" classname="calc" file="/work/js/node/a.test.js"/>
+		<testcase name="adds wrongly" time="0.000449" classname="calc" file="/work/js/node/a.test.js" failure="4 == 5">
+			<failure type="testCodeFailure" message="4 == 5">
+Error [ERR_TEST_FAILURE]: 4 == 5
+    at async Promise.all (index 0) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: 4 == 5
+      at TestContext.&lt;anonymous> (/work/js/node/a.test.js:5:35)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1950:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 4,
+    expected: 5,
+    operator: '==',
+    diff: 'simple'
+  }
+}
+			</failure>
+		</testcase>
+		<testcase name="skipped # hash" time="0.000038" classname="calc" file="/work/js/node/a.test.js">
+			<skipped type="skipped" message="reason"/>
+		</testcase>
+		<testcase name="todo fails" time="0.000084" classname="calc" file="/work/js/node/a.test.js" failure="1 == 2">
+			<skipped type="todo" message="later"/>
+			<failure type="testCodeFailure" message="1 == 2">
+[Error [ERR_TEST_FAILURE]: 1 == 2] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: 1 == 2
+      at TestContext.&lt;anonymous> (/work/js/node/a.test.js:7:52)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: '==',
+    diff: 'simple'
+  }
+}
+			</failure>
+		</testcase>
+		<testsuite name="nested" time="0.000118" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-30T08:23:02.122Z" hostname="host">
+			<testcase name="deep" time="0.000037" classname="calc.nested" file="/work/js/node/a.test.js"/>
+		</testsuite>
+	</testsuite>
+	<testsuite name="parent" time="0.000200" disabled="0" errors="0" tests="1" failures="1" skipped="0" timestamp="2026-12-30T08:23:02.123Z" hostname="host">
+		<testcase name="child" time="0.000057" classname="parent" file="/work/js/node/a.test.js" failure="child boom">
+			<failure type="testCodeFailure" message="child boom">
+Error [ERR_TEST_FAILURE]: child boom
+    at TestContext.&lt;anonymous> (/work/js/node/a.test.js:10:39) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: child boom
+      at TestContext.&lt;anonymous> (/work/js/node/a.test.js:10:67)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at TestContext.test (node:internal/test_runner/test:410:20)
+      at TestContext.&lt;anonymous> (/work/js/node/a.test.js:10:39)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Suite.postRun (node:internal/test_runner/test:1587:19)
+}
+			</failure>
+		</testcase>
+	</testsuite>
+	<testcase name="node/broken.test.js" time="0.069329" classname="test" file="/work/js/node/broken.test.js" failure="test failed">
+		<failure type="testCodeFailure" message="test failed">
+[Error: test failed] { code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', cause: 'test failed', exitCode: 1, signal: null }
+		</failure>
+	</testcase>
+	<testsuite name="hooked" time="0.000468" disabled="0" errors="0" tests="1" failures="1" skipped="0" timestamp="2026-12-30T08:23:02.127Z" hostname="host">
+		<testcase name="one" time="0.000000" classname="hooked" file="/work/js/node/hook.test.js" failure="test did not finish before its parent and was cancelled">
+			<failure type="cancelledByParent" message="test did not finish before its parent and was cancelled">
+[Error [ERR_TEST_FAILURE]: test did not finish before its parent and was cancelled] { code: 'ERR_TEST_FAILURE', failureType: 'cancelledByParent', cause: 'test did not finish before its parent and was cancelled' }
+			</failure>
+		</testcase>
+	</testsuite>
+	<!-- tests 9 -->
+	<!-- suites 3 -->
+	<!-- pass 2 -->
+	<!-- fail 4 -->
+	<!-- cancelled 1 -->
+	<!-- skipped 1 -->
+	<!-- todo 1 -->
+	<!-- duration_ms 85.344834 -->
+</testsuites>

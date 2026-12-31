@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="0.064" timestamp="2026-12-31T15:23:34.844599+00:00" hostname="host"><testcase classname="" name="tests.test_import_chain" time="0.000"><error message="collection failure">tests/test_import_chain.py:4: in &lt;module&gt;
+    raise KeyError("no such setting")
+E   KeyError: 'no such setting'
+
+The above exception was the direct cause of the following exception:
+tests/test_import_chain.py:6: in &lt;module&gt;
+    raise RuntimeError("the settings are broken") from error
+E   RuntimeError: the settings are broken</error></testcase></testsuite></testsuites>

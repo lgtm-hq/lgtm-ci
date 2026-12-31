@@ -53,7 +53,7 @@ def test_a_file_that_failed_without_a_failed_test_is_an_error() -> None:
     ids = [error.id for error in errors.tests]
     assert_that(ids).is_equal_to(["vitest/broken.test.js", "vitest/hook.test.js"])
     jest = samples.read(samples.FOLDER / "jest.json", "/work/js").tests.errors
-    assert_that(jest.tests[0].message).starts_with("Must use import to load ES Module")
+    assert_that(jest.tests[0].message).starts_with("    Must use import to load ES")
 
 
 @pytest.mark.parametrize(
@@ -92,3 +92,84 @@ def test_the_exit_code_explains_a_failure_of_the_tool_itself(
     assert_that(tests.counts.passed).is_equal_to(1)
     reason = "the tool reports a failure that the file does not explain"
     assert_that(tests.reason).is_equal_to(None if exit_code else reason)
+
+
+def test_the_line_of_an_error_outside_a_test_in_a_real_file() -> None:
+    """Jest names the file relative to its own root: ``after-ok.test.js:2:24``."""
+    errors = samples.read(samples.FOLDER / "jest-hooks.json").tests.errors
+    (error,) = errors.tests
+    assert_that(error.file).ends_with("after-ok.test.js")
+    assert_that((error.line, error.message)).is_equal_to((2, "    after boom"))
+
+
+def _broken(name: str, trace: str) -> dict[str, Any]:
+    """Return a file with a hook that broke outside its tests."""
+    test = {"status": "passed", "title": "fine", "fullName": "fine"}
+    message = f"  ● Test suite failed to run\n\n    boom\n\n      at {trace}\n"
+    return {
+        "name": name,
+        "status": "failed",
+        "message": message,
+        "assertionResults": [test],
+    }
+
+
+@pytest.mark.parametrize(
+    ("trace", "line"),
+    [
+        ("Object.<anonymous> (/work/a/x.test.js:3:24)", 3),
+        ("file:///work/a/x.test.js:4:1", 4),
+        ("Object.<anonymous> (a/x.test.js:5:1)", 5),
+        # The longest ending counts, also when a shorter one stands before it.
+        ("one (x.test.js:9:9)\n      at two (a/x.test.js:6:1)", 6),
+        # Both files could be meant.
+        ("Object.<anonymous> (x.test.js:7:1)", None),
+        # The other file, and files whose name only ends alike.
+        ("Object.<anonymous> (b/x.test.js:8:1)", None),
+        ("Object.<anonymous> (/other/work/a/x.test.js:8:1)", None),
+        ("Object.<anonymous> (old-a/x.test.js:8:1)", None),
+        ("Object.<anonymous> (no place)", None),
+    ],
+    ids=[
+        *("whole", "address", "relative", "longest", "either", "other"),
+        *("deeper", "alike", "none"),
+    ],
+)
+def test_two_files_of_one_name_never_swap_their_lines(
+    trace: str, line: int | None
+) -> None:
+    """No line is better than a wrong one."""
+    files = [_broken("/work/a/x.test.js", trace), _broken("/work/b/x.test.js", "z")]
+    totals = {"numTotalTests": 2, "numPassedTests": 2, "numFailedTests": 0}
+    totals |= {"numPendingTests": 0, "numTodoTests": 0, "numTotalTestSuites": 2}
+    totals |= {"numFailedTestSuites": 2, "numRuntimeErrorTestSuites": 2}
+    data = {**totals, "success": False, "testResults": files}
+    errors = samples.text("jest-json", data, "/work").tests.errors
+    found = {error.file: error.line for error in errors.tests}
+    assert_that(found).is_equal_to({"a/x.test.js": line, "b/x.test.js": None})
+
+
+def test_jest_retries_a_test_declared_to_fail() -> None:
+    """Jest 30 writes both fields when test.failing succeeds on a retry."""
+    case = {"status": "passed", "failing": True, "invocations": 2, "title": "twice"}
+    suite = {"name": "a.test.js", "assertionResults": [case]}
+    data = {"numTotalTests": 1, "testResults": [suite]}
+    tests = samples.text("jest-json", data).tests
+    assert_that(tests.counts.flaky).is_equal_to(1)
+    assert_that(tests.counts.total).is_equal_to(1)
+    retry = tests.flaky.tests[0]
+    assert_that((retry.id, retry.attempts, retry.reason)).is_equal_to(
+        ("twice", 2, "failing: true")
+    )
+
+
+@pytest.mark.parametrize("code", [None, 0])
+def test_an_empty_vitest_report_can_still_say_it_failed(code: int | None) -> None:
+    """A green or absent exit code cannot explain success: false."""
+    path = samples.RUNNERS / "vitest/no-tests/vitest-report.json"
+    tests = samples.read(path, exit_code=code).tests
+    assert_that(tests.state).is_equal_to(declare.TestsState.PARTIAL)
+    assert_that(tests.reason).contains("reports a failure")
+    assert_that(samples.read(path, exit_code=1).tests.state).is_equal_to(
+        declare.TestsState.NONE_FOUND
+    )

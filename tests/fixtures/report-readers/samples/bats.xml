@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites time="0.014">
+<testsuite name="more.bats" tests="5" failures="2" errors="0" skipped="1" time="0.014" timestamp="2026-12-30T08:31:48" hostname="host">
+    <testcase classname="more.bats" name="a # hash and \ back" time="0.003" />
+    <testcase classname="more.bats" name="in a helper" time="0.002">
+        <failure type="failure">(from function `helper&#39; in file more.bats, line 1,
+ in test file more.bats, line 4)
+  `helper&#39; failed</failure>
+    </testcase>
+    <testcase classname="more.bats" name="second try" time="0.003" />
+    <testcase classname="more.bats" name="skipped without reason" time="0">
+        <skipped></skipped>
+    </testcase>
+    <testcase classname="more.bats" name="prints" time="0.006">
+        <system-out>a note</system-out>
+        <failure type="failure">(in test file more.bats, line 11)
+  `@test &quot;prints&quot; { echo &quot;# a note&quot; &gt;&amp;3; run false; [ &quot;$status&quot; -eq 0 ]; }&#39; failed</failure>
+    </testcase>
+</testsuite>
+<testsuite name="setup.bats" tests="0" failures="0" errors="0" skipped="0" time="0" timestamp="2026-12-30T08:31:48" hostname="host">
+</testsuite>
+<testsuite name="setup_suite" tests="1" failures="1" errors="0" skipped="0" time="0" timestamp="2026-12-30T08:31:48" hostname="host">
+    <testcase classname="setup_suite" name="setup_file failed" time="0">
+        <failure type="failure">(from function `setup_file&#39; in test file setup.bats, line 1)
+  `setup_file() { echo &quot;no set-up&quot;; false; }&#39; failed
+no set-up</failure>
+    </testcase>
+</testsuite>
+</testsuites>

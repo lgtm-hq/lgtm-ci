@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="11" failures="5" errors="0" time="0.452">
+  <testsuite name="hooked" errors="0" failures="2" skipped="0" timestamp="2026-12-30T08:23:00" time="0.179" tests="2">
+    <testcase classname="hooked one" name="hooked one" time="0.001">
+      <failure>Error: hook boom
+    at Object.&lt;anonymous&gt; (/work/js/jest/hook.test.js:1:52)
+    at Promise.finally.completed (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1834:28)
+    at new Promise (&lt;anonymous&gt;)
+    at callAsyncCircusFn (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1774:10)
+    at _callCircusHook (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1136:40)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at _runTestsForDescribeBlockOnce (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:941:7)
+    at _runTestsForDescribeBlock (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:824:5)
+    at _runTestsForDescribeBlockOnce (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1003:11)
+    at _runTestsForDescribeBlock (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:824:5)
+    at run (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:789:3)
+    at runAndTransformResultsToJestFormat (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:2300:21)
+    at jestAdapter (/work/js/node_modules/jest-circus/build/runner.js:111:19)
+    at runTestInternal (/work/js/node_modules/jest-runner/build/testWorker.js:247:16)
+    at runTest (/work/js/node_modules/jest-runner/build/testWorker.js:315:7)
+    at Object.worker (/work/js/node_modules/jest-runner/build/testWorker.js:479:12)</failure>
+    </testcase>
+    <testcase classname="hooked two" name="hooked two" time="0">
+      <failure>Error: hook boom
+    at Object.&lt;anonymous&gt; (/work/js/jest/hook.test.js:1:52)
+    at Promise.finally.completed (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1834:28)
+    at new Promise (&lt;anonymous&gt;)
+    at callAsyncCircusFn (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1774:10)
+    at _callCircusHook (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1136:40)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at _runTestsForDescribeBlockOnce (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:941:7)
+    at _runTestsForDescribeBlock (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:824:5)
+    at _runTestsForDescribeBlockOnce (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1003:11)
+    at _runTestsForDescribeBlock (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:824:5)
+    at run (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:789:3)
+    at runAndTransformResultsToJestFormat (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:2300:21)
+    at jestAdapter (/work/js/node_modules/jest-circus/build/runner.js:111:19)
+    at runTestInternal (/work/js/node_modules/jest-runner/build/testWorker.js:247:16)
+    at runTest (/work/js/node_modules/jest-runner/build/testWorker.js:315:7)
+    at Object.worker (/work/js/node_modules/jest-runner/build/testWorker.js:479:12)</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="calc" errors="0" failures="3" skipped="1" timestamp="2026-12-30T08:23:00" time="0.186" tests="9">
+    <testcase classname="calc adds" name="calc adds" time="0.002">
+    </testcase>
+    <testcase classname="calc adds" name="calc adds" time="0">
+      <failure>Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 5
+Received: 4
+    at Object.toBe (/work/js/jest/a.test.js:3:36)
+    at Promise.finally.completed (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1834:28)
+    at new Promise (&lt;anonymous&gt;)
+    at callAsyncCircusFn (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1774:10)
+    at _callCircusTest (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1167:40)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at _runTestInContext (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1103:3)
+    at rerunTest (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:977:7)
+    at _runTestsForDescribeBlockOnce (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1033:5)
+    at _runTestsForDescribeBlock (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:824:5)
+    at _runTestsForDescribeBlockOnce (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1003:11)
+    at _runTestsForDescribeBlock (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:824:5)
+    at run (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:789:3)
+    at runAndTransformResultsToJestFormat (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:2300:21)
+    at jestAdapter (/work/js/node_modules/jest-circus/build/runner.js:111:19)
+    at runTestInternal (/work/js/node_modules/jest-runner/build/testWorker.js:247:16)
+    at runTest (/work/js/node_modules/jest-runner/build/testWorker.js:315:7)
+    at Object.worker (/work/js/node_modules/jest-runner/build/testWorker.js:479:12)</failure>
+    </testcase>
+    <testcase classname="calc later" name="calc later" time="0">
+    </testcase>
+    <testcase classname="calc is skipped" name="calc is skipped" time="0">
+      <skipped/>
+    </testcase>
+    <testcase classname="calc fails as declared" name="calc fails as declared" time="0">
+    </testcase>
+    <testcase classname="calc declared to fail, passes" name="calc declared to fail, passes" time="0">
+      <failure>Error: Failing test passed even though it was supposed to fail. Remove `.failing` to remove error.
+    at failing (/work/js/jest/a.test.js:7:8)
+    at _dispatchDescribe (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:626:26)
+    at describe (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:594:44)
+    at Object.describe (/work/js/jest/a.test.js:1:1)
+    at ModuleExecutor.exec (/work/js/node_modules/jest-runtime/build/index.js:3055:26)
+    at CjsLoader.loadModule (/work/js/node_modules/jest-runtime/build/index.js:440:36)
+    at CjsLoader.requireModule (/work/js/node_modules/jest-runtime/build/index.js:335:12)
+    at Runtime.requireModule (/work/js/node_modules/jest-runtime/build/index.js:4981:27)
+    at jestAdapter (/work/js/node_modules/jest-circus/build/runner.js:96:13)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at runTestInternal (/work/js/node_modules/jest-runner/build/testWorker.js:247:16)
+    at runTest (/work/js/node_modules/jest-runner/build/testWorker.js:315:7)
+    at Object.worker (/work/js/node_modules/jest-runner/build/testWorker.js:479:12)</failure>
+    </testcase>
+    <testcase classname="calc same title" name="calc same title" time="0.001">
+    </testcase>
+    <testcase classname="calc same title" name="calc same title" time="0">
+    </testcase>
+    <testcase classname=" second try" name=" second try" time="0">
+    </testcase>
+    <testcase classname=" never" name=" never" time="0">
+      <failure>Error: always
+more
+    at Object.&lt;anonymous&gt; (/work/js/jest/a.test.js:13:29)
+    at Promise.finally.completed (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1834:28)
+    at new Promise (&lt;anonymous&gt;)
+    at callAsyncCircusFn (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1774:10)
+    at _callCircusTest (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1167:40)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at _runTestInContext (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1103:3)
+    at rerunTest (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:977:7)
+    at _runTestsForDescribeBlockOnce (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:1033:5)
+    at _runTestsForDescribeBlock (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:824:5)
+    at run (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:789:3)
+    at runAndTransformResultsToJestFormat (/work/js/node_modules/jest-circus/build/jestAdapterInit.js:2300:21)
+    at jestAdapter (/work/js/node_modules/jest-circus/build/runner.js:111:19)
+    at runTestInternal (/work/js/node_modules/jest-runner/build/testWorker.js:247:16)
+    at runTest (/work/js/node_modules/jest-runner/build/testWorker.js:315:7)
+    at Object.worker (/work/js/node_modules/jest-runner/build/testWorker.js:479:12)</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

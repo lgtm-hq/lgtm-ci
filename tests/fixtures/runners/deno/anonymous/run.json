@@ -1,0 +1,9 @@
+{
+  "versions": "deno 2.9.10 (stable, release, aarch64-unknown-linux-gnu)",
+  "command": "deno test --coverage=cov2 lists_test.js && deno coverage cov2 --lcov --output=\"$OUT/lcov.info\" && deno coverage cov2 --detailed",
+  "exit_code": 0,
+  "files": {
+    "lcov.info": "1fc21c368dcdfd8496e7f94ef36caa521ec7b988940ec83c1b202b4726cdc7f1",
+    "terminal.txt": "ede9420a08b41d5134c23dfb919e2d141546491ab2180bcbebc111fbd2cc677a"
+  }
+}

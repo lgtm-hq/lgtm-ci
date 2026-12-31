@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import report_build as sample
 from assertpy import assert_that
-from report import codec, declare, measured, merge, model, tested
+from report import codec, declare, limits, measured, merge, model, render, tested, view
 
 THREE = ("1", "2", "3")
 
@@ -77,9 +77,36 @@ def test_an_outcome_a_shard_does_not_know_stays_unknown() -> None:
     assert_that(shards(parts).tests.counts.flaky).is_none()
     parts[1] = shard("2", sample.counted(1, flaky=2))
     assert_that(shards(parts).tests.counts.flaky).is_equal_to(2)
+    assert_that(shards(parts).tests.unreported).is_empty()
+    silent_part = limits.without_unknown(sample.counted(1), (declare.Unreported.FLAKY,))
+    parts[2] = shard("3", silent_part)
+    assert_that(shards(parts).tests.unreported).contains(declare.Unreported.FLAKY)
     known = [shard(name, sample.counted(1, flaky=0)) for name in THREE]
     assert_that(shards(known).tests.counts.flaky).is_equal_to(0)
     assert_that(shards(known[:2]).tests.counts.flaky).is_none()
+
+
+def test_what_one_shard_does_not_know_is_not_known_in_the_sum() -> None:
+    """The number and the names of the other shard would look like all there are."""
+    known = replace(
+        sample.counted(3, skipped=2),
+        skipped=tested.Named(
+            tests=(tested.Test(id="a"), tested.Test(id="b")), omitted=0
+        ),
+    )
+    gap = (declare.Unreported.SKIPPED,)
+    silent = limits.without_unknown(sample.counted(3), gap)
+    for order in ((known, silent), (silent, known)):
+        merged = shards(
+            [shard(str(i), part) for i, part in enumerate((*order, known), 1)]
+        )
+        assert_that(merged.tests.counts.passed).is_equal_to(9)
+        assert_that(merged.tests.counts.skipped).is_none()
+        assert_that(merged.tests.skipped).is_none()
+        report = render.render([view.Entry(record=merged, name="shards")])
+        assert_that(report).contains("🧮 Counted", "does not say which tests were skip")
+        for word in ("Skipped |", "Total"):
+            assert_that(report).does_not_contain(word)
 
 
 def test_a_missing_shard_makes_the_result_partial_and_is_named() -> None:
@@ -174,18 +201,6 @@ def test_too_many_files_are_refused_not_dropped() -> None:
         shards([shard(name, artifacts=files) for name in THREE])
 
 
-def test_a_conflict_in_a_replaced_attempt_does_not_matter() -> None:
-    """Only the attempt that counts must be clear, in any order."""
-    parts = [
-        shard("1"),
-        shard("1", sample.counted(4)),
-        shard("1", sample.counted(5), attempt=2),
-    ]
-    for order in permutations(parts):
-        jobs = collect(order)
-        assert_that(jobs.records[0].tests.counts.passed).is_equal_to(5)
-
-
 def timed(name: str, start: str | None, clock: str | None = "wall-clock") -> Any:
     """Return a shard that ran for ten seconds."""
     timing = model.Timing(
@@ -223,7 +238,7 @@ def test_shards_keep_exit_code_step_files_and_plan() -> None:
     """The first failure counts, and every file is listed."""
     file = model.Artifact(kind="tap", path="a.tap")
     step = model.FailedStep(name="Tests")
-    tests = replace(sample.counted(3), plan=tested.Plan(planned=4, reported=3))
+    tests = replace(sample.counted(3), plan=tested.Plan(planned=3, reported=3))
     parts = [
         shard("1", tests, exit_code=0, artifacts=(file,)),
         shard("2", tests, exit_code=2, artifacts=(file,), failed_step=step),
@@ -233,7 +248,7 @@ def test_shards_keep_exit_code_step_files_and_plan() -> None:
     assert_that(whole.exit_code).is_equal_to(2)
     assert_that(whole.failed_step).is_equal_to(step)
     assert_that(whole.artifacts).is_equal_to((file, file))
-    assert_that(whole.tests.plan).is_equal_to(tested.Plan(planned=12, reported=9))
+    assert_that(whole.tests.plan).is_equal_to(tested.Plan(planned=9, reported=9))
     assert_that(shards([parts[0], shard("2")]).exit_code).is_none()
 
 
@@ -286,17 +301,6 @@ def test_shards_of_a_coverage_job_and_without_a_run() -> None:
     assert_that(whole.run).is_none()
 
 
-def test_a_rerun_replaces_the_earlier_attempt() -> None:
-    """Only the job that ran again changes, whatever arrives first."""
-    failed = shard("2", sample.failing("t"))
-    again = shard("2", sample.counted(9), attempt=2)
-    for order in permutations([shard("1"), failed, shard("3"), again]):
-        whole = shards(order)
-        assert_that(whole.tests.counts.failed).is_equal_to(0)
-        assert_that(whole.tests.counts.passed).is_equal_to(15)
-        assert_that(whole.run.attempt).is_equal_to(2)
-
-
 def test_matrix_jobs_stay_separate_in_the_expected_order() -> None:
     """Nothing is added, and a job that did not report is listed."""
     names = ("3.9", "3.10", "3.11")
@@ -328,13 +332,17 @@ def test_a_failure_is_joined_only_when_id_and_message_are_equal() -> None:
     assert_that(merge.joined(parts, "errors")).is_empty()
 
 
-def test_a_cut_message_and_a_repeated_test_are_not_joined() -> None:
-    """What cannot be compared, or happened twice in one job, stays separate."""
-    cut = tested.Test(id="a", message="boo", cut=("message",))
-    named = tested.Named(tests=(cut,), omitted=0)
+@pytest.mark.parametrize(("cut", "entries"), [("id", 2), ("reason", 2), ("message", 1)])
+def test_a_cut_text_and_a_repeated_test(cut: str, entries: int) -> None:
+    """What cannot be compared, or happened twice in one job, stays separate.
+
+    Of a message all that is shown is compared, so equal ones are one entry.
+    """
+    test = tested.Test(id="a", message="boo", reason="r", cut=(cut,))
+    named = tested.Named(tests=(test,), omitted=0)
     tests = replace(sample.counted(1, 1), failed=named)
     parts = [sample.leg(name, THREE, tests) for name in ("1", "2")]
-    assert_that(merge.joined(parts)).is_length(2)
+    assert_that(merge.joined(parts)).is_length(entries)
     twice = [sample.leg("1", THREE, sample.failing("a", "a"))]
     assert_that(merge.joined(twice)).is_length(2)
 
@@ -475,3 +483,60 @@ def test_shards_with_other_choices_are_refused(about: str) -> None:
     }[about]
     with pytest.raises(merge.MergeError, match="the shards differ in"):
         shards([plain, replace(replace(plain, leg=two("2", tests).leg), **other)])
+
+
+def test_shards_must_agree_on_the_tested_commit() -> None:
+    """A missing commit cannot hide a conflict between two known commits."""
+    first, second = shard("1"), shard("2")
+    old = replace(first, run=replace(first.run, tested_commit="a" * 40))
+    current = replace(second, run=replace(second.run, tested_commit="b" * 40))
+    with pytest.raises(merge.MergeError, match="tested_commit"):
+        shards([old, shard("3"), current])
+    again = replace(first, run=replace(current.run, attempt=2))
+    whole = shards([again, current])
+    assert_that((whole.run.attempt, whole.run.tested_commit)).is_equal_to((2, "b" * 40))
+    assert_that(shards([again, current, shard("3")]).run.tested_commit).is_none()
+
+
+def test_a_shard_that_cannot_report_retries_keeps_known_failures_and_retries() -> None:
+    """A lower bound can already fail the rule, even without the last shard."""
+    names = tested.Named(tests=(tested.Test(id="twice", attempts=2),), omitted=0)
+    known = replace(sample.counted(1, flaky=1), flaky=names)
+    silent = replace(sample.counted(2), unreported=(declare.Unreported.FLAKY,))
+    parts = [
+        shard("1", sample.flaky_rule(known, "fail")),
+        shard("2", sample.flaky_rule(silent, "fail")),
+    ]
+    for last in ([], [shard("3", sample.flaky_rule(known, "fail"))]):
+        whole = shards(parts + last)
+        count = 1 + len(last)
+        assert_that(whole.tests.flaky_tests.verdict).is_equal_to(declare.Verdict.MISSED)
+        assert_that(whole.tests.flaky.tests).is_equal_to(names.tests * count)
+        assert_that(whole.tests.counts.total).is_equal_to(2 + 2 * count)
+        text = render.render(view.line_up([whole]))
+        assert_that(text.lower()).contains(
+            f"at least {count} test", f"on a retry (at least {count})"
+        )
+        assert_that(text).contains("twice", "🧮 Counted", f"| **at least {count}** |")
+        assert_that(text).contains("which other tests needed a retry")
+    failed = shards([shard("1", sample.failing("broken"))])
+    text = render.render(view.line_up([failed]))
+    assert_that(text).contains(
+        "At least 1 test failed", "Failed tests (at least 1)", "broken"
+    )
+
+
+def test_a_contradictory_plan_needs_a_partial_result() -> None:
+    """A record read from disk has to obey the same rule as the TAP stream."""
+    plan = tested.Plan(planned=2, reported=1)
+    tests = replace(
+        sample.counted(1),
+        plan=plan,
+        state=declare.TestsState.PARTIAL,
+        reason="one missing",
+    )
+    record = codec.plain(sample.record(tests))
+    assert_that(codec.build(record).tests).is_equal_to(tests)
+    record["tests"]["state"] = "counted"
+    with pytest.raises(codec.RecordError, match="plan"):
+        codec.build(record)

@@ -2,8 +2,7 @@
 """Bring the records of several jobs together (#2123).
 
 Matrix jobs stay separate. Shards are parts of one test run, so their counts are
-added. A re-run replaces the earlier attempt of the same job, and a job that did
-not report stays visible. The order in which records arrive never matters.
+added. A job that did not report stays visible. The order never matters.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ from .declare import (
 from .figures import judge_flaky
 from .measured import Coverage, Tool
 from .model import Claim, Disagreement, Leg, Record, Run, Timing
+from .readers.messages import compared
 from .tested import NAMED, Counts, Entry, Errors, FlakyRule, Named, Plan, Tests, most
 
 COMPARED = ("id", "message", "reason")
@@ -47,67 +47,49 @@ class Jobs:
 
 @dataclass(frozen=True)
 class Joined:
-    """One test and every job in which it ended the same way."""
+    """One test, the jobs in which it ended the same way, and how each has it."""
 
     test: Entry
     legs: tuple[str, ...]
+    each: tuple[Entry, ...] = ()
 
 
-def collect(records: Sequence[Record]) -> Jobs:
-    """Return the latest record of each job of one group.
-
-    Args:
-        records: Records of one matrix or one set of shards, all attempts.
-
-    Returns:
-        The jobs in the order of the expected members, and the missing ones.
-
-    Raises:
-        MergeError: When they are not of one run and one group.
-    """
+def collect(records: Sequence[Record], *, expected: Run | None = None) -> Jobs:
+    """Check group and run, then return the record of each expected job."""
     groups = {(_leg(d).group, _leg(d).group_name, _leg(d).members) for d in records}
     if len(groups) != 1:
         raise MergeError(f"expected records of one group, got {len(groups)}")
     for about in ("id", "server_url", "repository", "head_commit"):
         if len({getattr(d.run, about, None) for d in records}) > 1:
             raise MergeError(f"the records differ in run.{about}")
-    latest: dict[str, Record] = {}
-    for record in sorted(records, key=_attempt):
-        latest[_leg(record).leg_id] = record
+    by_job: dict[str, Record] = {}
     for record in records:
-        # Only the attempt that counts must be clear, so the order never matters.
-        leg, attempt = _leg(record).leg_id, _attempt(record)
-        if record != latest[leg] and attempt == _attempt(latest[leg]):
-            raise MergeError(f"two different records for {leg!r} in attempt {attempt}")
-    members = _leg(records[0]).members or tuple(sorted(latest))
+        if by_job.setdefault(_leg(record).leg_id, record) != record:
+            raise MergeError(f"two different records for {_leg(record).leg_id!r}")
+    commits = {d.run.tested_commit for d in records if d.run}
+    if _leg(records[0]).group is Group.SHARDS:
+        if expected and commits != {expected.tested_commit}:
+            raise MergeError("it is from another run or commit (run.tested_commit)")
+        if len(commits - {None}) > 1:
+            raise MergeError("the shards differ in run.tested_commit")
+    members = _leg(records[0]).members or tuple(sorted(by_job))
     return Jobs(
-        records=tuple(latest[leg] for leg in members if leg in latest),
-        missing=tuple(leg for leg in members if leg not in latest),
+        records=tuple(by_job[leg] for leg in members if leg in by_job),
+        missing=tuple(leg for leg in members if leg not in by_job),
     )
 
 
 def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Record:
-    """Add the shards of one test run up to one record.
+    """Combine the records of shards; MergeError when they do not fit together.
 
-    What one shard does not know, the whole does not know: a 0, "met", "measured",
-    a time or a plan needs the word of every shard. What is known to be bad stays:
-    the worst state and the first exit code that is not 0 win.
-
-    Args:
-        records: The records of the shards, all attempts.
-        coverage: Coverage of the merged raw files. Without it the figures of the
-            shards are left out: totals of shards overlap and cannot be added. The
-            thresholds stay and are judged here.
-
-    Returns:
-        One record. When a shard is missing or incomplete the reason of its tests
-        state names the shard.
-
-    Raises:
-        MergeError: When the records are not shards of one run, one tool and one
-            set of choices, or a sum breaks a limit of the record.
+    Missing shards stay visible. A threshold needs the merged raw coverage,
+    because adding shard totals could count the same source twice.
     """
-    jobs = collect(records)
+    return combine(collect(records), coverage)
+
+
+def combine(jobs: Jobs, coverage: Coverage | None) -> Record:
+    """Combine records that ``collect`` has checked."""
     parts, first = jobs.records, jobs.records[0]
     leg = _leg(first)
     if leg.group is not Group.SHARDS:
@@ -129,7 +111,12 @@ def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Recor
         **tools,
         run=_run(jobs),
         leg=Leg(leg_id=leg.group_name, key=leg.key) if leg.group_name else None,
-        timing=None if tests.reason else _timing(parts),
+        timing=(
+            _timing(parts)
+            if tests.state
+            in (TestsState.COUNTED, TestsState.NONE_FOUND, TestsState.NOT_A_TEST_JOB)
+            else None
+        ),
         exit_code=_exit_code(jobs),
         failed_step=next((p.failed_step for p in parts if p.failed_step), None),
         tests=tests,
@@ -146,8 +133,11 @@ def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Recor
 def joined(records: Sequence[Record], kind: str = "failed") -> tuple[Joined, ...]:
     """Name each test once with the jobs it belongs to.
 
-    Two entries are one only when id, message and reason are equal. A text that was
-    cut cannot be compared, so such an entry stays on its own.
+    Two entries are one only when id, message and reason are equal. In the message
+    numbers of threads and processes, addresses and temporary paths do not count; the
+    text of the first job is shown, marked as cut when that of any job was. An id or a
+    reason that was cut cannot be compared, so such an entry stays on its own. Of a cut
+    message the first 2,000 characters are compared: they are all that is shown.
 
     Args:
         records: Records of a matrix, from ``collect``.
@@ -162,13 +152,15 @@ def joined(records: Sequence[Record], kind: str = "failed") -> tuple[Joined, ...
         named: Named | Errors | None = getattr(record.tests, kind)
         seen: dict[tuple[object, ...], int] = {}
         for test in named.tests if named else ():
-            same = tuple(getattr(test, name, None) for name in COMPARED)
+            texts = {name: getattr(test, name, None) for name in COMPARED}
+            same = tuple((texts | {"message": compared(test.message)}).values())
             seen[same] = seen.get(same, 0) + 1
-            alone = leg if set(COMPARED) & set(test.cut) else None
+            alone = leg if {"id", "reason"} & set(test.cut) else None
             key = (*same, seen[same], alone)
-            legs = found[key].legs if key in found else ()
-            first = found[key].test if key in found else test
-            found[key] = Joined(test=first, legs=(*legs, leg))
+            known = found.get(key, Joined(test=test, legs=()))
+            cut = dict.fromkeys((*known.test.cut, *test.cut))
+            shown = replace(known.test, cut=tuple(cut))
+            found[key] = Joined(shown, (*known.legs, leg), (*known.each, test))
     return tuple(found.values())
 
 
@@ -210,7 +202,7 @@ def _tests(jobs: Jobs) -> Tests:
     if states == {TestsState.NOT_A_TEST_JOB}:
         fine = states
     reason = _gaps(jobs, parts, fine)
-    unknown = {name for part in tests for name in part.unknown}
+    unknown = {name for part in tests for name in part.unknown} - {"flaky"}
     counts = _counts(tests, unknown, whole=reason is None)
     state = TestsState.COUNTED if counts else tests[0].state
     if reason:
@@ -234,7 +226,7 @@ def _tests(jobs: Jobs) -> Tests:
         )
     return Tests(
         state=state,
-        reason=reason,
+        reason=Tests.notes(tests) if state is TestsState.COUNTED else reason,
         counts=counts,
         flaky_tests=rule,
         errors=_errors(tests),
@@ -361,7 +353,18 @@ def _run(jobs: Jobs) -> Run | None:
 
 def _exit_code(jobs: Jobs) -> int | None:
     """Return the first code that is not 0; 0 only when every shard gave it."""
-    codes = [part.exit_code for part in jobs.records]
+    some = any(part.tests.counts for part in jobs.records)
+    codes = [
+        part.exit_code
+        for part in jobs.records
+        if not (
+            some
+            and part.tool.name.casefold() == "pytest"
+            and part.tests.state is TestsState.NONE_FOUND
+            and not part.tests.errors
+            and part.exit_code == 5
+        )
+    ]
     known = not jobs.missing and None not in codes
     return next((code for code in codes if code), 0 if known else None)
 

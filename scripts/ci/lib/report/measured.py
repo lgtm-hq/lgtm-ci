@@ -11,12 +11,14 @@ from . import figures
 from .declare import (
     LONG,
     MAX_COUNT,
+    MAX_FILES,
     PERCENT,
     SHORT,
     CoverageState,
     MetricName,
     OnEmpty,
     Say,
+    Unmeasured,
     Verdict,
     refuse,
 )
@@ -34,7 +36,7 @@ class Tool:
 
 @dataclass(frozen=True, kw_only=True)
 class Metric:
-    """One coverage figure as the file gives it. A total of 0: not measured."""
+    """One coverage figure as the file gives it. A total of 0: the code has none."""
 
     covered: Annotated[int | None, Say("Covered", max=MAX_COUNT)] = None
     total: Annotated[int | None, Say("Total", max=MAX_COUNT)] = None
@@ -66,6 +68,10 @@ class Metrics:
     ] = None
 
 
+#: Code without any of these is no code. Of every other metric it may have none.
+ALWAYS = (MetricName.LINES, MetricName.LINES_AND_BRANCHES)
+
+
 @dataclass(frozen=True, kw_only=True)
 class Threshold:
     """A threshold of the caller and the verdict of the gate that judged it."""
@@ -80,8 +86,42 @@ class Threshold:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Coverage:
-    """The coverage: a state, the figures and the thresholds."""
+class RawFile:
+    """A coverage file of a shard, in the folder ``coverage`` beside the record."""
+
+    name: Annotated[str, Say("Its name in that folder", max=LONG, pattern=r"[^/\\]+")]
+    sha256: Annotated[str, Say("Its checksum", max=64, pattern=r"[0-9a-f]{64}")]
+
+
+@dataclass(frozen=True, kw_only=True)
+class NotMeasured:
+    """A file of the chosen folders that the figures say nothing true about."""
+
+    file: Annotated[str, Say("Path in the repository", max=LONG)]
+    why: Annotated[Unmeasured, Say("Why the tool could not measure it")]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Scope:
+    """Which files the figures are about, where the run itself chose them."""
+
+    files: Annotated[int, Say("Files the figures count", max=MAX_COUNT)]
+    not_measured: Annotated[
+        tuple[NotMeasured, ...],
+        Say("Files without a true figure; no lines are counted up", items=MAX_FILES),
+    ] = ()
+
+    @property
+    def said(self) -> str:
+        """Say how many files are not measured, for beside a percentage."""
+        number = len(self.not_measured)
+        noun = "file" if number == 1 else "files"
+        return f"{number} {noun} not measured" if number else ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class Measurement:
+    """What is known about the coverage, before anyone asks for a threshold."""
 
     state: Annotated[CoverageState, Say("What is known about the coverage")]
     reason: Annotated[str | None, Say("Why there is no figure", max=LONG)] = None
@@ -93,12 +133,17 @@ class Coverage:
     on_empty: Annotated[
         OnEmpty | None, Say("The caller's coverage-on-empty, where there is one")
     ] = None
-    thresholds: Annotated[
-        tuple[Threshold, ...], Say("Judged thresholds", items=len(MetricName))
+    left_out: Annotated[
+        tuple[MetricName, ...],
+        Say(
+            "Metrics the files hold that several files could not join; none "
+            "has a figure, and a threshold on one is not measured",
+            items=len(MetricName),
+        ),
     ] = ()
 
     def __post_init__(self) -> None:
-        """Check the state against the figures, and each verdict against its figure."""
+        """Check the state against the figures."""
         values = [self.figure(name) for name in MetricName]
         state = self.state
         refuse(
@@ -112,6 +157,59 @@ class Coverage:
         )
         explained = (CoverageState.MISSING, CoverageState.UNREADABLE)
         refuse(state in explained and not self.reason, f"{state} needs a reason")
+        refuse(
+            any(self.figure(name) for name in self.left_out),
+            "a metric that is left out has no figure",
+        )
+
+    def figure(self, name: MetricName) -> Metric | None:
+        """Return the figure of a metric, if the file holds it."""
+        metric: Metric | None = getattr(self.metrics, name.value, None)
+        return metric
+
+    def none_of(self, name: MetricName) -> bool:
+        """Tell whether the tool says that this code has none, such as no branch.
+
+        A reader hands on a total of 0 only where the tool counts it as complete.
+        """
+        metric = self.figure(name)
+        empty = metric is not None and metric.total == 0
+        return empty and name not in ALWAYS and self.state is CoverageState.MEASURED
+
+    def verdict(self, name: MetricName, minimum: str) -> Verdict:
+        """Judge a threshold. The one place where a gate gets its verdict.
+
+        Where there is no branch, no branch was missed.
+        """
+        if self.none_of(name):
+            return Verdict.MET
+        nothing = self.state is CoverageState.NOTHING_TO_MEASURE
+        if nothing and self.on_empty is OnEmpty.NOT_APPLICABLE:
+            return Verdict.SKIPPED
+        return figures.judge(self.figure(name), minimum)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Coverage(Measurement):
+    """The coverage: a state, the figures and the thresholds."""
+
+    thresholds: Annotated[
+        tuple[Threshold, ...], Say("Judged thresholds", items=len(MetricName))
+    ] = ()
+    raw_files: Annotated[
+        tuple[RawFile, ...],
+        Say(
+            "All files a shard's part is in; the job that adds them up needs each",
+            items=MAX_FILES,
+        ),
+    ] = ()
+    scope: Annotated[
+        Scope | None, Say("The files behind the figures; only shell coverage has it")
+    ] = None
+
+    def __post_init__(self) -> None:
+        """Check each verdict against its figure too."""
+        super().__post_init__()
         names = [threshold.metric for threshold in self.thresholds]
         refuse(len(set(names)) < len(names), "two thresholds for one metric")
         for threshold in self.thresholds:
@@ -120,18 +218,6 @@ class Coverage:
                 verdict is not threshold.verdict,
                 f"the verdict on {threshold.metric} contradicts its figure",
             )
-
-    def figure(self, name: MetricName) -> Metric | None:
-        """Return the figure of a metric, if the file holds it."""
-        metric: Metric | None = getattr(self.metrics, name.value, None)
-        return metric
-
-    def verdict(self, name: MetricName, minimum: str) -> Verdict:
-        """Judge a threshold. The one place where a gate gets its verdict."""
-        nothing = self.state is CoverageState.NOTHING_TO_MEASURE
-        if nothing and self.on_empty is OnEmpty.NOT_APPLICABLE:
-            return Verdict.SKIPPED
-        return figures.judge(self.figure(name), minimum)
 
     def judged(self, minimums: Mapping[MetricName, str]) -> Coverage:
         """Return this coverage with a verdict on each of the caller's thresholds."""

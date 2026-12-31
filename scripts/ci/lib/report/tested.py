@@ -19,6 +19,7 @@ from .declare import (
     TestsState,
     Unreported,
     Verdict,
+    bounded,
     refuse,
 )
 
@@ -78,7 +79,8 @@ class Entry:
     file: Annotated[str | None, Say("Path in the repository", max=LONG)] = None
     line: Annotated[int | None, Say("Line, from 1", min=1, max=MAX_COUNT)] = None
     message: Annotated[
-        str | None, Say("First line of the failure as written", max=LONG)
+        str | None,
+        Say("What the tool says about the failure, without the stack", max=LONG),
     ] = None
     cut: Annotated[
         tuple[str, ...],
@@ -221,6 +223,11 @@ class Tests(Counted):
         )
         explained = (TestsState.PARTIAL, TestsState.MISSING, TestsState.UNREADABLE)
         refuse(state in explained and not self.reason, f"{state} needs a reason")
+        if self.plan and self.plan.planned != self.plan.reported:
+            refuse(
+                state is not TestsState.PARTIAL,
+                "a mismatched plan needs partial results",
+            )
         for kind in NAMED:
             listed, count = getattr(self, kind), getattr(counts, kind, None)
             refuse(
@@ -245,11 +252,33 @@ class Tests(Counted):
             "flaky_tests: the verdict contradicts the count",
         )
 
+    def lower_bound(self, kind: str) -> bool:
+        """Tell when more failures or retries could be missing from the count."""
+        if self.state is TestsState.PARTIAL:
+            return kind in ("failed", "flaky", "errors")
+        return kind == "flaky" and Unreported.FLAKY in self.unreported
+
     @property
     def unknown(self) -> set[str]:
         """Return the counts the file does not tell."""
         names = {gap.value.replace("-", "_") for gap in self.unreported}
         return {name for name in names if getattr(self.counts, name, 0) is None}
+
+    @staticmethod
+    def notes(parts: Sequence[Tests]) -> str | None:
+        """Keep notes from counted shards and say how many shards had no tests."""
+        notes = [
+            part.reason
+            for part in parts
+            if part.state is TestsState.COUNTED and part.reason
+        ]
+        empty = sum(
+            part.state is TestsState.NONE_FOUND and not part.errors for part in parts
+        )
+        if empty:
+            noun = "shard" if empty == 1 else "shards"
+            notes.append(f"{empty} {noun} held no tests")
+        return bounded("; ".join(notes))[0] or None
 
     @staticmethod
     def gaps(parts: Sequence[Tests]) -> tuple[Unreported, ...]:

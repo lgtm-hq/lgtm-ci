@@ -1,0 +1,462 @@
+{
+  "config": {
+    "argv": [
+      "/usr/local/bin/node",
+      "/work/node_modules/.bin/playwright",
+      "test",
+      "account tests/messages"
+    ],
+    "configFile": "/work/playwright.config.js",
+    "rootDir": "/work/tests",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/work/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "/work/tests",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/work/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "",
+        "testDir": "/work/tests",
+        "snapshotDir": "/work/tests",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 30000,
+        "use": {},
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "webServer": [],
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "/work/out/messages/playwright-report.json"
+        }
+      ],
+      [
+        "junit",
+        {
+          "outputFile": "/work/out/messages/junit.xml"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.66.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "account tests/messages.spec.js",
+      "file": "account tests/messages.spec.js",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "loads the settings",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 2,
+                  "error": {
+                    "message": "Error: could not load",
+                    "stack": "Error: could not load\n    at /work/tests/account tests/messages.spec.js:5:9",
+                    "cause": {
+                      "message": "Error: missing key",
+                      "stack": "Error: missing key\n    at /work/tests/account tests/messages.spec.js:4:15",
+                      "cause": {
+                        "message": "Error: empty file",
+                        "stack": "Error: empty file\n    at /work/tests/account tests/messages.spec.js:4:49"
+                      }
+                    },
+                    "location": {
+                      "file": "/work/tests/account tests/messages.spec.js",
+                      "column": 9,
+                      "line": 5
+                    },
+                    "snippet": "  3 | test(\"loads the settings\", () => {\n  4 |   const why = new Error(\"missing key\", { cause: new Error(\"empty file\") });\n> 5 |   throw new Error(\"could not load\", { cause: why });\n    |         ^\n  6 | });\n  7 |\n  8 | test.describe(\"closed accounts\", () => {"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/tests/account tests/messages.spec.js",
+                        "column": 9,
+                        "line": 5
+                      },
+                      "message": "Error: could not load\n\n  3 | test(\"loads the settings\", () => {\n  4 |   const why = new Error(\"missing key\", { cause: new Error(\"empty file\") });\n> 5 |   throw new Error(\"could not load\", { cause: why });\n    |         ^\n  6 | });\n  7 |\n  8 | test.describe(\"closed accounts\", () => {\n    at /work/tests/account tests/messages.spec.js:5:9\n[cause]: Error: missing key\n    at /work/tests/account tests/messages.spec.js:4:15\n[cause]: Error: empty file\n    at /work/tests/account tests/messages.spec.js:4:49"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-31T16:41:08.682Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/test-results/account tests-messages-loads-the-settings/error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/tests/account tests/messages.spec.js",
+                    "column": 9,
+                    "line": 5
+                  }
+                },
+                {
+                  "workerIndex": 1,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 2,
+                  "error": {
+                    "message": "Error: could not load",
+                    "stack": "Error: could not load\n    at /work/tests/account tests/messages.spec.js:5:9",
+                    "cause": {
+                      "message": "Error: missing key",
+                      "stack": "Error: missing key\n    at /work/tests/account tests/messages.spec.js:4:15",
+                      "cause": {
+                        "message": "Error: empty file",
+                        "stack": "Error: empty file\n    at /work/tests/account tests/messages.spec.js:4:49"
+                      }
+                    },
+                    "location": {
+                      "file": "/work/tests/account tests/messages.spec.js",
+                      "column": 9,
+                      "line": 5
+                    },
+                    "snippet": "  3 | test(\"loads the settings\", () => {\n  4 |   const why = new Error(\"missing key\", { cause: new Error(\"empty file\") });\n> 5 |   throw new Error(\"could not load\", { cause: why });\n    |         ^\n  6 | });\n  7 |\n  8 | test.describe(\"closed accounts\", () => {"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/tests/account tests/messages.spec.js",
+                        "column": 9,
+                        "line": 5
+                      },
+                      "message": "Error: could not load\n\n  3 | test(\"loads the settings\", () => {\n  4 |   const why = new Error(\"missing key\", { cause: new Error(\"empty file\") });\n> 5 |   throw new Error(\"could not load\", { cause: why });\n    |         ^\n  6 | });\n  7 |\n  8 | test.describe(\"closed accounts\", () => {\n    at /work/tests/account tests/messages.spec.js:5:9\n[cause]: Error: missing key\n    at /work/tests/account tests/messages.spec.js:4:15\n[cause]: Error: empty file\n    at /work/tests/account tests/messages.spec.js:4:49"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 1,
+                  "startTime": "2026-12-31T16:41:08.989Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/test-results/account tests-messages-loads-the-settings-retry1/error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/tests/account tests/messages.spec.js",
+                    "column": 9,
+                    "line": 5
+                  }
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "55a59b87d91f41b4bf59-a7b9033377794c650e9f",
+          "file": "account tests/messages.spec.js",
+          "line": 3,
+          "column": 1
+        }
+      ],
+      "suites": [
+        {
+          "title": "closed accounts",
+          "file": "account tests/messages.spec.js",
+          "line": 8,
+          "column": 6,
+          "specs": [
+            {
+              "title": "are refused",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": 2,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 5,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m403\u001b[39m",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m403\u001b[39m\n    at /work/tests/account tests/messages.spec.js:11:20",
+                        "location": {
+                          "file": "/work/tests/account tests/messages.spec.js",
+                          "column": 20,
+                          "line": 11
+                        },
+                        "snippet": "   9 |   test(\"are refused\", () => {\n  10 |     const status = 403;\n> 11 |     expect(status).toBe(200);\n     |                    ^\n  12 |   });\n  13 |\n  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/tests/account tests/messages.spec.js",
+                            "column": 20,
+                            "line": 11
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m403\u001b[39m\n\n   9 |   test(\"are refused\", () => {\n  10 |     const status = 403;\n> 11 |     expect(status).toBe(200);\n     |                    ^\n  12 |   });\n  13 |\n  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {\n    at /work/tests/account tests/messages.spec.js:11:20"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-31T16:41:09.302Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/test-results/account tests-messages-closed-accounts-are-refused/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/tests/account tests/messages.spec.js",
+                        "column": 20,
+                        "line": 11
+                      }
+                    },
+                    {
+                      "workerIndex": 3,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 5,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m403\u001b[39m",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m403\u001b[39m\n    at /work/tests/account tests/messages.spec.js:11:20",
+                        "location": {
+                          "file": "/work/tests/account tests/messages.spec.js",
+                          "column": 20,
+                          "line": 11
+                        },
+                        "snippet": "   9 |   test(\"are refused\", () => {\n  10 |     const status = 403;\n> 11 |     expect(status).toBe(200);\n     |                    ^\n  12 |   });\n  13 |\n  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/tests/account tests/messages.spec.js",
+                            "column": 20,
+                            "line": 11
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m403\u001b[39m\n\n   9 |   test(\"are refused\", () => {\n  10 |     const status = 403;\n> 11 |     expect(status).toBe(200);\n     |                    ^\n  12 |   });\n  13 |\n  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {\n    at /work/tests/account tests/messages.spec.js:11:20"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-12-31T16:41:09.628Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/test-results/account tests-messages-closed-accounts-are-refused-retry1/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/tests/account tests/messages.spec.js",
+                        "column": 20,
+                        "line": 11
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "55a59b87d91f41b4bf59-3908408d91cd3c96c7be",
+              "file": "account tests/messages.spec.js",
+              "line": 9,
+              "column": 3
+            },
+            {
+              "title": "an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have",
+              "ok": false,
+              "tags": [],
+              "tests": [
+                {
+                  "timeout": 30000,
+                  "annotations": [],
+                  "expectedStatus": "passed",
+                  "projectId": "",
+                  "projectName": "",
+                  "results": [
+                    {
+                      "workerIndex": 4,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 5,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m\n    at /work/tests/account tests/messages.spec.js:16:20",
+                        "location": {
+                          "file": "/work/tests/account tests/messages.spec.js",
+                          "column": 20,
+                          "line": 16
+                        },
+                        "snippet": "  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {\n  15 |     const status = 404;\n> 16 |     expect(status).toBe(200);\n     |                    ^\n  17 |   });\n  18 | });\n  19 |"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/tests/account tests/messages.spec.js",
+                            "column": 20,
+                            "line": 16
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m\n\n  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {\n  15 |     const status = 404;\n> 16 |     expect(status).toBe(200);\n     |                    ^\n  17 |   });\n  18 | });\n  19 |\n    at /work/tests/account tests/messages.spec.js:16:20"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 0,
+                      "startTime": "2026-12-31T16:41:09.916Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/test-results/account tests-messages-clo-3f302-r-role-that-person-may-have/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/tests/account tests/messages.spec.js",
+                        "column": 20,
+                        "line": 16
+                      }
+                    },
+                    {
+                      "workerIndex": 5,
+                      "parallelIndex": 0,
+                      "status": "failed",
+                      "duration": 5,
+                      "error": {
+                        "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m",
+                        "stack": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m\n    at /work/tests/account tests/messages.spec.js:16:20",
+                        "location": {
+                          "file": "/work/tests/account tests/messages.spec.js",
+                          "column": 20,
+                          "line": 16
+                        },
+                        "snippet": "  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {\n  15 |     const status = 404;\n> 16 |     expect(status).toBe(200);\n     |                    ^\n  17 |   });\n  18 | });\n  19 |"
+                      },
+                      "errors": [
+                        {
+                          "location": {
+                            "file": "/work/tests/account tests/messages.spec.js",
+                            "column": 20,
+                            "line": 16
+                          },
+                          "message": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m200\u001b[39m\nReceived: \u001b[31m404\u001b[39m\n\n  14 |   test(\"an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have\", () => {\n  15 |     const status = 404;\n> 16 |     expect(status).toBe(200);\n     |                    ^\n  17 |   });\n  18 | });\n  19 |\n    at /work/tests/account tests/messages.spec.js:16:20"
+                        }
+                      ],
+                      "stdout": [],
+                      "stderr": [],
+                      "retry": 1,
+                      "startTime": "2026-12-31T16:41:10.233Z",
+                      "annotations": [],
+                      "attachments": [
+                        {
+                          "name": "error-context",
+                          "contentType": "text/markdown",
+                          "path": "/work/test-results/account tests-messages-clo-3f302-r-role-that-person-may-have-retry1/error-context.md"
+                        }
+                      ],
+                      "errorLocation": {
+                        "file": "/work/tests/account tests/messages.spec.js",
+                        "column": 20,
+                        "line": 16
+                      }
+                    }
+                  ],
+                  "status": "unexpected"
+                }
+              ],
+              "id": "55a59b87d91f41b4bf59-2419fad5ba65a21f02f9",
+              "file": "account tests/messages.spec.js",
+              "line": 14,
+              "column": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-31T16:41:08.333Z",
+    "duration": 1933.8,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 3,
+    "flaky": 0
+  }
+}

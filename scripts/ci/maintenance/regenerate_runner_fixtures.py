@@ -71,6 +71,9 @@ VOLATILE = (
     ),
     re.compile(r"\b\d\d:\d\d:\d\d\b|(?<![0-9a-f])\d{13,}(?:\.\d+)?(?![0-9a-f])"),
     re.compile(r"\b\d+(?:\.\d+)?\s?(?:ns|µs|us|ms|s|sec|seconds?)\b"),
+    # Minitest's speed, and the clock Dart's test runner puts before each line.
+    re.compile(r"\b\d+(?:\.\d+)? (?:runs|assertions)/s"),
+    re.compile(r"^\d\d:\d\d(?= \+\d)", re.MULTILINE),
     re.compile(r"\(node:\d+\)|\(\d{4,}\)"),
     re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"),
     re.compile(r"(\bhost-)[0-9a-f]{1,8}\b"),

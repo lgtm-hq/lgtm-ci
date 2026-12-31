@@ -1,0 +1,20 @@
+running 2 tests from ./calc_test.js
+adds ... ok (426µs)
+divides ... ok (103µs)
+
+ok | 2 passed | 0 failed (7ms)
+
+| File      | Branch % | Function % | Line % |
+| --------- | -------- | ---------- | ------ |
+| calc.js   |     50.0 |       66.7 |   68.8 |
+| All files |     50.0 |       66.7 |   68.8 |
+Lcov coverage report has been generated at file:///work/cov/lcov.info
+HTML coverage report has been generated at file:///work/cov/html/index.html
+Lcov coverage report has been generated at file:///work/out/passed/lcov.info
+cover file:///work/calc.js ... 68.750% (11/16)
+   8 |     throw new Error("division by zero");
+   9 |   }
+-----|-----
+  13 | export function unused(value) {
+  14 |   return value * 2;
+  15 | }

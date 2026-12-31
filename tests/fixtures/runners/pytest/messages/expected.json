@@ -1,0 +1,20 @@
+{
+  "terminal": [
+    "4 failed, 1 error in",
+    "tests/test_messages.py:8: ValueError",
+    "tests/test_messages.py:37: ValueError"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 0, "failed": 4, "errors": 1, "total": 5 },
+  "failed": [
+    { "id": "tests/test_messages.py::test_time_of_day", "file": "tests/test_messages.py", "line": 8 },
+    { "id": "tests/test_messages.py::test_many_lines", "file": "tests/test_messages.py", "line": 13 },
+    { "id": "tests/test_messages.py::test_long_line", "file": "tests/test_messages.py", "line": 18 },
+    { "id": "tests/test_messages.py::test_two_errors", "file": "tests/test_messages.py", "line": 37 }
+  ],
+  "errors": [
+    { "id": "tests/test_messages.py::test_set_up", "file": "tests/test_messages.py", "line": 24 }
+  ],
+  "duration": true,
+  "note": "The error is in the set-up of test_set_up, which did not run. The last failure has two places, 35 and 37; the test ended with the second one."
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites time="0.047">
+<testsuite name="output.bats" tests="2" failures="2" errors="0" skipped="0" time="0.047" timestamp="2026-12-31T10:22:05" hostname="host">
+    <testcase classname="output.bats" name="divides by zero" time="0.029">
+        <failure type="failure">(from function `assert_success&#39; in file /opt/bats-assert/src/assert_success.bash, line 45,
+ in test file tests/output.bats, line 10)
+  `assert_success&#39; failed
+
+-- command failed --
+status : 1
+output : division by zero
+--</failure>
+    </testcase>
+    <testcase classname="output.bats" name="prints before it fails" time="0.018">
+        <failure type="failure">(in test file tests/output.bats, line 15)
+  `false&#39; failed
+first
+
+  third, indented</failure>
+    </testcase>
+</testsuite>
+</testsuites>
