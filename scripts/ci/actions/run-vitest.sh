@@ -13,6 +13,9 @@
 #   COVERAGE_FORMAT - Coverage output format: json, lcov, html (default: json)
 #   EXTRA_ARGS - Additional arguments to pass to vitest
 #   WORKING_DIRECTORY - Directory to run tests in
+#   LGTM_CI_COVERAGE_SUMMARY - Where the caller reads the summary. At
+#                              coverage/coverage-summary.json vitest gets that folder;
+#                              empty or another file: its config decides
 #
 # Test tooling is a consumer prerequisite: vitest (and a coverage provider
 # when COVERAGE=true) must already be in the installed tree. The setup step
@@ -89,16 +92,16 @@ run)
 
 		# Add user-selected reporter in addition to json-summary
 		case "$COVERAGE_FORMAT" in
-		json)
-			# json-summary already added above
-			;;
-		lcov)
-			VITEST_ARGS+=("--coverage.reporter=lcov")
-			;;
-		html)
-			VITEST_ARGS+=("--coverage.reporter=html")
-			;;
+		lcov | html) VITEST_ARGS+=("--coverage.reporter=${COVERAGE_FORMAT}") ;;
 		esac
+
+		# The workflow reads one place, so vitest writes there, whatever root or
+		# reportsDirectory its config has (#2207). Vitest deletes that folder
+		# first, so one that exists is never given to it: it may hold sources.
+		if [[ "${LGTM_CI_COVERAGE_SUMMARY:-}" == coverage/coverage-summary.json &&
+			! -e coverage && ! -L coverage && "$EXTRA_ARGS" != *--coverage.reportsDirectory* ]]; then
+			VITEST_ARGS+=("--coverage.reportsDirectory=${PWD}/coverage")
+		fi
 	fi
 
 	# Add extra args

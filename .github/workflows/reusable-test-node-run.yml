@@ -28,7 +28,11 @@ on:
         type: string
         default: "."
       coverage:
-        description: "Whether to collect coverage"
+        description: >-
+          Whether to collect coverage. Vitest writes the report to coverage/ in
+          working-directory, whatever its configuration says. Your own folder counts when
+          coverage-summary-file or extra-args names it, when post-test-command is set, or
+          when coverage/ exists already
         required: false
         type: boolean
         default: false
@@ -1681,6 +1685,9 @@ jobs:
           COVERAGE_FORMAT: ${{ inputs.coverage-format }}
           EXTRA_ARGS: ${{ inputs.extra-args }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          # Where the record reads the coverage: Vitest is told to write it there. A
+          # command after the tests may use the report where the project puts it (#2207).
+          LGTM_CI_COVERAGE_SUMMARY: ${{ inputs.post-test-command == '' && inputs.coverage-summary-file || '' }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
         continue-on-error: true
       - name: Run post-test command
