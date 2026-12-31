@@ -716,9 +716,6 @@ _install_shard2_body() {
 	assert_output --partial "The test report could not be read"
 }
 
-
-
-
 @test "merge-playwright-reports merge: with a failed test job, a malformed report from a leg that ran stays an error" {
 	# Shard 1 died before writing results (missing: a warning). Shard 2 ran and
 	# uploaded a report without statistics: an independent defect, which must not be excused as fallout (#1474).

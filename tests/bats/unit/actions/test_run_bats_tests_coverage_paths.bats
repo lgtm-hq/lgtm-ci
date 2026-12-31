@@ -188,6 +188,3 @@ run_coverage() {
 		fi
 	done
 }
-
-
-

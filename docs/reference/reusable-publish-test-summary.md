@@ -9,13 +9,13 @@
 ## Guides and examples
 
 - [Documentation site quality](../contract/site-quality.md)
-- [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
 - [Pages coverage HTML inputs (`reusable-test-node`)](../guides/node-coverage.md)
 - [Permissions by mode](../contract/permissions.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Read-only variants](../guides/read-only.md)
 - [Runner pinning](../guides/runners.md)
+- [Test summary without results (#1787)](../guides/test-summary.md)
 - [Tests](../guides/testing.md)
 - [The commands that write a record and a report (#2123)](../contract/results-v2-commands.md)
 

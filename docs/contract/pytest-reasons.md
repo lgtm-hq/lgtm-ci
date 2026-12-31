@@ -3,18 +3,16 @@
 <!-- Begin guidance -->
 
 pytest-json-report (1.5.0) does not keep pytest's `report.wasxfail`, the
-reason of an expected failure, so the pytest parser (`pytest_results_v1` in
-`scripts/ci/lib/testing/parse/pytest.sh`, the parse step of `run-pytest.sh`)
-reads each listed test's reason from the first of these sources that has one:
+reason of an expected failure, so [the record](results-v2.md) takes each listed test's
+reason from the first of these sources that has one:
 
-1. **The JUnit report of the same run** (`JUNIT_FILE`, the third argument of
-   `pytest_results_v1`): the `message` of the test's
+1. **The JUnit report of the same run** (`JUNIT_FILE`): the `message` of the test's
    `<skipped type="pytest.xfail">`, found by pytest's JUnit `classname` and
    `name` for the JSON test id (#1686). It is used when the report is
    readable and has a non-empty reason for the test: a bare
    `@pytest.mark.xfail` or `reason=""` keeps the JSON reason (the exception
    raised). A report that exists but cannot be read is ignored as a whole,
-   and the parse step says so in one log line.
+   and the log says so in one line.
 2. **A stage `wasxfail` string** in the JSON report, which pytest-json-report
    writes only when the project's conftest hook below adds it.
 3. **The xfailed stage's `crash.message`**: for `pytest.xfail("...")` and
@@ -33,7 +31,7 @@ before the caller's arguments, so nothing the caller writes (a `--`, for
 example, after which pytest reads every word as a path) changes how they
 parse. The step creates a directory under `RUNNER_TEMP` (falling back to
 `TMPDIR`, then `/tmp`) and writes the file path as its `junit-file` output,
-and the parse step reads it as `JUNIT_FILE`. The file is not uploaded. It
+and the step that writes the record reads it as `JUNIT_FILE`. The file is not uploaded. It
 logs one line when it does: `run-pytest: added --junitxml=<path> to show
 expected-failure reasons (set junit-reasons: false to turn this off)`. The
 `junit-reasons` input (action and reusable, default on) turns the added
@@ -69,7 +67,7 @@ Then:
 - **No mention anywhere:** the run adds its report as above.
 - **Only plain `--junitxml`/`--junit-xml` options** in the arguments,
   `PYTEST_ADDOPTS` or their argfiles, before any `--`: the run adds nothing and
-  the parse step reads the caller's file, at the path of the last such
+  the record takes the caller's file, at the path of the last such
   option (resolved as pytest resolves it: `~` and `$VAR` expanded, relative
   to the working directory). It is read when it did not exist before the run,
   or when the run made it newer than its own earlier timestamp. For a
@@ -101,7 +99,7 @@ JUnit family alone. Moving the run's options to the front of
 pytest finds its configuration from the arguments. Setting `--rootdir`
 alone does not make pytest read an ini file in that directory.
 
-**Projects that run pytest themselves** and call the parser directly can pass
+**Projects that run pytest themselves** and use the action `pytest-results` can pass
 their own JUnit report as `JUNIT_FILE`, or add this hook to the root
 `conftest.py` so the JSON report keeps the reason (source 2 above):
 
@@ -122,7 +120,7 @@ def pytest_json_runtest_stage(report):
 
 `pytest_json_runtest_stage` is a first-result hook: pytest-json-report's own
 implementation builds the stage dictionary, and a plain implementation that
-returns a dictionary replaces it, losing the stage `outcome` the parser needs.
+returns a dictionary replaces it, losing the stage `outcome` the reader needs.
 The wrapper adds one field to the dictionary that implementation built.
 `optionalhook=True` keeps pytest from stopping with "unknown hook
 'pytest_json_runtest_stage'" in a run where pytest-json-report is not loaded.
@@ -149,66 +147,12 @@ def pytest_json_runtest_stage(report):
         stage["wasxfail"] = reason
 ```
 
-## Who reads what
-
-- **Aggregate jobs** (`python` / `rust` / `node`): always download this call's
-  documents, by exact name for a single version
-  (`<prefix>-results-<version>`, so two single-version siblings on different
-  versions stay invisible to each other) or by `<prefix>-results-*` with the
-  by-name matrix check for a multi-version call (#803). The workflow-level
-  `tests-passed` / `tests-failed` / `tests-total` / `tests-xfailed` /
-  `tests-xpassed` (#1702) / `coverage-percent` / `passed` outputs are the
-  aggregate's, for a single version and a matrix
-  alike. The shell reusable's two paths (single job, sharded aggregate) each
-  write and upload the document themselves.
-- **`reusable-publish-test-summary.yml`**: new inputs
-  `results-artifact-pattern` and `results-expected-count`. When the pattern
-  is set the job downloads the documents and renders the totals comment from
-  them; a missing, miscounted or malformed document fails the job rather than
-  posting an empty comment. Without the pattern the `tests-*` /
-  `coverage-percent` inputs render as before (direct callers are unaffected).
-  The rich coverage path (`rich-coverage-comment`) is unchanged.
-- **`reusable-required-check.yml`**: optional `results-artifact-pattern` /
-  `results-expected-count`. When set, the gate downloads the documents and
-  fails unless every one validates and reports `status: passed`, on top of
-  the `upstream-result` / `passed-output` checks.
-- **`reusable-coverage.yml`**: `coverage-percent` output and the fallback
-  totals comment come from the document the coverage job writes.
-
-## Conformance
-
-`tests/bats/unit/lib/testing/test_results_contract.bats` runs every parser
-fixture under `tests/fixtures/{pytest,vitest,playwright,junit,rust,security}`
-through its wrapper and the schema, plus negative fixtures under
-`tests/fixtures/results/`. The validator is a small jq interpreter of the
-schema file itself (`type`, `properties`, `required`, `additionalProperties`,
-`enum`, `minimum` / `maximum`, `minLength` / `maxLength` (characters),
-`pattern`, `items`, `maxItems`, local `$ref` without siblings); the whole
-schema file is preflighted before every validation, so any other keyword
-anywhere in it is a hard error and the schema cannot grow a construct that
-silently validates nothing. This was chosen over pinning a JSON Schema CLI
-under the `versions.env` digest pattern (#1113): the contract
-is one flat object, jq is already on every runner and in every tooling
-checkout, and a pinned validator would have added a download plus two digests
-to every test job for a check that takes ten lines of jq. Should v2 need
-`oneOf` or formats, pin a validator then.
-
-A consumer can validate its own run with the same library:
-
-```bash
-source .lgtm-ci-tooling/scripts/ci/lib/testing/results.sh
-results_v1_validate results-download/python-results-3.12/results.json
-```
-
 <!-- End guidance -->
 
 <!-- Generated by scripts/ci/docs/render_workflows.py. -->
 
 ## Workflow reference
 
-- [`reusable-coverage`](../reference/reusable-coverage.md)
-- [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
-- [`reusable-required-check`](../reference/reusable-required-check.md)
 - [`reusable-test-python`](../reference/reusable-test-python.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)

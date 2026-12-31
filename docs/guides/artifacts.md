@@ -2,11 +2,12 @@
 
 <!-- Begin guidance -->
 
-`actions/upload-artifact` v4+ rejects a second upload of an existing name with
-`409 Conflict`. Every artifact upload in a reusable workflow therefore sets
-`overwrite: true`, so a caller that invokes the same reusable twice in one run
-(a bounded retry, or two legs of a fan-out) publishes the latest attempt rather
-than failing — the latest attempt is authoritative.
+GitHub keeps two artifacts when a name is uploaded twice in a run, although
+`actions/upload-artifact` promises `409 Conflict`, and a download by name takes
+one of them without a word. Every artifact upload in a reusable workflow
+therefore sets `overwrite: true`, so that a job that runs again leaves its latest
+one. Only the test records do it another way, see
+[below](#calling-a-language-test-reusable-twice-in-one-run-1091).
 
 Report-style convenience artifacts (link reports, validation reports, audit
 comment payloads, test-summary coverage payloads, debug Playwright/TAP output)
@@ -25,8 +26,7 @@ disambiguate further:
 | ---------------------------------- | --------------------------- | ---------------------------- |
 | `reusable-link-check.yml`          | `link-report-artifact-name` | `lychee-report`              |
 | `reusable-site-quality.yml`        | `link-report-artifact-name` | `site-lychee-report`         |
-| `reusable-test-node.yml`           | `coverage-artifact-name`    | `<artifact-prefix>-coverage` |
-| `reusable-test-node-custom.yml`    | `coverage-artifact-name`    | `<artifact-prefix>-coverage` |
+| `reusable-site-quality.yml`        | `artifact-prefix`           | `site-tests`                 |
 | `reusable-test-e2e-playwright.yml` | `report-artifact-name`      | `playwright-report-<run_id>` |
 | `reusable-test-e2e.yml`            | `report-artifact-name`      | `e2e-report-<run_id>`        |
 | `reusable-coverage.yml`            | `coverage-artifact-name`    | `coverage-report`            |
@@ -55,13 +55,13 @@ from #803 and the summary-comment handoff are built from it:
 
 <!-- markdownlint-disable MD013 -->
 
-| Workflow                        | Default prefix | Artifacts (`<p>` = prefix)                                                                          |
-| ------------------------------- | -------------- | --------------------------------------------------------------------------------------------------- |
-| `reusable-test-python.yml`      | `python`       | `<p>-coverage`, `<p>-results-<version>`                                                             |
-| `reusable-test-node.yml`        | `node`         | `<p>-coverage`, `<p>-coverage-<version>`, `<p>-results-<version>`, `<p>-build-<version>`            |
-| `reusable-test-node-custom.yml` | `node_custom`  | `<p>-coverage`                                                                                      |
-| `reusable-rust-test.yml`        | `rust`         | `<p>-coverage-lcov`, `<p>-results-<toolchain>`                                                      |
-| `reusable-test-shell.yml`       | `shell`        | `<p>-test-results`, `<p>-coverage`; sharded: `<p>-{test-results,coverage}-<comment-marker>-shard-N` |
+| Workflow                        | Default prefix | Artifacts (`<p>` = prefix)                                                                                               |
+| ------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `reusable-test-python.yml`      | `python`       | `<p>-coverage`, `<p>-results-<version>`                                                                                  |
+| `reusable-test-node.yml`        | `node`         | `<p>-coverage-<version>`, `<p>-results-<version>`, `<p>-build-<version>`                                                 |
+| `reusable-test-node-custom.yml` | `node_custom`  | `<p>-results-<version>`                                                                                                  |
+| `reusable-rust-test.yml`        | `rust`         | `<p>-results-<toolchain>`                                                                                                |
+| `reusable-test-shell.yml`       | `shell`        | `<p>-results-tests`, `<p>-test-results`, `<p>-coverage`; sharded: `<p>-{test-results,coverage}-<comment-marker>-shard-N` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -100,13 +100,12 @@ jobs:
       artifact-prefix: worker # worker-coverage, worker-results-3.12
 ```
 
-The Node variants keep `coverage-artifact-name` as an escape hatch for a name
-outside the scheme; empty (the default) resolves to `<artifact-prefix>-coverage`
-at both the upload and the summary publisher, so an explicitly empty value no
-longer suppresses the rich coverage comment (use `coverage: false` for that).
-Two calls that both keep the default prefix
-still share names: isolation is only as good as the prefixes the caller
-passes. `pages-coverage-artifact-name`
+Two calls that keep the same prefix share names. For the test records that is an error: both
+results stay, and every job that collects them finds two with one name and is red, also after a re-run
+([which results count](../contract/results-v2-accepted.md), also for the few cases in which nobody
+can see it). Give each call its own name, or set
+`results-expected-count`. The other artifacts are replaced without a word: isolation
+is only as good as the prefixes the caller passes. `pages-coverage-artifact-name`
 is not derived from the prefix (its default is a published Pages contract, see
 above) and stays a per-call input of its own.
 

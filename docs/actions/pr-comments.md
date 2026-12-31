@@ -408,78 +408,27 @@ Generate a formatted PR comment from Playwright test results.
 **Outputs:** `comment-body`, `total-tests`, `passed-tests`, `failed-tests`,
 `skipped-tests`, `success`.
 
-A report's top-level `errors` list (Playwright writes it for a global setup
-or configuration failure, a crash outside a test, or "No tests found") makes
-the result ❌ FAILED with `success=false`, never PASSED or NO TESTS; an
-`errors` value that is not a list, `null` included, is unreadable. Whenever
-the report has `suites`, with or without `stats`, a suite whose
-`suites`/`specs` is not a list, a spec without a `tests` list, a spec with
-`ok: false` and no failed test, a test without a recognised status, or more
-failed tests listed than `stats` counts makes the result ⚠️ UNKNOWN (#1692).
+The comment is [the report of every test run](../contract/test-summaries.md#what-the-comment-says).
+A global error, such as a failed setup, makes it red. A report that contradicts itself has no
+numbers, and `success` is `false`.
 
 ## generate-coverage-comment
 
-Generate a formatted PR comment from code coverage results.
+Write the report of a coverage file as a comment's text.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/generate-coverage-comment@<sha> # vX.Y.Z
   with:
     coverage-file: "coverage/coverage-summary.json"
-    format: "auto" # 'istanbul', 'coverage-py', 'lcov', or 'auto'
     threshold-lines: "80"
     threshold-branches: "70"
 ```
 
-**Outputs:** `comment-body`, `lines-coverage`, `branches-coverage`,
-`functions-coverage`, `passed`. Supports Istanbul (JS), coverage.py
-(Python), and LCOV formats. LCOV has no statement data: its statements row
-and the `statements-coverage` output are `n/a` (#1776), never the line
-percentage.
+**Outputs:** `comment-body`, `lines-coverage`, `branches-coverage`, `functions-coverage`,
+`statements-coverage`, `passed`. A metric the report does not measure is `n/a`. The format is
+recognised by the content ([the formats](coverage.md#coverage-thresholds)).
 
-Called this way the comment runs its own check: `threshold-lines`,
-`threshold-branches` and `threshold-functions` default to 80, 70 and 80.
-
-### The thresholds the gate enforced
-
-With `enforced-thresholds: "true"` the comment states the thresholds the
-run's coverage gate enforced and the verdict the gate reached (#1775). It
-takes the gate's inputs (`threshold`, `threshold-lines`, `threshold-branches`,
-`threshold-functions`, `threshold-statements`), resolves and judges them with
-the code the gate uses, and reads the report as the gate reads it. The rules
-and the precedence are in
-[Coverage thresholds](coverage.md#coverage-thresholds).
-`reusable-publish-test-summary.yml` calls it this way.
-
-```yaml
-- uses: lgtm-hq/lgtm-ci/.github/actions/generate-coverage-comment@<sha> # vX.Y.Z
-  with:
-    coverage-file: "coverage/coverage-summary.json"
-    format: "istanbul"
-    enforced-thresholds: "true"
-    threshold: "80" # the single line threshold; 0 or empty: none
-    threshold-branches: "70" # empty: not configured; "0": a threshold of 0%
-```
-
-| Situation                                         | Coverage cell             | Threshold cell  | Status                                                          |
-| ------------------------------------------------- | ------------------------- | --------------- | --------------------------------------------------------------- |
-| No threshold on the metric                        | The value, or `n/a`       | `-`             | Not part of the verdict                                         |
-| Threshold met                                     | 🟢 and the value          | The threshold   | `✅ PASSED`, `Target met (lines >= 80%, …)`                     |
-| Threshold of 0, set by the caller                 | 🟢 and the value          | `0%`            | As met                                                          |
-| Threshold not met                                 | 🟡 or 🔴 and the value    | The threshold   | `⚠️ BELOW TARGET`, naming the metric                            |
-| Threshold on a metric the report does not measure | `⚠️ unavailable`          | The threshold   | `⚠️ UNAVAILABLE` (or `BELOW TARGET` with a missed metric)       |
-| A value that is not a number                      | `⚠️ unreadable`           | As configured   | `⚠️ UNREADABLE`                                                 |
-| No threshold configured at all                    | The values                | `-` on each row | `ℹ️ RECORDED`, `Coverage recorded; no threshold is configured.` |
-| No report                                         | `⚠️ unavailable` or `n/a` | As configured   | `⚠️ MISSING`                                                    |
-
-A metric is never shown with a threshold of `0%` unless the caller set 0, and
-never as met when the report does not measure it. No metric stands in for
-another: a coverage.py or Cobertura report shows `n/a` for functions and
-statements, where the comment's own check repeats the line percentage.
-Percentages are rounded to whole numbers unless rounding would contradict the
-verdict beside the threshold: a miss that would round up to its threshold
-(`85.5%` against `86%`) and a pass that would round down below it (`72.28%`
-against `72.28%`) are cut, not rounded, to the fewest decimals that agree
-with the verdict. `passed` is `true` when every configured threshold is met or
-none is configured; the percentage outputs are `n/a` for a metric the report
-does not measure. A threshold that is not a number from 0 to 100 fails the
-step.
+Called this way the comment has thresholds of its own: `threshold-lines`, `threshold-branches` and
+`threshold-functions` default to 80, 70 and 80. With `enforced-thresholds: "true"` it states only
+the thresholds you pass, so give it the inputs of your gate, `threshold` included. The rules are
+those of [Coverage thresholds](coverage.md#coverage-thresholds), and `passed` is the same verdict.
