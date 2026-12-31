@@ -15,8 +15,9 @@ summary: one layout for every language and test tool. The runs are made up.
   and the last one is filled only at 100 %.
 - **Test ids are exactly as the tool writes them**, ready to paste.
 - **Folded parts name what is inside**, with its number. One click opens them.
-- **Your own details** (`comment-fields`, such as environment or build) come first
-  in the run details: see [comment fields](comment-fields.md).
+- **Your own details** (`comment-fields`, such as environment or build) stand under the
+  title of a comment, and first in the run details of the job summary: see
+  [comment fields](comment-fields.md).
 
 The [rules for the results](contract/results-v2-rules.md) say which result applies
 when. Below is one example for each of them, then two with several jobs.
@@ -90,7 +91,7 @@ ModuleNotFoundError: No module named 'httpx'
 
 | ✅ Passed | ❌ Failed | ⏭️ Skipped | 🔁 Passed on a retry | 🧮 Total | ⏱️ Duration |
 | :-: | :-: | :-: | :-: | :-: | :-: |
-| **1210** | 0 | 0 | 1 | 1211 | 1 min 3 s |
+| 1210 | 0 | 0 | **1** | 1211 | 1 min 3 s |
 
 <details>
 <summary>🔁 Tests that passed on a retry (1)</summary>
@@ -527,10 +528,7 @@ Skipped: only on Windows (1)
 | Metric | Coverage | | Covered | Files | Threshold |
 | :-- | --: | :-- | --: | :-- | :-- |
 | **Lines** | **96.00%** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | 1273 / 1326 | 106, **3 not measured** | ✅ met (95%) |
-
-| Metric | Coverage | | Covered | Threshold |
-| :-- | --: | :-- | --: | :-- |
-| **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 | not set |
+| **Branches** | **84.63%** | 🟦🟦🟦🟦🟦🟦🟦🟦⬜⬜ | 303 / 358 | 106, **3 not measured** | not set |
 
 <details>
 <summary>3 files not measured</summary>

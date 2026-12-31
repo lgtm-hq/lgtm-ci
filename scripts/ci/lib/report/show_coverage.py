@@ -98,7 +98,8 @@ def _rows(found: Coverage, *, judged: bool) -> list[dict[str, Safe]]:
         rows.append(row)
     if rows and found.scope and found.scope.not_measured:
         missing = bold(Safe(f"{len(found.scope.not_measured)} not measured"))
-        rows[0]["files"] = Safe(f"{found.scope.files}, {missing}")
+        for row in rows:  # what was not measured is missing in every figure
+            row["files"] = Safe(f"{found.scope.files}, {missing}")
     return rows
 
 

@@ -320,7 +320,7 @@ def examples() -> tuple[Example, ...]:
         ),
     )
     order = [row.state for row in ROWS]
-    return (*sorted(alone, key=lambda one: order.index(one.state)), *several())
+    return (*sorted(alone, key=lambda example: order.index(example.state)), *several())
 
 
 def several() -> tuple[Example, ...]:
@@ -370,8 +370,9 @@ summary: one layout for every language and test tool. The runs are made up.
   and the last one is filled only at 100 %.
 - **Test ids are exactly as the tool writes them**, ready to paste.
 - **Folded parts name what is inside**, with its number. One click opens them.
-- **Your own details** (`comment-fields`, such as environment or build) come first
-  in the run details: see [comment fields](comment-fields.md).
+- **Your own details** (`comment-fields`, such as environment or build) stand under the
+  title of a comment, and first in the run details of the job summary: see
+  [comment fields](comment-fields.md).
 
 The [rules for the results](contract/results-v2-rules.md) say which result applies
 when. Below is one example for each of them, then two with several jobs.

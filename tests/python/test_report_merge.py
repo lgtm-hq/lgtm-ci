@@ -517,7 +517,7 @@ def test_a_shard_that_cannot_report_retries_keeps_known_failures_and_retries() -
         assert_that(text.lower()).contains(
             f"at least {count} test", f"on a retry (at least {count})"
         )
-        assert_that(text).contains("twice", "🧮 Counted", f"| at least {count} |")
+        assert_that(text).contains("twice", "🧮 Counted", f"| **at least {count}** |")
         assert_that(text).contains("which other tests needed a retry")
     failed = shards([shard("1", sample.failing("broken"))])
     text = render.render(view.line_up([failed]))
