@@ -17,7 +17,7 @@ repository or release is visible to everyone on that server. Services outside yo
 such as the Sigstore log, npm, PyPI and RubyGems, are public to the internet from either.
 The Pages and attestation workflows and actions do not run on Enterprise Server: they stop
 in their first step. The list is in
-[what GitHub Enterprise Server lacks](catalog.md#what-github-enterprise-server-lacks).
+[what GitHub Enterprise Server lacks](catalog.md).
 
 ## Check these first in a private repository
 
