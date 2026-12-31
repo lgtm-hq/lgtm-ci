@@ -42,6 +42,8 @@ from .coverage_units import Key
 #: llvm-cov has it, and it writes no ``TN``. Names prove less: C has plain ones, and gcc
 #: writes those of C++ in the same way.
 LAYOUT = re.compile(r"(FN )?(FNDA )?FNF FNH (DA )?(BRDA )?(BRF BRH )?LF LH")
+#: The first record of geninfo (lcov 1). Without branches it has the order of llvm-cov.
+GENINFO = re.compile(r"TN SF FN FNDA FNF FNH (BRDA )?(BRF BRH )?DA LF LH")
 #: The tags that stand on many lines in a row.
 LISTS = ("FN", "FNDA", "DA", "BRDA")
 #: More than that is another order, and is not kept.
@@ -51,8 +53,8 @@ LONGEST = 60
 def ends(rows: list[str]) -> set[int]:
     """Return the numbers of the lines that end a record of llvm-cov.
 
-    geninfo of lcov 1 can have the same order, with ``TN`` before its first record only.
-    So what follows such a record is its own.
+    Records of geninfo can have the same order, and only its first one has a ``TN``. So
+    what follows such a first record is its own, up to the next ``TN``.
 
     Args:
         rows: The lines of the whole file. Records of other tools may be among them.
@@ -64,10 +66,9 @@ def ends(rows: list[str]) -> set[int]:
         if tag == "SF" and order != " TN":
             order = ""
         elif tag == "end_of_record":
-            named = order.startswith(" TN SF")
-            same = LAYOUT.fullmatch(order.removeprefix(" TN SF").strip()) is not None
-            geninfo = same if named else geninfo
-            if same and not geninfo:
+            if order.startswith(" TN SF"):
+                geninfo = GENINFO.fullmatch(order.strip()) is not None
+            elif LAYOUT.fullmatch(order.strip()) and not geninfo:
                 found.add(number)
             order = ""
         elif tag in LISTS and order.endswith(f" {tag}"):

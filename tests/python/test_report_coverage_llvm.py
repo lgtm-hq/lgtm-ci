@@ -50,9 +50,10 @@ def test_a_whole_file_is_the_sum_of_its_records() -> None:
         assert_that(found[:2]).described_as(name).is_equal_to(whole)
 
 
-def test_a_record_of_another_tool_in_the_file_changes_nothing() -> None:
+@pytest.mark.parametrize("functions", ["", "FNF:1\nFNH:1\n"], ids=["dart", "bun"])
+def test_a_record_of_another_tool_in_the_file_changes_nothing(functions: str) -> None:
     """A project may put the reports of two languages into one file."""
-    other = "TN:\nSF:a.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n"
+    other = f"TN:\nSF:a.js\n{functions}DA:1,1\nLF:1\nLH:1\nend_of_record\n"
     source = "/work/itertools/src/diff.rs"
     for text in (other + RECORDS[source], RECORDS[source] + other):
         figures = sample.figures(sample.read(text))
@@ -65,7 +66,7 @@ FN:1,a
 FNDA:1,a
 FNF:1
 FNH:1
-DA:1,1
+{branches}DA:1,1
 LF:1
 LH:1
 end_of_record
@@ -82,10 +83,11 @@ end_of_record
 """
 
 
+@pytest.mark.parametrize("branches", ["", "BRDA:1,0,0,1\nBRDA:1,0,1,0\nBRF:2\nBRH:1\n"])
 @pytest.mark.parametrize("hit", [1, 2])
-def test_geninfo_is_not_taken_for_llvm_cov(hit: int) -> None:
+def test_geninfo_is_not_taken_for_llvm_cov(hit: int, branches: str) -> None:
     """Its order can be the same, and only the first record has a ``TN``."""
-    coverage = sample.read(GENINFO.format(hit=hit))
+    coverage = sample.read(GENINFO.format(hit=hit, branches=branches))
     assert_that(str(coverage.state)).is_equal_to(
         "measured" if hit == 1 else "unreadable"
     )

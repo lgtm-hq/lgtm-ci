@@ -174,7 +174,8 @@ def _summed(record: Record, metric: str, said: Pair) -> bool:
     ran, functions = record.sums["FNH"], record.sums["FNF"]
     known = not said[0] or tally(named)[0] > 0
     most = functions * span
-    return known and ran <= said[0] <= ran * span and functions <= said[1] <= most
+    lines = ran <= said[0] <= ran * span and functions <= said[1] <= most
+    return bool(known and lines)
 
 
 def _credited(record: Record, said: Pair) -> bool:
