@@ -139,6 +139,7 @@ def test_a_report_from_before_the_job_in_the_same_second(
         ("json", "2025-12-30T09:00:00.5", True),
         ("xml", "1766900000123", False),  # coverage.py: milliseconds
         ("xml", "1767100000123", True),
+        ("xml", "1767000000195", True),  # in the second in which the job began
         ("xml", "946684800000", False),
         ("xml", "1766900000", True),  # seconds, which SOURCE_DATE_EPOCH can set
         ("xml", "0", True),  # says nothing

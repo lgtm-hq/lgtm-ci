@@ -210,13 +210,17 @@ def test_a_group_with_the_name_of_its_file_is_a_group(
         (2, ("pending", "passed"), {"numPassedTests": 1}, True),
         (2, ("skipped", "passed"), {"numPassedTests": 1}, False),
         (2, ("passed", "pending"), {"numPassedTests": 2}, False),
+        # A group that the project gave no name, with Vitest 2 or later.
+        (3, ("passed", "skipped"), {"numPassedTests": 1, "numPendingTests": 1}, True),
+        (3, ("passed", "skipped"), {}, False),
     ],
 )
 def test_the_older_ways_of_vitest_to_count(
     version: int, statuses: tuple[str, ...], given: dict[str, int], read: bool
 ) -> None:
     """As Vitest 1.6.1 and 2.1.9 write them; what contradicts itself is refused."""
-    groups = [["", "g"], [""]] if version == 1 else [["g"], []]
+    none: list[str] = []
+    groups = {1: [["", "g"], [""]], 2: [["g"], none], 3: [[""], [""]]}[version]
     tests = [
         {"ancestorTitles": titles, "title": "t", "status": status}
         for titles, status in zip(groups, statuses, strict=True)
@@ -224,6 +228,7 @@ def test_the_older_ways_of_vitest_to_count(
     data = {"numTotalTests": 2, "numPassedTests": 2, "numFailedTests": 0}
     data |= {"numPendingTests": 0, "numTodoTests": 0, "numTotalTestSuites": 2}
     data |= {"numFailedTestSuites": 0, "numPassedTestSuites": 2} | given
+    data |= {"snapshot": {}} if version == 3 else {}
     status = "failed" if "failed" in statuses else "passed"
     file = {"name": "/work/a.test.ts", "status": status, "assertionResults": tests}
     found = samples.text("jest-json", data | {"testResults": [file]}, "/work").tests

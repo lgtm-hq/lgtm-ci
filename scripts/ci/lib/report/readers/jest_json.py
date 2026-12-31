@@ -97,11 +97,13 @@ def _of_vitest_1(data: dict[str, Any], files: list[dict[str, Any]]) -> bool:
     """Tell whether Vitest 1 wrote the report, and take its group of each file away.
 
     It puts the tests of a file in a group without a name, which stands for the file.
+    Later ones add ``snapshot``; a group without a name is then one of the project.
     """
     tests = [test for file in files for test in objects(file, "assertionResults")]
     named = [test for test in tests if may(test, "ancestorTitles", list)]
-    if "numRuntimeErrorTestSuites" in data or len(named) < len(tests):
-        return False  # Jest, or a test in no group
+    later = "numRuntimeErrorTestSuites" in data or "snapshot" in data
+    if later or len(named) < len(tests):
+        return False  # Jest, a later Vitest, or a test in no group
     old = [test for test in named if test["ancestorTitles"][0] == ""]
     for test in old:
         test["ancestorTitles"] = test["ancestorTitles"][1:]

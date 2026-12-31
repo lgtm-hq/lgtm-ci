@@ -19,7 +19,7 @@ _SECONDS = re.compile(r"([0-9]{1,11})(?:\.([0-9]{1,9}))?")
 _CREATED = re.compile(rb'"created":\s*([0-9]{9,11}(?:\.[0-9]{1,9})?)')
 _STAMP = re.compile(rb'<testsuite\b[^>]*?\stimestamp="([^"]{10,40})"')
 _MEASURED = re.compile(rb'\s*\{\s*"meta":\s*\{[^{}]*?"timestamp":\s*"([^"]{10,40})"')
-_COBERTURA = re.compile(rb'<coverage\b[^>]*?\stimestamp="([0-9]{9,10})[0-9]{3}"')
+_COBERTURA = re.compile(rb'<coverage\b[^>]*?\stimestamp="([0-9]{12,13})"')
 
 
 def moment_of(given: Given) -> int | None:
@@ -101,7 +101,7 @@ def _made(path: Path) -> tuple[int | None, bool]:
         if match is None:
             return _nanoseconds(created[1].decode()) if created else (None, True)
     elif cobertura := _COBERTURA.search(head):
-        return int(cobertura[1]) * SECOND, False
+        return int(cobertura[1]) * SECOND // 1000, True
     else:
         match = _STAMP.search(head)
     try:
