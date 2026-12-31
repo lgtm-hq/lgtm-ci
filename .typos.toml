@@ -9,6 +9,8 @@ extend-ignore-re = [
   "retrie\\[s\\]",
   # The id that Playwright gives a test is no word.
   "\\b[0-9a-f]{20}-[0-9a-f]{20}\\b",
+  # Nor are the names that rustc and clang give to functions.
+  "\\b_(?:R|Z)[A-Za-z0-9_$.]+",
 ]
 
 [default.extend-words]
