@@ -1,0 +1,3 @@
+# The sample crate has no dependencies; its own licence is the only one.
+[licenses]
+allow = ["MIT"]

@@ -24,7 +24,8 @@ llvm-cov also counts a line once for every function it lies in. Real files
 show where that is: on the first and the last line of a closure, when the
 function around it has code there too. ``LF`` and ``LH`` of a record with names
 of rustc may be larger than the lines named by that much: two for every nested
-function, and as lines that ran only where it ran.
+function, and as lines that ran only where it ran. Such a count stands as the
+figure of one file, and no file says which line it counts twice.
 
 The readers catch a file that is cut off, broken or contradicts itself. Whoever
 changes such a count by hand so that the record still agrees with itself gets

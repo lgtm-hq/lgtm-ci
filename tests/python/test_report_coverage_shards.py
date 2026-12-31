@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 import report_build as build
 import report_coverage as sample
+import report_coverage_workers as workers
 from assertpy import assert_that
 from report import declare, publish, write
 from report.given import Given
@@ -315,3 +316,32 @@ def test_a_space_before_a_name_is_part_of_the_name() -> None:
     assert_that(_figures(alone)).is_equal_to({"lines": (3, 4), "functions": (1, 2)})
     twice = sample.coverage_read.read([spaced, spaced])
     assert_that(_figures(twice)).is_equal_to({"lines": (3, 4)})
+
+
+def test_one_report_of_llvm_cov_keeps_the_lines_its_tool_counts(tmp_path: Path) -> None:
+    """cargo llvm-cov says 6 of 7 lines and fails at 90; the file names 6, all run."""
+    file = workers.shard("llvm-cov-closure/passed/lcov.info")
+    alone = workers.one_job(tmp_path, [file], COVERAGE_THRESHOLD_LINES="90")
+    assert_that(_figures(alone)["lines"]).is_equal_to((6, 7))
+    assert_that(alone.thresholds[0].verdict).is_equal_to(declare.Verdict.MISSED)
+
+
+@pytest.mark.parametrize("order", [("passed", "merged"), ("merged", "passed")])
+@pytest.mark.parametrize("collected", [False, True], ids=["one job", "collected"])
+def test_reports_of_llvm_cov_do_not_join_lines_that_no_file_names(
+    order: tuple[str, str], collected: bool, tmp_path: Path
+) -> None:
+    """The count beyond the lines named is in no file: no union, and no pass at 90."""
+    files = [workers.shard(f"llvm-cov-closure/{case}/lcov.info") for case in order]
+    env = {"COVERAGE_THRESHOLD_LINES": "90"}
+    found = (
+        workers.collected(tmp_path, files, **env).coverage
+        if collected
+        else workers.one_job(tmp_path, files, **env)
+    )
+    assert_that(found.metrics).is_none()
+    assert_that(found.state).is_equal_to(sample.STATE.UNREADABLE)
+    assert_that(found.reason).contains(
+        sample.nothing_joins("lines and functions", "lcov")
+    ).contains("merge the raw profiles with cargo llvm-cov and export once")
+    assert_that(found.thresholds[0].verdict).is_equal_to(NOT_MEASURED)

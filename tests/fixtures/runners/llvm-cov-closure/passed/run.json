@@ -1,0 +1,9 @@
+{
+  "versions": "cargo 1.99.1 (5f94df478 2026-08-27)\ncargo-llvm-cov 0.9.4",
+  "command": "cover --no-report && cover report && cover report --lcov --output-path \"$OUT/lcov.info\" && { cover report --fail-under-lines 90 >/dev/null 2>&1; echo \"fail-under-lines 90: exit $?\"; }",
+  "exit_code": 0,
+  "files": {
+    "lcov.info": "c4c65b17f812c9475f9afc0b7ceef6c53a12d5fd7b3a08d60c0ceea3ed997419",
+    "terminal.txt": "4c5922e30cbb699527da53a0147360eaf1ba2716d20bd716635f039b253ddad4"
+  }
+}

@@ -132,3 +132,33 @@ def test_a_threshold_is_shown_cut_and_compared_exactly(
         assert_that(report).contains(f"is below the threshold of {label}")
     if "…" in label:
         assert_that(report).does_not_contain(minimum)
+
+
+@pytest.mark.parametrize("order", [("flat", "logic"), ("logic", "flat")])
+@pytest.mark.parametrize("collected", [False, True], ids=["one job", "collected"])
+@pytest.mark.parametrize("only_measured", ["true", "false"])
+def test_none_found_by_one_job_is_not_what_another_did_not_measure(
+    order: tuple[str, str], collected: bool, only_measured: str, tmp_path: Path
+) -> None:
+    """One job looked for branches and found none; the other never looked."""
+    files = [workers.shard(f"coverage-py/modes-{name}/coverage.json") for name in order]
+    env = {"ONLY_MEASURED": only_measured, "COVERAGE_THRESHOLD_BRANCHES": "100"}
+    found = (
+        workers.collected(tmp_path, files, **env).coverage
+        if collected
+        else workers.one_job(tmp_path, files, **env)
+    )
+    assert_that(sample.figures(found)).is_equal_to({"lines": (5, 6, None)})
+    assert_that(found.none_of(METRIC.BRANCHES)).is_false()
+    assert_that(_verdicts(found)).is_equal_to({METRIC.BRANCHES: VERDICT.NOT_MEASURED})
+    assert_that(gate.passes(build.record(coverage=found))).is_false()
+
+
+def test_what_the_job_without_branch_coverage_could_not_say() -> None:
+    """With branch coverage in both jobs, coverage.py itself finds 1 of 2 branches."""
+    control = workers.real("coverage-py/modes-combined/coverage.json")
+    found = sample.coverage_read.read([("combined", control)])
+    assert_that(sample.figures(found)["branches"][:2]).is_equal_to((1, 2))
+    flat = workers.real("coverage-py/modes-flat/coverage.json")
+    alone = sample.coverage_read.read([("flat", flat)])
+    assert_that(alone.none_of(METRIC.BRANCHES)).is_true()

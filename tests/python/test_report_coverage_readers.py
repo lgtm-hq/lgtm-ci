@@ -55,6 +55,7 @@ HELD = {
     ("junit-maven", "jacoco.xml"): ("jacoco", JACOCO),
     ("llvm-cov", "cobertura.xml"): ("cobertura", "lines"),
     ("llvm-cov", "lcov.info"): ("lcov", "lines functions"),
+    ("llvm-cov-closure", "lcov.info"): ("lcov", "lines functions"),
     ("node-test", "lcov.info"): ("lcov", "lines branches functions"),
     ("phpunit", "cobertura.xml"): ("cobertura", "lines"),
     ("pytest", "coverage.json"): ("coverage.py", PY),
@@ -86,7 +87,16 @@ ONLY_COUNTED = {
     "coverage-py/no-branch": "branches lines_and_branches",
     "coverage-py/credit": "branches lines_and_branches",
     "coverage-py/credit-combined": "branches lines_and_branches",
-    "coverage-py-mixed/imported-then": "lines lines_and_branches",
+    "coverage-py-mixed/imported-then/coverage.json": "lines lines_and_branches",
+    "llvm-cov/passed/lcov.info": "lines",
+    "llvm-cov-closure": "lines",
+}
+#: Where a file states another count than the code has by hand: llvm-cov
+#: counts a line once for every function it lies in, and that count stands.
+STATED = {
+    "llvm-cov/passed/lcov.info": {"lines": [27, 32]},
+    "llvm-cov-closure/passed/lcov.info": {"lines": [6, 7]},
+    "llvm-cov-closure/merged/lcov.info": {"lines": [6, 7]},
 }
 ORDER = [name.value for name in report_build.declare.MetricName]
 FILES = sorted(
@@ -117,7 +127,7 @@ def _truth(path: Path) -> dict[str, list[int]]:
     """Return the figures the truth gives for what a file holds."""
     tool, state = path.relative_to(RUNNERS).parts[:2]
     said = json.loads((RUNNERS / tool / state / "expected.json").read_text("utf-8"))
-    known = said["coverage"]
+    known = {**said["coverage"], **STATED.get(str(path.relative_to(RUNNERS)), {})}
     return {name: known[name] for name in HELD[_kind(path)][1].split() if name in known}
 
 
@@ -171,12 +181,12 @@ def _left_out(path: Path, truth: dict[str, list[int]]) -> set[str]:
     """Return the metrics that two files like this one cannot join."""
     tool, form = _kind(path)[0], HELD[_kind(path)][0]
     case = "/".join(path.relative_to(RUNNERS).parts[:2])
-    if form in ("lcov", "cobertura"):
-        return set(truth) - {"lines"}
     if form == "jacoco" or path.name == "coverage-summary.json":
         return set(truth)
-    counted = ONLY_COUNTED.get(case, ONLY_COUNTED.get(tool, ""))
-    return set(counted.split()) & set(truth)
+    names = (f"{case}/{path.name}", case, tool)
+    counted = next((ONLY_COUNTED[name] for name in names if name in ONLY_COUNTED), "")
+    by_lines = set(truth) - {"lines"} if form in ("lcov", "cobertura") else set()
+    return by_lines | (set(counted.split()) & set(truth))
 
 
 def _words(names: set[str]) -> str:

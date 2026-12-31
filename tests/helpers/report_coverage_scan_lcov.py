@@ -157,6 +157,11 @@ def _twice(record: Record, said: Pair) -> bool:
     return bool(0 <= more_hit <= most_hit and more_hit <= more <= lines * sums["FNF"])
 
 
+def _beyond(record: Record, said: Pair) -> bool:
+    """Tell whether llvm-cov counts more lines than the record names."""
+    return tuple(said) != tuple(tally(record.lines)) and _twice(record, said)
+
+
 def _credited(record: Record, said: Pair) -> bool:
     """Tell whether coverage.py counts more branches taken than it names.
 
@@ -187,9 +192,10 @@ def _close(
         )
         if named and said and metric == "branches" and _credited(record, said):
             named = {}  # coverage.py's count of a branch it does not name stands
+        elif named and metric == "lines" and said and _beyond(record, said):
+            named = {}  # llvm-cov's count of lines it names once stands
         elif named:
-            if not (metric == "lines" and said and _twice(record, said)):
-                same(said, tally(named))
+            same(said, tally(named))
             said = None
         elif not (said and said[1]):
             continue

@@ -40,6 +40,10 @@ SAMPLES = {
         "coverage-py/arm-one/coverage.lcov",
         "coverage-py/arm-two/coverage.lcov",
     ],
+    ("LCOV", "several, one counts more lines than it names"): [
+        "llvm-cov-closure/passed/lcov.info",
+        "llvm-cov-closure/merged/lcov.info",
+    ],
     ("Cobertura XML", "one"): ["coverage-py/arm-one/coverage.xml"],
     ("Cobertura XML", "several"): [
         "coverage-py/arm-one/coverage.xml",
@@ -49,6 +53,10 @@ SAMPLES = {
     ("coverage.py JSON", "several"): [
         "coverage-py/arm-one/coverage.json",
         "coverage-py/arm-two/coverage.json",
+    ],
+    ("coverage.py JSON", "several, one does not measure branches"): [
+        "coverage-py/modes-flat/coverage.json",
+        "coverage-py/modes-logic/coverage.json",
     ],
     ("coverage.py JSON", "several, one only counts its branches"): [
         "coverage-py/credit/coverage.json",

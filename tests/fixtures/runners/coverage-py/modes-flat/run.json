@@ -1,0 +1,9 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "modes && \"$PY\" -m coverage run --branch --include=\"$PWD/flat.py\" flat.py && \"$PY\" -m coverage json -q -o \"$OUT/coverage.json\" && \"$PY\" -m coverage report",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "1cdb51c1456358df3bad697fe1e04840b9b786771f58bcd665c0906da4abf747",
+    "terminal.txt": "e489f55a76e5c2bdfc06a9ee7608a6672b2332af2e11399b061e6d6658cb48dd"
+  }
+}

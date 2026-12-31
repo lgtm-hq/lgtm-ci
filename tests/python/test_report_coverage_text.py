@@ -209,13 +209,13 @@ COUNTED: list[tuple[str, sample.Figures]] = [
         ),
         {"functions": (1, 2, None)},
     ),
-    # llvm-cov counts line 1 for f and for g: the lines named are the figure.
+    # llvm-cov counts line 1 for f and for g: its own count is the figure.
     (
         lines(
             *("SF:a.rs", *INSIDE, f"FNDA:1,{CLOSURE}", "FNH:2"),
             *("DA:1,2", "DA:2,0", "LF:3", "LH:2", END),
         ),
-        {"lines": (1, 2, None), "functions": (2, 2, None)},
+        {"lines": (2, 3, None), "functions": (2, 2, None)},
     ),
     # What ran very often: a function by FNDA, one by FNA, a block of Go.
     (lines("SF:a.c", "FN:1,f", f"FNDA:{HUGE},f", END), {"functions": (1, 1, None)}),
@@ -341,10 +341,10 @@ def test_shards_never_join_functions_however_each_names_them() -> None:
     ("counts", "expected"),
     [
         # The file as cargo-llvm-cov wrote it: 3 more lines than it names.
-        (("LF:32", "LH:27"), (24, 29)),
+        (("LF:32", "LH:27"), (27, 32)),
         (("LF:29", "LH:24"), (24, 29)),
         # Three closures: two more counts for each, and never more.
-        (("LF:35", "LH:30"), (24, 29)),
+        (("LF:35", "LH:30"), (30, 35)),
         (("LF:36", "LH:30"), None),
         (("LF:35", "LH:31"), None),
         (("LF:32", "LH:28"), None),
@@ -363,10 +363,11 @@ def test_llvm_cov_counts_no_more_lines_than_its_closures_allow(
 
 
 def test_lines_cut_from_the_real_file_of_llvm_cov_are_missed_beyond_its_room() -> None:
-    """One line gone stays inside what three closures allow; five do not."""
+    """One line gone stays inside what three closures allow, and the record's
+    own count stands; five do not."""
     real = LLVM_COV.read_text("utf-8")
     one = sample.read(real.replace("DA:11,0\n", ""))
-    assert_that(sample.figures(one)["lines"][:2]).is_equal_to((24, 28))
+    assert_that(sample.figures(one)["lines"][:2]).is_equal_to((27, 32))
     for line in (11, 17, 18, 19, 24):
         real = real.replace(f"DA:{line},0\n", "")
     sample.refused(real, "the record counts 27 of 32 lines and holds 24 of 24")

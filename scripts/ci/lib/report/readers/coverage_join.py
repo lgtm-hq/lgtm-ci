@@ -43,7 +43,10 @@ _MERGED = (
 )
 #: What to hand in instead, where the tool is one of a few that are known.
 ADVICE = {
-    "lcov": f"{_MERGED}, coverage combine for coverage.py.",
+    "lcov": (
+        f"{_MERGED}, coverage combine for coverage.py. For Rust, merge the raw "
+        "profiles with cargo llvm-cov and export once."
+    ),
     "istanbul": f"{_MERGED}.",
 }
 #: Formats whose files join their lines and nothing else.
@@ -114,11 +117,15 @@ def _left_out(parts: Sequence[Held], form: str) -> tuple[set[MetricName], bool]:
     Returns:
         The metrics that are left out, and whether no metric is left to join.
     """
+    # A file that looked for a metric and found none holds it too: what another
+    # file did not measure is then left out, and not something no tool reports.
     held = {
         name
         for part in parts
         for name in MetricName
-        if part.units.get(name) or figures.measured(part.said.get(name))
+        if part.units.get(name)
+        or figures.measured(part.said.get(name))
+        or name in part.none
     }
     lost: set[MetricName] = set()
     if form in BY_LINES:
@@ -133,7 +140,10 @@ def _left_out(parts: Sequence[Held], form: str) -> tuple[set[MetricName], bool]:
         for (source, name), digest in part.named.maps.items():
             if maps.setdefault((_key(source), name), digest) != digest:
                 lost.add(name)  # two files map one source file differently
-    return lost & held, bool(held) and held <= lost
+    full = [part.none for part in parts if part.size or part.said]
+    none = set.intersection(*full or [set()])  # none in every file is none
+    lost = (lost & held) - none
+    return lost, bool(lost) and held <= lost | none
 
 
 def _tool(parts: Sequence[Held]) -> tuple[Tool | None, str]:
@@ -204,7 +214,8 @@ def joined(parts: Sequence[Held], form: str) -> tuple[Held, set[MetricName], str
     merged = _units(parts, lost)
     merged.tool, versions = _tool(parts)
     left = (
-        f"{_listed(lost).capitalize()} of {len(parts)} {form} files are left out "
+        f"{_listed(lost).capitalize()} of {len(parts)} {form} files "
+        f"{'is' if lost == {MetricName.LINES_AND_BRANCHES} else 'are'} left out "
         f"and not judged: {WHY.format('them')}. {advice}"
         if lost
         else ""

@@ -1,0 +1,21 @@
+{
+  "terminal": [
+    "flat.py       1      0      0      0   100%"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "total": 0
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      1,
+      1
+    ],
+    "lines_and_branches": [
+      1,
+      1
+    ]
+  },
+  "note": "No test tool ran. The case writes flat.py, one statement without a branch, and logic.py, 5 statements with one check that is true, into /tmp/modes. This run measures flat.py with branch coverage: it looked for branches and found none, 0 of 0."
+}

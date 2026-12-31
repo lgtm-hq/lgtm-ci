@@ -16,8 +16,8 @@ outside every record makes the file unreadable: its numbers would be lost.
 
 A function is its name and its line; how records count them, and what
 llvm-cov may count beyond the lines it names, is in ``coverage_lcov_functions``.
-Where ``LF`` and ``LH`` are larger for that reason, the lines named are the
-figure.
+Where ``LF`` and ``LH`` are larger for that reason, they are the figure, as the
+tool's own: the lines named cannot give it, so such a record only counts them.
 
 The name of a source file is all that follows ``SF:`` up to the end of the
 line: a space is part of a name. How often a line ran may be a very large
@@ -181,8 +181,9 @@ class _Record:
         more = [
             (given or 0) - own for given, own in zip(counts, tally(lines), strict=True)
         ]
-        if most and 0 <= more[0] <= most[0] and more[0] <= more[1] <= most[1]:
-            del self.sums[LINES]  # the lines named are the figure
+        allowed = most and 0 <= more[0] <= most[0] and more[0] <= more[1] <= most[1]
+        if allowed and any(more):
+            del self.units[LINES]  # llvm-cov's own count is the figure
 
     def _once(
         self, once: Once, metric: MetricName, counts: tuple[int, int] | None
