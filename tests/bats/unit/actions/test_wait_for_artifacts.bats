@@ -1041,7 +1041,7 @@ _pages() {
 	LITERAL=true run_wait 1 'ui[1]-tests'
 	assert_success
 	assert_output --partial "the list changed since the download, which starts again"
-	assert_output --partial "none of them is taken: ui[1]-tests"
+	assert_output --partial "so none is taken: ui[1]-tests"
 	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[1,2]" ]]
 	[[ ! -e "${DOWNLOAD_DIR}/ui[1]-tests" ]]
 	[[ "$(_count_calls "$GH_CALLS" "runs/${GITHUB_RUN_ID}/artifacts")" == "3" ]]
@@ -1206,7 +1206,7 @@ _pages() {
 
 	run_wait 2 'python-results-*'
 	assert_success
-	assert_output --partial "none of them is taken: python-results-3.14"
+	assert_output --partial "so none is taken: python-results-3.14"
 	[[ "$(jq -c 'map([.id, .name])' "$RESULTS_LIST")" == '[[10,"python-results-3.11"],[11,"python-results-3.14"],[42,"python-results-3.14"]]' ]]
 	[[ -d "${DOWNLOAD_DIR}/python-results-3.11" && ! -e "${DOWNLOAD_DIR}/python-results-3.14" ]]
 	[[ "$(_count_calls "$GH_CALLS" "/zip")" == "1" ]]
@@ -1227,7 +1227,7 @@ _pages() {
 	_list_sequence "$(_listing 10:python-results-3.11 11:python-results-3.11)"
 	run_wait 1 'python-results-*'
 	assert_success
-	assert_output --partial "There more than once"
+	assert_output --partial "There is more than one result with this name"
 	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[10,11]" ]]
 }
 
