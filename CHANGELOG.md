@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.134.1] - 2026-12-31
+
+### Fixed
+
+- **gate**: count only the latest attempt when matrix jobs share a name (#2193)
+  (b49d0c9)
+- **deps**: update dependency lintro to 0.195.5 (patch) (#2189) (30acee8)
+- **deps**: update ghcr.io/lgtm-hq/py-lintro:latest docker digest to eee9a61 (#2184)
+  (c1cb219)
+
 ## [0.134.0] - 2026-12-31
 
 ### Added
@@ -4444,7 +4454,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.1...HEAD
+[0.134.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...v0.134.1
 [0.134.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.133.0...v0.134.0
 [0.133.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...v0.133.0
 [0.132.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...v0.132.0
