@@ -109,6 +109,18 @@ def test_a_single_file_is_looked_for_in_its_folder(mod: ModuleType, repo: Path) 
     )
 
 
+def test_every_folder_goes_to_kcov_in_one_list(mod: ModuleType, repo: Path) -> None:
+    """kcov takes the last of two equal options, so the others would be lost (#1450)."""
+    lay(repo, {"bin-lib/b.sh": BASH, "src/shell/s.sh": BASH})
+    listed = "src/shell, ./bin-lib/ ,lib/a.sh"
+    assert_that(mod.kcov_args(mod.scope_of(mod.places(listed, repo)))).is_equal_to(
+        [
+            f"--bash-parse-files-in-dir={repo}/src/shell,{repo}/bin-lib,{repo}/lib",
+            f"--include-path={repo}/bin-lib/b.sh,{repo}/lib/a.sh,{repo}/src/shell/s.sh",
+        ]
+    )
+
+
 @pytest.mark.parametrize("name", ["lib/alias", "linked", "linked/a.sh"])
 def test_a_link_is_left_out_however_it_is_named(repo: Path, name: str) -> None:
     """A walk leaves links out, so naming one must not bring in what it leads to."""

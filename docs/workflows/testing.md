@@ -1173,31 +1173,15 @@ jobs:
   the PR comment reads: `coverage-summary-file` for Node, the run's coverage
   file for Python, `rust-coverage.lcov` for Rust and the merged report for
   `reusable-coverage.yml`.
-- With only `coverage-threshold`, the gate reads the line percentage the parse
-  step reports, as before. For Node that is `coverage/coverage-summary.json`
-  under `working-directory`, whatever `coverage-summary-file` says, so the
-  comment is staged from that report too. The comment computes its own
-  percentages from the staged report, so the report is staged only when the
-  comment would show the line percentage the gate judged. When the parse step
-  reported no percentage (the report has no `total`, as a per-file Istanbul
-  report, or is absent), the gate judges 0 and fails, no report is staged and
-  the comment is the totals summary: it never shows a percentage the gate did
-  not have. A measured 0% is a percentage and is shown. A caller whose
-  summary is elsewhere, or is a per-file report, sets
-  `coverage-threshold-lines`: the gate then reads `coverage-summary-file`
-  with the comment's own reader.
+- With only `coverage-threshold`, the gate reads the same file. It judges the
+  figure the tool calls its coverage: the combined one of coverage.py when it
+  measured branches, and the lines otherwise. A file that is not there never
+  meets a threshold. A measured 0% is a percentage and is shown.
 - A failed gate still leaves its evidence: `reusable-coverage.yml` uploads
   the merged report once it was collected, and the comment names the missed
-  threshold. The job stays failed. When no report reaches the comment job
-  (the artifact is missing, or it arrived without the report), it posts the
-  totals summary instead of a table of missing values. A Node job that stages
-  no summary stages a marker file, `COVERAGE-SUMMARY-NOT-STAGED.txt`, in its
-  place, so a rerun replaces the artifact of an earlier attempt and the
-  comment cannot show that attempt's report. The name is reserved: it is no
-  coverage report, and `collect-coverage` skips a file of exactly that name
-  when a glob such as `coverage-artifacts/*` matches it. The comment job
-  downloads the artifact into a new directory under the runner's temporary
-  directory, never into its checkout, and reads the report only from there.
+  threshold. The job stays failed. The comment is made from the records this
+  run uploaded, never from a file in the checkout. When no record arrives, it
+  says so instead of showing a table of missing values.
 - A threshold on a metric that report does not measure fails the gate and is
   shown as unavailable in the comment, never as met. Which formats measure
   which metric: [Coverage thresholds](../actions/coverage.md#coverage-thresholds).
