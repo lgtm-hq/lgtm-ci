@@ -8,6 +8,7 @@ the workspace is reached through a link, and each tool wrote one of its two form
 
 from __future__ import annotations
 
+import ntpath
 import shutil
 from pathlib import Path
 from typing import Any
@@ -109,6 +110,9 @@ def test_the_path_of_a_file(
         ("GET /home/runner{s} returns 200", "GET /home/runner{s} returns 200"),
         ("https://example.com/home/runner/x", "https://example.com/home/runner/x"),
         ("/api/users returns ../x", "/api/users returns ../x"),
+        ("{given}", "."),
+        ("{real}/", "."),
+        ("", ""),
     ],
 )
 def test_a_text_keeps_everything_else(
@@ -143,6 +147,36 @@ def test_a_changed_text_says_so(tmp_path: Path) -> None:
     assert_that(report).contains("Without the runner's folders here: message")
     assert_that(report).contains("the same test everywhere")
     assert_that(report.count("no file ~/.cache/x")).is_equal_to(1)
+
+
+def test_an_empty_text_is_neither_shown_nor_marked(tmp_path: Path) -> None:
+    """A record has no empty text, and nothing was taken out of this one."""
+    case = '<testcase name="t" classname="c"><failure message=""/></testcase>'
+    (tmp_path / "junit.xml").write_text(f"<testsuite>{case}</testsuite>")
+    more = {"TESTS_FORMAT": "junit", "TESTS_FILES": "junit.xml", "EXIT_CODE": "1"}
+    test = run.Workflow(tmp_path, HOME=HOME).write(**more).tests.failed.tests[0]
+    assert_that(test.message).is_none()
+    assert_that(test.hidden).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("name", "found"),
+    [
+        ("cov.json", r"app\cov.json"),
+        (r"D:\out\cov.json", r"D:\out\cov.json"),
+        ("D:/out/cov.json", "D:/out/cov.json"),
+        ("a.json || D:/b.json", r"app\a.json || D:/b.json"),
+    ],
+)
+def test_an_absolute_path_on_windows_stays_as_it_is(
+    monkeypatch: pytest.MonkeyPatch, name: str, found: str
+) -> None:
+    """Only a relative one starts in the folder of ``FILES_FROM``."""
+    env = {"FILES_FROM": "app", "COVERAGE_FILES": name}
+    with monkeypatch.context() as windows:
+        windows.setattr(given, "join", ntpath.join)
+        options = given.Given(env).options("COVERAGE_FILES")
+    assert_that(options).is_equal_to([found.split(" || ")])
 
 
 def test_an_unchanged_text_says_nothing(tmp_path: Path) -> None:

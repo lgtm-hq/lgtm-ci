@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from itertools import islice
 
@@ -50,6 +51,8 @@ ARTIFACTS = {
     "coverage": "📈 Coverage report",
     "files": "📦 Download all files",
 }
+#: How our workflows end the name of a file that is from one shard.
+SHARD = re.compile(r"-shard-([\w.]+)$")
 
 
 def details(view: View, result: Result) -> list[tuple[str, Safe]]:
@@ -157,7 +160,11 @@ def links(view: View, single: Safe = NOTHING) -> Safe:
             kind, f"📦 {kind.replace('-', ' ').capitalize()}"
         ).partition(" ")
         again = labels[label] = labels.get(label, 0) + 1
-        own = f" ({text(name, NAME_LIMIT)})" if name and again > 1 else ""
+        shard = SHARD.search(name)
+        if shard and sum(kind == other for other, _ in files) > 1:
+            own = f" (shard {text(shard[1])})"
+        else:
+            own = f" ({text(name, NAME_LIMIT)})" if name and again > 1 else ""
         found.append(Safe(f"{icon} {link(label, url, view.repository)}{own}"))
     return joined([*found, rest(MOST_LINKS, len(files), "file")])
 

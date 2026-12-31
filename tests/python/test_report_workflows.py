@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 import report_scenes as scenes
@@ -376,3 +377,124 @@ def test_a_site_without_a_vitest_report(tmp_path: Path) -> None:
     assert_that(played.last.result).is_equal_to("success")
     assert_that(played.last.page).contains("left no report to count")
     assert_that(played.published).is_none()
+
+
+#: The inputs with which a caller names a file, and the file of the real run.
+NAMED = {
+    "node": {"coverage_summary_file": "coverage/coverage-summary.json"},
+    "custom": {
+        "test_report_path": "reports/junit.xml",
+        "coverage_summary_file": "coverage/coverage-summary.json",
+    },
+    "site": {"vitest_json_path": "vitest-results.json"},
+}
+
+
+@pytest.mark.parametrize("language", NAMED)
+def test_a_file_the_caller_names_by_an_absolute_path(
+    tmp_path: Path, language: str
+) -> None:
+    """It is found outside the workspace too, and no report says where it lies."""
+    own, outside = scenes.LANGUAGES[language], tmp_path / "outside"
+    stand = scenes.ran(own, "passed")
+
+    def lay(workspace: Path) -> None:
+        """Leave the files of the run, and move the named ones away."""
+        if stand.does:
+            stand.does(workspace)
+        for name in NAMED[language].values():
+            (outside / name).parent.mkdir(parents=True, exist_ok=True)
+            (workspace / name).rename(outside / name)
+
+    given: dict[str, Any] = {
+        name: str(outside / file) for name, file in NAMED[language].items()
+    }
+    if language in scenes.WITH_COVERAGE:
+        given["coverage"] = True
+    moved = {own.step: Stand(stand.outcome, stand.outputs, lay)}
+    played = scenes.play(tmp_path / "run", language, "passed", stands=moved, **given)
+    agrees(played, green=True)
+    if "coverage" in given:
+        assert_that(played.scene.comment).contains("### 📈 Coverage")
+    assert_that(played.scene.comment).does_not_contain(str(tmp_path))
+
+
+def test_coverage_merged_into_an_absolute_path(tmp_path: Path) -> None:
+    """The record reads the file where the caller wanted it."""
+    scene = Scene(tmp_path / "run", "reusable-coverage.yml")
+    source = scenes.RUNNERS / "pytest/passed/coverage.json"
+    merged = tmp_path / "merged.json"
+
+    def lay(_workspace: Path) -> None:
+        """Leave the merged file."""
+        merged.write_bytes(source.read_bytes())
+
+    outputs = {"merged-coverage-file": str(merged), "merged-format": "json"}
+    done = scene.job("coverage", {"Collect coverage": Stand(outputs=outputs, does=lay)})
+    assert_that(done.outputs["coverage-percent"] if done else "").is_equal_to("70")
+
+
+@pytest.mark.parametrize("sharded", [False, True], ids=["one job", "kcov shards"])
+def test_a_failed_bats_test_shows_all_that_bats_said(
+    tmp_path: Path, sharded: bool
+) -> None:
+    """The lines below the failed assertion say what the command did."""
+    if sharded:
+        played = scenes.shards(tmp_path, "output", "passed")
+    else:
+        played = scenes.play(tmp_path, "shell", "output")
+    agrees(played, green=False)
+    said = (
+        "```text\n  `assert_success' failed\n\n-- command failed --\nstatus : 1\n"
+        "output : division by zero\n--\n```"
+    )
+    comment = played.scene.comment or ""
+    folded = re.findall(r"<details>\n(.*?)</details>", comment, re.DOTALL)
+    assert_that([part for part in folded if said in part]).is_length(1)
+    assert_that(played.last.page).contains(said)
+
+
+def test_only_the_merged_coverage_of_shards_is_linked(tmp_path: Path) -> None:
+    """Without a merged file each shard has its link; the figures stay the same."""
+    played = scenes.shards(tmp_path, "passed", "passed", upload_coverage=True)
+    link = re.compile(r"\[Coverage report\]\((\S+)\)")
+    apart = played.scene.comment or ""
+    assert_that(link.findall(apart)).is_length(2)
+    assert_that(apart).contains("(shard 0)", "(shard 1)")
+
+    def merge(workspace: Path) -> None:
+        """Leave the merged report where the script puts it."""
+        source = scenes.RUNNERS / "bats/passed/cobertura.xml"
+        merged = workspace.parent / "temp/merged-cobertura.xml"
+        merged.write_bytes(source.read_bytes())
+
+    stands = {"Merge shard Cobertura reports": Stand(does=merge)}
+    played.scene.job("aggregate", stands)
+    played.scene.publish()
+    whole = played.scene.comment or ""
+    assert_that(link.findall(whole)).is_length(1)
+    assert_that(link.findall(apart)).does_not_contain(link.findall(whole)[0])
+    figures = re.compile(r"^\| \*\*Lines\*\*.*$", re.MULTILINE)
+    assert_that(figures.findall(whole)).is_length(1)
+    assert_that(figures.findall(whole)).is_equal_to(figures.findall(apart))
+
+
+def test_only_the_merged_report_of_playwright_shards_is_linked(tmp_path: Path) -> None:
+    """The row of each browser links it instead of one report for each shard."""
+    cases = {(name, n): "flaky" for name in ("chromium", "firefox") for n in ("1", "2")}
+    played = scenes.browsers(tmp_path, cases)
+    link = re.compile(r"\[report\]\((\S+)\)")
+    apart = link.findall(played.last.page)
+    assert_that(set(apart)).is_length(4)
+
+    def merge(workspace: Path) -> None:
+        """Leave the merged report where the action puts it."""
+        folder = workspace.parent / "temp/merged-report"
+        folder.mkdir()
+        (folder / "index.html").write_text("merged", "utf-8")
+
+    done = played.scene.job("merge", {"Merge reports": Stand(does=merge)})
+    whole = link.findall(done.page if done else "")
+    assert_that(whole).is_length(2)
+    assert_that(set(whole)).is_length(1)
+    assert_that(apart).does_not_contain(whole[0])

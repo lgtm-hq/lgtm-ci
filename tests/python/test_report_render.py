@@ -86,7 +86,7 @@ DIFFERENCES: dict[int, tuple[list[str], list[str]]] = {
             "| :-- |",
             *(f"| **{name}**<br>`{file}:{line}` |" for file, name, line in FAILURES),
             "<details>",
-            "<summary>Test ids and the first line of each error</summary>",
+            "<summary>Test ids and what each error says</summary>",
             f"**1.** `{FIRST}`",
             "```text",
             report_approved.MESSAGE,

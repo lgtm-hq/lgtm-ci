@@ -67,6 +67,9 @@ does not depend on it.
 - `COVERAGE`: `true` when coverage was asked for. `COVERAGE_FILES`: its files, as paths or globs,
   one on each line. `COVERAGE_FORMAT` and `COVERAGE_TOOL`, such as `kcov`, only where the content
   does not tell.
+- `FILES_FROM`: the folder in which the relative names in `TESTS_FILES`, `COVERAGE_FILES` and
+  `JUNIT_FILE` start, such as the caller's working directory. Without it that is the workspace.
+  An absolute path stays as it is.
 - Every line of `TESTS_FILES` and `COVERAGE_FILES` needs a file that was written since
   `STARTED_AT`. When one line has none and another has, the result is unreadable and red, because
   the rest would be a part. `||` stands between names of which the first with such a file counts.
@@ -110,7 +113,8 @@ fell has nothing to measure.
 - `JOB_STATUS`: `job.status`.
 - `STEPS`: one line for each step, `before-tests | Install dependencies | failure`. The phases are
   `before-tests`, `tests` and `after-tests`, the last part is the step's `outcome`.
-- `ARTIFACTS`: one line for each upload, `coverage | its name | its artifact-url`.
+- `ARTIFACTS`: one line for each upload, `coverage | its name | its artifact-url`. `report` takes
+  it too, for a file merged from those of all shards: the report then links that one alone.
 - `JOB_CHECK_RUN_ID`: `job.check_run_id`, for the link to the job.
 - `FLAKY_TESTS`: `pass` (default) or `fail`.
 - `RUNTIME` and `INSTALLER`: the language and the package manager. `RUNTIME_VERSION`,

@@ -319,9 +319,25 @@ def _artifacts(
         for kind, found in (("report", tests), ("coverage", coverage))
         for path, _ in found.files[:50]
     ]
+    return (*local, *_uploaded(given))
+
+
+def _uploaded(given: Given) -> tuple[Artifact, ...]:
+    """Return the uploads the workflow names; one without an address was not made."""
     rows = given.columns("ARTIFACTS", "'kind | name | artifact-url'")
-    sent = [Artifact(kind=k, name=n or None, url=url) for k, n, url in rows if url]
-    return (*local, *sent)
+    return tuple(Artifact(kind=k, name=n or None, url=url) for k, n, url in rows if url)
+
+
+def with_merged(given: Given, joined: Record) -> Record:
+    """Return the record of joined shards with the merged uploads of this job.
+
+    A merged file has all that the shards' files of its kind have, so it takes their
+    place in the report. They stay where they are, in the workflow run.
+    """
+    merged = _uploaded(given)
+    kinds = {one.kind for one in merged}
+    kept = [one for one in joined.artifacts if not one.url or one.kind not in kinds]
+    return replace(joined, artifacts=(*kept, *merged))
 
 
 def _exit_codes(given: int | None, own: int | None) -> tuple[Disagreement, ...]:

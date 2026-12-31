@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 
-from . import adopt, evidence, github, rows
+from . import adopt, evidence, github, rows, write
 from .codec import MAX_BYTES, RecordError, loads
 from .declare import CoverageState, Group, OnEmpty, TestsState, bounded
 from .folders import Folders
@@ -356,7 +356,8 @@ def whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:
         return None
     try:
         jobs = collect(list(arrived.records.values()), expected=nothing.run)
-        found = combine(jobs, _merged(given, arrived) if asked else None)
+        joined = combine(jobs, _merged(given, arrived) if asked else None)
+        found = write.with_merged(given, joined)
     except MergeError as error:
         arrived.refused.append(str(error))
         reason = bounded(f"The shards do not fit together: {error}")[0]

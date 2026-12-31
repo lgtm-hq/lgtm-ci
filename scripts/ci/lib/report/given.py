@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from itertools import product
+from os.path import join
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -110,10 +111,13 @@ class Given:
         """Return the names each line of a value has, the best first.
 
         A line is a path or glob from the workspace. ``||`` stands between names of
-        which the first with a file of this run counts.
+        which the first with a file of this run counts. A relative name starts in
+        the folder ``FILES_FROM``; an absolute one stays as it is.
         """
+        folder = self.text("FILES_FROM")
         return [
-            [option.strip() for option in line.split("||")] for line in self.lines(name)
+            [join(folder, option.strip()) for option in line.split("||")]
+            for line in self.lines(name)
         ]
 
     def regular(self, name: str) -> list[Path]:

@@ -592,7 +592,7 @@ Skipped: only on Windows (1)
 | **test_total_with_discount** | `tests/test_cart.py:41` |
 
 <details>
-<summary>Test ids and the first line of each error</summary>
+<summary>Test ids and what each error says</summary>
 
 **1.** `tests/test_cart.py::test_total_with_discount`
 

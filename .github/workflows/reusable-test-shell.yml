@@ -3409,6 +3409,40 @@ jobs:
         with:
           pattern: ${{ inputs.artifact-prefix }}-shard-record-${{ needs.shard-setup.outputs.call-id }}-*
           path: ${{ runner.temp }}/shard-records
+      - name: Merge shard Cobertura reports
+        id: merge
+        if: always() && steps.server-stop.outcome != 'failure'
+        shell: bash
+        env:
+          STEP: merge-coverage
+          SHARD_COVERAGE_DIR: ${{ runner.temp }}/shard-coverage
+          # Merge only when every shard wrote its completion manifest (#1531).
+          EXPECTED_SHARDS: ${{ inputs.coverage-shards }}
+          SHARD_COVERAGE_DOWNLOAD_OUTCOME: ${{ steps.download-coverage-final.outputs.outcome || 'failure' }}
+          SHARD_COVERAGE_PATTERN: ${{ inputs.artifact-prefix }}-coverage-${{ inputs.comment-marker }}-shard-*
+          MERGED_COVERAGE_FILE: ${{ runner.temp }}/merged-cobertura.xml
+          COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
+        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh
+      - name: Upload merged coverage report
+        id: upload-merged-coverage
+        if: always() && inputs.upload-coverage && steps.merge.outcome == 'success'
+        continue-on-error: true
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Same name the single-job path uploads, namespaced by
+          # artifact-prefix (#1091); the two paths never run in one call.
+          name: ${{ inputs.artifact-prefix }}-coverage
+          path: ${{ runner.temp }}/merged-cobertura.xml
+          retention-days: 7
+          if-no-files-found: ignore
+          # overwrite only, for a rerun of this same call (#728/#752).
+          overwrite: true
+      - name: Warn on failed merged coverage upload
+        if: always() && steps.upload-merged-coverage.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning::Merged coverage upload failed; the test result is unaffected."
       - name: Add up and report the shards
         # One record of all shards (#2123): their counts are added, their coverage files
         # merged, and the whole is judged. The comment is made from it.
@@ -3430,21 +3464,11 @@ jobs:
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           COMMENT_TITLE: ${{ inputs.job-name }}
+          # The report links this one instead of the file of every shard.
+          ARTIFACTS: >-
+            coverage | ${{ inputs.artifact-prefix }}-coverage
+            | ${{ steps.upload-merged-coverage.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
-      - name: Merge shard Cobertura reports
-        id: merge
-        if: always() && steps.server-stop.outcome != 'failure'
-        shell: bash
-        env:
-          STEP: merge-coverage
-          SHARD_COVERAGE_DIR: ${{ runner.temp }}/shard-coverage
-          # Merge only when every shard wrote its completion manifest (#1531).
-          EXPECTED_SHARDS: ${{ inputs.coverage-shards }}
-          SHARD_COVERAGE_DOWNLOAD_OUTCOME: ${{ steps.download-coverage-final.outputs.outcome || 'failure' }}
-          SHARD_COVERAGE_PATTERN: ${{ inputs.artifact-prefix }}-coverage-${{ inputs.comment-marker }}-shard-*
-          MERGED_COVERAGE_FILE: ${{ runner.temp }}/merged-cobertura.xml
-          COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh
       - name: Upload test record
         if: always() && steps.report.outcome == 'success'
         timeout-minutes: 5
@@ -3458,26 +3482,6 @@ jobs:
           if-no-files-found: error
           # A rerun of this job replaces its own record.
           overwrite: true
-      - name: Upload merged coverage report
-        id: upload-merged-coverage
-        if: always() && inputs.upload-coverage && steps.merge.outcome == 'success'
-        continue-on-error: true
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # Same name the single-job path uploads, namespaced by
-          # artifact-prefix (#1091); the two paths never run in one call.
-          name: ${{ inputs.artifact-prefix }}-coverage
-          path: ${{ runner.temp }}/merged-cobertura.xml
-          retention-days: 7
-          if-no-files-found: ignore
-          # overwrite only, for a rerun of this same call (#728/#752).
-          overwrite: true
-      - name: Warn on failed merged coverage upload
-        if: always() && steps.upload-merged-coverage.outcome == 'failure'
-        shell: bash
-        run: |
-          echo "::warning::Merged coverage upload failed; the test result is unaffected."
       # #1422: merge the shards' bats-durations-shard.json (inside the TAP
       # artifacts downloaded above) into one bats-durations.json, on pushes
       # to the default branch only. Best effort like the shard step: the

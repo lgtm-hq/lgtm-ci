@@ -216,7 +216,7 @@ def test_one_very_long_line_does_not_stop_a_reader() -> None:
     """A test that prints a file in one line is read in no time."""
     for blob in ("a" * 1_000_000, "test file " * 50_000, "a." * 300_000):
         assert_that(places.spot(blob)).is_none()
-        assert_that(places.without_place(f"({blob}")).is_length(len(blob) + 1)
+        assert_that(places.bats_said(f"({blob}")).is_none()
 
 
 def _short(*events: str) -> str:
@@ -344,3 +344,25 @@ def test_bats_writes_a_dash_and_todo_as_part_of_the_title() -> None:
     assert_that(samples.text("tap", stream).tests.counts.expected_failures).is_equal_to(
         1
     )
+
+
+@pytest.mark.parametrize("name", ["results.tap", "report.xml"])
+def test_a_bats_failure_keeps_all_its_lines(name: str) -> None:
+    """BATS puts what a command printed below the assertion that failed."""
+    tests = samples.read(samples.RUNNERS / "bats/output" / name).tests.failed.tests
+    assert_that([test.message for test in tests]).is_equal_to(
+        [
+            "  `assert_success' failed\n\n-- command failed --\nstatus : 1\n"
+            "output : division by zero\n--",
+            "  `false' failed\nfirst\n\n  third, indented",
+        ]
+    )
+
+
+def test_a_long_bats_failure_is_cut_like_any_message() -> None:
+    """The limit of a message is for all its lines together, and the entry says so."""
+    raw = (samples.RUNNERS / "bats/output/results.tap").read_text("utf-8")
+    long = raw.replace("division by zero", "x" * declare.LONG)
+    test = samples.text("tap", long).tests.failed.tests[0]
+    assert_that(test.message).is_length(declare.LONG)
+    assert_that(test.cut).is_equal_to(("message",))

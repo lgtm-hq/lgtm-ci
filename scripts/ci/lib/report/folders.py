@@ -94,7 +94,7 @@ class Folders:
             sign, slash = self._signs[match[1]], match[2] or ""
             return f"{sign}{slash}" if sign else ("" if slash else ".")
 
-        return self._pattern.sub(instead, value) or "."
+        return self._pattern.sub(instead, value) or ("." if value else "")
 
     def path(self, value: str) -> str:
         """Return a file's path from the workspace, or its last part."""

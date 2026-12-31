@@ -233,7 +233,7 @@ def _failure(index: int, test: Named) -> Safe:
 
 
 def _evidence(test: Named, *, named: bool = False) -> Safe:
-    """Return the id, ready to paste, and the first line of the error as written.
+    """Return the id, ready to paste, and what the record has of the error, as written.
 
     A name in a line may be changed, by us so that it cannot act or by GitHub; this
     id never is. It is left out only when the line shows it exactly as it is.
@@ -258,7 +258,7 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
         Safe(f"**{index}.** {_evidence(item.test)}")
         for index, item in enumerate(kept, 1)
     ]
-    ids = Safe("Test ids and the first line of each error")
+    ids = Safe("Test ids and what each error says")
     parts = [
         _table(view, kept, spread=not same, errors=False),
         fold(ids, joined(evidence, "\n\n")),

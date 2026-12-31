@@ -79,7 +79,8 @@ class Entry:
     file: Annotated[str | None, Say("Path in the repository", max=LONG)] = None
     line: Annotated[int | None, Say("Line, from 1", min=1, max=MAX_COUNT)] = None
     message: Annotated[
-        str | None, Say("First line of the failure as written", max=LONG)
+        str | None,
+        Say("First line of the failure as written; of BATS all lines", max=LONG),
     ] = None
     cut: Annotated[
         tuple[str, ...],

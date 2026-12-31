@@ -25,9 +25,9 @@ from ..declare import Clock
 from ..measured import Tool
 from ..tested import Plan
 from .gather import Found, Outcome
-from .places import is_file, outside, spot, where, without_place
+from .places import is_file, outside, spot, where
 from .tap_stream import Point, Stream
-from .values import Unreadable, agree, first_words, number, plain, timing, xml
+from .values import Unreadable, agree, number, plain, timing, xml
 
 MAX_BYTES = 64 * 1024 * 1024
 _DIRECTIVE = re.compile(r"(?:^|\s)# ?((?i:skip)|TODO)\b\S*[ \t]*(.*)")
@@ -260,8 +260,7 @@ def _failure(point: Point, root: str | None) -> dict[str, Any]:
     if place is None and location:
         place = (file, int(location.group(2)))
     message = point.said("error") or point.said("message")
-    text = message or without_place(f"{notes}\n")
-    return where(place, root) | {"message": first_words(text)}
+    return where(place, root) | {"message": message or f"{notes}\n"}
 
 
 def _timed(text: str, *, words: bool) -> tuple[str, int | None]:

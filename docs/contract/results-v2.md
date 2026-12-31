@@ -132,7 +132,7 @@ uv run python scripts/ci/lib/report/generate.py --check
 
 ## Promises
 
-- **Exact values.** Test ids, the first line of a message, reasons, counts,
+- **Exact values.** Test ids, messages, reasons, counts,
   covered and total are kept as the tool wrote them, and so are the digits of its
   own percentage. Percentages are text, because a number would lose digits.
   Bars and colours belong to the report and can be worked out from the record.
@@ -182,8 +182,9 @@ uv run python scripts/ci/lib/report/generate.py --check
   record the disagreement.
 - Percentages and thresholds are plain digits from 0 to 100: `5`, not `05`, and
   no exponent.
-- `message` is the first line of a failure. `reason` is why a test was skipped or
-  was expected to fail, as a whole.
+- `message` is the first line of a failure. BATS puts what a command did and printed
+  below that line, so of BATS it is all lines, up to the same limit. `reason` is why a
+  test was skipped or was expected to fail, as a whole.
 - `Coverage.judged` gives the verdicts on the thresholds. No other code judges.
 
 ## Numbers in a report

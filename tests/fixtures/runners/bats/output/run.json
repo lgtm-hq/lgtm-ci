@@ -1,0 +1,10 @@
+{
+  "versions": "Bats 1.14.0\nkcov v44-12-g785f",
+  "command": "run_bats tests/output.bats",
+  "exit_code": 1,
+  "files": {
+    "report.xml": "3602720542d6135a7a6c967ab069bfabde66cd79a6cd31de1a5c513c4b2c4e4b",
+    "results.tap": "270bf1136d5df261f5589c14227fb98c741cea63c8cd50c74c385ad58130f9a1",
+    "terminal.txt": "270bf1136d5df261f5589c14227fb98c741cea63c8cd50c74c385ad58130f9a1"
+  }
+}

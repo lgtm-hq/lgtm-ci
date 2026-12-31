@@ -892,9 +892,8 @@ jobs:
             before-tests | Check that no coverage file replaced another | ${{ steps.check-download.outcome }}
             before-tests | Collect coverage | ${{ steps.collect.outcome }}
           COVERAGE: "true"
-          COVERAGE_FILES: >-
-            ${{ steps.collect.outputs.merged-coverage-file != '' && format('{0}/{1}',
-            inputs.working-directory, steps.collect.outputs.merged-coverage-file) || '' }}
+          FILES_FROM: ${{ inputs.working-directory }}
+          COVERAGE_FILES: ${{ steps.collect.outputs.merged-coverage-file }}
           COVERAGE_THRESHOLD: ${{ inputs.threshold }}
           COVERAGE_THRESHOLD_LINES: ${{ inputs.threshold-lines }}
           COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.threshold-branches }}

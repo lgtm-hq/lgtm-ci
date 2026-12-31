@@ -1,0 +1,17 @@
+{
+  "terminal": [
+    "1..2",
+    "not ok 1 divides by zero",
+    "#  in test file tests/output.bats, line 10)",
+    "# output : division by zero",
+    "not ok 2 prints before it fails",
+    "# (in test file tests/output.bats, line 15)"
+  ],
+  "exit_code": 1,
+  "tests": { "passed": 0, "failed": 2, "total": 2 },
+  "failed": [
+    { "id": "divides by zero", "file": "tests/output.bats", "line": 10 },
+    { "id": "prints before it fails", "file": "tests/output.bats", "line": 15 }
+  ],
+  "duration": true
+}

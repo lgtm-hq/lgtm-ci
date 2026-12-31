@@ -57,9 +57,8 @@ runs:
       id: calculate
       shell: bash
       env:
-        COVERAGE_FILES: >-
-          ${{ inputs.coverage-file != ''
-          && format('{0}/{1}', inputs.working-directory, inputs.coverage-file) || '' }}
+        FILES_FROM: ${{ inputs.working-directory }}
+        COVERAGE_FILES: ${{ inputs.coverage-file }}
         COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
       run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" coverage
 

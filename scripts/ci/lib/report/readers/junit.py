@@ -52,12 +52,12 @@ from .junit_tree import (
     parse,
 )
 from .places import (
+    bats_said,
     go_broken,
     go_log,
     go_said,
     spot,
     where,
-    without_place,
 )
 from .values import first_words, installed, number, suite_words, timing, utc
 
@@ -279,7 +279,7 @@ def _outcome(case: TestCase) -> tuple[Outcome, list[Result]]:
 def _failure(
     result: Result, case: TestCase, suite: Suite
 ) -> tuple[tuple[str, int] | None, str]:
-    """Return where a test failed and the first line of what it said."""
+    """Return where a test failed and what it said: its first line, or all of BATS."""
     said = go_broken(result.text) if is_package(case) else go_said(result.text)
     if said is not None:
         return said
@@ -291,7 +291,9 @@ def _failure(
     place = spot(
         f"{result.attrs.get('message', '')}\n{result.text}", _file(case, suite), names
     )
-    message = without_place(_lines(result))
+    message = _lines(result)
+    if bats_said(message) is not None:
+        return place, message
     if message.lstrip().startswith("●"):
         message = suite_words(message)
     lines = message.lstrip().split("\n", 1)

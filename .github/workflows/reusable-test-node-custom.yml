@@ -1590,7 +1590,8 @@ jobs:
           RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
           INSTALLER: ${{ inputs.package-manager }}
           TESTS_FORMAT: ${{ inputs.test-report-path != '' && inputs.test-report-format || 'none' }}
-          TESTS_FILES: ${{ inputs.working-directory }}/${{ inputs.test-report-path }}
+          FILES_FROM: ${{ inputs.working-directory }}
+          TESTS_FILES: ${{ inputs.test-report-path }}
           EXIT_CODE: ${{ steps.custom-run.outcome == 'success' && '0' || '' }}
           STEPS: |
             before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
@@ -1598,7 +1599,7 @@ jobs:
             before-tests | Run pre-test command | ${{ steps.pre-test.outcome }}
             tests | Run custom test command | ${{ steps.custom-run.outcome }}
           COVERAGE: ${{ inputs.coverage }}
-          COVERAGE_FILES: ${{ inputs.working-directory }}/${{ inputs.coverage-summary-file }}
+          COVERAGE_FILES: ${{ inputs.coverage-summary-file }}
           COVERAGE_FORMAT: istanbul
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record

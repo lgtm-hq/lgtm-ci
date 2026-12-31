@@ -27,6 +27,7 @@ from ..declare import (
 from ..measured import Tool
 from ..model import Timing
 from ..tested import NAMED, Counts, Entry, Errors, Named, Plan, Test, Tests, most
+from .places import bats_said
 from .values import first_words
 
 NAMELESS = "(no name)"
@@ -145,8 +146,9 @@ class Report:
 def entry(kind: type[Any], **texts: Any) -> Any:
     """Return a named test or error whose texts a record can hold.
 
-    An empty text was not reported. ``message`` becomes its first line, and a
-    line or a number of attempts that cannot be true is left out.
+    An empty text was not reported. ``message`` becomes its first line, or all that
+    BATS says below the place. A line or a number of attempts that cannot be true is
+    left out.
     """
     values: dict[str, Any] = {}
     cut = []
@@ -155,7 +157,10 @@ def entry(kind: type[Any], **texts: Any) -> Any:
             known = isinstance(value, int) and 1 <= value <= MAX_COUNT
             values[name] = value if known else None
             continue
-        text = first_words(value or "") if name == "message" else value or ""
+        text = value or ""
+        if name == "message":
+            said = bats_said(text)
+            text = first_words(text) if said is None else said
         kept, changed = bounded(text, SHORT if name == "variant" else LONG)
         if changed:
             cut.append(name)

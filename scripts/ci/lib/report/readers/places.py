@@ -106,10 +106,14 @@ def where(place: Place | None, root: str | None) -> dict[str, Any]:
     return {"file": inside(place[0], root), "line": place[1]}
 
 
-def without_place(text: str) -> str:
-    """Return a BATS failure without its first lines, which only say where."""
+def bats_said(text: str) -> str | None:
+    """Return all BATS says about a failure, below the lines that only say where.
+
+    The first line is the assertion; what the command did and printed follows it.
+    None when the text is not from BATS.
+    """
     head = _BATS_HEAD.match(text[:MAX_HEAD])
-    return text[head.end() :] if head else text
+    return text[head.end() :].strip("\n") if head else None
 
 
 def go_said(text: str) -> tuple[Place | None, str] | None:

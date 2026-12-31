@@ -423,6 +423,36 @@ def test_the_badge_has_the_figure_of_the_gate(scene: Scene) -> None:
     assert_that(nothing.result).is_equal_to("failure")
 
 
+@pytest.mark.parametrize("place", ["app", "outside"])
+def test_a_coverage_file_a_caller_names_in_any_way(
+    scene: Scene, tmp_path: Path, place: str
+) -> None:
+    """From the working directory, or as an absolute path, which stays as it is."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    def lay(workspace: Path) -> None:
+        """Leave the report in the working directory and outside the workspace."""
+        for folder in (workspace / "app", outside):
+            folder.mkdir(exist_ok=True)
+            shutil.copy(COVERAGE, folder / "cov.json")
+
+    folder = "" if place == "app" else f"{outside}/"
+    given = {"working_directory": "app", "coverage_file": f"{folder}cov.json"}
+    badge = scene.action("generate-coverage-badge", before=lay, **given)
+    assert_that(badge.result).described_as(badge.log).is_equal_to("success")
+    assert_that(badge.outputs["coverage-percent"]).is_equal_to("70")
+    given = {
+        "working_directory": "app",
+        "coverage_files": "cov.json",
+        "output_file": f"{folder}merged.json",
+    }
+    done = scene.action("collect-coverage", before=lay, **given)
+    assert_that(done.result).described_as(done.log).is_equal_to("success")
+    assert_that(done.page).contains("75.00%")
+    assert_that(done.page).does_not_contain(str(tmp_path))
+
+
 def test_the_badge_of_a_report_that_measured_nothing(scene: Scene) -> None:
     """An empty map is no 0% and no error: the badge is grey and says unknown."""
     empty = base.FIXTURES / "vitest/coverage-summary-empty-map.json"

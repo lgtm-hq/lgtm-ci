@@ -116,6 +116,23 @@ def test_files_of_one_kind_are_told_apart() -> None:
     )
 
 
+def test_the_files_of_shards_have_short_names() -> None:
+    """Each says which shard it is from, the first one too; one alone needs no name."""
+    files = tuple(
+        model.Artifact(
+            kind="coverage", name=f"long-marker-shard-{n}", url=f"{HOME}/{n}"
+        )
+        for n in (0, 11)
+    )
+    assert_that(shown(sample.record(artifacts=files))).contains(
+        f"📈 [Coverage report]({HOME}/0) (shard 0) · "
+        f"📈 [Coverage report]({HOME}/11) (shard 11)"
+    )
+    alone = shown(sample.record(artifacts=files[:1]))
+    assert_that(alone).contains(f"[Coverage report]({HOME}/0)")
+    assert_that(alone).does_not_contain("(shard")
+
+
 def test_all_files_of_a_job_are_found_in_the_details() -> None:
     """Its row has room for the log and two of them."""
     files = tuple(model.Artifact(kind=f"k{n}", url=f"{HOME}/{n}") for n in range(12))

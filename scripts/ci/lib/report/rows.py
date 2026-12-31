@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
+from . import write
 from .declare import Group, TestsState, bounded
 from .given import Given, Misuse
 from .merge import MergeError, shards
@@ -46,7 +47,10 @@ def together(
             part: records[job] for part, job in parts[name].items() if job in records
         }
         if own:
-            found[name] = replace(_added(own, tuple(parts[name]), jobs), leg=leg)
+            added = _added(own, tuple(parts[name]), jobs)
+            if len(parts[name]) > 1:
+                added = write.with_merged(given, added)
+            found[name] = replace(added, leg=leg)
     return order, found
 
 

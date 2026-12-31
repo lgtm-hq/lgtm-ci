@@ -1819,7 +1819,8 @@ jobs:
           RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
           INSTALLER: ${{ inputs.package-manager }}
           TESTS_FORMAT: jest-json
-          TESTS_FILES: ${{ inputs.working-directory }}/vitest-results.json
+          FILES_FROM: ${{ inputs.working-directory }}
+          TESTS_FILES: vitest-results.json
           FLAKY_TESTS: ${{ inputs.flaky-tests }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
           STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
@@ -1833,7 +1834,7 @@ jobs:
             tests | Run vitest | ${{ steps.run.outcome }}
             after-tests | Run post-test command | ${{ steps.post-test.outcome }}
           COVERAGE: ${{ inputs.coverage }}
-          COVERAGE_FILES: ${{ inputs.working-directory }}/${{ inputs.coverage-summary-file }}
+          COVERAGE_FILES: ${{ inputs.coverage-summary-file }}
           COVERAGE_FORMAT: istanbul
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}

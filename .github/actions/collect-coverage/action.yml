@@ -105,7 +105,8 @@ runs:
       id: summary
       shell: bash
       env:
-        COVERAGE_FILES: ${{ inputs.working-directory }}/${{ steps.merge.outputs.merged-coverage-file }}
+        FILES_FROM: ${{ inputs.working-directory }}
+        COVERAGE_FILES: ${{ steps.merge.outputs.merged-coverage-file }}
         COMMENT_TITLE: Coverage
         PAGE: ${{ inputs.job-summary }}
       run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
