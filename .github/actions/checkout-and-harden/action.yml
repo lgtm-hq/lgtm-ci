@@ -132,6 +132,8 @@ runs:
         TOOLING_REF_OVERRIDE: ${{ inputs.tooling-ref-override }}
         WORKFLOW_SHA: ${{ inputs.workflow-sha }}
         ALLOW_DIVERGENCE: ${{ inputs.tooling-ref-allow-divergence }}
+        # Not from a variable of the caller's job (#2207).
+        TOOLING_DIR: ""
       run: bash "${RUNNER_TEMP}/check-tooling-ref-divergence.sh"
 
     - name: Warn on explicit tooling-ref override
@@ -158,6 +160,10 @@ runs:
         && runner.environment == 'github-hosted'
         && hashFiles('.lgtm-ci-tooling/scripts/ci/lib/apt_pin.py') != ''
       shell: bash
+      env:
+        # Not from a variable of the caller's job (#2207).
+        APT_MIRROR_FILE: ""
+        APT_PIN_TEST_MODE: ""
       run: bash .lgtm-ci-tooling/scripts/ci/actions/pin-apt-mirrors.sh
 
     - name: Resolve scripts directory

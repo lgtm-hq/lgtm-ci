@@ -115,9 +115,9 @@ if ! declare -f verify_checksum &>/dev/null; then
 		elif command -v shasum &>/dev/null; then
 			actual=$(shasum -a 256 "$file" | awk '{print $1}')
 		else
-			# No checksum tool available - honor ALLOW_UNVERIFIED
-			if [[ "${ALLOW_UNVERIFIED:-0}" == "1" ]]; then
-				log_warn "No checksum tool available, skipping verification (ALLOW_UNVERIFIED=1)"
+			# No checksum tool available - honor LGTM_CI_ALLOW_UNVERIFIED
+			if [[ "${LGTM_CI_ALLOW_UNVERIFIED:-0}" == "1" ]]; then
+				log_warn "No checksum tool available, skipping verification (LGTM_CI_ALLOW_UNVERIFIED=1)"
 				return 0
 			fi
 			return 1
@@ -183,16 +183,16 @@ installer_download_binary() {
 					fi
 					log_verbose "Checksum verified"
 				else
-					if [[ "${ALLOW_UNVERIFIED:-0}" == "1" ]]; then
-						log_warn "Could not parse checksum, skipping verification (ALLOW_UNVERIFIED=1)"
+					if [[ "${LGTM_CI_ALLOW_UNVERIFIED:-0}" == "1" ]]; then
+						log_warn "Could not parse checksum, skipping verification (LGTM_CI_ALLOW_UNVERIFIED=1)"
 					else
 						log_error "Could not parse checksum from $(download_display_url "$checksum_url")"
 						exit 1
 					fi
 				fi
 			else
-				if [[ "${ALLOW_UNVERIFIED:-0}" == "1" ]]; then
-					log_warn "Could not download checksum, skipping verification (ALLOW_UNVERIFIED=1)"
+				if [[ "${LGTM_CI_ALLOW_UNVERIFIED:-0}" == "1" ]]; then
+					log_warn "Could not download checksum, skipping verification (LGTM_CI_ALLOW_UNVERIFIED=1)"
 				else
 					log_error "Could not download checksum from $(download_display_url "$checksum_url")"
 					exit 1

@@ -254,7 +254,7 @@ EOF
 	assert_output --partial "Checksum verification failed"
 }
 
-@test "installer_download_binary: skips checksum with ALLOW_UNVERIFIED=1" {
+@test "installer_download_binary: skips checksum with LGTM_CI_ALLOW_UNVERIFIED=1" {
 	require_bash4
 	create_mock_download_binary "mytool" '#!/bin/bash\necho "tool"'
 
@@ -289,7 +289,7 @@ EOF
 
 	run bash -c "
 		export BIN_DIR='$BIN_DIR'
-		export ALLOW_UNVERIFIED=1
+		export LGTM_CI_ALLOW_UNVERIFIED=1
 		source \"\$LIB_DIR/installer/binary.sh\"
 		installer_download_binary 'https://example.com/tool.tar.gz' 'https://example.com/checksums.txt' 'tar.gz' 'mytool' 2>&1
 	"
@@ -833,13 +833,15 @@ EOF
 	run bash -c "
 		export BIN_DIR='$BIN_DIR'
 		source \"\$LIB_DIR/installer/binary.sh\"
+		export ALLOW_UNVERIFIED=1 # no switch of ours
 		installer_download_binary 'https://example.com/tool.tar.gz' 'https://example.com/checksums.txt' 'tar.gz' 'mytool' 2>&1
 	"
 	assert_failure
 	assert_output --partial "Could not parse checksum"
+	refute_output --partial "skipping verification"
 }
 
-@test "installer_download_binary: unparseable checksum passes with ALLOW_UNVERIFIED=1" {
+@test "installer_download_binary: unparseable checksum passes with LGTM_CI_ALLOW_UNVERIFIED=1" {
 	require_bash4
 	local archive_dir="${BATS_TEST_TMPDIR}/xdir"
 	mkdir -p "$archive_dir"
@@ -852,7 +854,7 @@ EOF
 
 	run bash -c "
 		export BIN_DIR='$BIN_DIR'
-		export ALLOW_UNVERIFIED=1
+		export LGTM_CI_ALLOW_UNVERIFIED=1
 		source \"\$LIB_DIR/installer/binary.sh\"
 		installer_download_binary 'https://example.com/tool.tar.gz' 'https://example.com/checksums.txt' 'tar.gz' 'mytool' 2>&1
 	"
@@ -860,7 +862,7 @@ EOF
 	assert_output --partial "Could not parse checksum, skipping verification"
 }
 
-@test "installer_download_binary: fails when checksum download fails without ALLOW_UNVERIFIED" {
+@test "installer_download_binary: fails when checksum download fails without LGTM_CI_ALLOW_UNVERIFIED" {
 	require_bash4
 
 	local mock_bin="${BATS_TEST_TMPDIR}/mock_bin"

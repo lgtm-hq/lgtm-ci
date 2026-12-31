@@ -96,7 +96,8 @@ scripts for standalone sourcing — the canonical versions are in `fs.sh` and
 
 - `installer_show_help` (installer/args.sh) - Show help message generated from `TOOL_*` variables
 - `installer_parse_args` (installer/args.sh) - Parse standard installer arguments
-- `installer_download_binary` (installer/binary.sh) - Download, verify, and install a binary
+- `installer_download_binary` (installer/binary.sh) - Download, verify, and install a binary; without a
+  usable checksum it fails unless the caller sets `LGTM_CI_ALLOW_UNVERIFIED=1`
 - `install_anchore_tool` (installer/binary.sh) - Install an Anchore tool (Syft, Grype) using official installer
 - `installer_init` (installer/core.sh) - Initialize installer environment; sources all required libraries
 - `installer_fallback_go` / `installer_fallback_brew` / `installer_fallback_cargo` (installer/fallbacks.sh) - Fallback install methods
