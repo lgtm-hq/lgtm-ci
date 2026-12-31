@@ -210,6 +210,18 @@ def test_a_lost_coverage_report_fails_the_run(job: Path) -> None:
     assert_that((job / "coverage" / "cov.xml").exists()).is_false()
 
 
+def test_no_coverage_report_at_all_fails_the_run(
+    join: ModuleType, tmp_path: Path
+) -> None:
+    """Every process lost its report: nothing was measured, which is never green."""
+    folders = [tmp_path / "0", tmp_path / "1"]
+    for folder in folders:
+        folder.mkdir()
+    target = tmp_path / "cov.xml"
+    assert_that(join.merge_reports(folders=folders, target=target)).is_false()
+    assert_that(target.exists()).is_false()
+
+
 @pytest.mark.parametrize("processes", [1, 2])
 def test_the_tracing_of_an_outer_kcov_is_not_passed_on(
     job: Path, processes: int
@@ -424,6 +436,26 @@ def test_one_file_with_two_names_is_counted_once(
         'filename="core/a.sh"',
         'filename="extra/feature.bash"',
     )
+
+
+def test_an_only_file_has_the_name_kcov_gives_it(
+    join: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A shard with one process and one with several name an only file alike.
+
+    kcov 44 writes the full path then, and shards are joined by name.
+    """
+    library = str(tmp_path / "lib/only.sh")
+    folders = [tmp_path / "0", tmp_path / "1"]
+    for folder, hits in zip(folders, ([1, 0], [0, 0]), strict=True):
+        _kcov_report(folder, source="/", files={library: hits})
+    target = tmp_path / "joined/cov.xml"
+    assert_that(join.merge_reports(folders=folders, target=target)).is_true()
+    serial = tmp_path / "serial"
+    _kcov_report(serial, source="/", files={library: [0, 1]})
+    whole = join.merger.merge_line_hits([target, join.find_cobertura(serial)])
+    assert_that(whole).is_equal_to({library: {1: 1, 2: 1}})
 
 
 def test_a_setup_for_the_whole_suite_keeps_one_process(job: Path) -> None:
