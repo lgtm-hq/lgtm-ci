@@ -359,19 +359,13 @@ def test_documented_inventory_names_every_allowlisted_group(
         assert_that(doc).contains(f"`{Path(relative).stem}`")
 
 
-def test_proof_python_skip_uses_the_ci_reference_block() -> None:
-    """``proof-python-skip.yml`` copies ``ci.yml``'s caller block (#1352)."""
-    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
-    proof = yaml.safe_load(
+def test_proof_python_skip_runs_never_replace_each_other() -> None:
+    """Without pull request runs (#2088) nothing supersedes a proof run (#1352)."""
+    proof: dict[Any, Any] = yaml.safe_load(
         (WORKFLOWS / "proof-python-skip.yml").read_text(encoding="utf-8")
     )
-    expected = ci["concurrency"]["group"].replace(
-        "ci-caller-", "proof-python-skip-caller-", 1
-    )
-    assert_that(proof["concurrency"]["group"]).is_equal_to(expected)
-    assert_that(proof["concurrency"]["cancel-in-progress"]).is_equal_to(
-        ci["concurrency"]["cancel-in-progress"],
-    )
+    assert_that(proof[True]).does_not_contain_key("pull_request")
+    assert_that(proof).does_not_contain_key("concurrency")
 
 
 def test_reports_a_path_outside_the_root_as_given(

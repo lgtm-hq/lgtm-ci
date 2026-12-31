@@ -666,6 +666,84 @@ EOF
 	assert_output --partial "Updated release failure issue #77"
 }
 
+# Files or comments a tag failure and keeps the text in issue-body.md.
+# $1: `issue list` answer; $2: CHANNELS_JSON; $3: what the script must report.
+_notify_tag_failure() {
+	export WORKFLOW_KEY=publish-python-release
+	export GITHUB_REF_NAME=v1.2.3
+	export LISTING="$1"
+	export CHANNELS_JSON="$2"
+	mock_command_multi "gh" '
+		*issue*list*) echo "$LISTING";;
+		*label*list*) echo bug;;
+		*issue*create* | *issue*comment*)
+			while [[ $# -gt 0 ]]; do
+				if [[ "$1" == "--body-file" && -n "${2:-}" ]]; then
+					cp "$2" "'"${BATS_TEST_TMPDIR}"'/issue-body.md"
+				fi
+				shift
+			done
+			echo "https://github.com/lgtm-hq/lgtm-ci/issues/66";;
+		*) exit 1;;
+	'
+	run bash "$SCRIPT" notify_release_failure
+	assert_success
+	assert_output --partial "$3"
+	run cat "${BATS_TEST_TMPDIR}/issue-body.md"
+	assert_success
+}
+
+# A PyPI version that lacks files can be finished (#2090).
+_assert_recovery_advice() {
+	assert_output --partial "upload only the missing files"
+	assert_output --partial "in your own trusted-publishing job, and recovery checks PyPI again"
+	assert_output --partial "the tag never moved"
+	assert_output --partial "as a dry run first"
+	assert_output --partial "when the tag moved, the files must change"
+	assert_output --partial "A failed prerelease is never recovered"
+	assert_output --partial "Never upload a filename that PyPI already has"
+	assert_output --partial "a published file differs from the attested file or was never attested"
+	assert_output --partial "a needed PyPI filename was uploaded and then deleted"
+	assert_output --partial "the original files cannot be recovered or verified"
+	assert_output --partial "docs/release-security-policy.md"
+	refute_output --partial "can never be resumed"
+	refute_output --partial "#966"
+}
+
+@test "report-release-failure: a failed PyPI channel is advised to upload the missing files (#2090)" {
+	_notify_tag_failure "[]" '[{"name":"PyPI","result":"failure"}]' "Created release failure issue"
+	assert_output --partial "| PyPI | failure |"
+	_assert_recovery_advice
+}
+
+@test "report-release-failure: mixed channels get the same recovery advice (#2090)" {
+	_notify_tag_failure "[]" \
+		'[{"name":"PyPI","result":"failure"},{"name":"npm","result":"success"}]' \
+		"Created release failure issue"
+	assert_output --partial "| npm | success |"
+	_assert_recovery_advice
+}
+
+@test "report-release-failure: a comment on an open issue carries the recovery advice (#2090)" {
+	_notify_tag_failure "$(_listing 77 "$TAG_TITLE")" '[{"name":"PyPI","result":"failure"}]' \
+		"Updated release failure issue #77"
+	_assert_recovery_advice
+}
+
+@test "report-release-failure: each linked recovery heading exists (#2090)" {
+	local anchor heading
+	while IFS='|' read -r anchor heading; do
+		run grep -F "docs/release-recovery.md#${anchor})" "$SCRIPT"
+		assert_success
+		run grep -Fx "## ${heading}" "${PROJECT_ROOT}/docs/release-recovery.md"
+		assert_success
+	done <<-'EOF'
+		prerequisites|Prerequisites
+		running-a-recovery|Running a recovery
+		resuming-pypi|Resuming PyPI
+	EOF
+}
+
 @test "report-release-failure: notify_release_failure requires RELEASE_TAG" {
 	export WORKFLOW_KEY=publish-python-release
 	unset RELEASE_TAG

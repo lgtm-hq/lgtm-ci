@@ -46,28 +46,17 @@ def errors_for(needs: dict[str, Any], metadata: dict[str, str]) -> list[str]:
             ):
                 errors.append(f"{caller}: expected the single executed failing control")
             continue
-        draft = metadata["event"] == "pull_request" and metadata["draft"] == "true"
-        if draft:
-            if result != "skipped" or passed == "true":
-                errors.append(f"{caller}: expected preserved draft skip")
-            continue
         if result != "success" or passed != "true":
             errors.append(f"{caller}: expected real success and passed='true'")
         if any(field not in outputs for field in FIELDS):
             errors.append(f"{caller}: missing success outputs")
-        # PRs support both the false-input baseline and true-input skip, with
-        # identical IDs/names/versions. Hosted step logs must establish the route.
-        totals = {str(count)}
-        if metadata["event"] == "pull_request":
-            totals.add("0")
+        # Push and merge group runs ignore pipeline-skip, so zero counts are wrong.
         if (
-            outputs.get("tests-total") not in totals
+            outputs.get("tests-total") != str(count)
             or outputs.get("tests-passed") != outputs.get("tests-total")
             or outputs.get("tests-failed") != "0"
         ):
             errors.append(f"{caller}: unexpected sentinel counts")
-        if outputs.get("tests-total") == "0" and outputs.get("coverage-percent") != "0":
-            errors.append(f"{caller}: lightweight coverage must be '0'")
     return errors
 
 
@@ -110,7 +99,7 @@ def main() -> int:
         return 0
     metadata = {
         key: os.environ.get(f"PROOF_{key.upper()}", "")
-        for key in ("event", "head", "sha", "ref", "run_id", "attempt", "draft", "case")
+        for key in ("event", "head", "sha", "ref", "run_id", "attempt", "case")
     }
     raw = os.environ["PROOF_NEEDS"]
     record: dict[str, Any] = {"metadata": metadata, "raw_needs": raw}

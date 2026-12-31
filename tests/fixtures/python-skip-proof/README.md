@@ -5,8 +5,10 @@ The callers use the production reusable at published v0.83.12, immutable
 behavior are unchanged from merged #1301
 (`1c4ae704f8f81ea8a856d1d240f254a64f90d2ad`); later Docker-preset data changes
 do not affect the Python route.
-It runs on real PR, main push and merge group events. No dispatch input impersonates
-an event. No consumer filtering is enabled.
+It runs on real main push and merge group events, and no longer on pull requests
+(#2088). The header of `proof-python-skip.yml` maps each guarantee to the test that
+holds it against the current workflow. No dispatch input impersonates an event. No
+consumer filtering is enabled.
 
 The positive workflow adds four reusable calls (five test legs on the full route,
 plus prepare/aggregate jobs) to each eligible event. This ongoing proof overhead
@@ -14,18 +16,9 @@ is unmeasured; review retiring the workflow after hosted acceptance closes.
 
 The four stable callers are `single`, `matrix`, `empty`, and `commas`, with distinct
 literal job names and artifact prefixes. The matrix requests 3.12 and 3.13;
-empty/comma-only strings fall back to one 3.12 leg. For the parent-owned baseline,
-change only each caller's supported `pipeline-skip` input to false, complete that
-run, then restore true on a new head. Preserve IDs, names, versions and pins.
-The observer accepts either zero or full sentinel counts on PRs to support this
-input-only switch; parent readback must verify the selected route from actual
-step logs and the recorded source input. Non-PR controls require full counts
-(single/empty/commas: 1; matrix: 2), even with skip true. Draft PRs must retain
-skipped results without claiming `passed=true`. Exercise draft opens or
-synchronizations; the existing required gate does not subscribe to conversion
-to draft, so this proof caller does not add that event.
-Use same-repository heads for this comparison; fork and Dependabot tokens can
-have downgraded permissions and require separate evidence.
+empty/comma-only strings fall back to one 3.12 leg. Preserve IDs, names, versions
+and pins. The observer requires full counts (single/empty/commas: 1; matrix: 2),
+even though `pipeline-skip` is true: only a pull request run may skip.
 
 This is an independent uv project/workspace with its own committed lockfile.
 `uv lock --project tests/fixtures/python-skip-proof --check` validates that lock;
@@ -62,15 +55,16 @@ missing output is never converted into a fabricated cancelled output. Artifacts
 expire after seven days; parent must retain raw evidence externally before expiry
 or owned-ref cleanup. Do not delete red/cancelled runs.
 
-Residual hosted work remains parent-owned after normal source review: compare
-actual baseline/skip check names and steps, draft/default and separately reviewed
-draft override, real main and merge group execution, exclusive pytest failure,
-and one bounded cancellation after pytest starts. The lightweight invalid-preset
+Hosted evidence for the pinned workflow: pull request run 52924512870 (skip, all
+four shapes), main push run 52924445097 (full execution), and the dispatched runs
+41577423336 (pytest failure) and 41577800986 (cancellation). Not recorded here:
+draft and draft override runs, and any merge group run; `main` has no merge queue
+rule, so that one is not obtainable now. The lightweight invalid-preset
 failure needs a separately owned non-merging proof-ref PR because dispatch cannot
 exercise PR-only skip; it is deliberately absent from automatic source/main
 controls. Keep genuine red results and close that proof PR without merging.
 Unknown-path classification, eligible workload, actual overhead and savings
 remain unmeasured. #1298 supersession probes are separate and unchanged.
 
-Local YAML/expression tests are source checks, not hosted acceptance. No hosted
-proof or measured savings are claimed; #1297 remains open.
+Local YAML/expression tests are source checks, not hosted acceptance. No measured
+savings are claimed.
