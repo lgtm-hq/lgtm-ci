@@ -380,17 +380,15 @@ EOF
 	STUB_RUN_TESTS="${ci}/actions/run-tests.sh"
 }
 
-@test "run-tests: every runner starts in WORKING_DIRECTORY for run and parse, never a nested copy" {
+@test "run-tests: every runner starts in WORKING_DIRECTORY for the run, never a nested copy" {
 	_stub_runners
-	local runner step
+	local runner
 	for runner in pytest vitest playwright; do
-		for step in run parse; do
-			: >"${BATS_TEST_TMPDIR}/runner-calls"
-			run bash -c "cd '${WORK_DIR%/*}' && STEP=$step RUNNER=$runner WORKING_DIRECTORY=project \
-				PYTHON_PACKAGE_MANAGER=pipenv PACKAGE_MANAGER=npm bash '$STUB_RUN_TESTS'"
-			assert_success
-			run cat "${BATS_TEST_TMPDIR}/runner-calls"
-			assert_output "run-${runner} ${step} pwd=${WORK_DIR} wd=. py=pipenv node=npm"
-		done
+		: >"${BATS_TEST_TMPDIR}/runner-calls"
+		run bash -c "cd '${WORK_DIR%/*}' && STEP=run RUNNER=$runner WORKING_DIRECTORY=project \
+			PYTHON_PACKAGE_MANAGER=pipenv PACKAGE_MANAGER=npm bash '$STUB_RUN_TESTS'"
+		assert_success
+		run cat "${BATS_TEST_TMPDIR}/runner-calls"
+		assert_output "run-${runner} run pwd=${WORK_DIR} wd=. py=pipenv node=npm"
 	done
 }

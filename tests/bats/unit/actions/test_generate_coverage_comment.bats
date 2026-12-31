@@ -182,18 +182,6 @@ EOF
 	assert_file_contains "$GITHUB_OUTPUT" "^passed=false$"
 }
 
-@test "generate-coverage-comment: json format is detected like auto" {
-	run env \
-		GITHUB_OUTPUT="$GITHUB_OUTPUT" \
-		COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage.json" \
-		FORMAT="json" \
-		THRESHOLD_LINES="50" \
-		bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
-
-	assert_success
-	assert_file_contains "$GITHUB_OUTPUT" "^lines=80$"
-	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
-}
 
 @test "generate-coverage-comment: fails lcov thresholds when metrics are below minimums" {
 	local coverage_file="${BATS_TEST_TMPDIR}/rust-coverage.lcov"
@@ -793,20 +781,6 @@ ENFORCED_SUMMARY="${BATS_TEST_DIRNAME}/../../../fixtures/vitest/coverage-summary
 	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟡 86% | 90% |"
 }
 
-@test "generate-coverage-comment: the Python lane's 80% is stated, with no metric standing in for another (#1775)" {
-	enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/coverage/coverage.json" FORMAT=coverage-py THRESHOLD=80
-	assert_success
-	assert_file_contains "$GITHUB_OUTPUT" "^lines=80$"
-	assert_file_contains "$GITHUB_OUTPUT" "^branches=100$"
-	assert_file_contains "$GITHUB_OUTPUT" "^functions=n/a$"
-	assert_file_contains "$GITHUB_OUTPUT" "^statements=n/a$"
-	assert_file_contains "$GITHUB_OUTPUT" "^passed=true$"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "**Status:** Target met (lines >= 80%)"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Lines** | 🟢 80% | 80% |"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Branches** | 100% | - |"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Functions** | n/a | - |"
-	assert_file_contains_literal "$GITHUB_OUTPUT" "| **Statements** | n/a | - |"
-}
 
 @test "generate-coverage-comment: enforced branch coverage is unavailable without branch data (#1719)" {
 	enforced_comment COVERAGE_FILE="${FIXTURES_DIR}/pytest/coverage-no-branches.json" THRESHOLD_BRANCHES=0

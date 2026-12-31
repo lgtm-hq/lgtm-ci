@@ -42,7 +42,7 @@ jobs:
       # once we have uncapped cold mypy timings after cache misses (#1955).
       # Semgrep's default 5s per rule times out on the largest test files on a
       # busy runner, and an incomplete scan fails the check.
-      lintro-tool-options: "mypy:timeout=240,semgrep:timeout=600,semgrep:rule_timeout=30,semgrep:jobs=2"
+      lintro-tool-options: mypy:timeout=240,black:timeout=120,semgrep:timeout=600,semgrep:rule_timeout=30,semgrep:jobs=2
     permissions:
       contents: read
       packages: read

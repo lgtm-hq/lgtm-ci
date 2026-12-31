@@ -24,8 +24,13 @@ JUnit for result parsing and PR summaries and reports. Copy or merge from
 retries = 0
 
 [profile.ci.junit]
-path = "target/nextest/ci/junit.xml"
+path = "junit.xml"
+report-skipped = "ignored"
 ```
+
+The path starts at the profile's own folder, `target/nextest/ci/`. A path with folders in it lands
+below that folder, and the workflow reports that it found no JUnit file. `report-skipped` needs
+nextest 0.9.143 or newer. Without it a report cannot say which tests were skipped.
 
 ## Fast tests vs coverage (one job, one mode)
 
@@ -35,7 +40,7 @@ never runs both uninstrumented nextest and llvm-cov in the same pipeline.
 | `coverage` | What runs                        | PR comment contract       |
 | ---------- | -------------------------------- | ------------------------- |
 | `false`    | `cargo nextest run --profile ci` | Tests only (Python-style) |
-| `true`     | `cargo llvm-cov nextest` + LCOV  | Tests + coverage line     |
+| `true`     | `cargo llvm-cov nextest` + LCOV  | Tests and coverage        |
 
 ### Runtime compat matrix
 
@@ -55,10 +60,9 @@ rust-compat:
     publish-test-summary: false
 ```
 
-test summaries use **`reusable-publish-test-summary`**: rich coverage tables via
-`generate-coverage-comment` when the LCOV artifact is available; otherwise
-`generate-test-summary.sh` (same fallback pattern as Python when
-`upload-coverage: false`).
+The comment is posted by **`reusable-publish-test-summary`** from
+[the test records](contract/results-v2.md), with the tests and, with `coverage: true`, the
+coverage of lines, functions and regions.
 
 ```yaml
 jobs:

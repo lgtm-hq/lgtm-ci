@@ -33,6 +33,7 @@ import os, pathlib, signal, subprocess, sys, time
 args = sys.argv[1:]
 at = args.index("bats")
 out = pathlib.Path(args[at - 1])
+pathlib.Path(f"{os.getpid()}.kcov").write_text("\\n".join(args[: at - 1]))
 hit = [int("a.bats" in args), int("b.bats" in args)]
 if "NO_REPORT" not in os.environ or hit[0]:
     lines = "".join(f'<line number="{n}" hits="{h}"/>' for n, h in enumerate(hit, 1))
@@ -110,13 +111,14 @@ def fixture_job(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _start(job: Path, processes: int, **env: str) -> subprocess.Popen[str]:
+def _start(job: Path, processes: int, *more: str, **env: str) -> subprocess.Popen[str]:
     """Start the script in ``job`` with the stand-ins first on ``PATH``."""
     return subprocess.Popen(
         [
             *(sys.executable, "-I", str(PROJECT_ROOT / SCRIPT)),
             *("--files", "files.txt", "--coverage-dir", str(job / "coverage")),
             *("--tap-file", "console.tap", "--report-dir", str(job / "report")),
+            *more,
             *(
                 "--processes",
                 str(processes),
@@ -220,6 +222,36 @@ def test_no_coverage_report_at_all_fails_the_run(
     target = tmp_path / "cov.xml"
     assert_that(join.merge_reports(folders=folders, target=target)).is_false()
     assert_that(target.exists()).is_false()
+
+
+@pytest.mark.parametrize("processes", [1, 2])
+def test_every_process_gets_the_same_list_of_scripts(job: Path, processes: int) -> None:
+    """What none of them measured is written beside the one report."""
+    lib = job / "lib"
+    lib.mkdir()
+    (lib / "missed.bash").write_text("f() {\n  echo one\n}\n", encoding="utf-8")
+    script, zsh = str(lib / "missed.bash"), str(lib / "a.zsh")
+    scope = {"places": [str(lib)], "scripts": {script: "bash"}, "others": [zsh]}
+    (job / "scope.json").write_text(json.dumps(scope), encoding="utf-8")
+    left = job / "coverage/not-measured.json"
+    left.write_text("of an earlier run", encoding="utf-8")
+    with _start(
+        job, processes, "--scope", "scope.json", GITHUB_WORKSPACE=str(job)
+    ) as process:
+        output, _ = process.communicate(timeout=GIVE_UP_SECONDS)
+
+    assert_that(process.returncode).described_as(output).is_equal_to(0)
+    given = [path.read_text("utf-8") for path in job.glob("*.kcov")]
+    assert_that(given).is_length(processes)
+    assert_that(set(given)).is_length(1)
+    assert_that(given[0].splitlines()).contains(f"--include-path={script}")
+    assert_that(json.loads(left.read_text("utf-8"))["not_measured"]).is_equal_to(
+        [
+            {"file": "lib/a.zsh", "why": "other-shell"},
+            {"file": "lib/missed.bash", "why": "unseen"},
+        ]
+    )
+    assert_that(output).contains("1 Bash scripts, 2 files not measured")
 
 
 @pytest.mark.parametrize("processes", [1, 2])

@@ -636,82 +636,11 @@ JSON
 # assert-required-check.sh with RESULTS_DIR (#1080)
 # =============================================================================
 
-@test "assert-required-check: workspace results cannot replace missing downloaded legs" {
-	local runner_temp="$BATS_TEST_TMPDIR/runner-temp" download
-	mkdir -p "$runner_temp" workspace
-	cd workspace || exit 1
-	_leg results-download/old 3 0 0 - passed
-	export UPSTREAM_RESULT=success RESULTS_ARTIFACT_PATTERN='results-*'
-	# The checked-in leg would satisfy the old workspace-relative gate.
-	run env RESULTS_DIR=results-download bash "$ACTIONS/assert-required-check.sh"
-	assert_success
+# Gone with the switch (#2123): tests of make-results-download-dir.sh.
 
-	RUNNER_TEMP="$runner_temp" GITHUB_OUTPUT="$runner_temp/output" bash "$ACTIONS/make-results-download-dir.sh"
-	download="$(sed -n 's/^path=//p' "$runner_temp/output")"
-	# A pattern with no matches leaves the fresh directory untouched.
-	run env RESULTS_DIR="$download" bash "$ACTIONS/assert-required-check.sh"
-	assert_failure 1
-	assert_output --partial "No results.json found under $download"
 
-	_leg "$download/results-a" 3 0 0 - passed
-	run env RESULTS_DIR="$download" EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
-	assert_failure 1
-	assert_output --partial "Expected 2 results.json legs under $download, found 1"
 
-	_leg "$download/results-b" 0 0 0 - no-tests
-	run env RESULTS_DIR="$download" EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
-	assert_success
-	assert_output --partial "2 leg(s) passed"
-}
 
-@test "assert-required-check: RESULTS_DIR passes when every leg is passed or no-tests" {
-	_leg legs/a 3 0 0 - passed
-	_leg legs/b 0 0 0 - no-tests
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
-	assert_success
-	assert_file_contains "$GITHUB_OUTPUT" "status=passed"
-}
-
-@test "assert-required-check: RESULTS_DIR fails on a failed leg, an error leg, an invalid document, a count mismatch" {
-	_leg legs/a 3 0 0 - passed
-	_leg legs/b 2 1 0 - failed
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs bash "$ACTIONS/assert-required-check.sh"
-	assert_failure
-	assert_output --partial "reports status failed"
-
-	rm -rf legs
-	_leg legs/a 0 0 0 - error
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs bash "$ACTIONS/assert-required-check.sh"
-	assert_failure
-	assert_output --partial "reports status error"
-
-	rm -rf legs
-	mkdir -p legs/a
-	echo '{"tool": "x"}' >legs/a/results.json
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs bash "$ACTIONS/assert-required-check.sh"
-	assert_failure
-	assert_output --partial "does not conform to results.v1"
-
-	rm -rf legs
-	_leg legs/a 3 0 0 - passed
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
-	assert_failure
-	assert_output --partial "Expected 2 results.json legs"
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs EXPECTED_COUNT=two bash "$ACTIONS/assert-required-check.sh"
-	assert_failure
-	assert_output --partial "EXPECTED_COUNT must be a non-negative integer"
-	assert_file_contains "$GITHUB_OUTPUT" "status=failed"
-}
-
-@test "assert-required-check: an empty RESULTS_DIR or a missing directory fails closed" {
-	mkdir -p legs
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs bash "$ACTIONS/assert-required-check.sh"
-	assert_failure
-	assert_output --partial "No results.json found"
-	run env UPSTREAM_RESULT=success RESULTS_DIR=absent bash "$ACTIONS/assert-required-check.sh"
-	assert_failure
-	assert_output --partial "results directory not found"
-}
 
 @test "render-test-summary: an errored document omits the counts table (#1371)" {
 	_leg legs/a 0 0 0 - error
@@ -1145,19 +1074,6 @@ _xpass_leg() {
 	assert_output "2"
 }
 
-@test "assert-required-check and results-update: a release B document passes and keeps its list (#1831)" {
-	mkdir -p legs/b
-	cp "$RELEASE_B_DOC" legs/b/results.json
-	_leg legs/a 3 0 0 - passed
-	run env UPSTREAM_RESULT=success RESULTS_DIR=legs EXPECTED_COUNT=2 bash "$ACTIONS/assert-required-check.sh"
-	assert_success
-	assert_file_contains "$GITHUB_OUTPUT" "status=passed"
-
-	run env RESULTS_FILE=legs/b/results.json STATUS=failed COVERAGE_LINES=84.21 bash "$ACTIONS/results-update.sh"
-	assert_success
-	run jq -c '[.status, .coverage.lines, (.unexpected_passes.tests | length)]' legs/b/results.json
-	assert_output '["failed",84.21,2]'
-}
 
 @test "write-coverage-results: the coverage producer writes no unexpected_passes (#1831)" {
 	run env COVERAGE_PERCENT=85.5 THRESHOLD_PASSED=true RESULTS_OUTPUT=cov/results.json \

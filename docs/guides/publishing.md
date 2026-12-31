@@ -53,6 +53,7 @@ jobs:
   coverage:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-coverage.yml@<sha>
     permissions:
+      actions: read
       contents: read
       pull-requests: write
 
@@ -74,6 +75,7 @@ jobs:
   e2e-matrix:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-matrix.yml@<sha>
     permissions:
+      actions: read
       contents: read
 
   publish-e2e:

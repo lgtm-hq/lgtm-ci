@@ -16,25 +16,23 @@
 #   vitest-step-inputs: post-test-command, upload-build-artifact, build-artifact-path: vitest only.
 #   publish-test-summary-description: No read-only variant of this workflow.
 #   comment-marker-default: Own comment marker, kept from before the overlay.
-#   outputs: No parsed test counts; passed is the aggregate verdict.
-#   matrix-count-output: Only the facade's results wait and summary read the leg count.
+#   outputs: No outputs with counts; passed is the aggregate verdict.
+#   server-stop-output: Not `no` for Enterprise Server, so nothing stops it there (#2102).
 #   server-stop: Not `no` for Enterprise Server, so nothing stops it there (#2102).
 #   platform-label: Label in contract errors.
 #   test-job-id: Test job id.
 #   test-job-outputs: Test job outputs.
-#   run-tests: The custom command replaces build upload, vitest, parse, summary, gate and results upload.
-#   summary-gate-evidence: No coverage gate, so the staged summary is always coverage-summary-file.
-#   coverage-report-steps: upload-coverage: vitest only.
-#   fail-on-test-errors: Fail on the command's outcome and record the leg verdict.
+#   run-tests: The custom command replaces build upload, vitest, parse, summary and gate.
+#   coverage-report-steps: upload-coverage: vitest only; the record of a report the caller names.
 #   pages-status-condition: Its upload status is not held back on a server (#2102).
 #   pages-status-needs: Test job id.
 #   pages-status-test-outcome: Test job id.
 #   aggregate-needs: Test job id.
-#   aggregate-actions-read: No artifact listing, so no actions: read.
 #   aggregate-outputs: Aggregate outputs.
-#   aggregate-steps: The verdict comes from the matrix result, not results.v1 artifacts.
+#   wait-budget: Test job id.
+#   aggregate-steps: Test job id and tool.
 #   aggregate-fail-condition: Test job id.
-#   summary-results-inputs: No results.v1 artifacts or coverage gate to hand to the summary; no counts either (#1787).
+#   summary-results-inputs: Tool of the report.
 #   publish-needs: Test job id in the comment job's needs (#1787).
 #   publish-condition: Its comment is not held back on a server (#2102).
 #   publish-job-result: Test job id in the comment job's job-result (#1787).
@@ -51,6 +49,27 @@ name: Reusable Node.js Custom Test Workflow
           test:coverage). Runs in working-directory.
         required: true
         type: string
+      test-report-path:
+        description: >-
+          Result file the command writes, relative to working-directory; a glob
+          may name several. Empty: the report has the result of the command and the
+          coverage, but no counts and no names of tests
+        required: false
+        type: string
+        default: ""
+      test-report-format:
+        description: >-
+          Format of test-report-path: junit, jest-json (Jest and Vitest),
+          playwright-json or tap (node:test)
+        required: false
+        type: string
+        default: "junit"
+      test-tool:
+        description: >-
+          Name of the test tool for the report, such as jest or mocha
+        required: false
+        type: string
+        default: "tests"
 
 @@ coverage-description
         description: "Whether the custom command produces coverage output"
@@ -83,8 +102,9 @@ name: Reusable Node.js Custom Test Workflow
 
 @@ publish-test-summary-description
         description: >-
-          Publish or update the test summary comment on the pull request for this workflow run (rich
-          coverage table per matrix cell when coverage is enabled)
+          Publish or update the test summary comment on the pull request: the counts,
+          what failed and, when it is measured, the coverage
+          of every version
 
 @@ comment-marker-default
         default: "node-coverage-report"
@@ -96,7 +116,7 @@ name: Reusable Node.js Custom Test Workflow
           ${{ jobs.aggregate-tests.result == 'success'
           && jobs.aggregate-tests.outputs.passed == 'true' }}
 
-@@ matrix-count-output
+@@ server-stop-output
 
 @@ server-stop
 
@@ -107,9 +127,18 @@ name: Reusable Node.js Custom Test Workflow
   test:
 
 @@ test-job-outputs
-      passed: ${{ steps.record.outputs.passed }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
 
 @@ run-tests
+      - name: Note when the tests begin
+        # A file from before this moment is left over and never read (#2123).
+        id: tests-start
+        timeout-minutes: 1
+        shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.node-version }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run custom test command
         id: custom-run
         shell: bash
@@ -118,22 +147,47 @@ name: Reusable Node.js Custom Test Workflow
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
 
-@@ summary-gate-evidence
-
 @@ coverage-report-steps
-
-@@ fail-on-test-errors
-      - name: Fail on custom test command errors
-        if: steps.custom-run.outcome == 'failure'
-        run: exit 1
-      - name: Record custom test result
-        if: always()
-        id: record
+      - name: Write test record
+        # The record (results.v2, #2123) is what the outputs, the gate, the page of
+        # the run and the comment are made of.
+        # The command gives no exit code, so a failure is told by the step and the tests.
+        id: test-record
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 5
         shell: bash
         env:
-          OUTPUT_NAME: passed
-          CONDITION_VALUE: ${{ job.status }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/set-conditional-output.sh
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.node-version }}
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          COMMENT_TITLE: ${{ inputs.job-name }}
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          MATRIX_KEY: node-version
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          MATRIX_VALUE: ${{ matrix.node-version }}
+          RESULTS_RUNNER: run-command
+          TOOL: ${{ inputs.test-tool }}
+          RUNTIME: Node.js
+          RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
+          INSTALLER: ${{ inputs.package-manager }}
+          TESTS_FORMAT: ${{ inputs.test-report-path != '' && inputs.test-report-format || 'none' }}
+          FILES_FROM: ${{ inputs.working-directory }}
+          TESTS_FILES: ${{ inputs.test-report-path }}
+          EXIT_CODE: ${{ steps.custom-run.outcome == 'success' && '0' || '' }}
+          STEPS: |
+            before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Run pre-test command | ${{ steps.pre-test.outcome }}
+            tests | Run custom test command | ${{ steps.custom-run.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          COVERAGE_FILES: ${{ inputs.coverage-summary-file }}
+          COVERAGE_FORMAT: istanbul
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
 
 @@ pages-status-condition
     if: >-
@@ -150,29 +204,41 @@ name: Reusable Node.js Custom Test Workflow
 @@ aggregate-needs
       - test
 
-@@ aggregate-actions-read
-
 @@ aggregate-outputs
-      passed: ${{ needs.test.result == 'success' && steps.aggregate.outputs.passed == 'true' }}
+      passed: ${{ needs.test.result == 'success' && steps.report.outputs.passed == 'true' }}
+
+@@ wait-budget
+          WAIT_BUDGET_SECONDS: ${{ needs.test.result == 'success' && '300' || '10' }}
 
 @@ aggregate-steps
-      - name: Aggregate matrix custom test results
-        id: aggregate
+      - name: Report on all test jobs
+        # The same records and the same code as the comment (#2123).
+        if: always() && needs.prepare.outputs.matrix != '' && steps.egress.outcome == 'success'
+        id: report
+        timeout-minutes: 5
         shell: bash
         env:
-          OUTPUT_NAME: passed
-          CONDITION_VALUE: ${{ needs.test.result }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/set-conditional-output.sh
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          TOOL: ${{ inputs.test-tool }}
+          MATRIX_KEY: node-version
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          JOB_RESULT: ${{ needs.test.result }}
+          RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
+          COMMENT_TITLE: ${{ inputs.job-name }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
 
 @@ aggregate-fail-condition
         if: >-
           always()
-          && (needs.test.result != 'success' || steps.aggregate.outputs.passed != 'true')
+          && (needs.test.result != 'success' || steps.report.outputs.passed != 'true')
 
 @@ summary-results-inputs
-      # A custom command reports no test counts (#1787): the comment says so
-      # and keeps job-result instead of rendering zero counts.
-      test-counts-unavailable: true
+      report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
+      report-tool: ${{ inputs.test-tool }}
+      report-matrix-key: node-version
+      report-matrix: ${{ needs.prepare.outputs.matrix }}
 
 @@ publish-needs
     needs: [prepare, test, aggregate-tests]
@@ -194,10 +260,5 @@ name: Reusable Node.js Custom Test Workflow
       job-result: >-
         ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
         && needs.prepare.result
-        || needs.test.result == 'failure' && 'failure'
-        || (needs.test.result == 'cancelled' || needs.test.result == 'skipped')
-        && needs.test.result
-        || needs.aggregate-tests.result == 'success'
-        && (needs.aggregate-tests.outputs.passed == 'true' && 'success' || 'failure')
-        || needs.aggregate-tests.result == 'cancelled' && 'cancelled'
-        || 'failure' }}
+        || needs.test.result != 'success' && needs.test.result
+        || needs.aggregate-tests.result }}

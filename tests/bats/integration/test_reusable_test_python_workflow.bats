@@ -79,15 +79,15 @@ _job_run_commands() {
 	# Read off the `if:` expressions themselves, not any line that happens to
 	# mention the input. Neither the job-level gate (#1058: single-version
 	# calls still get a failing check) nor the download/aggregate steps may
-	# require the input: since #1080 the aggregate reads this call's results.v1
-	# documents for every call and the public outputs are derived from them.
+	# require the input: the aggregate reads the records of every
+	# call, and the public outputs come from them.
 	run _job_if_expressions aggregate
 	assert_success
 	[[ "${lines[0]}" == *"always()"* ]] || fail "aggregate job if must start with always()"
 	[[ "${lines[0]}" != *"inputs.python-versions"* ]] ||
 		fail "aggregate job must run for single-version calls too"
 	local step cond
-	for step in "Wait for and download matrix results" "Aggregate matrix results"; do
+	for step in "Wait for and download test records"; do
 		cond="$(_job_block aggregate | awk -v name="$step" '
 			$0 == "      - name: " name { in_step = 1; next }
 			in_step && (/^      - / || /^    [a-zA-Z0-9_-]+:/) { exit }
@@ -96,10 +96,6 @@ _job_run_commands() {
 		[[ "$cond" == "needs.prepare.outputs.pipeline-skip != 'true'" ]] ||
 			fail "step '${step}' must run unless the effective pipeline skip is true (got: '${cond}')"
 	done
-	# The single-version branch downloads an exact name, the matrix branch the
-	# prefix glob (#752).
-	run grep -F "format('{0}-results-{1}', inputs.artifact-prefix, inputs.python-version || '3.12')" "$WORKFLOW"
-	assert_success
 }
 
 @test "reusable-test-python: prepare runs the compat/coverage contract validator" {
@@ -176,21 +172,20 @@ _job_run_commands() {
 	assert_success
 }
 
-@test "reusable-test-python: aggregate waits for the matrix artifact count before aggregating" {
-	# The wait step must precede aggregation, carry the token, and take its
-	# expected count from the prepare job rather than a literal.
+@test "reusable-test-python: aggregate waits for the matrix artifact count before it reports" {
+	# The steps themselves are played in tests/python/test_report_workflows.py.
 	run awk '
-		/^  aggregate:/ { in_aggregate = 1 }
-		/^  [a-zA-Z0-9_-]+:/ && !/^  aggregate:/ { in_aggregate = 0 }
-		in_aggregate && /wait-for-artifacts\.sh/ { wait = NR }
-		in_aggregate && /aggregate-results\.sh/ { agg = NR }
-		in_aggregate && /GH_TOKEN: \$\{\{ github\.token \}\}/ { token = 1 }
-		in_aggregate && /EXPECTED_COUNT: \$\{\{ needs\.prepare\.outputs\.matrix-count \}\}/ { count = 1 }
-		in_aggregate && /MATRIX_KEY: .*'python-version'/ { key = 1 }
-		in_aggregate && /DOWNLOAD_DIR: python-results$/ { dir = 1 }
-		in_aggregate && /format\(.\{0\}-results-\*., inputs\.artifact-prefix\)/ { pattern = 1 }
-		in_aggregate && /actions\/download-artifact@/ { dl = 1 }
-		END { exit !(wait && agg && wait < agg && token && count && key && dir && pattern && !dl) }
+		/^  aggregate:/ { in_job = 1 }
+		/^  [a-zA-Z0-9_-]+:/ && !/^  aggregate:/ { in_job = 0 }
+		in_job && /wait-for-artifacts\.sh/ { wait = NR }
+		in_job && /results_report\.py report$/ { report = NR }
+		in_job && /GH_TOKEN: \$\{\{ github\.token \}\}/ { token = 1 }
+		in_job && /EXPECTED_COUNT: \$\{\{ needs\.prepare\.outputs\.matrix-count \}\}/ { count = 1 }
+		# No download of its own: of two artifacts with one name it would take one.
+		in_job && /actions\/download-artifact@/ { dl = NR }
+		in_job && /RESULTS_LIST: / { list++ }
+		in_job && /^ *actions: read$/ { scope = 1 }
+		END { exit !(wait && wait < report && !dl && list == 2 && token && count && scope) }
 	' "$WORKFLOW"
 	assert_success
 	run grep -F "matrix-count: \${{ steps.matrix.outputs.matrix-count }}" "$WORKFLOW"
@@ -204,27 +199,6 @@ _job_run_commands() {
 	# blank out quoted content and could hide a real `findBy`.
 	run bash -c 'grep -vE "^[[:space:]]*#" "$1" | grep -q "findBy"' _ "$WORKFLOW"
 	assert_failure
-}
-
-@test "reusable-test-python: publish-test-summary maps pytest formats to comment semantics" {
-	run awk '
-		/^  publish-test-summary:/ {
-			in_publish = 1
-			in_cov = 0
-			passthrough = 0
-			has_coverage_py = 0
-			has_cobertura = 0
-			has_lcov = 0
-		}
-		/^  [a-zA-Z0-9_-]+:/ && !/^  publish-test-summary:/ { in_publish = 0 }
-		in_publish && /coverage-format:/ { in_cov = 1 }
-		in_publish && in_cov && /coverage-py/ { has_coverage_py = 1 }
-		in_publish && in_cov && /cobertura/ { has_cobertura = 1 }
-		in_publish && in_cov && /'\''lcov'\'' && '\''lcov'\''/ { has_lcov = 1 }
-		in_publish && in_cov && /coverage-format: \$\{\{ inputs\.coverage-format \}\}/ { passthrough = 1 }
-		END { exit !(has_coverage_py && has_cobertura && has_lcov && !passthrough) }
-	' "$WORKFLOW"
-	assert_success
 }
 
 @test "reusable-test-python: workflow counts use effective PR skip and passed uses aggregate" {

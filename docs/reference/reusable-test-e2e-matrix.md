@@ -17,6 +17,7 @@
 - [Playwright E2E (`reusable-test-e2e-playwright.yml`)](../guides/playwright.md)
 - [Publishing split (#770)](../guides/publishing.md)
 - [Tests](../guides/testing.md)
+- [Which results count (#2123)](../contract/results-v2-accepted.md)
 
 ## Inputs
 
@@ -30,11 +31,12 @@
 - `tag-prefix` (string, optional, default `"@"`) — Tag prefix for filtering (e.g., "@" for @smoke, @visual)
 - `shards` (number, optional, default `1`) — Number of shards per suite (0 to disable sharding)
 - `reporter` (string, optional, default `"html"`) — Reporter to use: json, html, blob, junit (case-insensitive)
+- `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `upload-report` (boolean, optional, default `true`) — Upload test reports as artifacts
 - `publish-results` (boolean, optional, default `false`) — DEPRECATED (#770), accepted but inert. Pages publishing moved to reusable-publish-test-results-pages.yml, which the caller invokes in its own job; keeping the publish job here forced pages/id-token/ actions:write onto every caller, publishing or not. Setting this to true warns and does nothing. Removal is planned a release or two out.
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
 - `timeout-minutes` (number, optional, default `30`) — Timeout for each test job in minutes
-- `artifact-prefix` (string, optional, default `"playwright"`) — Namespace for this call's artifacts; give a second call in the same run its own prefix so its shards are not merged into this one's report. Must match \[A-Za-z0-9\_.\]+ ('-' separates prefix from shard)
+- `artifact-prefix` (string, optional, default `"playwright"`) — Namespace for this call's artifacts (&lt;prefix&gt;-results-&lt;suite&gt;-&lt;browser&gt;-&lt;shard&gt;, &lt;prefix&gt;-report-&lt;suite&gt;-&lt;browser&gt;-&lt;shard&gt;, &lt;prefix&gt;-merged-report); give a second call in the same run its own prefix so its shards are not merged into this one's report. Must match \[A-Za-z0-9\_.\]+ ('-' separates prefix from shard)
 - `pages-target-dir` (string, optional, default `"playwright"`) — DEPRECATED (#770), accepted but inert. It moved verbatim, name and validator included, to the pages-target-dir input of reusable-publish-test-results-pages.yml, which now owns the deploy. Setting it here warns and does nothing. Removal is planned a release or two out.
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
@@ -57,5 +59,7 @@
 - `total-passed` — Total tests passed across all matrix jobs
 - `total-failed` — Total tests failed across all matrix jobs
 - `total-xfailed` — Total expected failures across all matrix jobs: test.fail() tests that failed as declared, not counted in total-passed
-- `shard-counts` — JSON array with one entry per shard JSON report the merge read: {"report": "&lt;artifact&gt;/playwright-results.json", "passed": n, "failed": n, "skipped": n}. Empty with reporter junit, whose legs write no JSON results (#1474).
+- `shard-counts` — JSON array with one entry per matrix job, from its test record: {"report": "&lt;artifact&gt;/playwright-results.json", "passed": n, "failed": n, "skipped": n, "xfailed": n}. Without an uploaded report the name of the matrix job stands in place of the artifact
+- `total` — Total number of tests across all matrix jobs, in every outcome
+- `passed` — Whether all matrix jobs passed (true/false)
 - `report-url` — DEPRECATED (#770), always empty. Kept so callers referencing it keep parsing; read the pages-url output of reusable-publish-test-results-pages.yml instead.

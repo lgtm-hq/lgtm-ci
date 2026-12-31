@@ -80,14 +80,14 @@ They do not establish saved minutes.
 `reusable-test-shell.yml` (BATS), `reusable-test-e2e.yml`,
 `reusable-test-e2e-playwright.yml`, and `reusable-test-e2e-matrix.yml` share a
 standard shape: they check out lgtm-ci tooling, run the language runner,
-optionally collect coverage, and post/update a PR summary comment via
+optionally collect coverage, write [a test record](../contract/results-v2.md)
+and show its report on the page of the run. All but `reusable-test-e2e.yml` and
+`reusable-test-e2e-matrix.yml` also post or update a pull request comment via
 `reusable-publish-test-summary.yml` when `pull-requests: write` is granted.
 
-With `coverage: false` (the default), the PR summary is totals-only — no
-Coverage / Code Coverage sections and no “Unable to retrieve coverage…”
-warning. With `coverage: true`, rich or totals-with-percent comments stay as
-today; a missing report still warns. See workflow-contract.md
-[Comment body selection](../workflow-contract.md#comment-body-selection).
+The comment and the page say the same, `comment-fields` included. Coverage is a
+section of its own when it was measured, and a report that is missing is named.
+See [What the comment says](../workflow-contract.md#what-the-comment-says).
 
 ### reusable-test-python.yml
 
@@ -265,11 +265,10 @@ executed — never inferred from lockfiles, see the
 per-metric `coverage-threshold-lines`, `-branches`, `-functions` and
 `-statements` (default empty; see [Coverage thresholds](#coverage-thresholds)),
 `upload-coverage` (default false), `pre-test-command` (after install, before
-tests), `post-test-command` (right after vitest, before parsing; non-zero
+tests), `post-test-command` (right after vitest; non-zero
 fails the job — the fixture uses it for a clean-tree assertion),
 `artifact-prefix` (default 'node'; every artifact this call uploads is
-`<artifact-prefix>-…`, and `coverage-artifact-name` defaults to
-`<artifact-prefix>-coverage` — see
+`<artifact-prefix>-…` — see
 [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
 plus the Pages coverage HTML inputs (see
 [reusable-workflows.md](../reusable-workflows.md#pages-coverage-html-inputs-reusable-test-node)).
@@ -296,8 +295,9 @@ coverage.
 `job-name` (default `Node.js Tests`), `node-version`, `node-versions`,
 `package-manager`, [`cache-mode`](../workflow-contract.md#node-test-cache-mode),
 `pre-test-command`, `artifact-prefix` (default
-'node_custom', so its `<artifact-prefix>-coverage` payload never collides with
-the Vitest workflow's `node-coverage`), and the same Pages coverage HTML
+'node_custom', so its artifacts never collide with those of the Vitest
+workflow), `test-report-path`, `test-report-format` and `test-tool` (the result file your
+command writes; without it the report has no counts), and the same Pages coverage HTML
 inputs as the Vitest workflow.
 
 **Outputs:** `passed`, `pages-coverage-artifact-name`,
@@ -649,9 +649,9 @@ single-job path and runs with a `test-filter` record nothing.
   aggregate job's summary gets a "BATS durations" section with one line
   per shard and the reason, next to the warnings.
 
-What `--timing` changes on every run. Under coverage `run-bats-tests.sh`
-passes `--timing` to bats (when bats supports it) on every event, pull
-requests included. With bats' report file (`bats-report.tap`, written
+What `--timing` changes on every run. `run-bats-tests.sh` passes `--timing`
+to bats (when bats supports it) on every event, pull requests included, with
+and without coverage. With bats' report file (`bats-report.tap`, written
 whenever bats supports `--report-formatter`) both the report and the
 console TAP (the job log and `bats-output.tap`) end a timed result line in
 `# in N ms` after a space, for example `ok 3 slow pass # in 208 ms`. A
@@ -967,6 +967,7 @@ jobs:
   e2e-smoke:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -1017,12 +1018,12 @@ restores it (#1659; trust model and residual threat in
 `publish-allowed-endpoints` are **deprecated and inert** since #770 — see
 below.
 
-Shards upload as `<artifact-prefix>-<suite>-<browser>-<shard>` and the merge
-job collects them with `<artifact-prefix>-*`, so a caller running this workflow
-twice in one run must give the second call its own `artifact-prefix` — otherwise
-each merge picks up the other call's shards. The prefix must match
-`[A-Za-z0-9_.]+`: `-` is reserved as the separator, and allowing it inside the
-prefix would let `e2e-*` match an `e2e-nightly` call's shards.
+Shards upload their report as `<artifact-prefix>-report-<suite>-<browser>-<shard>`
+and their [test record](../contract/results-v2-accepted.md#names) as
+`<artifact-prefix>-results-<suite>-<browser>-<shard>`. The merge job collects
+exactly the names of its matrix, so a caller running this workflow twice in one
+run must give the second call its own `artifact-prefix`: two calls with one name
+are red. The prefix must match `[A-Za-z0-9_.]+`: `-` is reserved as the separator.
 
 #### Publishing moved out (#770)
 
@@ -1076,7 +1077,7 @@ replaces the whole published site, and both jobs share the
 tree should use Model B (`reusable-deploy-site-with-reports`) or
 `merge-existing-site` — see [pages-publishing.md](../pages-publishing.md).
 
-**Outputs:** `total-passed`, `total-failed`, `total-xfailed`, `shard-counts`
+**Outputs:** `passed`, `total`, `total-passed`, `total-failed`, `total-xfailed`, `shard-counts`
 (JSON array, one `{report, passed, failed, skipped, xfailed}` entry per shard
 report; empty with `reporter: junit`, whose legs write no JSON results),
 `report-url` (deprecated, always empty). A `test.fail()` test that failed as
@@ -1085,7 +1086,7 @@ other Playwright workflows; the merged report's `stats.expected` keeps
 Playwright's meaning (passed plus expected failures).
 
 The `Merge Reports` job fails unless every matrix leg's artifact
-(`<artifact-prefix>-<suite>-<browser>-<shard>`) holds exactly one Playwright
+(`<artifact-prefix>-report-<suite>-<browser>-<shard>`) holds exactly one Playwright
 JSON report whose `suites` hold as many tests as its `stats` count, so a leg
 that uploaded nothing, or an empty or inconsistent report, cannot shrink the
 totals. A consistent zero-test report passes. `reporter: junit` writes no JSON
@@ -1122,7 +1123,7 @@ single instrumented `llvm-cov nextest` run). `reusable-test-rust-build.yml`
 is a low-noise build-only alternative safe to run without PR context. See
 [rust-testing.md](../rust-testing.md) and
 [reusable-workflows.md](../reusable-workflows.md#rust). `reusable-rust-test.yml`
-takes `artifact-prefix` (default `rust`; `<artifact-prefix>-coverage-lcov`,
+takes `artifact-prefix` (default `rust`;
 `<artifact-prefix>-results-<toolchain>`) like the other language test
 reusables — see
 [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091).
@@ -1172,31 +1173,15 @@ jobs:
   the PR comment reads: `coverage-summary-file` for Node, the run's coverage
   file for Python, `rust-coverage.lcov` for Rust and the merged report for
   `reusable-coverage.yml`.
-- With only `coverage-threshold`, the gate reads the line percentage the parse
-  step reports, as before. For Node that is `coverage/coverage-summary.json`
-  under `working-directory`, whatever `coverage-summary-file` says, so the
-  comment is staged from that report too. The comment computes its own
-  percentages from the staged report, so the report is staged only when the
-  comment would show the line percentage the gate judged. When the parse step
-  reported no percentage (the report has no `total`, as a per-file Istanbul
-  report, or is absent), the gate judges 0 and fails, no report is staged and
-  the comment is the totals summary: it never shows a percentage the gate did
-  not have. A measured 0% is a percentage and is shown. A caller whose
-  summary is elsewhere, or is a per-file report, sets
-  `coverage-threshold-lines`: the gate then reads `coverage-summary-file`
-  with the comment's own reader.
+- With only `coverage-threshold`, the gate reads the same file. It judges the
+  figure the tool calls its coverage: the combined one of coverage.py when it
+  measured branches, and the lines otherwise. A file that is not there never
+  meets a threshold. A measured 0% is a percentage and is shown.
 - A failed gate still leaves its evidence: `reusable-coverage.yml` uploads
   the merged report once it was collected, and the comment names the missed
-  threshold. The job stays failed. When no report reaches the comment job
-  (the artifact is missing, or it arrived without the report), it posts the
-  totals summary instead of a table of missing values. A Node job that stages
-  no summary stages a marker file, `COVERAGE-SUMMARY-NOT-STAGED.txt`, in its
-  place, so a rerun replaces the artifact of an earlier attempt and the
-  comment cannot show that attempt's report. The name is reserved: it is no
-  coverage report, and `collect-coverage` skips a file of exactly that name
-  when a glob such as `coverage-artifacts/*` matches it. The comment job
-  downloads the artifact into a new directory under the runner's temporary
-  directory, never into its checkout, and reads the report only from there.
+  threshold. The job stays failed. The comment is made from the records this
+  run uploaded, never from a file in the checkout. When no record arrives, it
+  says so instead of showing a table of missing values.
 - A threshold on a metric that report does not measure fails the gate and is
   shown as unavailable in the comment, never as met. Which formats measure
   which metric: [Coverage thresholds](../actions/coverage.md#coverage-thresholds).
@@ -1231,13 +1216,24 @@ report keeps the input format), `threshold` (default 0) and the per-metric
 `threshold-statements` (default empty; see
 [Coverage thresholds](#coverage-thresholds)), `generate-badge` (default true).
 
+The workflow downloads every artifact of the run named `*-coverage` into the folder
+`coverage-artifacts`. It never adds up a part (#2123): an entry of `coverage-files` that finds no file
+is red, and so are two artifacts with different files of one name, because one would replace the other.
+Without `coverage-files` it looks in that folder alone, and it cannot know which artifacts there
+should be, so name them where one can be missing.
+
+Two packages with a `src/index.js` each are two files only when their reports name them from the
+workspace. LCOV and coverage.py's JSON hold a name and no folder, so call this workflow once for each
+package, or let the tool write its names from the workspace. The shards of one call share their
+folder and need nothing.
+
 Since #1078 the merged report is never converted unless `output-format`
 asks for it, so an LCOV producer stays LCOV through merge, threshold and the
 PR comment. Asking for a format no converter implements (for example LCOV to
 JSON) fails the job with `unsupported coverage conversion: <src> -> <dst>`
 (exit 2) instead of producing an empty report. Line-only LCOV (no `BRF`/`FNF`
-records) is a first-class input: branch and function coverage render as `n/a`
-rather than `0%`, and their thresholds in the PR comment are skipped. The
+records) is a first-class input: branch and function coverage are not measured,
+never `0%`, and a threshold on them is not met. The
 merged file is `merged-coverage.json`, `.lcov` or `.xml` by format; the
 `coverage-report` artifact name is unchanged.
 
@@ -1335,6 +1331,7 @@ lintro-code-quality:
   if: always()
   uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-required-check.yml@<sha> # vX.Y.Z
   permissions:
+    actions: read
     contents: read
   with:
     job-name: "🛠️ Lintro Code Quality"

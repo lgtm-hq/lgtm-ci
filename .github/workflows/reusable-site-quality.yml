@@ -155,6 +155,13 @@ on:
         required: false
         type: string
         default: ""
+      flaky-tests:
+        description: >-
+          What a test that failed and passed on a retry means for the result: pass (default: the
+          run stays green and the report names each one) or fail (the run is red)
+        required: false
+        type: string
+        default: pass
       publish-test-summary:
         description: >-
           Publish pass/fail test summary on pull requests when vitest-json-path
@@ -162,6 +169,14 @@ on:
         required: false
         type: boolean
         default: false
+      artifact-prefix:
+        description: >-
+          Namespace for this call's artifacts, the test record
+          <prefix>-results-tests (results.v2, #2123); give a second call in the
+          same run its own prefix
+        required: false
+        type: string
+        default: "site-tests"
       comment-marker:
         description: "Upsert marker for site test summary comments"
         required: false
@@ -1141,17 +1156,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      passed: ${{ steps.record.outputs.passed }}
-      # The parsed Vitest counts for the PR comment (#1787): empty when the
-      # parse step never ran, so the comment says the counts are unavailable
-      # instead of rendering zeroes.
-      tests-passed: ${{ steps.vitest-parse.outputs.tests-passed }}
-      tests-failed: ${{ steps.vitest-parse.outputs.tests-failed }}
-      tests-skipped: ${{ steps.vitest-parse.outputs.tests-skipped }}
-      tests-total: ${{ steps.vitest-parse.outputs.tests-total }}
-      tests-xfailed: ${{ steps.vitest-parse.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.vitest-parse.outputs.tests-xpassed }}
-      results-status: ${{ steps.vitest-parse.outputs.status }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1620,6 +1625,7 @@ jobs:
             || secrets.LGTM_CI_TOOLING_TOKEN }}
           # yamllint disable-line rule:line-length
           sparse-checkout-extra: |
+            .github/actions/upload-test-record/
             .github/actions/setup-python
             schemas/
             scripts/ci/
@@ -1630,6 +1636,7 @@ jobs:
           python-version: ${{ inputs.python-version }}
           install-dependencies: ${{ inputs.install-python-dependencies }}
       - name: Setup Node.js
+        id: node-setup
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -1727,6 +1734,7 @@ jobs:
             bun-${{ runner.os }}-${{ inputs.node-version }}-
             bun-${{ runner.os }}-
       - name: Install dependencies
+        id: deps
         shell: bash
         env:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
@@ -1759,6 +1767,7 @@ jobs:
           path: ${{ steps.pm-cache.outputs.path }}
           key: ${{ steps.pm-cache.outputs.key }}
       - name: Run check command
+        id: check-command
         if: inputs.check-command != ''
         shell: bash
         env:
@@ -1766,12 +1775,22 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
       - name: Run Python test hook
+        id: python-hook
         if: inputs.python-version != '' && inputs.python-test-command != ''
         shell: bash
         env:
           COMMAND: ${{ inputs.python-test-command }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
+      - name: Note when the tests begin
+        # A file from before this moment is left over and never read (#2123).
+        id: tests-start
+        timeout-minutes: 1
+        shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run site tests
         id: test-run
         shell: bash
@@ -1779,28 +1798,59 @@ jobs:
           COMMAND: ${{ inputs.test-command }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
-      - name: Parse Vitest JSON results
-        id: vitest-parse
-        if: always() && inputs.vitest-json-path != ''
+      - name: Write test record
+        # The record (results.v2, #2123) is what the outputs, the gate, the page of
+        # the run and the comment are made of.
+        # The command gives no exit code, so a failure is told by the step and the tests.
+        id: test-record
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 5
         shell: bash
         env:
-          STEP: parse
-          WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          RESULTS_FILE: ${{ inputs.working-directory }}/${{ inputs.vitest-json-path }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
-
-      # Re-fail after always() Vitest parse so test-run failures are not masked.
-      - name: Fail on site test errors
-        if: steps.test-run.outcome == 'failure'
-        run: exit 1
-      - name: Record site test result
-        if: always()
-        id: record
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          COMMENT_TITLE: ${{ inputs.test-job-name }}
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: site-tests
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          RESULTS_RUNNER: run-command
+          TOOL: vitest
+          RUNTIME: Node.js
+          RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
+          INSTALLER: ${{ inputs.package-manager }}
+          TESTS_FORMAT: ${{ inputs.vitest-json-path != '' && 'jest-json' || 'none' }}
+          FILES_FROM: ${{ inputs.working-directory }}
+          TESTS_FILES: ${{ inputs.vitest-json-path }}
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
+          EXIT_CODE: ${{ steps.test-run.outcome == 'success' && '0' || '' }}
+          STEPS: |
+            before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Run check command | ${{ steps.check-command.outcome }}
+            before-tests | Run Python test hook | ${{ steps.python-hook.outcome }}
+            tests | Run site tests | ${{ steps.test-run.outcome }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
+        if: always() && steps.test-record.outcome == 'success'
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
+        with:
+          name: ${{ steps.test-record.outputs.result-name }}
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 1
         shell: bash
         env:
-          OUTPUT_NAME: passed
-          CONDITION_VALUE: ${{ job.status }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/set-conditional-output.sh
+          PASSED: ${{ steps.test-record.outputs.passed }}
+          RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -1916,6 +1966,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -1926,18 +1977,9 @@ jobs:
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
       job-result: ${{ needs.site-test.result }}
-      # The counts the test job parsed (#1787). None, or a report the parser
-      # could not read (status error), means no counts: the comment says so
-      # and keeps job-result instead of rendering zeroes.
-      tests-passed: ${{ needs.site-test.outputs.tests-passed }}
-      tests-failed: ${{ needs.site-test.outputs.tests-failed }}
-      tests-skipped: ${{ needs.site-test.outputs.tests-skipped }}
-      tests-total: ${{ needs.site-test.outputs.tests-total }}
-      tests-xfailed: ${{ needs.site-test.outputs.tests-xfailed }}
-      tests-xpassed: ${{ needs.site-test.outputs.tests-xpassed }}
-      test-counts-unavailable: >-
-        ${{ needs.site-test.outputs.tests-total == ''
-        || needs.site-test.outputs.results-status == 'error' }}
-      coverage-enabled: false
+      # The comment is made from the record the test job judged (#2123).
+      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-tests
+      report-call: site-tests
+      report-tool: vitest
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

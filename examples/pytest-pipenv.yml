@@ -8,9 +8,9 @@
 # your pytest command) live, not inline here (docs/inline-shell.md). Edit the
 # script's commands to your project's. pytest-json-report must be among the
 # project's dev packages.
-# pytest-results turns the JSON report into a results.v1 document; it sets up
-# no Python, installs nothing and uploads nothing. The job uploads the
-# document and reusable-publish-test-summary.yml renders it.
+# pytest-results turns the JSON report into a test record; it sets up no
+# Python, installs nothing and uploads nothing. The job uploads the record and
+# reusable-publish-test-summary.yml renders it.
 # Replace every @<sha> # vX.Y.Z with a full lgtm-ci commit SHA (not a branch or
 # tag) and the release it is, so runs stay reproducible.
 # Permissions per docs/workflow-contract.md "Permissions by mode".
@@ -582,6 +582,9 @@ jobs:
           path: ${{ steps.results.outputs.results-json }}
           retention-days: 7
           if-no-files-found: error
+          # A job that runs again replaces its own record. In the first attempt a name
+          # that is taken belongs to another job, and that is an error.
+          overwrite: ${{ github.run_attempt > 1 }}
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -685,6 +688,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:

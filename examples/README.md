@@ -83,7 +83,7 @@ checkout) and edit its commands to your project's.
 pytest itself, with pipenv and after starting the services its tests need:
 install the project, start the services, run pytest with a JSON report, let
 [`pytest-results`](../docs/actions/testing.md#pytest-results) turn the report
-into a results.v1 document (#1834), upload it, and render it with
+into a test record (#1834), upload it, and post its report with
 `reusable-publish-test-summary.yml` (`results-artifact-pattern`). A failing
 run still publishes its summary; a missing or unusable report fails the
 `pytest-results` step. Its project commands (`pipenv sync -d`,

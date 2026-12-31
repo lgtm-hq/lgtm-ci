@@ -30,15 +30,19 @@ GOLDEN = ROOT / "tests/fixtures/python-pm/uv-reusable-golden.json"
 SELECTOR = "${{ needs.prepare.outputs.package-manager }}"
 # The test job's Python window: everything after the harden-runner checks
 # up to the last test step, without the generated tooling App block.
-FIRST, LAST = "Pipeline skip", "Fail on pytest errors"
+FIRST, LAST = "Pipeline skip", "Fail on a red test run"
 GENERATED_IDS = frozenset({"tooling-app-target", "tooling-app-token"})
 PLATFORM = "Linux-X64-ubuntu26"
 STEP_OUTPUTS: dict[str, gha_expr.Value] = {
     "steps.uv-version.outputs.version": "0.14.0",
     "steps.run.outputs.exit-code": "1",
     "steps.run.outputs.coverage-file": "coverage.json",
-    "steps.parse.outputs.coverage-percent": "91.5",
-    "steps.parse.outputs.results-json": "results/pytest/3.12/results.json",
+    "steps.record.outputs.passed": "false",
+    "steps.record.outputs.result": "1 test failed",
+}
+#: Every step before the one that is looked at went well.
+STEP_OUTCOMES: dict[str, gha_expr.Value] = {
+    f"steps.{name}.outcome": "success" for name in ("egress", "run", "record")
 }
 SCENARIOS = [
     {"pipeline-skip": s, "platform": p, "git-deps": g, "coverage": c}
@@ -78,6 +82,7 @@ def context_for(
         workflow, given
     )
     context.update(STEP_OUTPUTS)
+    context.update(STEP_OUTCOMES)
     context.update(
         {
             "runner.os": "Linux",

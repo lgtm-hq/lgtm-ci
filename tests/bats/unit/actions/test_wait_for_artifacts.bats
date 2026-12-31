@@ -26,6 +26,7 @@ setup() {
 	mkdir -p "$MOCK_STATE"
 	: >"$SLEEP_CALLS"
 	: >"$GH_CALLS"
+	unset RESULTS_LIST LITERAL MISSING_LEVEL GITHUB_RUN_ATTEMPT
 	unset DOWNLOAD_DIR MATRIX_JSON MATRIX_KEY WAIT_BUDGET_SECONDS BACKOFF_SCHEDULE GH_CMD_TIMEOUT TIMEOUT_BIN
 	_mock_sleep
 	_mock_timeout_passthrough
@@ -256,15 +257,28 @@ run_wait() {
 	assert_output --partial "usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN"
 }
 
-@test "wait-for-artifacts: rejects a non-positive EXPECTED_COUNT" {
+@test "wait-for-artifacts: rejects an EXPECTED_COUNT that is no whole number" {
 	_mock_gh
-	run_wait 0 'python-results-*'
-	assert_failure
-	assert_output --partial "EXPECTED_COUNT must be a positive integer"
+	local count
+	for count in two -1 1.5 01; do
+		run_wait "$count" 'python-results-*'
+		assert_failure
+		assert_output --partial "EXPECTED_COUNT must be a whole number or empty (got '${count}')"
+	done
+	[[ ! -s "$GH_CALLS" ]]
+}
 
-	run_wait two 'python-results-*'
-	assert_failure
-	assert_output --partial "EXPECTED_COUNT must be a positive integer"
+@test "wait-for-artifacts: an empty EXPECTED_COUNT takes what is there on the first poll" {
+	_mock_gh
+	_list_sequence "$(_listing 1:python-results-3.11 2:python-results-3.12)" "$(_listing)"
+
+	run_wait "" 'python-results-*'
+	assert_success
+	assert_output --partial "Found 2/0 artifacts"
+	run_wait "" 'python-results-*'
+	assert_success
+	assert_output --partial ": none"
+	[[ ! -s "$SLEEP_CALLS" ]]
 }
 
 @test "wait-for-artifacts: requires GH_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID" {
@@ -556,6 +570,20 @@ _path_without_timeout() {
 	[[ "$(_count_calls "$GH_CALLS" "runs/${GITHUB_RUN_ID}/artifacts")" == "7" ]]
 }
 
+@test "wait-for-artifacts: missing names are a warning when the failed job explains them" {
+	_mock_gh
+	_list_sequence "$(_listing 1:python-results-3.11)"
+
+	MISSING_LEVEL=warning WAIT_BUDGET_SECONDS=0 run_wait 2 'python-results-*'
+	assert_failure 1
+	assert_output --partial "::warning::Expected 2 artifacts matching"
+	refute_output --partial "::error"
+
+	MISSING_LEVEL=notice run_wait 2 'python-results-*'
+	assert_failure
+	assert_output --partial "MISSING_LEVEL must be error or warning"
+}
+
 @test "wait-for-artifacts: permanent under-count without a matrix still reports the found set and window" {
 	_mock_gh
 	_list_sequence "$(_listing 1:python-results-3.11)"
@@ -594,30 +622,41 @@ _path_without_timeout() {
 	[[ "$(cat "$SLEEP_CALLS")" == $'1\n3\n3\n3' ]] || fail "unexpected backoff: $(cat "$SLEEP_CALLS")"
 }
 
-@test "wait-for-artifacts: over-count fails immediately without retrying" {
-	_mock_gh
-	_list_sequence "$(_listing 1:python-results-3.11 2:python-results-3.14 3:python-results-3.12)"
-
-	run_wait 2 'python-results-*'
-	assert_failure
-	assert_output --partial "::error::Found 3 artifacts matching 'python-results-*' but expected 2: python-results-3.11, python-results-3.14, python-results-3.12"
-	assert_output --partial "artifact-prefix"
-	assert_output --partial "Not retrying"
-	[[ ! -s "$SLEEP_CALLS" ]] || fail "over-count must not retry: $(cat "$SLEEP_CALLS")"
-	[[ "$(_count_calls "$GH_CALLS" "runs/${GITHUB_RUN_ID}/artifacts")" == "1" ]]
-}
-
-@test "wait-for-artifacts: over-count on a later poll still fails immediately" {
+@test "wait-for-artifacts: more than EXPECTED_COUNT is not judged here and needs no other poll" {
 	_mock_gh
 	_list_sequence \
 		"$(_listing 1:python-results-3.11)" \
 		"$(_listing 1:python-results-3.11 2:python-results-3.14 3:python-results-3.12)"
+	export RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
 
 	run_wait 2 'python-results-*'
-	assert_failure
-	assert_output --partial "Found 3 artifacts matching 'python-results-*' but expected 2"
+	assert_success
+	assert_output --partial "Found 3/2 artifacts"
+	[[ "$(jq -c 'map(.name)' "$RESULTS_LIST")" == '["python-results-3.11","python-results-3.12","python-results-3.14"]' ]]
 	run cat "$SLEEP_CALLS"
 	assert_output "2"
+}
+
+@test "wait-for-artifacts: a caller's glob is read as the download action reads it" {
+	_mock_gh
+	_list_sequence "$(_listing 1:py-results-1 2:go-results-1 3:js-results-1 4:py-results-1-raw '5:py-results-[1]')"
+	export RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+	local pattern
+	while IFS='|' read -r pattern expected; do
+		run_wait "" "$pattern"
+		assert_success
+		[[ "$(jq -r 'map(.name) | join(" ")' "$RESULTS_LIST")" == "$expected" ]] ||
+			fail "${pattern}: $(cat "$RESULTS_LIST")"
+	done <<-'EOF'
+		{py,go}-results-*|go-results-1 py-results-1 py-results-1-raw py-results-[1]
+		py-results-1{,-raw}|py-results-1 py-results-1-raw
+		py-results-*{,-raw}|py-results-1 py-results-1-raw py-results-[1]
+		{p{x,y},js}-results-?|js-results-1 py-results-1
+		??-results-[0-9]|go-results-1 js-results-1 py-results-1
+		none-*|
+	EOF
+	run_wait "" 'py-results-!(*-raw)'
+	[[ "$(jq -r 'map(.name) | join(" ")' "$RESULTS_LIST")" == "py-results-1 py-results-[1]" ]]
 }
 
 # =============================================================================
@@ -643,7 +682,7 @@ _path_without_timeout() {
 	assert_failure
 	assert_output --partial "::error::Artifact listing was forbidden (poll 1)"
 	assert_output --partial "HTTP 403"
-	assert_output --partial "must grant 'actions: read'"
+	assert_output --partial "must have 'actions: read' under 'permissions:'"
 	[[ ! -s "$SLEEP_CALLS" ]]
 	[[ "$(_count_calls "$GH_CALLS" "runs/${GITHUB_RUN_ID}/artifacts")" == "1" ]]
 }
@@ -749,7 +788,7 @@ EOF
 	assert_output --partial "api -X GET repos/lgtm-hq/py-lintro/actions/artifacts/2/zip"
 }
 
-@test "wait-for-artifacts: downloaded layout aggregates with aggregate-results.sh" {
+@test "wait-for-artifacts: each artifact gets a folder of its own" {
 	_require_zip_tools
 	_mock_gh
 	_list_sequence "$(_listing 1:python-results-3.11 2:python-results-3.14)"
@@ -759,13 +798,9 @@ EOF
 
 	run_wait 2 'python-results-*'
 	assert_success
-	# The download tree must be exactly what aggregate-results.sh globs: one
-	# results.json per leg, two legs for a two-entry matrix.
-	run env RESULTS_DIR="$DOWNLOAD_DIR" \
-		MATRIX_JSON='{"include":[{"python-version":"3.11"},{"python-version":"3.14"}]}' \
-		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
-	assert_success
-	assert_file_contains "$GITHUB_OUTPUT" '^passed=true$'
+	# One folder for each artifact: the report names a job by it (#2123).
+	assert_file_exists "${DOWNLOAD_DIR}/python-results-3.11/results.json"
+	assert_file_exists "${DOWNLOAD_DIR}/python-results-3.14/results.json"
 }
 
 @test "wait-for-artifacts: 404 then 200 on download retries that artifact and succeeds" {
@@ -947,21 +982,135 @@ EOF
 # Name-based check when the matrix is known
 # =============================================================================
 
-@test "wait-for-artifacts: a sibling artifact standing in for a missing leg fails immediately when the matrix is known" {
+@test "wait-for-artifacts: a pattern that could be read in two ways is refused before any request" {
 	_mock_gh
-	# Count matches (2 of 2) but 3.12 is not a leg of this matrix: a sibling
-	# call's upload must not be aggregated in place of the missing 3.14.
+	local pattern
+	for pattern in '{api,ui{1..2}}-results-*' 'ui{1..2}' '{ui}-*' '{a,b' 'a}' '!ui-*' '#ui' 'ui-@(a|b)' \
+		'ui-!(a)-x' 'ui-[[:digit:]]' 'ui-[a' 'a,b' 'ui\*' 'ui-(a)' 'ui-\${a,b}'; do
+		run_wait "" "$pattern"
+		assert_failure 1
+		assert_output --partial "The pattern '${pattern}' has more than"
+		assert_output --partial "plain list, such as {api,ui1,ui2}-results-*"
+	done
+	[[ ! -s "$GH_CALLS" ]]
+	# A name of ours is no pattern, whatever is in it.
+	_list_sequence "$(_listing 1:ui-1..2)"
+	LITERAL=true run_wait "" 'ui{1..2}'
+	refute_output --partial "The pattern"
+}
+
+# Two pages of a list that an upload moved while they were read.
+_pages() {
+	local total="$1" first="$2" second="$3"
+	printf '[%s,%s]' "$(_listing $first | jq -c --argjson n "${total%/*}" '.[0] | .total_count = $n')" \
+		"$(_listing $second | jq -c --argjson n "${total#*/}" '.[0] | .total_count = $n')"
+}
+
+@test "wait-for-artifacts: a list that changes while it is read is read again" {
+	_mock_gh
+	export RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+	local moved
+	# An id on both pages, two totals, and a page that is short.
+	for moved in "$(_pages 2/3 '1:py-results-1 2:other' '2:other')" \
+		"$(_pages 1/2 '1:py-results-1' '1:py-results-1')" \
+		"$(_pages 3/3 '1:py-results-1' '2:other')"; do
+		: >"$SLEEP_CALLS"
+		_list_sequence "$moved" "$(_listing 1:py-results-1 3:py-results-1)"
+		run_wait 1 'py-results-*'
+		assert_success
+		assert_output --partial "Poll 1: the list changed while it was read; retrying in 2s"
+		[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[1,3]" ]]
+
+		_list_sequence "$moved"
+		run_wait 1 'py-results-*'
+		assert_failure 1
+		assert_output --partial "::error::The list of this run's artifacts kept changing"
+		[[ ! -e "$RESULTS_LIST" ]]
+	done
+}
+
+@test "wait-for-artifacts: a second upload that shows up during the download is found" {
+	_require_zip_tools
+	_mock_gh
+	_list_sequence \
+		"$(_listing '1:ui[1]-tests')" \
+		"$(_listing '1:ui[1]-tests' '2:ui[1]-tests')"
+	_download_sequence 1 "zip:$(_zip_for one)"
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+
+	LITERAL=true run_wait 1 'ui[1]-tests'
+	assert_success
+	assert_output --partial "the list changed since the download, which starts again"
+	assert_output --partial "so none is taken: ui[1]-tests"
+	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[1,2]" ]]
+	[[ ! -e "${DOWNLOAD_DIR}/ui[1]-tests" ]]
+	[[ "$(_count_calls "$GH_CALLS" "runs/${GITHUB_RUN_ID}/artifacts")" == "3" ]]
+}
+
+@test "wait-for-artifacts: a result that is replaced during the download is taken anew" {
+	_require_zip_tools
+	_mock_gh
+	_list_sequence "$(_listing 1:py-results-1 5:py-results-2)" "$(_listing 7:py-results-1)"
+	_download_sequence 1 "zip:$(_zip_for old)"
+	_download_sequence 5 "zip:$(_zip_for gone)"
+	_download_sequence 7 "zip:$(_zip_for new)"
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+
+	run_wait "" 'py-results-*'
+	assert_success
+	[[ "$(jq -r .matrix.value "${DOWNLOAD_DIR}/py-results-1/results.json")" == new ]]
+	[[ ! -e "${DOWNLOAD_DIR}/py-results-2" ]]
+	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[7]" ]]
+
+	# Without time left nobody knows, and that is red.
+	_list_sequence "$(_listing 1:py-results-1)" "$(_listing 7:py-results-1)"
+	WAIT_BUDGET_SECONDS=0 run_wait "" 'py-results-*'
+	assert_failure 1
+	assert_output --partial "kept changing while they were downloaded"
+	[[ ! -e "$RESULTS_LIST" ]]
+}
+
+@test "wait-for-artifacts: another call's artifact never stands in for a missing leg" {
+	_require_zip_tools
+	_mock_gh
+	# Two artifacts fit the text, but 3.12 is not a leg of this matrix.
 	_list_sequence "$(_listing 1:python-results-3.11 2:python-results-3.12)"
+	_download_sequence 1 "zip:$(_zip_for python-results-3.11)"
 	export MATRIX_JSON='{"include":[{"python-version":"3.11"},{"python-version":"3.14"}]}'
-	export MATRIX_KEY="python-version"
+	export MATRIX_KEY="python-version" WAIT_BUDGET_SECONDS=0
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
 
 	run_wait 2 'python-results-*'
 	assert_failure
-	assert_output --partial "Artifacts outside the matrix (python-results-3.12)"
-	assert_output --partial "artifact-prefix"
-	assert_output --partial "Not retrying"
-	[[ ! -s "$SLEEP_CALLS" ]]
-	[[ "$(_count_calls "$GH_CALLS" "runs/${GITHUB_RUN_ID}/artifacts")" == "1" ]]
+	assert_output --partial "missing: python-results-3.14; found: python-results-3.11"
+	# What did arrive is there: the other jobs keep their rows.
+	[[ -f "${DOWNLOAD_DIR}/python-results-3.11/results.json" ]]
+	[[ ! -e "${DOWNLOAD_DIR}/python-results-3.12" ]]
+	[[ "$(jq -c 'map(.name)' "$RESULTS_LIST")" == '["python-results-3.11"]' ]]
+}
+
+@test "wait-for-artifacts: a name is compared literally, with or without a matrix" {
+	_mock_gh
+	_list_sequence "$(_listing 1:ui1-tests '2:ui[1]-tests' '3:ui[1]-{a,b}-x y-2' '4:ui[1]-{a,b}-z-2')"
+	export RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+
+	LITERAL=true run_wait "" 'ui[1]-tests'
+	assert_success
+	[[ "$(jq -c . "$RESULTS_LIST")" == '[{"id":2,"name":"ui[1]-tests"}]' ]]
+
+	export MATRIX_KEY="suite, browser, shard"
+	export MATRIX_JSON='{"suite":["{a,b}"],"browser":["x y","z"],"shard":["2"]}'
+	run_wait "" 'ui[1]-*-*-*'
+	assert_success
+	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == '[3,4]' ]]
+}
+
+@test "wait-for-artifacts: a literal name with a star and no matrix is a mistake" {
+	_mock_gh
+	LITERAL=true run_wait "" 'web-*'
+	assert_failure
+	assert_output --partial "it has a '*' and no MATRIX_KEY"
+	[[ ! -s "$GH_CALLS" ]]
 }
 
 @test "wait-for-artifacts: with the matrix known, the expected set passes regardless of listing order" {
@@ -983,7 +1132,7 @@ EOF
 
 	run_wait 3 'python-results-*'
 	assert_failure
-	assert_output --partial "EXPECTED_COUNT is 3 but MATRIX_JSON names 2 legs"
+	assert_output --partial "EXPECTED_COUNT is 3 but the matrix has 2 names"
 	[[ ! -s "$GH_CALLS" ]]
 }
 
@@ -995,18 +1144,20 @@ EOF
 
 	run_wait 2 'python-results-*'
 	assert_failure
-	assert_output --partial "MATRIX_KEY 'python-version' matches no include entry of MATRIX_JSON"
+	assert_output --partial "a job without python-version"
 	[[ ! -s "$GH_CALLS" ]]
 }
 
-@test "wait-for-artifacts: an empty include list with MATRIX_KEY set falls back to the count check" {
+@test "wait-for-artifacts: without a job in the matrix nothing is taken" {
 	_mock_gh
 	_list_sequence "$(_listing 1:python-results-3.11 2:python-results-3.14)"
-	export MATRIX_JSON='{"include":[]}'
-	export MATRIX_KEY="python-version"
-
-	run_wait 2 'python-results-*'
-	assert_success
+	export MATRIX_KEY="python-version" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+	local matrix
+	for matrix in '{"include":[]}' ''; do
+		MATRIX_JSON="$matrix" run_wait "" 'python-results-*'
+		assert_success
+		[[ "$(cat "$RESULTS_LIST")" == "[]" ]]
+	done
 }
 
 @test "wait-for-artifacts: refuses an artifact name that is not a safe directory name" {
@@ -1042,24 +1193,68 @@ EOF
 	[[ "$(cat "$SLEEP_CALLS")" == $'2\n2' ]] || fail "unexpected backoff: $(cat "$SLEEP_CALLS")"
 }
 
-# The run-level listing spans every attempt: after `Re-run failed jobs` the
-# re-run leg's new upload sits next to the earlier attempt's copy of the same
-# name. Dedupe by name, newest id wins — a rerun is not sibling contamination.
-@test "wait-for-artifacts: a rerun's duplicate names collapse to the newest id instead of over-counting" {
+# GitHub takes a second upload of a name, and its ids do not rise with time: which of the
+# two is newer, or whose it is, cannot be told. So both are said and none is taken.
+@test "wait-for-artifacts: of a name that is there twice none is taken, and both are listed" {
 	_require_zip_tools
 	_mock_gh
-	_list_sequence "$(_listing 10:python-results-3.11 11:python-results-3.14 42:python-results-3.14)"
+	_list_sequence "$(_listing 10:python-results-3.11 42:python-results-3.14 11:python-results-3.14)"
 	_download_sequence 10 "zip:$(_zip_for python-results-3.11)"
-	_download_sequence 42 "zip:$(_zip_for python-results-3.14)"
-	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/python-results"
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
 	export MATRIX_JSON='{"include":[{"python-version":"3.11"},{"python-version":"3.14"}]}'
 	export MATRIX_KEY="python-version"
 
 	run_wait 2 'python-results-*'
 	assert_success
-	assert_output --partial "Found 2/2 artifacts"
-	[[ "$(_count_calls "$GH_CALLS" "artifacts/42/zip")" == "1" ]]
-	[[ "$(_count_calls "$GH_CALLS" "artifacts/11/zip")" == "0" ]]
+	assert_output --partial "so none is taken: python-results-3.14"
+	[[ "$(jq -c 'map([.id, .name])' "$RESULTS_LIST")" == '[[10,"python-results-3.11"],[11,"python-results-3.14"],[42,"python-results-3.14"]]' ]]
+	[[ -d "${DOWNLOAD_DIR}/python-results-3.11" && ! -e "${DOWNLOAD_DIR}/python-results-3.14" ]]
+	[[ "$(_count_calls "$GH_CALLS" "/zip")" == "1" ]]
+	[[ ! -s "$SLEEP_CALLS" ]]
+}
+
+@test "wait-for-artifacts: after a re-run a result that was just replaced may still be listed" {
+	_mock_gh
+	_list_sequence \
+		"$(_listing 10:python-results-3.11 11:python-results-3.11)" \
+		"$(_listing 11:python-results-3.11)"
+	export RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json" GITHUB_RUN_ATTEMPT=2
+
+	run_wait 1 'python-results-*'
+	assert_success
+	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[11]" ]]
+
+	_list_sequence "$(_listing 10:python-results-3.11 11:python-results-3.11)"
+	run_wait 1 'python-results-*'
+	assert_success
+	assert_output --partial "There is more than one result with this name"
+	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[10,11]" ]]
+}
+
+@test "wait-for-artifacts: one artifact that cannot be had does not cost the others, nor the exit code" {
+	_require_zip_tools
+	_mock_gh
+	_list_sequence "$(_listing 1:python-results-3.11 2:python-results-3.14)"
+	_download_sequence 1 401
+	_download_sequence 2 "zip:$(_zip_for python-results-3.14)"
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+
+	run_wait 2 'python-results-*'
+	assert_failure 1
+	assert_output --partial "Download of artifact python-results-3.11 (id 1) failed"
+	[[ -d "${DOWNLOAD_DIR}/python-results-3.14" && ! -e "${DOWNLOAD_DIR}/python-results-3.11" ]]
+	[[ "$(jq length "$RESULTS_LIST")" == "2" ]]
+}
+
+@test "wait-for-artifacts: no list is left when the listing fails, also none of before" {
+	_mock_gh
+	_list_sequence 403
+	export RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+	echo '[]' >"$RESULTS_LIST"
+
+	run_wait 1 'python-results-*'
+	assert_failure
+	[[ ! -e "$RESULTS_LIST" ]]
 }
 
 @test "wait-for-artifacts: a MATRIX_JSON that does not parse fails instead of weakening the check" {
@@ -1070,7 +1265,7 @@ EOF
 
 	run_wait 2 'python-results-*'
 	assert_failure
-	assert_output --partial "::error::Expected artifact names could not be derived from MATRIX_JSON, MATRIX_KEY and PATTERN"
+	assert_output --partial "::error::The names of the artifacts are not known:"
 	[[ ! -s "$GH_CALLS" ]]
 }
 
@@ -1084,7 +1279,7 @@ EOF
 
 	run_wait 1 'python-results-*'
 	assert_failure
-	assert_output --partial "::error::Expected artifact names could not be derived from MATRIX_JSON, MATRIX_KEY and PATTERN"
+	assert_output --partial "::error::The names of the artifacts are not known:"
 	[[ ! -s "$GH_CALLS" ]]
 }
 
@@ -1096,7 +1291,7 @@ EOF
 
 	run_wait 1 'python-results-*'
 	assert_failure
-	assert_output --partial "::error::Expected artifact names could not be derived from MATRIX_JSON, MATRIX_KEY and PATTERN"
+	assert_output --partial "::error::The names of the artifacts are not known:"
 }
 
 @test "wait-for-artifacts: the final sleep is clamped to the remaining budget" {
@@ -1202,7 +1397,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
 
 	run_wait 2 '*-results-*'
 	assert_failure
-	assert_output --partial "PATTERN '*-results-*' must contain exactly one '*' for MATRIX_KEY to fill"
+	assert_output --partial "one * for each key"
 	[[ ! -s "$GH_CALLS" ]]
 }
 
@@ -1569,6 +1764,33 @@ EOF
 		refute_output --partial "retrying"
 		[[ ! -s "$SLEEP_CALLS" ]] || fail "retried: ${stderr}"
 	done
+}
+
+@test "wait-for-artifacts: a connection that breaks is retried, one that is refused is not" {
+	_require_zip_tools
+	_mock_gh
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records"
+	local why
+	for why in 'read: connection reset by peer' 'unexpected EOF' 'net/http: TLS handshake timeout' 'i/o timeout'; do
+		: >"$SLEEP_CALLS"
+		_list_sequence "raw:Get https://example.invalid/list: ${why}" "$(_listing 1:python-results-3.11)"
+		_download_sequence 1 "raw:Get https://example.invalid/zip: ${why}" "zip:$(_zip_for python-results-3.11)"
+		run_wait 1 'python-results-*'
+		assert_success
+		assert_output --partial "answered HTTP 000"
+		run cat "$SLEEP_CALLS"
+		assert_output $'2\n2'
+	done
+
+	: >"$SLEEP_CALLS"
+	_list_sequence "$(_listing 1:python-results-3.11)"
+	_download_sequence 1 'raw:dial tcp: connect: connection refused'
+	run_wait 1 'python-results-*'
+	assert_failure 1
+	_download_sequence 1 'raw:gh: Not Found (HTTP 404)\nread: connection reset by peer'
+	run_wait 1 'python-results-*'
+	assert_failure 1
+	[[ ! -s "$SLEEP_CALLS" ]]
 }
 
 @test "wait-for-artifacts: a signed redirect never reaches a download annotation" {

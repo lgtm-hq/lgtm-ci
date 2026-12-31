@@ -49,7 +49,7 @@ metrics() {
 @test "coverage_metrics_read: coverage.py measures lines; functions and statements never stand in" {
 	run metrics "${FIXTURES_DIR}/coverage/coverage.json" coverage-py
 	assert_success
-	assert_output "80.0|100|n/a|n/a|coverage-py"
+	assert_output "85.71428571428571|100|n/a|n/a|coverage-py"
 }
 
 @test "coverage_metrics_read: coverage.py accepts a legacy branch percentage and rejects incomplete counts" {

@@ -14,3 +14,6 @@ retries = 0
 # lands at target/nextest/ci/target/nextest/ci/junit.xml and the reusable
 # reports `JUnit file not found` after a green test run (#1086).
 path = "junit.xml"
+# From nextest 0.9.143: name the #[ignore] tests too. Without it a report cannot
+# say which tests were skipped, and says so.
+report-skipped = "ignored"

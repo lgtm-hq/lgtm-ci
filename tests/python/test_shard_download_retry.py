@@ -30,11 +30,8 @@ DID_NOT_FINISH = "did not finish (cancelled or timed out; no completion manifest
 DOWNLOAD_FAILED = f"artifact download failed for {PATTERN}"
 RESET_SCRIPT = r"\.lgtm-ci-tooling/scripts/ci/actions/shard-download\.sh"
 
-# kind -> (first attempt id, pattern infix, download path suffix)
-KINDS = {
-    "taps": ("download-taps", "test-results", "shard-taps"),
-    "coverage": ("download-coverage", "coverage", "shard-coverage"),
-}
+FIRST = "download-coverage"
+DESTINATION = "${{ runner.temp }}/shard-coverage"
 
 
 @pytest.fixture(name="mod")
@@ -216,16 +213,14 @@ ALWAYS = "always() && steps.server-stop.outcome != 'failure'"
 
 
 @pytest.mark.parametrize("workflow", WORKFLOW_FILES)
-@pytest.mark.parametrize("kind", sorted(KINDS))
-def test_download_has_two_bounded_retries(workflow: str, kind: str) -> None:
+def test_download_has_two_bounded_retries(workflow: str) -> None:
     """Three pinned attempts, each retry gated on the previous attempt failing."""
-    first, infix, path = KINDS[kind]
     steps = _aggregate_steps(workflow)
     by_id = _by_id(steps)
-    ids = [first, f"{first}-retry-1", f"{first}-retry-2"]
-    pattern = _pattern(infix)
+    ids = [FIRST, f"{FIRST}-retry-1", f"{FIRST}-retry-2"]
+    pattern = _pattern("coverage")
 
-    assert_that(by_id[first]["if"]).is_equal_to(ALWAYS)
+    assert_that(by_id[FIRST]["if"]).is_equal_to(ALWAYS)
     for previous, attempt in zip(ids, ids[1:], strict=False):
         assert_that(by_id[attempt]["if"]).is_equal_to(
             f"always() && steps.{previous}.outcome == 'failure'",
@@ -236,7 +231,7 @@ def test_download_has_two_bounded_retries(workflow: str, kind: str) -> None:
         assert_that(step["continue-on-error"]).is_true()
         assert_that(step["with"]).contains_entry(
             {"pattern": pattern},
-            {"path": f"${{{{ runner.temp }}}}/{path}"},
+            {"path": DESTINATION},
             {"merge-multiple": False},
         )
 
@@ -248,7 +243,7 @@ def test_download_has_two_bounded_retries(workflow: str, kind: str) -> None:
         # The back-off also empties the destination (#1562): the pinned action
         # extracts a lone match into the root, beside an earlier attempt's dirs.
         assert_that(backoff["env"]).contains_entry(
-            {"DOWNLOAD_DIR": f"${{{{ runner.temp }}}}/{path}"},
+            {"DOWNLOAD_DIR": DESTINATION},
         )
         assert_that(backoff["run"]).matches(
             rf'^bash {RESET_SCRIPT}\s+reset "\$DOWNLOAD_DIR" [1-9][0-9]*$',
@@ -257,54 +252,54 @@ def test_download_has_two_bounded_retries(workflow: str, kind: str) -> None:
 
 
 @pytest.mark.parametrize("workflow", WORKFLOW_FILES)
-@pytest.mark.parametrize("kind", sorted(KINDS))
-def test_finalize_step_folds_attempts_once(workflow: str, kind: str) -> None:
-    """One finalize step per family runs after the last attempt, before any reader."""
-    first, _infix, path = KINDS[kind]
+def test_finalize_step_folds_attempts_once(workflow: str) -> None:
+    """One finalize step runs after the last attempt, before any reader."""
     steps = _aggregate_steps(workflow)
     by_id = _by_id(steps)
-    final = by_id[f"{first}-final"]
+    final = by_id[f"{FIRST}-final"]
 
     assert_that(final["if"]).is_equal_to(ALWAYS)
     assert_that(final["env"]).contains_entry(
-        {"DOWNLOAD_DIR": f"${{{{ runner.temp }}}}/{path}"},
-        {"DOWNLOAD_OUTCOME": f"${{{{ steps.{first}.outcome }}}}"},
-        {"DOWNLOAD_RETRY_1_OUTCOME": f"${{{{ steps.{first}-retry-1.outcome }}}}"},
-        {"DOWNLOAD_RETRY_2_OUTCOME": f"${{{{ steps.{first}-retry-2.outcome }}}}"},
+        {"DOWNLOAD_DIR": DESTINATION},
+        {"DOWNLOAD_OUTCOME": f"${{{{ steps.{FIRST}.outcome }}}}"},
+        {"DOWNLOAD_RETRY_1_OUTCOME": f"${{{{ steps.{FIRST}-retry-1.outcome }}}}"},
+        {"DOWNLOAD_RETRY_2_OUTCOME": f"${{{{ steps.{FIRST}-retry-2.outcome }}}}"},
     )
     assert_that(final["run"]).matches(
         rf'^bash {RESET_SCRIPT}\s+finalize "\$DOWNLOAD_DIR"$',
     )
     position = steps.index(final)
-    assert_that(position).is_greater_than(steps.index(by_id[f"{first}-retry-2"]))
-    assert_that(position).is_less_than(steps.index(by_id["results"]))
+    assert_that(position).is_greater_than(steps.index(by_id[f"{FIRST}-retry-2"]))
+    assert_that(position).is_less_than(steps.index(by_id["merge"]))
     # The attempts are folded only here, so no consumer can drift from it.
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
-    assert_that(text.count(f"{first}-retry-2.outcome")).is_equal_to(1)
+    assert_that(text.count(f"{FIRST}-retry-2.outcome")).is_equal_to(1)
     # Layout detection is by content (shard-complete.json), never by pattern:
     # bash globs do not reproduce the action's minimatch.
     assert_that(final["env"]).does_not_contain_key("DOWNLOAD_PATTERN")
 
 
 @pytest.mark.parametrize("workflow", WORKFLOW_FILES)
-def test_checks_read_the_final_download_outcome(workflow: str) -> None:
-    """aggregate-results and merge-coverage get the folded outcomes and patterns."""
-    by_id = _by_id(_aggregate_steps(workflow))
-    coverage = _final_outcome("download-coverage")
-    coverage_pattern = _pattern("coverage")
-
-    results = by_id["results"]["env"]
-    assert_that(results).contains_entry(
-        {"SHARD_ARTIFACTS_DOWNLOAD_OUTCOME": _final_outcome("download-taps")},
-        {"SHARD_COVERAGE_DOWNLOAD_OUTCOME": coverage},
-        {"SHARD_COVERAGE_PATTERN": coverage_pattern},
-    )
-    assert_that(results["SHARD_ARTIFACTS_PATTERN"]).contains("-test-results-")
-    merge = by_id["merge"]["env"]
+def test_the_merge_reads_the_final_download_outcome(workflow: str) -> None:
+    """merge-coverage gets the folded outcome and the pattern."""
+    merge = _by_id(_aggregate_steps(workflow))["merge"]["env"]
     assert_that(merge).contains_entry(
-        {"SHARD_COVERAGE_DOWNLOAD_OUTCOME": coverage},
-        {"SHARD_COVERAGE_PATTERN": coverage_pattern},
+        {"SHARD_COVERAGE_DOWNLOAD_OUTCOME": _final_outcome(FIRST)},
+        {"SHARD_COVERAGE_PATTERN": _pattern("coverage")},
     )
+
+
+@pytest.mark.parametrize("workflow", WORKFLOW_FILES)
+def test_the_records_come_from_the_script_that_tries_again(workflow: str) -> None:
+    """It retries a connection that breaks; a record still missing is a lost shard."""
+    steps = _aggregate_steps(workflow)
+    collect, report = (_by_id(steps)[name] for name in ("wait", "report"))
+    assert_that(collect["continue-on-error"]).is_true()
+    assert_that(collect["run"]).contains("wait-for-artifacts.sh")
+    assert_that(collect["env"]["WAIT_BUDGET_SECONDS"]).contains("'300' || '10'")
+    for name, own in (("RESULTS_DIR", "DOWNLOAD_DIR"), ("RESULTS_LIST",) * 2):
+        assert_that(report["env"][name]).is_equal_to(collect["env"][own])
+    assert_that(steps.index(report)).is_greater_than(steps.index(collect))
 
 
 @pytest.mark.parametrize(

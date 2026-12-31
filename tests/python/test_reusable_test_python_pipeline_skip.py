@@ -2,43 +2,49 @@
 """``pipeline-skip`` guarantees of the current ``reusable-test-python.yml`` (#2088).
 
 ``proof-python-skip.yml`` runs an old, pinned copy of the workflow. These tests
-hold the same guarantees against the workflow in this checkout: they evaluate
-its real conditions and outputs and run its real guard steps. They name jobs and
-steps of the skip and failure route only, never the reporting steps. They do not
-show how GitHub itself names a check or handles an event.
+hold the same guarantees against the workflow in this checkout: its jobs run step
+by step in ``workflow_run``, from the matrix to the required check. What the report
+says is tested in ``test_report_workflows.py``. None of this shows how GitHub itself
+names a check or handles an event.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+import publisher_run as base
 import pytest
+import report_scenes as scenes
 from assertpy import assert_that
-from python_skip_workflow import enabled, execute, value
-from workflow_fixtures import workflow_document
+from workflow_run import Done, Scene, Stand
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = PROJECT_ROOT / ".github/workflows/reusable-test-python.yml"
-HELPER = PROJECT_ROOT / "tests/helpers/python_skip_workflow.py"
+WORKFLOW = "reusable-test-python.yml"
 JOB_NAME = "Required Python Tests"
 # Every job that must conclude for the required checks to be reported.
 CHECK_JOBS = ("validate-inputs", "prepare", "test", "aggregate", "aggregate-gate")
-HARDENING = {
-    "Harden runner",
-    "Verify harden-runner agent",
-    "Recheck harden-runner agent",
-}
-FULL_ROUTE = ("Checkout repository", "Install dependencies", "Run pytest")
+MATRIX = "Generate Python matrix"
+VERIFY = "Verify harden-runner agent"
+RECHECK = "Recheck harden-runner agent"
+HARDENING = {"Harden runner", VERIFY, RECHECK}
+PRESET = "Fail on unknown egress-preset"
+SKIP = "Pipeline skip"
+RUN = "Run pytest"
+JUDGE = "Fail on a red test run"
+RECORD, REPORT = "Write test record", "Report on all test jobs"
+GATE = "Fail if validation or collection did not succeed"
+FULL_ROUTE = ("Checkout repository", "Install dependencies", RUN, RECORD, JUDGE)
 COUNTS = ("tests-passed", "tests-failed", "tests-total", "coverage-percent")
 # Steps whose failure must fail their job.
-VERDICT_STEP = re.compile(r"(Fail|Validate|Stop|Generate Python matrix)\b")
+VERDICT_STEP = re.compile(rf"(Fail|Validate|Stop|{MATRIX})\b")
 OUTPUT_READ = re.compile(r"\b(steps|needs|jobs)\.([\w-]+)\.(?:outputs\.([\w-]+))?")
+REAL = Stand(real=True)
+#: A step that claims a green run, whatever happened.
+CLAIM = Stand(outputs={"passed": "true", "result": "all green"})
+GREEN, RED = ("success", "true"), ("failure", "false")
 each_version_shape = pytest.mark.parametrize(
     ("inputs", "versions"),
     [
@@ -51,237 +57,281 @@ each_version_shape = pytest.mark.parametrize(
 )
 
 
-@pytest.fixture(name="workflow")
-def fixture_workflow() -> dict[Any, Any]:
-    """Return the parsed workflow of this checkout."""
-    document: dict[Any, Any] = workflow_document(WORKFLOW.read_text(encoding="utf-8"))
-    return document
-
-
-@pytest.fixture(name="work")
-def fixture_work(tmp_path: Path) -> Path:
-    """Return a private workspace whose tooling checkout is this checkout."""
-    tooling = tmp_path / ".lgtm-ci-tooling"
-    tooling.symlink_to(PROJECT_ROOT, target_is_directory=True)
-    return tmp_path
-
-
-def call_context(
-    workflow: dict[Any, Any],
+def begin(
+    root: Path,
     *,
     event: str = "pull_request",
     draft: bool = False,
     **inputs: Any,
-) -> dict[str, Any]:
-    """Return the context of a call with ``pipeline-skip`` on.
+) -> Scene:
+    """Start a call with ``pipeline-skip`` on and run the jobs before the tests.
 
     Args:
-        workflow: Parsed workflow.
+        root: A folder for this run.
         event: Event that started the caller.
         draft: Whether the pull request is a draft.
-        **inputs: Caller inputs, with ``_`` for ``-``.
+        **inputs: Caller inputs, with ``_`` for ``-``; None leaves one out.
 
     Returns:
-        A flat expression context, with the ``prepare`` outputs evaluated.
+        The run, with its matrix made by the workflow's own step.
     """
-    specs = workflow[True]["workflow_call"]["inputs"]
-    given: dict[str, Any] = {"pipeline-skip": True, "job-name": JOB_NAME}
-    given |= {name.replace("_", "-"): item for name, item in inputs.items()}
-    assert_that(set(given) - set(specs)).is_empty()
-    context: dict[str, Any] = {
+    given = {"pipeline_skip": True, "job_name": JOB_NAME} | inputs
+    given = {name: item for name, item in given.items() if item is not None}
+    known = {name.replace("-", "_") for name in base.call_inputs(WORKFLOW)}
+    assert_that(set(given) - known).is_empty()
+    scene = Scene(root, WORKFLOW, **given)
+    is_draft = draft if event == "pull_request" else None
+    scene.context |= {
         "github.event_name": event,
-        "github.event.pull_request.draft": draft if event == "pull_request" else None,
-        "job.status": "success",
-        "runner.os": "Linux",
-        "runner.environment": "github-hosted",
-        "env.LGTM_CI_EGRESS_PRESETS": workflow["env"]["LGTM_CI_EGRESS_PRESETS"],
-        "env.GIT_DEPS_TOKEN_PRESENT": "true",
-        "steps.verify-harden-runner.outcome": "success",
-        "needs.validate-inputs.result": "success",
-        "needs.prepare.result": "success",
-        "needs.prepare.outputs.package-manager": "uv",
-        "needs.test.result": "success",
+        "github.event.pull_request.draft": is_draft,
     }
-    for name, spec in specs.items():
-        item = given.get(name, spec.get("default"))
-        # The evaluator knows floats only, as the runner does.
-        is_integer = isinstance(item, int) and not isinstance(item, bool)
-        context[f"inputs.{name}"] = float(item) if is_integer else item
-    prepare = workflow["jobs"]["prepare"]
-    effective = value(prepare["outputs"]["pipeline-skip"], context)
-    context["needs.prepare.outputs.pipeline-skip"] = str(effective).lower()
-    return context
+    if scene.job("validate-inputs"):
+        scene.context["needs.validate-inputs.outputs.package-manager"] = "uv"
+    scene.job("prepare", {MATRIX: REAL})
+    return scene
 
 
-def step_named(
-    workflow: dict[Any, Any],
-    *,
-    job: str,
-    name: str,
-) -> dict[str, Any]:
-    """Return the only step ``name`` of ``job``."""
-    steps = [s for s in workflow["jobs"][job]["steps"] if s.get("name") == name]
-    assert_that(steps).described_as(f"{job}: {name}").is_length(1)
-    found: dict[str, Any] = steps[0]
-    return found
-
-
-def running_jobs(workflow: dict[Any, Any], context: dict[str, Any]) -> list[str]:
-    """Return the check jobs whose ``if:`` lets them run."""
-    return [job for job in CHECK_JOBS if enabled(workflow["jobs"][job], context)]
-
-
-def matrix_versions(
-    workflow: dict[Any, Any],
-    context: dict[str, Any],
-    *,
-    work: Path,
-) -> list[str]:
-    """Run the matrix generator and return the version of each test leg."""
-    generator = step_named(workflow, job="prepare", name="Generate Python matrix")
-    assert_that(enabled(generator, context)).is_true()
-    result, generated = execute(generator, context, work, work)
-    assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
-    context = context | {f"steps.{generator['id']}.outputs.matrix": generated["matrix"]}
-    jobs = workflow["jobs"]
-    assert_that(jobs["test"]["strategy"]["matrix"]).is_equal_to(
-        "${{ fromJson(needs.prepare.outputs.matrix) }}",
-    )
-    matrix = json.loads(str(value(jobs["prepare"]["outputs"]["matrix"], context)))
+def versions_of(scene: Scene) -> list[str]:
+    """Return the version of each test leg."""
+    matrix = json.loads(scene.context["needs.prepare.outputs.matrix"])
     return [leg["python-version"] for leg in matrix["include"]]
 
 
-def conclude(
-    workflow: dict[Any, Any],
-    context: dict[str, Any],
-    *,
-    work: Path,
-) -> tuple[str, Any]:
-    """Run the guards after the test job and return the caller's view.
+def run_job(scene: Scene, name: str, stands: dict[str, Stand] | None = None) -> Done:
+    """Run a job that must not be skipped; pytest passes unless ``stands`` says so."""
+    if name == "test":
+        passed = scenes.ran(scenes.LANGUAGES["python"], "passed")
+        stands = {RUN: passed} | (stands or {})
+    done = scene.job(name, stands, python_version=versions_of(scene)[0])
+    if done is None:
+        raise AssertionError(f"{name} was skipped")
+    return done
+
+
+def conclude(scene: Scene, report: Stand | None = None) -> tuple[str, str]:
+    """Run the jobs after the tests and return what the caller sees.
 
     Args:
-        workflow: Parsed workflow.
-        context: Context with the results of ``prepare`` and ``test``.
-        work: Private workspace.
+        scene: The run so far.
+        report: What the report step does; None runs the workflow's own.
 
     Returns:
-        The result of the required gate job and the workflow's ``passed`` output.
+        The result of the required check and the workflow's ``passed`` output.
     """
-    context = dict(context)
-    # Worst case: the collected results claim success.
-    context["steps.aggregate.outputs.passed"] = "true"
-    jobs = workflow["jobs"]
-    guards = [
-        step
-        for step in jobs["aggregate"]["steps"]
-        if str(step.get("name")).startswith("Fail if ")
-    ]
-    assert_that(guards).is_not_empty()
-    for job, steps in (
-        ("aggregate", guards),
-        ("aggregate-gate", jobs["aggregate-gate"]["steps"]),
-    ):
-        context["job.status"] = "success"
-        for step in steps:
-            if enabled(step, context):
-                result, _ = execute(step, context, work, work)
-                if result.returncode != 0:
-                    context["job.status"] = "failure"
-        passed = str(value(jobs[job]["outputs"]["passed"], context)).lower()
-        for scope in ("needs", "jobs"):
-            context[f"{scope}.{job}.result"] = context["job.status"]
-            context[f"{scope}.{job}.outputs.passed"] = passed
-    exported = workflow[True]["workflow_call"]["outputs"]["passed"]["value"]
-    return str(context["jobs.aggregate-gate.result"]), value(exported, context)
+    run_job(scene, "aggregate", {REPORT: report} if report else None)
+    gate = run_job(scene, "aggregate-gate", {GATE: REAL})
+    context = {
+        "jobs.aggregate-gate.result": gate.result,
+        "jobs.aggregate-gate.outputs.passed": gate.outputs["passed"],
+    }
+    return gate.result, base.string(base.render(exports()["passed"], context))
+
+
+def exports() -> dict[str, str]:
+    """Return the expression of each output of the workflow."""
+    outputs = base.load(WORKFLOW)[True]["workflow_call"]["outputs"]
+    return {name: spec["value"] for name, spec in outputs.items()}
+
+
+def ran(done: Done) -> set[str]:
+    """Return the steps that were not skipped."""
+    return {name for name, outcome in done.steps.items() if outcome != "skipped"}
 
 
 @each_version_shape
 def test_skip_keeps_every_required_check(
-    workflow: dict[Any, Any],
-    work: Path,
+    tmp_path: Path,
     inputs: dict[str, Any],
     versions: list[str],
 ) -> None:
-    """A skipped call still starts each named check, one test leg per version."""
-    context = call_context(workflow, python_version="3.12", **inputs)
-    assert_that(context["needs.prepare.outputs.pipeline-skip"]).is_equal_to("true")
-    assert_that(running_jobs(workflow, context)).is_equal_to(list(CHECK_JOBS))
-    legs = matrix_versions(workflow, context, work=work)
-    assert_that(legs).is_equal_to(versions)
-    jobs = workflow["jobs"]
-    assert_that(value(jobs["test"]["name"], context)).is_equal_to(JOB_NAME)
-    assert_that(jobs["aggregate-gate"]["name"]).is_equal_to("Aggregate Python Results")
-    assert_that(conclude(workflow, context, work=work)).is_equal_to(("success", "true"))
+    """A skipped call still runs each named check, one test leg per version."""
+    scene = begin(tmp_path, python_version="3.12", **inputs)
+    assert_that(versions_of(scene)).is_equal_to(versions)
+    job = base.load(WORKFLOW)["jobs"]["test"]
+    assert_that(job["strategy"]["matrix"]).is_equal_to(
+        "${{ fromJson(needs.prepare.outputs.matrix) }}",
+    )
+    assert_that(base.render(job["name"], scene.context)).is_equal_to(JOB_NAME)
+    gate = base.load(WORKFLOW)["jobs"]["aggregate-gate"]
+    assert_that(gate["name"]).is_equal_to("Aggregate Python Results")
+
+    leg = run_job(scene, "test")
+    assert_that((leg.result, leg.outputs["passed"])).is_equal_to(GREEN)
+    assert_that(conclude(scene)).is_equal_to(GREEN)
 
 
-@pytest.mark.parametrize("status", ["success", "failure", "cancelled"])
+@pytest.mark.parametrize("hardening", ["success", "failure", "cancelled"])
 @pytest.mark.parametrize("job", ["test", "aggregate"])
 def test_skip_runs_only_the_lightweight_step(
-    workflow: dict[Any, Any],
+    tmp_path: Path,
     job: str,
-    status: str,
+    hardening: str,
 ) -> None:
     """No other step runs on a skip, not even an ``always()`` step after a failure."""
-    context = call_context(workflow) | {"job.status": status}
-    names = {
-        step.get("name", step.get("uses"))
-        for step in workflow["jobs"][job]["steps"]
-        if enabled(step, context)
-    }
-    lightweight = job == "test" and status == "success"
-    expected = {"Pipeline skip"} if lightweight else set()
-    assert_that(names - HARDENING).is_equal_to(expected)
+    scene = begin(tmp_path)
+    for name in ("GIT_DEPS_TOKEN", "LGTM_CI_TOOLING_APP_CLIENT_ID"):
+        scene.context[f"secrets.{name}"] = "given"
+    scene.context["needs.test.result"] = "success"
+    done = run_job(scene, job, {VERIFY: Stand(hardening)})
+    green = hardening == "success"
+    expected = {SKIP} if job == "test" and green else set()
+    assert_that(ran(done) - HARDENING).is_equal_to(expected)
+    assert_that(done.result).is_equal_to(hardening)
+    assert_that(done.outputs["passed"]).is_equal_to(str(green).lower())
 
 
 @each_version_shape
-@pytest.mark.parametrize("event", ["push", "merge_group"])
-def test_other_events_run_everything(
-    workflow: dict[Any, Any],
-    work: Path,
+@pytest.mark.parametrize(
+    ("event", "skip"),
+    [("push", True), ("merge_group", True), ("pull_request", None)],
+    ids=["push", "merge_group", "not-asked"],
+)
+def test_everything_else_runs_in_full(
+    tmp_path: Path,
     event: str,
+    skip: bool | None,
     inputs: dict[str, Any],
     versions: list[str],
 ) -> None:
-    """The source ignores ``pipeline-skip`` outside pull requests."""
-    context = call_context(workflow, event=event, python_version="3.12", **inputs)
-    legs = matrix_versions(workflow, context, work=work)
-    assert_that(legs).is_equal_to(versions)
-    assert_that(context["needs.prepare.outputs.pipeline-skip"]).is_equal_to("false")
-    assert_that(running_jobs(workflow, context)).is_equal_to(list(CHECK_JOBS))
-    for name in FULL_ROUTE:
-        step = step_named(workflow, job="test", name=name)
-        assert_that(enabled(step, context)).described_as(name).is_true()
-    skip = step_named(workflow, job="test", name="Pipeline skip")
-    assert_that(enabled(skip, context)).is_false()
+    """Only a pull request whose caller asks for it may skip."""
+    given: dict[str, Any] = inputs | {"python_version": "3.12", "pipeline_skip": skip}
+    scene = begin(tmp_path, event=event, **given)
+    assert_that(versions_of(scene)).is_equal_to(versions)
+    for version in versions:
+        passed = scenes.ran(scenes.LANGUAGES["python"], "passed")
+        leg = scene.job("test", {RUN: passed}, python_version=version)
+        steps = ran(leg) if leg else set()
+        assert_that(steps).contains(*FULL_ROUTE)
+        assert_that(SKIP in steps).is_false()
+    # The collecting job reads the records these legs left, one per version.
+    assert_that(conclude(scene)).is_equal_to(GREEN)
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
 @pytest.mark.parametrize("upstream", ["prepare", "test"])
 @pytest.mark.parametrize("event", ["pull_request", "push", "merge_group"])
 def test_unsuccessful_job_fails_the_required_check(
-    workflow: dict[Any, Any],
-    work: Path,
+    tmp_path: Path,
     event: str,
     upstream: str,
     result: str,
 ) -> None:
-    """A failed or cancelled job fails the gate and never exports a pass."""
-    context = call_context(workflow, event=event)
-    context[f"needs.{upstream}.result"] = result
+    """A failed or cancelled job fails the gate, even if the report claims green."""
+    scene = begin(tmp_path, event=event)
+    scene.context[f"needs.{upstream}.result"] = result
     # Without a finished prepare job the skip decision may be missing.
     if upstream == "prepare":
-        context["needs.test.result"] = "skipped"
-        context["needs.prepare.outputs.pipeline-skip"] = None
-    assert_that(conclude(workflow, context, work=work)).is_equal_to(
-        ("failure", "false"),
+        scene.context["needs.test.result"] = "skipped"
+        scene.context["needs.prepare.outputs.pipeline-skip"] = None
+    assert_that(conclude(scene, CLAIM)).is_equal_to(RED)
+
+
+@pytest.mark.parametrize("ending", ["failure", "cancelled"])
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_unsuccessful_leg_never_reports_passed(
+    tmp_path: Path,
+    event: str,
+    ending: str,
+) -> None:
+    """A leg that ends red reports no pass, even after pytest succeeded."""
+    leg = run_job(begin(tmp_path, event=event), "test", {RECHECK: Stand(ending)})
+    assert_that((leg.result, leg.outputs["passed"])).is_equal_to((ending, "false"))
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        Stand("failure"),
+        Stand("failure", CLAIM.outputs),
+        Stand(outputs={"passed": "false"}),
+        Stand(outputs={"passed": ""}),
+        Stand(),
+    ],
+    ids=["failed", "failed-with-a-claim", "red", "empty", "missing"],
+)
+@pytest.mark.parametrize("job", ["test", "aggregate"])
+def test_only_a_green_verdict_passes(tmp_path: Path, job: str, verdict: Stand) -> None:
+    """A record or report step that fails or says nothing cannot end green."""
+    scene = begin(tmp_path, event="push")
+    leg = run_job(scene, "test", {RECORD: verdict} if job == "test" else None)
+    if job == "test":
+        assert_that((leg.result, leg.outputs["passed"])).is_equal_to(RED)
+    else:
+        assert_that(leg.result).is_equal_to("success")
+        assert_that(conclude(scene, verdict)).is_equal_to(RED)
+
+
+@pytest.mark.parametrize(
+    ("body", "seen"),
+    [("assert True", GREEN), ("assert False", RED)],
+    ids=["passing", "failing"],
+)
+def test_real_pytest_decides_the_required_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    seen: tuple[str, str],
+) -> None:
+    """The exit code of a real pytest run reaches the leg, the report and the gate.
+
+    The stand-in for uv starts the installed pytest. In place of the JSON plugin,
+    which is not installed here, it leaves the report of a green run: a failing
+    test is red by its exit code alone.
+    """
+    report = scenes.RUNNERS / "pytest/passed/pytest-report.json"
+    uv = tmp_path / "bin/uv"
+    uv.parent.mkdir()
+    uv.write_text(
+        f"#!{sys.executable}\n"
+        "import shutil, subprocess, sys\n"
+        "assert sys.argv[1:4] == ['run', '--frozen', 'pytest']\n"
+        f"shutil.copy({str(report)!r}, 'pytest-results.json')\n"
+        "args = [a for a in sys.argv[4:] if not a.startswith('--json-report')]\n"
+        "sys.exit(subprocess.call([sys.executable, '-m', 'pytest', *args]))\n",
+        encoding="utf-8",
     )
+    uv.chmod(0o755)
+    # The engine puts the folder of the interpreter first, which may hold a uv.
+    uv.with_name("python3").symlink_to(sys.executable)
+    monkeypatch.setattr(sys, "executable", str(uv.with_name("python3")))
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+
+    def lay(workspace: Path) -> None:
+        """Check out a project with one test."""
+        (workspace / "test_one.py").write_text(f"def test_one():\n    {body}\n")
+
+    scene = begin(tmp_path / "run", event="push", test_path="test_one.py")
+    leg = run_job(scene, "test", {"Checkout repository": Stand(does=lay), RUN: REAL})
+    assert_that(leg.log).contains("1 passed" if seen == GREEN else "1 failed")
+    assert_that(leg.steps[RUN]).is_equal_to(seen[0])
+    assert_that(leg.steps[JUDGE]).is_equal_to(seen[0])
+    assert_that((leg.result, leg.outputs["passed"])).is_equal_to(seen)
+    assert_that(conclude(scene)).is_equal_to(seen)
 
 
-def test_no_verdict_failure_is_tolerated(workflow: dict[Any, Any]) -> None:
+def test_a_tolerated_test_run_is_always_judged() -> None:
+    """``Run pytest`` may fail without ending the job only because of the judge.
+
+    That step comes later, runs ``always()``, and its condition reads no outcome of
+    a step whose failure is tolerated, so nothing pytest does can switch it off.
+    """
+    steps = base.load(WORKFLOW)["jobs"]["test"]["steps"]
+    names = [step.get("name") for step in steps]
+    judge = steps[names.index(JUDGE)]
+    assert_that(names.index(JUDGE)).is_greater_than(names.index(RUN))
+    assert_that(judge["if"]).starts_with("always() && ")
+    strict = {step.get("id") for step in steps if not step.get("continue-on-error")}
+    read = {
+        name for scope, name, _ in OUTPUT_READ.findall(judge["if"]) if scope == "steps"
+    }
+    assert_that(read - strict).is_empty()
+
+
+def test_no_verdict_failure_is_tolerated() -> None:
     """``continue-on-error`` would turn a failed verdict into a green check."""
     verdicts: list[dict[str, Any]] = []
     for name in CHECK_JOBS:
-        job = workflow["jobs"][name]
+        job = base.load(WORKFLOW)["jobs"][name]
         steps = [
             step
             for step in job["steps"]
@@ -290,16 +340,18 @@ def test_no_verdict_failure_is_tolerated(workflow: dict[Any, Any]) -> None:
             or VERDICT_STEP.match(str(step.get("name")))
         ]
         assert_that(steps).described_as(name).is_not_empty()
+        judges = [step for step in steps if step.get("name") == JUDGE]
+        assert_that(judges).is_length(int(name in ("test", "aggregate")))
         verdicts += [job, *steps]
     tolerated = [item["name"] for item in verdicts if item.get("continue-on-error")]
     assert_that(tolerated).is_empty()
 
 
-def test_verdicts_read_existing_outputs(workflow: dict[Any, Any]) -> None:
+def test_verdicts_read_existing_outputs() -> None:
     """A renamed step, job or output must not leave a verdict reading nothing."""
-    jobs = workflow["jobs"]
-    exported = workflow[True]["workflow_call"]["outputs"]
-    readers = {name: jobs[name] for name in CHECK_JOBS} | {"workflow": exported}
+    jobs = base.load(WORKFLOW)["jobs"]
+    readers: dict[str, dict[str, Any]] = {name: jobs[name] for name in CHECK_JOBS}
+    readers["workflow"] = exports()
     missing = []
     for reader, body in readers.items():
         ids = {step.get("id") for step in body.get("steps", [])}
@@ -315,75 +367,34 @@ def test_verdicts_read_existing_outputs(workflow: dict[Any, Any]) -> None:
     assert_that(missing).is_empty()
 
 
-@pytest.mark.parametrize("status", ["failure", "cancelled"])
-@pytest.mark.parametrize("event", ["pull_request", "push"])
-def test_unsuccessful_leg_never_reports_passed(
-    workflow: dict[Any, Any],
-    event: str,
-    status: str,
-) -> None:
-    """A leg that ends red reports no pass, even after pytest succeeded."""
-    context = call_context(workflow, event=event)
-    context |= {"job.status": status, "steps.run.outputs.exit-code": "0"}
-    passed = value(workflow["jobs"]["test"]["outputs"]["passed"], context)
-    assert_that(passed).is_false()
-
-
-def test_real_pytest_failure_fails_the_leg() -> None:
-    """A failing pytest run, executed through the workflow's steps, stays red."""
-    result = subprocess.run(
-        [sys.executable, str(HELPER), "real-failure", str(PROJECT_ROOT)],
-        env=dict(os.environ, PYTEST_PYTHON=sys.executable),
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
-
-
-def test_draft_runs_nothing_and_exports_nothing(workflow: dict[Any, Any]) -> None:
+def test_draft_runs_nothing_and_exports_nothing(tmp_path: Path) -> None:
     """A draft skips every job, so no output may claim a pass or a count."""
-    context = call_context(workflow, draft=True)
-    draft = {key: item for key, item in context.items() if not key.startswith("needs.")}
-    assert_that(running_jobs(workflow, draft)).is_empty()
-    for job in ("aggregate", "aggregate-gate"):
-        draft[f"jobs.{job}.result"] = "skipped"
-    exports = workflow[True]["workflow_call"]["outputs"]
+    scene = begin(tmp_path, draft=True)
+    for name in CHECK_JOBS:
+        assert_that(scene.job(name)).described_as(name).is_none()
+    context = {f"jobs.{name}.result": "skipped" for name in CHECK_JOBS}
     for name in ("passed", *COUNTS):
-        exported = value(exports[name]["value"], draft)
-        assert_that(exported or "").described_as(name).is_equal_to("")
+        exported = base.string(base.render(exports()[name], context))
+        assert_that(exported).described_as(name).is_equal_to("")
 
 
 @pytest.mark.parametrize("skip", [True, False], ids=["skip", "full"])
-def test_draft_override_starts_every_check(
-    workflow: dict[Any, Any],
-    skip: bool,
-) -> None:
+def test_draft_override_starts_every_check(tmp_path: Path, skip: bool) -> None:
     """``draft-pr-skip: false`` starts the checks and leaves the skip decision."""
-    context = call_context(
-        workflow,
-        draft=True,
-        draft_pr_skip=False,
-        pipeline_skip=skip,
-    )
-    assert_that(running_jobs(workflow, context)).is_equal_to(list(CHECK_JOBS))
-    lightweight = step_named(workflow, job="test", name="Pipeline skip")
-    assert_that(enabled(lightweight, context)).is_equal_to(skip)
-    run = step_named(workflow, job="test", name="Run pytest")
-    assert_that(enabled(run, context)).is_equal_to(not skip)
+    scene = begin(tmp_path, draft=True, draft_pr_skip=False, pipeline_skip=skip)
+    steps = ran(run_job(scene, "test"))
+    assert_that(SKIP in steps).is_equal_to(skip)
+    assert_that(RUN in steps).is_equal_to(not skip)
+    assert_that(conclude(scene)).is_equal_to(GREEN)
 
 
 @pytest.mark.parametrize("job", ["prepare", "test", "aggregate"])
-def test_skip_still_rejects_an_unknown_egress_preset(
-    workflow: dict[Any, Any],
-    work: Path,
-    job: str,
-) -> None:
-    """The preset check runs on a skip and names the rejected preset."""
-    guard = step_named(workflow, job=job, name="Fail on unknown egress-preset")
-    assert_that(enabled(guard, call_context(workflow))).is_false()
-    context = call_context(workflow, egress_preset="no-such-preset")
-    assert_that(enabled(guard, context)).is_true()
-    result, _ = execute(guard, context, work, work)
-    assert_that(result.returncode).is_equal_to(1)
-    assert_that(result.stdout).contains("no-such-preset")
+def test_skip_still_rejects_an_unknown_egress_preset(tmp_path: Path, job: str) -> None:
+    """The preset check runs on a skip, names the preset and ends the job red."""
+    known = run_job(begin(tmp_path / "known"), job)
+    assert_that(known.steps[PRESET]).is_equal_to("skipped")
+    scene = begin(tmp_path / "unknown", egress_preset="no-such-preset")
+    done = run_job(scene, job, {PRESET: REAL})
+    assert_that(done.result).is_equal_to("failure")
+    assert_that(done.log).contains("no-such-preset")
+    assert_that(done.outputs.get("passed", "false")).is_equal_to("false")

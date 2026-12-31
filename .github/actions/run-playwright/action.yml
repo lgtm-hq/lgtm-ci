@@ -47,6 +47,25 @@ inputs:
     description: "Additional arguments to pass to Playwright"
     required: false
     default: ""
+  flaky-tests:
+    description: >-
+      What a test that failed and passed on a retry means for the result: pass
+      (default: the run stays green and the report names each one) or fail (the
+      run is red)
+    required: false
+    default: "pass"
+  job-summary:
+    description: >-
+      Write the report of this run on the page of the workflow run (true/false).
+      Set false when the caller writes one itself
+    required: false
+    default: "true"
+  upload-report:
+    description: >-
+      Upload the HTML report as the artifact playwright-report (true/false). Set
+      false when the caller uploads it, or does not want it uploaded
+    required: false
+    default: "true"
   working-directory:
     description: "Working directory for running tests"
     required: false
@@ -84,25 +103,28 @@ outputs:
     value: ${{ steps.run.outputs.exit-code }}
   tests-passed:
     description: "Number of tests passed"
-    value: ${{ steps.parse.outputs.tests-passed }}
+    value: ${{ steps.test-record.outputs.tests-passed }}
   tests-failed:
     description: "Number of tests failed"
-    value: ${{ steps.parse.outputs.tests-failed }}
+    value: ${{ steps.test-record.outputs.tests-failed }}
   tests-skipped:
     description: "Number of tests skipped"
-    value: ${{ steps.parse.outputs.tests-skipped }}
+    value: ${{ steps.test-record.outputs.tests-skipped }}
   tests-total:
     description: "Total number of tests"
-    value: ${{ steps.parse.outputs.tests-total }}
+    value: ${{ steps.test-record.outputs.tests-total }}
   tests-xfailed:
     description: "Number of expected failures (tests marked to fail that failed; not in tests-passed)"
-    value: ${{ steps.parse.outputs.tests-xfailed }}
+    value: ${{ steps.test-record.outputs.tests-xfailed }}
   tests-xpassed:
     description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
-    value: ${{ steps.parse.outputs.tests-xpassed }}
+    value: ${{ steps.test-record.outputs.tests-xpassed }}
   report-path:
     description: "Path to test report"
     value: ${{ steps.run.outputs.report-path }}
+  passed:
+    description: "Whether the run is green, by the rule of every report of this library"
+    value: ${{ steps.test-record.outputs.passed }}
 
 runs:
   using: "composite"
@@ -214,6 +236,12 @@ runs:
         path: ${{ steps.browser-cache-key.outputs.cache-path }}
         key: ${{ steps.browser-cache-key.outputs.cache-key }}
 
+    # A file from before this moment is left over and never read (#2123).
+    - name: Note when the tests begin
+      id: tests-start
+      shell: bash
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+
     - name: Run Playwright
       id: run
       shell: bash
@@ -229,34 +257,42 @@ runs:
       run: $SCRIPTS_DIR/ci/actions/run-playwright.sh
       continue-on-error: true
 
-    - name: Parse results
-      id: parse
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        STEP: parse
-        REPORT_PATH: ${{ steps.run.outputs.report-path }}
-        REPORTER: ${{ inputs.reporter }}
-      run: $SCRIPTS_DIR/ci/actions/run-playwright.sh
-
-    - name: Generate summary
+    # The record (results.v2, #2123) is what the outputs, the report on the page of
+    # the run and the check below are made of.
+    - name: Write test record
+      id: test-record
+      if: always()
       shell: bash
       env:
-        STEP: summary
-        TESTS_PASSED: ${{ steps.parse.outputs.tests-passed }}
-        TESTS_FAILED: ${{ steps.parse.outputs.tests-failed }}
-        TESTS_SKIPPED: ${{ steps.parse.outputs.tests-skipped }}
-        TESTS_XFAILED: ${{ steps.parse.outputs.tests-xfailed }}
-        TESTS_XPASSED: ${{ steps.parse.outputs.tests-xpassed }}
-        TESTS_TOTAL: ${{ steps.parse.outputs.tests-total }}
-        PLAYWRIGHT_BROWSER: ${{ inputs.browser }}
-        SHARD: ${{ inputs.shard }}
+        REPORT_CALL: run-playwright
+        JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+        RESULTS_V2_OUTPUT: ${{ runner.temp }}/run-playwright/results.v2.json
+        RESULTS_RUNNER: run-playwright
+        RESULTS_SOURCE_VERSION: ${{ github.action_ref }}
+        TOOL: playwright
+        STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-      run: $SCRIPTS_DIR/ci/actions/run-playwright.sh
+        FLAKY_TESTS: ${{ inputs.flaky-tests }}
+        PAGE: ${{ inputs.job-summary }}
+        COMMENT_TITLE: Playwright E2E
+        COMMENT_FIELDS: |
+          Browser: ${{ inputs.browser }}
+          ${{ inputs.shard != '' && format('Shard: {0}', inputs.shard) || '' }}
+        RUNTIME: Node.js
+        INSTALLER: ${{ inputs.package-manager }}
+        # The JUnit reporter writes no JSON; the HTML one does beside its pages.
+        TESTS_FORMAT: ${{ steps.run.outputs.reporter == 'junit' && 'junit' || 'playwright-json' }}
+        TESTS_FILES: >-
+          ${{ inputs.working-directory }}/${{ steps.run.outputs.reporter == 'junit'
+          && 'playwright-results.xml' || 'playwright-results.json' }}
+        STEPS: |
+          before-tests | Setup Playwright | ${{ steps.setup.outcome }}
+          tests | Run Playwright | ${{ steps.run.outcome }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
 
     - name: Upload report
       # The run step's normalised reporter: ' HTML ' runs the HTML reporter.
-      if: steps.run.outputs.reporter == 'html' && always()
+      if: always() && inputs.upload-report == 'true' && steps.run.outputs.reporter == 'html'
       # Pinned to SHA for supply chain security
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -265,11 +301,12 @@ runs:
         retention-days: 30
 
     - name: Check test result
-      if: steps.run.outputs.exit-code != '' && steps.run.outputs.exit-code != '0'
+      if: always()
       shell: bash
       env:
-        EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/fail-with-exit-code.sh"
+        PASSED: ${{ steps.test-record.outputs.passed }}
+        RESULT: ${{ steps.test-record.outputs.result }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
 
 branding:
   icon: "monitor"

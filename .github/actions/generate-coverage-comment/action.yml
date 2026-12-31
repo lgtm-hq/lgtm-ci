@@ -10,10 +10,6 @@ inputs:
     description: "Path to coverage summary file (Istanbul JSON, coverage.py JSON, or LCOV)"
     required: false
     default: "coverage/coverage-summary.json"
-  format:
-    description: "Format: istanbul (JS), coverage-py (Python), lcov, or auto"
-    required: false
-    default: "auto"
   report-url:
     description: "URL to full coverage report (e.g., GitHub Pages URL)"
     required: false
@@ -61,14 +57,6 @@ inputs:
       threshold-lines, threshold-branches and threshold-functions, as before
     required: false
     default: "false"
-  show-file-coverage:
-    description: "Show per-file coverage breakdown"
-    required: false
-    default: "false"
-  max-files:
-    description: "Maximum number of files to show in breakdown"
-    required: false
-    default: "10"
   test-suite-name:
     description: >-
       Visible suite name appended to the coverage heading (comment-marker stays
@@ -79,21 +67,21 @@ inputs:
 outputs:
   comment-body:
     description: "Generated comment body in Markdown"
-    value: ${{ steps.generate.outputs.body }}
+    value: ${{ steps.generate.outputs.comment-body }}
   lines-coverage:
     description: >-
       Line coverage percentage; with enforced-thresholds, n/a when the report
       gives none
-    value: ${{ steps.generate.outputs.lines }}
+    value: ${{ steps.generate.outputs.lines-coverage }}
   branches-coverage:
     description: "Branch coverage percentage, or n/a when the input does not measure branches"
-    value: ${{ steps.generate.outputs.branches }}
+    value: ${{ steps.generate.outputs.branches-coverage }}
   functions-coverage:
     description: "Function coverage percentage, or n/a when the input does not measure functions"
-    value: ${{ steps.generate.outputs.functions }}
+    value: ${{ steps.generate.outputs.functions-coverage }}
   statements-coverage:
     description: "Statement coverage percentage, or n/a when the input does not measure statements"
-    value: ${{ steps.generate.outputs.statements }}
+    value: ${{ steps.generate.outputs.statements-coverage }}
   passed:
     description: >-
       Whether coverage meets all thresholds; with enforced-thresholds, the
@@ -103,27 +91,39 @@ outputs:
 runs:
   using: "composite"
   steps:
-    - name: Resolve scripts directory
-      shell: bash
-      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/export-action-scripts-dir.sh"
-
     - name: Generate comment
       id: generate
       shell: bash
       env:
-        COVERAGE_FILE: ${{ inputs['coverage-file'] }}
-        FORMAT: ${{ inputs.format }}
+        COVERAGE_FILES: ${{ inputs['coverage-file'] }}
+        # Without enforced-thresholds the comment has its own usual minimums.
+        COVERAGE_THRESHOLD: ${{ inputs['enforced-thresholds'] == 'true' && inputs.threshold || '' }}
+        COVERAGE_THRESHOLD_LINES: >-
+          ${{ inputs['threshold-lines'] || (inputs['enforced-thresholds'] != 'true'
+          && '80' || '') }}
+        COVERAGE_THRESHOLD_BRANCHES: >-
+          ${{ inputs['threshold-branches'] || (inputs['enforced-thresholds'] != 'true'
+          && '70' || '') }}
+        COVERAGE_THRESHOLD_FUNCTIONS: >-
+          ${{ inputs['threshold-functions'] || (inputs['enforced-thresholds'] != 'true'
+          && '80' || '') }}
+        COVERAGE_THRESHOLD_STATEMENTS: >-
+          ${{ inputs['enforced-thresholds'] == 'true' && inputs['threshold-statements'] || '' }}
+        # A minimum of its own for a metric the report lacks is no failure.
+        ONLY_MEASURED: ${{ inputs['enforced-thresholds'] != 'true' }}
+        COMMENT_TITLE: ${{ inputs['test-suite-name'] || 'Coverage' }}
         REPORT_URL: ${{ inputs['report-url'] }}
-        THRESHOLD_LINES: ${{ inputs['threshold-lines'] }}
-        THRESHOLD_BRANCHES: ${{ inputs['threshold-branches'] }}
-        THRESHOLD_FUNCTIONS: ${{ inputs['threshold-functions'] }}
-        THRESHOLD_STATEMENTS: ${{ inputs['threshold-statements'] }}
-        THRESHOLD: ${{ inputs.threshold }}
-        ENFORCED_THRESHOLDS: ${{ inputs['enforced-thresholds'] }}
-        SHOW_FILE_COVERAGE: ${{ inputs['show-file-coverage'] }}
-        MAX_FILES: ${{ inputs['max-files'] }}
-        TEST_SUITE_NAME: ${{ inputs['test-suite-name'] }}
-      run: $SCRIPTS_DIR/ci/actions/generate-coverage-comment.sh
+        COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-coverage-comment.md
+        BODY_OUTPUT: "true"
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
+
+    - name: Fail on a report that cannot be read
+      if: steps.generate.outputs.status == 'error'
+      shell: bash
+      env:
+        PASSED: "false"
+        RESULT: ${{ steps.generate.outputs.result }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
 
 branding:
   icon: "percent"

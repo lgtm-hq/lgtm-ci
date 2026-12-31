@@ -564,7 +564,7 @@ _istanbul_weighted() {
 }
 
 # Export the functions and the values they read, for child shells
-export COVERAGE_NOT_MEASURED COVERAGE_INVALID COVERAGE_UNKNOWN _LGTM_CI_TESTING_COV_EXTRACT_DIR
+export COVERAGE_INVALID COVERAGE_UNKNOWN _LGTM_CI_TESTING_COV_EXTRACT_DIR
 # shellcheck disable=SC2090 # _ISTANBUL_WEIGHTED is a jq program passed as one word
 export _ISTANBUL_WEIGHTED
 # shellcheck disable=SC2090 # _COVERAGE_JQ_DEFS is a jq program passed as one word

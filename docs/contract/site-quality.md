@@ -14,8 +14,9 @@ The reusable runs two parallel jobs (`site-build-link`, `site-test`). Lychee use
 `lychee-root-dir` when the default (first `lychee-paths` value) is insufficient.
 
 Work jobs require only `contents: read`. Optional `publish-test-summary` delegates
-to `reusable-publish-test-summary.yml` (requires `pull-requests: write` on the
-caller publish job path). Outputs: `passed`, `build-passed`, `test-passed`.
+to `reusable-publish-test-summary.yml` (requires `actions: read` and
+`pull-requests: write` on the caller's job, also when it is off). Outputs: `passed`,
+`build-passed`, `test-passed`.
 
 <!-- End guidance -->
 

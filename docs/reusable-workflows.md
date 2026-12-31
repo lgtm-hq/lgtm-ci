@@ -247,6 +247,8 @@ its inputs, secrets, outputs and examples.
 
 ## [Tests](guides/testing.md)
 
+### [Which files shell coverage measures](guides/testing.md#which-files-shell-coverage-measures)
+
 ## [Trivy image suppression check](guides/trivy.md)
 
 ## [Version update hook (`version-update-script`)](guides/version-hook.md)

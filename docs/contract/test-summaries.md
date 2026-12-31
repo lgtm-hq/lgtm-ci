@@ -25,58 +25,30 @@ and dedicated publish reusables. Transport (marker upsert) stays on
 - `reusable-quality-pr-comment.yml` → `reusable-publish-quality-summary.yml`
 - `reusable-artifact-pr-comment.yml` → `reusable-publish-artifact-report.yml`
 - `generate-coverage-pr-comment.sh` and `generate-test-comment.sh` →
-  `generate-test-summary.sh` with `generate-coverage-comment` for rich tables
+  `scripts/ci/actions/results_report.py report`
 - Input `prebuilt-comment-file` → `prebuilt-test-summary-file`
 - Input `comment-file` on artifact report reusable → `report-file`
 - Validation artifact `validation-comment` → `validation-report`
 
-## Comment body selection
+## What the comment says
 
-When `publish-test-summary: true` on a language test reusable or
-`reusable-coverage`:
+Every comment of a test or coverage workflow is made from [its records](results-v2.md) by the
+same code as the report on the page of the run. There is one form for all languages:
 
-- Coverage not requested (`coverage: false` / `coverage-enabled: false`):
-  `generate-test-summary.sh` posts pass/fail totals only — **no** Coverage /
-  Code Coverage / Coverage Details sections and **no** “Unable to retrieve
-  coverage…” warning (disabled coverage must not look like a broken run)
-- Coverage collected with a downloadable artifact (Rust LCOV, Python JSON when
-  `upload-coverage: true`): `generate-coverage-comment` (rich table). The
-  artifact is downloaded into a new, empty directory under `runner.temp`
-  (`make-results-download-dir.sh`), never into the checkout: the download
-  action extracts over existing files, so a report the checkout already held
-  could pass for the downloaded one. The download is tolerated, so a
-  `Check coverage report` step (`check-rich-coverage-report.sh`) goes by its
-  outcome, not its conclusion, and by whether that directory holds the report
-  (#1775): when the artifact did not arrive, or arrived without the report,
-  the publisher posts the totals summary below instead of a rich table with
-  nothing in it. The renderer reads the path that step resolved
-- Coverage collected without an artifact (e.g. Python with `upload-coverage: false`):
-  `generate-test-summary.sh` (pass/fail totals with coverage percent; requires
-  `coverage-enabled: true`)
-- Coverage requested but the report/percent is missing: totals summary keeps the
-  warning-flavored “Unable to retrieve coverage…” UX
-- Shell/kcov: totals only (rich table not yet supported); with `coverage: false`
-  the coverage block is omitted like other languages
+- a coloured box with the result and why it is so;
+- the counts, and the coverage of every metric the tool measured with its threshold;
+- what failed, with file, line and message, and each job of a matrix in a row of its own;
+- details in closed folds.
 
-Callers thread `inputs.coverage` (or `true` for `reusable-coverage`) into
-`reusable-publish-test-summary.yml` as `coverage-enabled`, which sets
-`COVERAGE_ENABLED` for `generate-test-summary.sh`.
-
-Both comments state the thresholds the run's coverage gate enforced, from the
-inputs the gate took (#1775): `coverage-threshold` and the per-metric
-`coverage-threshold-lines`, `-branches`, `-functions` and `-statements`. The
-rich comment resolves and judges them with the gate's own code
-(`enforced-thresholds: "true"`), so a metric without a threshold shows `-`,
-never `0%`, and a threshold on a metric the report does not measure shows as
-unavailable, never as met. The totals summary carries line coverage only: it
-states the line threshold and lists the others as checked by the gate. Rules
-and precedence:
+Coverage never stands alone when tests ran: without their results the comment says that there is no
+test report, and the run is red. A metric nobody measured has no number. A threshold on it is
+not met. Which thresholds count, and in which order:
 [Coverage thresholds](../actions/coverage.md#coverage-thresholds).
 
-Rich coverage comments use `generate-coverage-comment` with an optional
-`test-suite-name` input. When set, the visible heading becomes
-`## 📊 Code Coverage Report — {test-suite-name}`; `comment-marker` remains the
-upsert identity.
+The comment of a commit that is no longer the head of its pull request is not written, so the
+last jobs of a run that a new push cancelled never replace the newer result. The page of the run
+says that a newer commit replaced it. A run that somebody cancelled on the current head says that the
+job was cancelled before it finished.
 
 ## Coverage format integrity (#1078)
 
@@ -87,24 +59,10 @@ against the file's content before merging and fails by name on a mismatch,
 and exits 2 with `unsupported coverage conversion: <src> -> <dst>` when the
 requested output has no converter — it never falls through to an empty
 report. Line-only LCOV (no `BRF`/`BRH`/`FNF`/`FNH` records) is a supported
-input: branch and function coverage are reported as `n/a`, not `0%`, and the
-rich comment skips those two thresholds. Coverage stays single-runtime; this
+input: branch and function coverage are not measured, never `0%`. Coverage stays single-runtime; this
 does not reintroduce matrix merging (#756). Artifact names and the
 `merged-coverage.json` path for JSON inputs are unchanged; LCOV inputs now
 produce `merged-coverage.lcov`.
-
-Node test reusables upload the coverage payload from
-`{working-directory}/{coverage-summary-file}` under `coverage-artifact-name`.
-Since #1091 that input defaults to empty and resolves to
-`<artifact-prefix>-coverage` at both the upload and the publisher, so the
-effective defaults are `node-coverage` on `reusable-test-node` and
-`node_custom-coverage` on `reusable-test-node-custom` (the prefixes default
-to `node` and `node_custom`), and the two cannot collide in one run (see
-[reusable-workflows.md](../guides/artifacts.md#calling-a-language-test-reusable-twice-in-one-run-1091)).
-`publish-test-summary` must pass the same path (including the `working-directory`
-prefix when it is not `.`) as `coverage-file` to
-`reusable-publish-test-summary.yml` so `download-artifact` resolves the summary
-inside `coverage-test-summary/`.
 
 ## Compat vs coverage contract (#340)
 

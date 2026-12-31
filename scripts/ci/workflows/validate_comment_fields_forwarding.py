@@ -52,7 +52,10 @@ _CALLS = re.compile(
 )
 _SCRIPT = re.compile(rf"{POSTER}\.sh")
 _STEP = re.compile(r"^\s+STEP: [\"']?([A-Za-z-]+)[\"']?" + _TAIL, re.M)
-_WITH_FORWARD = re.compile(rf"^\s+{INPUT}: {_FORWARD}{_TAIL}", re.M)
+# The value alone, or a line of its own in a block with rows of the workflow (#2123).
+_WITH_FORWARD = re.compile(
+    rf"^(?P<at> +){INPUT}: (?:|\|\n(?:(?P=at) +.*\n)*(?P=at) +){_FORWARD}{_TAIL}", re.M
+)
 _ENV_FORWARD = re.compile(rf"^\s+COMMENT_FIELDS: {_FORWARD}{_TAIL}", re.M)
 
 
