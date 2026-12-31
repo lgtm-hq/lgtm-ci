@@ -483,7 +483,10 @@ _with_mutated() {
 	local wf agg upstream multi pskip step
 	for wf in reusable-test-python.yml reusable-rust-test.yml reusable-test-node.yml reusable-test-node-custom.yml; do
 		read -r agg upstream multi pskip < <(_wiring "$wf")
-		for step in "Wait for and download test records" "Download test records" "$REPORT_STEP_NAME"; do
+		for step in "Wait for and download test records" "$REPORT_STEP_NAME"; do
+			# A step that was renamed must not pass as one without a condition.
+			run _step_block "$wf" "$agg" "$step"
+			assert_output --partial "- name: $step"
 			run _step_if "$wf" "$agg" "$step"
 			refute_output --partial "version"
 			refute_output --partial "matrix-count"

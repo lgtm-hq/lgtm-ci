@@ -164,7 +164,3 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-rust-test.yml"
 	run grep -E 'group: *rust-test-' "$WORKFLOW"
 	assert_failure
 }
-
-# The results.v1 exit code (#1080) must be exactly '0' or '1': `&&` binds
-# tighter than `||`, so an ungrouped `A || B && '0' || '1'` yields `true` on
-# the nextest path, which the contract reads as a failed leg.

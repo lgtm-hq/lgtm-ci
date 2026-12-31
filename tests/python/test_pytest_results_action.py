@@ -11,7 +11,6 @@ environment, so the bats results speak for the action.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -21,16 +20,10 @@ from assertpy import assert_that
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ACTION = PROJECT_ROOT / ".github/actions/pytest-results/action.yml"
 PREPARE_PYPI = PROJECT_ROOT / ".github/actions/prepare-pypi-upload/action.yml"
-DRIVER = PROJECT_ROOT / "tests/helpers/pytest_results_action.sh"
 
 STAGE_RUN = (
     'bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"'
 )
-CHECK_RUN = 'bash "$SCRIPTS_DIR/ci/actions/pytest-results.sh"'
-PREVIEW_RUN = 'python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" write'
-PARSE_RUN = 'bash "$SCRIPTS_DIR/ci/actions/run-pytest.sh"'
-INPUT = re.compile(r"^\$\{\{ inputs\.([\w-]+) \}\}$")
-ASSIGNMENT = re.compile(r'\b([A-Z][A-Z_]*)=("[^"]*"|\S+)')
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -43,19 +36,6 @@ def _steps() -> list[dict[str, Any]]:
     """Return the action's steps."""
     steps: list[dict[str, Any]] = _load(ACTION)["runs"]["steps"]
     return steps
-
-
-def _driver_value(value: str) -> str:
-    """Return what the driver passes for an action env value."""
-    match = INPUT.match(value)
-    if match:
-        return '"${INPUT_' + match.group(1).upper().replace("-", "_") + ':-}"'
-    if value == "${{ steps.parse.outputs.results-json }}":
-        return '"$results_json"'
-    if value.startswith("${{ steps.check.outputs."):
-        name = value.removeprefix("${{ steps.check.outputs.").removesuffix(" }}")
-        return '"$' + name.replace("-", "_") + '"'
-    return value
 
 
 def test_no_step_uses_another_action() -> None:

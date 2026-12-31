@@ -152,7 +152,7 @@ _merge_then_parse() {
 	assert_output '["matrix-a.spec.js","matrix-b.spec.js"]'
 	run jq -c '[.stats.expected, .stats.unexpected, .stats.skipped, .stats.duration]' \
 		"${OUTPUT_DIR}/merged-results.json"
-	# Integer-ms sum: 1258 (1258.417) + 1400 (1400.075).
+	# 1258.417 + 1400.075.
 	assert_output "[2,0,0,2658.492]"
 }
 
