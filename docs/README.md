@@ -23,6 +23,8 @@ require each SBOM and its signed `.bundle`. Use `mode: release-assets` and
 the trusted producer pin in `producer-sha`. Keep the uploader's `sbom-upload`
 preset so Cosign can fetch trust metadata.
 
+- [See what leaves your repository](what-leaves-your-repository.md) before you
+  use lgtm-ci in a private repository.
 - [Choose an egress preset](contract/egress-presets.md) from the 28 composable
   presets. Each workflow accepts a subset.
 - [Verify signed releases](release-security-policy.md#9-verification) with
@@ -34,6 +36,7 @@ preset so Cosign can fetch trust metadata.
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [getting-started.md](getting-started.md)                 | Installation, versioning/pinning model, first caller                                                                                                           |
 | [onboarding.md](onboarding.md)                           | Task-ordered consumer setup: starter examples, secrets, egress audit→block, SHA pinning                                                                        |
+| [What leaves](what-leaves-your-repository.md)            | What can become public or go to an outside service, per workflow, and how to switch it off                                                                     |
 | [catalog.md](catalog.md)                                 | Support tier, evidence, permissions, check names and deprecations of every workflow and action (generated)                                                     |
 | [governance.md](governance.md)                           | Tier promises, exact-SHA pinning, deprecation lifecycle, known-consumer registry, removal gate                                                                 |
 | [duplication-scan.md](duplication-scan.md)               | Scheduled cross-repository CI duplication audit, issue deduplication, privacy and rollout                                                                      |
