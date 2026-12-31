@@ -19,7 +19,6 @@
 - [Overlay variants](../guides/overlays.md)
 - [Pages coverage HTML inputs (`reusable-test-node`)](../guides/node-coverage.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
-- [Test summary without results (#1787)](../guides/test-summary.md)
 
 ## Inputs
 

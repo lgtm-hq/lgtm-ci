@@ -20,9 +20,7 @@
 - [Permissions by mode](../contract/permissions.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Python on the runner](../contract/python.md)
-- [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
 - [Runner pinning](../guides/runners.md)
-- [Test summary without results (#1787)](../guides/test-summary.md)
 - [Tests](../guides/testing.md)
 
 ## Inputs

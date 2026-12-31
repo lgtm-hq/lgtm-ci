@@ -1,0 +1,81 @@
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM 'http://cobertura.sourceforge.net/xml/coverage-04.dtd'>
+<coverage line-rate="0.375" lines-covered="9" lines-valid="24" branch-rate="1.0" branches-covered="0" branches-valid="0" complexity="1.0" version="1.9" timestamp="1798722007">
+	<sources>
+		<source>/work/app/lib/</source>
+	</sources>
+	<packages>
+		<package name="bats" line-rate="0.375" lines-covered="9" lines-valid="24" branch-rate="1.0" complexity="1.0">
+			<classes>
+				<class name="app_js__0" filename="app.js" branch-rate="1.0" complexity="1.0" line-rate="0.000">
+					<lines>
+						<line number="1" hits="0"/>
+						<line number="2" hits="0"/>
+						<line number="3" hits="0"/>
+					</lines>
+				</class>
+				<class name="my_pyramid_sh__1" filename="my.pyramid.sh" branch-rate="1.0" complexity="1.0" line-rate="1.000">
+					<lines>
+						<line number="2" hits="1"/>
+					</lines>
+				</class>
+				<class name="sourced_sh__2" filename="sourced.sh" branch-rate="1.0" complexity="1.0" line-rate="1.000">
+					<lines>
+						<line number="3" hits="2"/>
+					</lines>
+				</class>
+				<class name="posix_sh__3" filename="posix.sh" branch-rate="1.0" complexity="1.0" line-rate="0.000">
+					<lines>
+						<line number="2" hits="0"/>
+						<line number="3" hits="0"/>
+					</lines>
+				</class>
+				<class name="unrun_sh__4" filename="unrun.sh" branch-rate="1.0" complexity="1.0" line-rate="0.000">
+					<lines>
+						<line number="2" hits="0"/>
+						<line number="3" hits="0"/>
+					</lines>
+				</class>
+				<class name="greet_sh_py__5" filename="greet.sh.py" branch-rate="1.0" complexity="1.0" line-rate="0.000">
+					<lines>
+						<line number="1" hits="0"/>
+						<line number="2" hits="0"/>
+						<line number="3" hits="0"/>
+					</lines>
+				</class>
+				<class name="data_json__6" filename="data.json" branch-rate="1.0" complexity="1.0" line-rate="0.000">
+					<lines>
+						<line number="1" hits="0"/>
+						<line number="2" hits="0"/>
+					</lines>
+				</class>
+				<class name="README_md__7" filename="README.md" branch-rate="1.0" complexity="1.0" line-rate="0.000">
+					<lines>
+						<line number="3" hits="0"/>
+					</lines>
+				</class>
+				<class name="conf_yaml__8" filename="conf.yaml" branch-rate="1.0" complexity="1.0" line-rate="0.000">
+					<lines>
+						<line number="2" hits="0"/>
+						<line number="3" hits="0"/>
+					</lines>
+				</class>
+				<class name="greet_sh__9" filename="greet.sh" branch-rate="1.0" complexity="1.0" line-rate="1.000">
+					<lines>
+						<line number="4" hits="2"/>
+						<line number="5" hits="1"/>
+						<line number="6" hits="1"/>
+						<line number="8" hits="1"/>
+						<line number="10" hits="2"/>
+					</lines>
+				</class>
+				<class name="push__10" filename="push" branch-rate="1.0" complexity="1.0" line-rate="1.000">
+					<lines>
+						<line number="2" hits="1"/>
+						<line number="3" hits="1"/>
+					</lines>
+				</class>
+			</classes>
+		</package>
+	</packages>
+</coverage>

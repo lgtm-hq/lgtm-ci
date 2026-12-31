@@ -245,6 +245,12 @@ its inputs, secrets, outputs and examples.
 
 ## [Test summary without results (#1787)](guides/test-summary.md)
 
+### [When results are missing](guides/test-summary.md#when-results-are-missing)
+
+### [Results of your own](guides/test-summary.md#results-of-your-own)
+
+### [When the comment job runs](guides/test-summary.md#when-the-comment-job-runs)
+
 ## [Tests](guides/testing.md)
 
 ### [Which files shell coverage measures](guides/testing.md#which-files-shell-coverage-measures)

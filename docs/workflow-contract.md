@@ -74,10 +74,6 @@ steps:
 
 ## [Expected-failure reasons from pytest](contract/pytest-reasons.md)
 
-### [Who reads what](contract/pytest-reasons.md#who-reads-what)
-
-### [Conformance](contract/pytest-reasons.md#conformance)
-
 ## [External canary recovery](contract/canary-recovery.md)
 
 ### [Token scope and rotation](contract/canary-recovery.md#token-scope-and-rotation)
@@ -251,12 +247,6 @@ steps:
 ## [Required-check-safe conditional workflows](contract/required-checks.md)
 
 ## [Results contract (`schemas/results.v1.json`, #1080)](contract/results.md)
-
-### [The document](contract/results.md#the-document)
-
-### [Layout and artifact names](contract/results.md#layout-and-artifact-names)
-
-### [Parsers and renderers](contract/results.md#parsers-and-renderers)
 
 ## [Rules for the results of test reports (#2123)](contract/results-v2-rules.md)
 
