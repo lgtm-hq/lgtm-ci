@@ -45,7 +45,7 @@ _TOKEN = re.compile(
     r"(?P<str>'(?:[^']|'')*')"
     r"|(?P<num>-?\d+(?:\.\d+)?)"
     r"|(?P<op>&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|,|\[|\])"
-    r"|(?P<member>\.[A-Za-z_][A-Za-z0-9_-]*)"
+    r"|(?P<member>\.(?:\*|[A-Za-z_][A-Za-z0-9_-]*))"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)"
     r")",
 )
@@ -362,6 +362,11 @@ class Parser:
         """Follow ``.name`` and ``[key]`` into a value from JSON."""
         while (token := self.peek()) and (token.kind == "member" or token.text == "["):
             self.take()
+            if token.text == ".*":  # a member of every item: include.*.version
+                member = self.take().text[1:]
+                items = value if isinstance(value, list) else []
+                value = [one[member] for one in items if member in one]
+                continue
             if token.kind == "member":
                 key: Any = token.text[1:]
             else:

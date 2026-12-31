@@ -347,14 +347,11 @@
     },
     "Upload test record": {
       "name": "Upload test record",
-      "timeout-minutes": "5",
-      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "timeout-minutes": "10",
+      "uses": "./.lgtm-ci-tooling/.github/actions/upload-test-record",
       "with": {
-        "if-no-files-found": "error",
-        "name": "${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-${{ matrix.python-version }}",
-        "overwrite": "true",
-        "path": "${{ runner.temp }}/lgtm-ci-record/results.v2.json",
-        "retention-days": "7"
+        "name": "${{ steps.record.outputs.result-name }}",
+        "named-by": "artifact-prefix"
       }
     },
     "Write test record": {
@@ -378,11 +375,10 @@
         "MATRIX_KEY": "python-version",
         "MATRIX_VALUE": "${{ matrix.python-version }}",
         "REPORT_CALL": "${{ inputs.artifact-prefix }}",
-        "REPORT_CALL_ID": "${{ needs.prepare.outputs.call-id }}",
-        "REPORT_INPUTS": "${{ toJSON(inputs) }}",
         "COMMENT_FIELDS": "${{ inputs.comment-fields }}",
         "RESULTS_RUNNER": "run-pytest",
         "RESULTS_SOURCE_VERSION": "${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}",
+        "RESULT_NAME": "${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}",
         "RESULTS_V2_OUTPUT": "${{ runner.temp }}/lgtm-ci-record/results.v2.json",
         "STARTED_AT": "${{ steps.tests-start.outputs.started-at }}",
         "STEPS": "before-tests | Setup Python | ${{ steps.py.outcome }}\nbefore-tests | Install dependencies | ${{ steps.deps.outcome }}\nbefore-tests | Install Pipenv or Poetry dependencies | ${{ steps.pm-deps.outcome }}\nbefore-tests | Setup pytest | ${{ steps.pytest-setup.outcome }}\ntests | Run pytest | ${{ steps.run.outcome }}\n",

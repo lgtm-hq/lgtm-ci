@@ -85,9 +85,8 @@ on:
         default: ""
       results-expected-count:
         description: >-
-          How many artifacts junit-artifact, or how many jobs with a record
-          results-artifact-pattern must find (empty: any number but 0). A missing one is shown as a
-          job without a report, and more of them fail the job
+          How many artifacts junit-artifact or results-artifact-pattern must find (empty: any
+          number but 0). Another number is named in the comment and fails the job
         required: false
         type: string
         default: ""
@@ -159,12 +158,6 @@ on:
       report-call:
         description: >-
           Name of the calling workflow's call; only for workflows of this library
-        required: false
-        type: string
-        default: ""
-      report-call-id:
-        description: >-
-          Id of that call: run attempt and job.check_run_id of a job each call has once
         required: false
         type: string
         default: ""
@@ -848,7 +841,6 @@ jobs:
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.report-call }}
-          REPORT_CALL_ID: ${{ inputs.report-call-id }}
           TOOL: ${{ inputs.report-tool }}
           MATRIX_KEY: ${{ inputs.report-matrix-key }}
           MATRIX_JSON: ${{ inputs.report-matrix }}
@@ -939,7 +931,9 @@ jobs:
         shell: bash
         env:
           PASSED: ${{ steps.report.outputs.passed }}
-          RESULT: ${{ steps.report.outputs.result }}
+          RESULT: >-
+            ${{ steps.report.outputs.result }}${{ inputs.job-result == 'unknown'
+            && '. The caller gave no job-result, so nothing explains it' || '' }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.

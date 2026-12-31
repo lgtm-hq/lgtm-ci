@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The commands between a test tool, its report and its gate (#2123).
 
-Usage: python3 -I results_report.py start|write|report|coverage|gate|require|page
+Usage: python3 -I results_report.py start|write|report|coverage|gate|require|page|clash
 
 ``write`` runs in the test job right after the tests, also when they failed: it
 writes the record of the job and its report on the page of the run. ``report`` reads
@@ -39,9 +39,11 @@ fresh: Any = import_module("report.fresh")
 gate: Any = import_module("report.gate")
 given_values: Any = import_module("report.given")
 github: Any = import_module("report.github")
+mark: Any = import_module("report.mark")
 page: Any = import_module("report.page")
 publish: Any = import_module("report.publish")
 renderer: Any = import_module("report.render")
+require: Any = import_module("report.require")
 strict: Any = import_module("report.strict")
 view: Any = import_module("report.view")
 write: Any = import_module("report.write")
@@ -76,8 +78,8 @@ def put_text(given: Any, name: str, text: str) -> None:
     """Set an output of several lines; its end mark is in no text of a report."""
     target = given.text("GITHUB_OUTPUT")
     if target:
-        mark = f"end-{secrets.token_hex(16)}"
-        append(Path(target), f"{name}<<{mark}\n{text}\n{mark}\n")
+        end = f"end-{secrets.token_hex(16)}"
+        append(Path(target), f"{name}<<{end}\n{text}\n{end}\n")
 
 
 def append(path: Path, text: str) -> None:
@@ -130,7 +132,7 @@ def write_record(given: Any) -> None:
     ended = view.Job(status) if status in ("failure", "cancelled") else None
     entry = view.Entry(record, ended, record.leg.leg_id)
     verdict = gate.judge([entry])
-    more = {"results-json": place}
+    more = {"results-json": place, "result-name": given.text("RESULT_NAME")}
     if given.flag("STRICT") and strict.usable(record.tests, record.coverage):
         # A run that broke off is a red result, and none that cannot be used.
         verdict = replace(verdict, status=verdict.status.replace("error", "failed"))
@@ -138,8 +140,6 @@ def write_record(given: Any) -> None:
         more["job-counts"] = gate.file_counts(write.each_file(given, base))
     put(given, gate.outputs([record], verdict) | more)
     print(f"Record of this job: {given.shown(path)} (tests: {record.tests.state})")
-    if advice := write.advice(given):
-        print(advice)
     options = _options(given, record.leg)
     where = github.address(given)
     shown(
@@ -250,23 +250,29 @@ def judge_coverage(given: Any) -> None:
 
 def require_green(given: Any) -> None:
     """Fail unless every record in a folder belongs to a green call."""
-    calls, found = publish.judged_calls(given)
-    wrong = [f"{name}: {why}" for name, why in found.problems.items()]
-    wrong += [
-        f"{name}: the audit failed" for name, ok in found.audits.items() if not ok
-    ]
-    verdicts = [gate.judge(entries, overall) for entries, overall in calls]
-    wrong += [verdict.result for verdict in verdicts if not verdict.passed]
-    wanted = given.whole("EXPECTED_COUNT", 10**6)
-    if wanted is not None and wanted != found.number:
-        wrong.append(f"{wanted} results were expected, and {found.number} count")
-    if not found.number:
-        wrong.append("there is no result in the artifacts")
+    names, wrong = require.judged(given)
     for why in wrong:
         say("error", "required results", why)
     if wrong:
         raise Red
-    print(f"{found.number} results of {len(calls) + len(found.audits)} calls passed")
+    print(f"{len(names)} results passed: {', '.join(sorted(names))}")
+
+
+def judge_clash(given: Any) -> None:
+    """Say why the upload of a record failed: the name is taken, or something else.
+
+    A taken name gets a mark, which the next step uploads. GitHub can accept an upload
+    and still report it as failed; what is there is then this job's own.
+    """
+    folders = [Path(given.need(name, "a folder")) for name in ("MINE", "THEIRS")]
+    sentence = mark.taken(given, *folders)
+    put(given, {"taken": str(bool(sentence)).lower()})
+    if sentence is None:
+        say("error", "test record", "GitHub did not take the record. Run the job again")
+        raise Red
+    if sentence:
+        write.save(Path(given.need("MARK", "a file")), f"{sentence}\n")
+        say("error", "two results with one name", sentence)
 
 
 def write_page(given: Any) -> None:
@@ -300,7 +306,7 @@ def _keep_whole(given: Any, place: str, records: list[Any]) -> None:
     if len(records) != 1:
         raise given_values.Misuse("RESULTS_V2_OUTPUT is for the shards of one run")
     write.save(given.root / place, codec.dumps(records[0]))
-    put(given, {"results-json": place})
+    put(given, {"results-json": place, "result-name": given.text("RESULT_NAME")})
 
 
 def stop_red(given: Any) -> None:
@@ -334,6 +340,7 @@ COMMANDS = {
     "coverage": judge_coverage,
     "gate": stop_red,
     "require": require_green,
+    "clash": judge_clash,
     "page": write_page,
 }
 

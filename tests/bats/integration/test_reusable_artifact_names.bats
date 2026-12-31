@@ -139,7 +139,7 @@ _uploads_missing_overwrite() {
 		assert_success
 	done
 	# The publish-test-summary caller job reads the record named after the same input.
-	run grep -cF 'results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-${{ needs.coverage.outputs.call-id }}-*' \
+	run grep -cF 'results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-tests{,-name-taken}' \
 		"${WORKFLOW_DIR}/reusable-coverage.yml"
 	assert_output "1"
 }
@@ -636,7 +636,10 @@ _lang_job_validates_prefix() {
 # report-artifact-name must keep their test records apart too (#752).
 @test "reusable-test-e2e-playwright: results name follows report-artifact-name for sibling calls" {
 	local wf="${WORKFLOW_DIR}/reusable-test-e2e-playwright.yml"
-	run grep -c "inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)" "$wf"
+	# The record and the comment job, and the input of its own comes first in both.
+	run grep -c "^ *&& format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests" "$wf"
+	assert_output "2"
+	run grep -c "{{ inputs.results-artifact-name || inputs.report-artifact-name != ''\$" "$wf"
 	assert_output "2"
 }
 

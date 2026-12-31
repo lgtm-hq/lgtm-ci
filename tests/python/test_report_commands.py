@@ -320,7 +320,7 @@ def test_a_mistake_in_the_renderer_leaves_the_result(
 
 
 WRONG: dict[str, tuple[dict[str, str], str]] = {
-    "no call": ({"REPORT_CALL": ""}, "artifact-prefix"),
+    "no call": ({"REPORT_CALL": ""}, "the name of this call"),
     "no job": (TWO, "MATRIX_VALUE is missing"),
     "strange job": (TWO | {"MATRIX_VALUE": "c"}, "the jobs are a, b"),
     "same job": (run.matrix(["a", "a"]) | {"MATRIX_VALUE": "a"}, "tells them apart"),
@@ -373,8 +373,7 @@ FOREIGN: dict[str, tuple[Callable[[dict[str, Any]], object], str]] = {
         "it is from another run",
     ),
     "attempt": (lambda r: r["run"].update(attempt=2), "from a later attempt"),
-    "call": (lambda r: r["leg"].update(group_name="sample#8"), "artifact-prefix"),
-    "job": (lambda r: r["leg"].update(members=["b", "c"]), "for other jobs"),
+    "call": (lambda r: r["leg"].update(group_name="other"), "from another call"),
     "damaged": (lambda r: r.pop("tests"), "tests is missing"),
 }
 
@@ -392,29 +391,27 @@ def test_a_record_that_is_not_ours_is_named(
     report = workflow.report(JOB_RESULT="success")
     assert_that(report).contains("No test report in 1 of 2", said)
     assert_that(report).does_not_contain("evil")
-    assert_that(capsys.readouterr().out).contains("b/results.v2.json: ", said)
+    assert_that(capsys.readouterr().out).contains(said).matches(r"(?s).*::b[:/].*")
 
 
 def test_two_calls_with_one_name(tmp_path: Path) -> None:
-    """The id tells them apart, so neither shows the numbers of the other."""
+    """What the job of one of them expects and the record says do not fit: red."""
     first = run.Workflow(tmp_path)
-    first.write_case(PYTEST / "failed", REPORT_CALL_ID="8")
+    first.write_case(PYTEST / "passed", MATRIX_VALUE="a", **run.matrix(["a"]))
     report = first.report(JOB_RESULT="success")
-    assert_that(report).contains("another call, named", "artifact-prefix")
-    assert_that(report).does_not_contain("1 test failed")
+    assert_that(report).contains("do not expect the same jobs", "start a new run")
+    assert_that(first.outputs()["passed"]).is_equal_to("false")
 
 
-def test_a_single_job_refuses_the_record_of_another(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The name in the record is checked, and the report says why it is not used."""
+def test_a_single_job_refuses_the_record_of_another(tmp_path: Path) -> None:
+    """The job that was expected has no report, and the other one is named."""
     workflow = run.Workflow(tmp_path)
     workflow.write_case(PYTEST / "passed")
     path = tmp_path / "records" / "job" / "results.v2.json"
     _changed(path, lambda value: value["leg"].update(leg_id="lint"))
-    said = "it is from the job 'lint', which this report does not expect"
-    assert_that(workflow.report(JOB_RESULT="success")).contains(said)
-    assert_that(capsys.readouterr().out).contains(said)
+    report = workflow.report(JOB_RESULT="success")
+    assert_that(report).contains("| **lint** |", "| **sample** | ⚠️ No report")
+    assert_that(workflow.outputs()["passed"]).is_equal_to("false")
 
 
 def test_shards_that_do_not_fit_stand_for_nothing(tmp_path: Path) -> None:
@@ -536,15 +533,13 @@ def test_outputs_name_files_outside_the_workspace_in_full(tmp_path: Path) -> Non
     assert_that(workflow.outputs()["comment-file"]).is_equal_to(comment)
 
 
-def test_a_repeated_and_a_newer_record(tmp_path: Path) -> None:
-    """Two records of one attempt are both refused; a newer attempt replaces both."""
+def test_two_results_for_one_job(tmp_path: Path) -> None:
+    """Neither is chosen, and the report names both artifacts."""
     workflow = run.Workflow(tmp_path)
     workflow.write_case(PYTEST / "failed", "one")
     workflow.write_case(PYTEST / "passed", "two")
-    assert_that(workflow.report()).contains("two different records for 'sample'")
-    workflow.write_case(PYTEST / "passed", "three", GITHUB_RUN_ATTEMPT="2")
-    report = workflow.report(GITHUB_RUN_ATTEMPT="2", JOB_RESULT="success")
-    assert_that(report).contains("All tests passed").does_not_contain("two different")
+    said = "two results for the job 'sample', in one and two"
+    assert_that(workflow.report()).contains(said)
 
 
 @pytest.mark.parametrize("result", ["skipped", "cancelled"])

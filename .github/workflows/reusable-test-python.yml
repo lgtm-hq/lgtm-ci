@@ -536,8 +536,6 @@ jobs:
       package-manager: ${{ needs.validate-inputs.outputs.package-manager }}
       # Restrict the optimisation to PRs, even if a caller passes true elsewhere.
       pipeline-skip: ${{ inputs.pipeline-skip && github.event_name == 'pull_request' }}
-      # Tells the records of this call from those of another (#2123).
-      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1862,12 +1860,11 @@ jobs:
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
-          REPORT_INPUTS: ${{ toJSON(inputs) }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           MATRIX_KEY: python-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.python-version }}
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: ${{ inputs.job-name }}
           RESULTS_RUNNER: run-pytest
@@ -1902,21 +1899,15 @@ jobs:
             coverage | ${{ inputs.artifact-prefix }}-coverage | ${{ steps.upload-coverage.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
         if: >-
           always() && needs.prepare.outputs.pipeline-skip != 'true'
           && steps.record.outcome == 'success'
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
-          # The id of the call keeps two calls apart that share a prefix; the version
-          # separates the jobs of the matrix. The aggregate job and the comment read it.
-          name: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-${{ matrix.python-version }}
-          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          retention-days: 7
-          if-no-files-found: error
-          # A rerun of this job replaces its own record.
-          overwrite: true
+          name: ${{ steps.record.outputs.result-name }}
+          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && needs.prepare.outputs.pipeline-skip != 'true' && steps.egress.outcome == 'success'
@@ -2570,7 +2561,7 @@ jobs:
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_KEY: python-version
           EXPECTED_COUNT: ${{ needs.prepare.outputs.matrix-count }}
-          RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
+          RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-results-*
           # Only a listed download returning 404 can use the full 300s.
           # Listings and 5xx stop at 90s, and a failed producer gets 10s.
           WAIT_BUDGET_SECONDS: ${{ needs.test.result == 'success' && '300' || '10' }}
@@ -2585,7 +2576,11 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
+          # The names of this call's own jobs, and the marks beside them.
+          pattern: >-
+            ${{ inputs.artifact-prefix }}-results-{${{ needs.prepare.outputs.matrix != ''
+            && join(fromJson(needs.prepare.outputs.matrix).include.*.python-version, ',')
+            || '' }},}{,-name-taken}
           path: ${{ runner.temp }}/lgtm-ci-records
       - name: Report on all test jobs
         # The same records and the same code as the comment (#2123).
@@ -2597,7 +2592,6 @@ jobs:
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           TOOL: pytest
           MATRIX_KEY: python-version
@@ -2806,7 +2800,11 @@ jobs:
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the records the aggregate job judged (#2123).
-      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
+      # The names of this call's own jobs, and the marks beside them.
+      results-artifact-pattern: >-
+        ${{ inputs.artifact-prefix }}-results-{${{ needs.prepare.outputs.matrix != ''
+        && join(fromJson(needs.prepare.outputs.matrix).include.*.python-version, ',')
+        || '' }},}{,-name-taken}
       # The first of the preparing, the test and the aggregate job that did not succeed
       # (#1203). The test job is only skipped after the first.
       job-result: >-
@@ -2814,7 +2812,6 @@ jobs:
         && needs.prepare.result
         || needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
-      report-call-id: ${{ needs.prepare.outputs.call-id }}
       report-tool: pytest
       report-matrix-key: python-version
       report-matrix: ${{ needs.prepare.outputs.matrix }}

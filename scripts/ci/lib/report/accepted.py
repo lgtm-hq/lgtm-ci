@@ -1,52 +1,54 @@
 # SPDX-License-Identifier: MIT
 """Which of the downloaded results count: the one place that decides it (#2123).
 
-``report``, ``require`` and ``page`` all ask here, and nobody else counts files. The
-law is the table "Which results count" in docs/contract/results-v2-accepted.md. The
-order of files and folders never matters.
+A result is an artifact, and its name is its identity: a job that runs again replaces
+its own, and nothing is chosen, dropped or replaced here. ``report``, ``require`` and
+``page`` all ask here, and nobody else counts files. The law is the table "The cases"
+in docs/contract/results-v2-accepted.md. The order of files never matters.
 """
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
 
-from . import github, identity
+from . import audit, github, mark
 from .codec import MAX_BYTES, RecordError, loads
 from .declare import Group
 from .folders import Folders
-from .given import OWN_NAME, Given
+from .given import Given
 from .model import Leg, Record, Run
 
 RECORD, AUDIT = "results.v2.json", "results.json"
-#: The scripts that still write ``results.v1``. No test run is among them.
-AUDITS = ("run-lintro-audit",)
-AUDIT_KEYS = {"tool", "status", "counts", "duration_ms", "artifacts", "source"}
+MOST_NAMED = 10
+#: A single artifact is downloaded without its name.
+ALONE = "the artifact"
 ELSEWHERE = "it is from another run or commit"
+UNEQUAL = (
+    "the records of this call do not expect the same jobs. Two calls have its name: "
+    "give each a name of its own. Or its matrix changed between two attempts: start a "
+    "new run"
+)
 
 
 class File(NamedTuple):
-    """A record that can be read, and where it lay."""
+    """A record that can be read, and the artifact it came in."""
 
-    where: str
+    artifact: str
     record: Record
     leg: Leg
     folder: Path
 
-    @property
-    def attempt(self) -> int:
-        """Return the attempt in which the job wrote it."""
-        return self.record.run.attempt if self.record.run else 0
-
 
 @dataclass
 class Arrived:
-    """The records of one call that count, by job, and why others do not."""
+    """The records of one call by job, and what is wrong with them together."""
 
     jobs: Leg | None = None
+    #: What people know it by.
+    name: str = ""
     tool: str = ""
     records: dict[str, Record] = field(default_factory=dict)
     folders: dict[str, Path] = field(default_factory=dict)
@@ -60,100 +62,98 @@ class Accepted:
     calls: list[Arrived] = field(default_factory=list)
     problems: dict[str, str] = field(default_factory=dict)
     audits: dict[str, bool] = field(default_factory=dict)
-
-    @property
-    def number(self) -> int:
-        """Return how many different results count."""
-        return sum(len(call.records) for call in self.calls) + len(self.audits)
+    #: The name of every result that counts: one for each artifact with a valid one.
+    names: list[str] = field(default_factory=list)
 
 
-def accepted(given: Given, own: Leg | None = None) -> Accepted:
-    """Return the results in ``RESULTS_DIR`` that count.
+def accepted(
+    given: Given, own: Leg | None = None, *, together: bool = True
+) -> Accepted:
+    """Return the results in ``RESULTS_DIR``; every one of them counts.
 
     Args:
         given: The environment.
         own: The jobs of the only call that is asked for, where the workflow knows
             them. Without it the records say which calls and jobs there are.
+        together: Whether the jobs of a caller's own matrix are one call, as in a
+            comment. A check judges each of them alone, for none knows the others.
     """
     found = Accepted()
-    files = _read(given, found)
-    if own:
-        ours = [file for file in files if file.leg.group_name == own.group_name]
-        call = _call(ours, own, found)
-        call.refused += [
-            f"{file.where}: it is from another call, named {_name(file.leg)!r}. "
-            f"{OWN_NAME}"
-            for file in files
-            if file.leg.group_name != own.group_name
-        ]
-        found.calls.append(call)
-        return found
-    calls: dict[tuple[str, str], dict[str, list[File]]] = {}
-    for file in files:
-        ids = calls.setdefault((_name(file.leg), file.leg.call_key or ""), {})
-        ids.setdefault(file.leg.group_name or "", []).append(file)
-    for (name, _), ids in sorted(calls.items()):
-        for latest in _current(name, ids, found):
-            found.calls.append(_call(ids[latest], None, found))
+    groups: dict[str, list[File]] = {own.group_name or "": []} if own else {}
+    for file in _read(given, found):
+        leg = file.leg
+        joined = own or leg.group or (together and leg.key)
+        single = leg.artifact or (leg.group_name if file.artifact == ALONE else None)
+        name = (leg.group_name or "") if joined else single or file.artifact
+        if own and name not in groups:
+            found.problems[file.artifact] = f"it is from another call, named {name!r}"
+            continue
+        groups.setdefault(name, []).append(file)
+        found.names.append(file.leg.artifact or file.artifact)
+    found.calls = [_call(name, files, own) for name, files in sorted(groups.items())]
+    wanted = given.whole("EXPECTED_COUNT", 10**6)
+    if wanted is not None and wanted != len(found.names):
+        those = ", ".join(sorted(found.names)[:MOST_NAMED]) or "none"
+        found.problems["results-expected-count"] = (
+            f"{wanted} expected, {len(found.names)} found: {those}"
+        )
     return found
 
 
 def _read(given: Given, found: Accepted) -> list[File]:
     """Read every artifact on its own; one that holds no result is a problem."""
     folder = given.root / given.need("RESULTS_DIR", "the folder with the records")
-    run, files = github.run(given), dict[str, File]()
+    files: list[File] = []
     for artifact in _artifacts(folder):
-        paths = sorted(artifact.rglob(RECORD))
-        audits = [] if paths else sorted(artifact.rglob(AUDIT))
-        name = "the artifact" if artifact == folder else artifact.name
+        name = ALONE if artifact == folder else artifact.name
+        audits, paths = sorted(artifact.rglob(AUDIT)), sorted(artifact.rglob(RECORD))
         if not paths and not audits:
-            found.problems[name] = "it holds no test record"
+            found.problems[name] = mark.read(artifact) or "it holds no test record"
         for path in audits:
-            where = path.relative_to(folder).as_posix()
-            if (passed := _audit(path)) is None:
-                found.problems[where] = "it is no results document of an audit"
+            passed = audit.passed(path)
+            if isinstance(passed, str):
+                found.problems[path.relative_to(folder).as_posix()] = passed
             else:
-                found.audits[where] = passed
+                found.audits[name] = passed
+                found.names.append(name)
         for path in paths:
-            where = path.relative_to(folder).as_posix()
-            record = _loaded(path, Folders(given))
-            wrong = record if isinstance(record, str) else _foreign(record, run)
-            if wrong or isinstance(record, str) or record.leg is None:
-                found.problems[where] = wrong
-            elif all(record != file.record for file in files.values()):
-                files[where] = File(where, record, record.leg, path.parent)
-    return list(files.values())
+            record = _loaded(path, given)
+            if isinstance(record, str):
+                found.problems[path.relative_to(folder).as_posix()] = record
+            elif wrong := _misplaced(record, name, files):
+                found.problems[name] = wrong
+            elif record not in [file.record for file in files]:
+                leg = record.leg or Leg(leg_id=name)
+                files.append(File(name, record, leg, path.parent))
+    return files
+
+
+def _misplaced(record: Record, name: str, files: Sequence[File]) -> str:
+    """Say why a record cannot be the result of this artifact, or nothing."""
+    meant = record.leg.artifact if record.leg else None
+    if meant and name not in (meant, ALONE):
+        return f"its record was written for {meant!r}"
+    others = [file.artifact for file in files if file.record == record]
+    return f"it holds the same record as {others[0]!r}" if {*others} - {name} else ""
 
 
 def _artifacts(folder: Path) -> list[Path]:
     """Return the folder of each artifact.
 
     The download action makes one for each of several artifacts and none for a single
-    one, whose files then lie in the download itself.
+    one, whose files then lie in the download itself and whose name nobody knows.
     """
     there = sorted(folder.iterdir()) if folder.is_dir() else []
     return there if all(path.is_dir() for path in there) else [folder]
 
 
-def _audit(path: Path) -> bool | None:
-    """Return whether an audit passed; None when the document is not from one."""
-    try:
-        data = json.loads(path.read_bytes())
-        known = data.keys() == AUDIT_KEYS and data["source"]["runner"] in AUDITS
-        numbers = data["counts"].values()
-    except (OSError, ValueError, LookupError, TypeError, AttributeError):
-        return None
-    if not known or not all(isinstance(one, int) and one >= 0 for one in numbers):
-        return None
-    return data["status"] in ("passed", "no-tests") and not data["counts"].get("failed")
-
-
-def _loaded(path: Path, folders: Folders) -> Record | str:
-    """Return a record, or why its file holds none."""
+def _loaded(path: Path, given: Given) -> Record | str:
+    """Return a record of this run, or why its file holds none."""
     try:
         if path.stat().st_size > MAX_BYTES:
             return f"the record is larger than {MAX_BYTES} bytes"
-        return folders.clean(loads(path.read_bytes()))
+        record = Folders(given).clean(loads(path.read_bytes()))
+        return _foreign(record, github.run(given)) or record
     except OSError as error:
         return error.strerror or "it cannot be read"
     except RecordError as error:
@@ -164,7 +164,7 @@ def _foreign(found: Record, run: Run) -> str:
     """Say why a record is not of this run, or return an empty text.
 
     In a pull request the tested commit is a merge, so one head can have several.
-    Those of shards are compared when they are joined, after the choice of attempts.
+    Those of shards are compared when they are joined.
     """
     own, leg = found.run, found.leg
     if own is None or leg is None:
@@ -177,83 +177,33 @@ def _foreign(found: Record, run: Run) -> str:
     return "it is from a later attempt" if own.attempt > run.attempt else ""
 
 
-def _name(leg: Leg) -> str:
-    """Return the name of a call without its id."""
-    return (leg.group_name or "").partition("#")[0]
-
-
-def _current(
-    name: str, ids: Mapping[str, Sequence[File]], found: Accepted
-) -> list[str]:
-    """Return the calls that count of those with one name and the same inputs.
-
-    Those that began in the latest attempt replace the earlier ones. When fewer began
-    then than before, one of several equal calls ran again, and nobody can tell which.
-    """
-    births: dict[int, list[str]] = {}
-    for own, files in ids.items():
-        first = identity.began(own) or min(file.attempt for file in files)
-        births.setdefault(first, []).append(own)
-    latest = births.pop(max(births))
-    if births and len(latest) < max(map(len, births.values())):
-        found.problems[f"the calls named {name!r}"] = (
-            "they have the same inputs, and not all of them ran again, so nobody can "
-            f"tell which one was replaced. Run all jobs again. {OWN_NAME}"
-        )
-        return sorted(ids)
-    return sorted(latest)
-
-
-def _call(files: Sequence[File], own: Leg | None, found: Accepted) -> Arrived:
-    """Return the latest record of each job of a call.
-
-    The jobs a call expects come from all its records together.
-    """
-    asked = own is not None
-    own = own or _jobs(files, found)
-    arrived, twice = Arrived(jobs=own), set[tuple[str, int]]()
-    arrived.tool = files[0].record.tool.name if files else ""
-    for file in sorted(files, key=lambda file: (file.attempt, file.where)):
-        name, attempt = file.leg.leg_id, file.attempt
-        if asked and (wrong := _misplaced(file.leg, own)):
-            arrived.refused.append(f"{file.where}: {wrong}")
+def _call(name: str, files: Sequence[File], own: Leg | None) -> Arrived:
+    """Return the records of a call by job; what contradicts another is said."""
+    legs = [file.leg for file in files]
+    first = own or min(legs, key=lambda leg: leg.leg_id)
+    jobs = {(leg.group, leg.key, leg.members) for leg in [first, *legs]}
+    names = {
+        leg.leg_id: [f for f in files if f.leg.leg_id == leg.leg_id] for leg in legs
+    }
+    call = Arrived(name=name, tool=files[0].record.tool.name if files else "")
+    if len(jobs) > 1:
+        call.refused.append(UNEQUAL)
+    if first.group or first.key or {*names} - {first.leg_id}:
+        # Of a caller's own matrix nobody but the records says which jobs it has.
+        own_jobs = first.members or (first.leg_id,)
+        every = [*own_jobs, *sorted({n for *_, m in jobs for n in m} | {*names})]
+        members = tuple(dict.fromkeys(every))
+        group = first.group or Group.MATRIX
+        first = replace(first, leg_id=members[0], group=group, members=members)
+    call.jobs = first
+    for job, those in sorted(names.items()):
+        if len(those) > 1:
+            where = " and ".join(sorted(file.artifact for file in those))
+            call.refused.append(
+                f"two results for the job {job!r}, in {where}. Name the artifacts of "
+                "one call only"
+            )
             continue
-        known = arrived.records.get(name)
-        if known and known.run and known.run.attempt == attempt:
-            twice.add((name, attempt))
-        arrived.records[name] = file.record
-        arrived.folders[name] = file.folder
-    for name, attempt in sorted(twice):
-        latest = arrived.records[name].run
-        if latest and latest.attempt == attempt:
-            del arrived.records[name]
-            why = f"two different records for {name!r} in attempt {attempt}"
-            arrived.refused.append(why)
-    return arrived
-
-
-def _jobs(files: Sequence[File], found: Accepted) -> Leg:
-    """Return all jobs that the records of a call expect; they must agree."""
-    first = min(files, key=lambda file: file.where).leg
-    expected = {(file.leg.group, file.leg.key, file.leg.members) for file in files}
-    if len(expected) > 1:
-        found.problems[f"the call named {_name(first)!r}"] = (
-            "its records do not expect the same jobs. Run all jobs again"
-        )
-    elif first == replace(first, group=None, key=None, members=()):
-        return first
-    every = [name for *_, names in sorted(expected, key=str) for name in names]
-    # Of the caller's own matrix nobody but the records says which jobs it has.
-    every += sorted({file.leg.leg_id for file in files})
-    members = tuple(dict.fromkeys(every))
-    group = first.group or Group.MATRIX
-    return replace(first, leg_id=members[0], group=group, members=members)
-
-
-def _misplaced(leg: Leg, jobs: Leg) -> str:
-    """Say why a record fits none of the expected jobs, or return an empty text."""
-    if (leg.group, leg.key, leg.members) != (jobs.group, jobs.key, jobs.members):
-        return "it was written for other jobs than this report expects"
-    if leg.leg_id not in (jobs.members or (jobs.leg_id,)):
-        return f"it is from the job {leg.leg_id!r}, which this report does not expect"
-    return ""
+        call.records[job] = those[0].record
+        call.folders[job] = those[0].folder
+    return call

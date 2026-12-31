@@ -280,7 +280,7 @@ def line_up(
 
     Args:
         records: One record on its own, the merged record of shards
-            (``merge.shards``), or the records of a matrix, all attempts.
+            (``merge.shards``), or the records of a matrix.
         ended: How each job ended, by its ``leg_id``, where that is known. Each
             name gets its place, also one that no record mentions. A single name
             may be any word when the only record has no ``leg_id``.

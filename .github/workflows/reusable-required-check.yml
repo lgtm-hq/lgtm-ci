@@ -42,8 +42,8 @@ on:
         default: ""
       results-expected-count:
         description: >-
-          Number of different results that must count (empty: any number but 0): one for
-          each job with a record and for each audit, after a re-run the latest of each.
+          Number of results that results-artifact-pattern must find (empty: any number
+          but 0): one for each artifact with a valid record or audit.
           docs/contract/results-v2-accepted.md has every case
         required: false
         type: string

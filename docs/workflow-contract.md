@@ -340,10 +340,10 @@ steps:
 
 ## [Which results count (#2123)](contract/results-v2-accepted.md)
 
-### [The rules](contract/results-v2-accepted.md#the-rules)
+### [The rule](contract/results-v2-accepted.md#the-rule)
 
 ### [The cases](contract/results-v2-accepted.md#the-cases)
 
-### [What makes two calls one](contract/results-v2-accepted.md#what-makes-two-calls-one)
+### [Names](contract/results-v2-accepted.md#names)
 
-### [The old results document](contract/results-v2-accepted.md#the-old-results-document)
+### [The results document of an audit](contract/results-v2-accepted.md#the-results-document-of-an-audit)

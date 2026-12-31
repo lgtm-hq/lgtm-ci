@@ -53,13 +53,13 @@ from #803 and the summary-comment handoff are built from it:
 
 <!-- markdownlint-disable MD013 -->
 
-| Workflow                        | Default prefix | Artifacts (`<p>` = prefix)                                                                                                    |
-| ------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `reusable-test-python.yml`      | `python`       | `<p>-coverage`, `<p>-results-<id>-<version>`                                                                                  |
-| `reusable-test-node.yml`        | `node`         | `<p>-coverage-<version>`, `<p>-results-<id>-<version>`, `<p>-build-<version>`                                                 |
-| `reusable-test-node-custom.yml` | `node_custom`  | `<p>-results-<id>-<version>`                                                                                                  |
-| `reusable-rust-test.yml`        | `rust`         | `<p>-results-<id>-<toolchain>`                                                                                                |
-| `reusable-test-shell.yml`       | `shell`        | `<p>-results-<id>-tests`, `<p>-test-results`, `<p>-coverage`; sharded: `<p>-{test-results,coverage}-<comment-marker>-shard-N` |
+| Workflow                        | Default prefix | Artifacts (`<p>` = prefix)                                                                                               |
+| ------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `reusable-test-python.yml`      | `python`       | `<p>-coverage`, `<p>-results-<version>`                                                                                  |
+| `reusable-test-node.yml`        | `node`         | `<p>-coverage-<version>`, `<p>-results-<version>`, `<p>-build-<version>`                                                 |
+| `reusable-test-node-custom.yml` | `node_custom`  | `<p>-results-<version>`                                                                                                  |
+| `reusable-rust-test.yml`        | `rust`         | `<p>-results-<toolchain>`                                                                                                |
+| `reusable-test-shell.yml`       | `shell`        | `<p>-results-tests`, `<p>-test-results`, `<p>-coverage`; sharded: `<p>-{test-results,coverage}-<comment-marker>-shard-N` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -95,14 +95,15 @@ jobs:
       working-directory: worker
       coverage: true
       upload-coverage: true
-      artifact-prefix: worker # worker-coverage, worker-results-<id>-3.12
+      artifact-prefix: worker # worker-coverage, worker-results-3.12
 ```
 
-`<id>` is a number GitHub gives to one job of the call, so the test records of two calls never replace
-each other ([where they are](../contract/results-v2.md#where-it-is)).
-Two calls that both keep the default prefix
-still share names: isolation is only as good as the prefixes the caller
-passes. `pages-coverage-artifact-name`
+Two calls that keep the same prefix share names. For the test records that is an error: the
+second call fails in the first attempt, says which name is taken, and leaves a mark that keeps
+the run red ([which results count](../contract/results-v2-accepted.md)). Two calls with one name
+are only certain to be found when both leave a result in the first attempt. Give each call its own
+name, or set `results-expected-count`. The other artifacts are replaced without a word: isolation
+is only as good as the prefixes the caller passes. `pages-coverage-artifact-name`
 is not derived from the prefix (its default is a published Pages contract, see
 above) and stays a per-call input of its own.
 

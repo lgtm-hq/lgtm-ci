@@ -144,11 +144,8 @@ def test_complete_runner_shards_keep_exact_retries(
     has_retry = retry and flaky.is_dir()
     index = "1" if first else "2"
     if retry and not has_retry:
-        # These tools have no retry fixture. Re-running a failed job must not
-        # invent a test retry, even when both attempts arrive together.
-        flow.write_case(
-            RUNNERS / tool / "failed", "old", SHARD_INDEX=index, COVERAGE="false"
-        )
+        # These tools have no retry fixture. Running a failed job again must not
+        # invent a retry of a test.
         flow.env["GITHUB_RUN_ATTEMPT"] = "2"
     _clean(flow, tool, "2" if first else "1")
     if has_retry:
@@ -245,28 +242,6 @@ def test_conflicting_commits_stop_before_reading_coverage(
         "Tested merge commit",
     ):
         assert_that(text).does_not_contain(phrase)
-
-
-def test_only_the_latest_attempt_decides_which_commit_was_tested(
-    tmp_path: Path,
-) -> None:
-    """Only the superseded attempt used the wrong commit."""
-    flow = run.Workflow(tmp_path, TOOL="jest", SHARD_TOTAL="2", GITHUB_RUN_ATTEMPT="2")
-    passed = RUNNERS / "jest/passed"
-    flow.write_case(
-        passed,
-        "old",
-        SHARD_INDEX="1",
-        GITHUB_RUN_ATTEMPT="1",
-        GITHUB_SHA="b" * 40,
-        COVERAGE="false",
-    )
-    for name in ("1", "2"):
-        flow.write_case(passed, name, SHARD_INDEX=name, COVERAGE="false")
-    flow.report()
-    assert_that(flow.outputs()).contains_entry(
-        {"status": "passed"}, {"tests-total": "4"}
-    )
 
 
 @pytest.mark.parametrize("file", ["bats-report.tap", "bats-output.tap"])

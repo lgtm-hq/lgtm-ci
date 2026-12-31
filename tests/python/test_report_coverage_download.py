@@ -130,12 +130,12 @@ def test_an_entry_that_finds_no_file_is_red(tmp_path: Path, entry: str) -> None:
     scene = Scene(tmp_path, "reusable-coverage.yml")
     given = {"input_format": "lcov"}
     done = scene.action(
-        "collect-coverage", before=lay, coverage_files=f"a.info, {entry}", **given
+        "collect-coverage", None, lay, coverage_files=f"a.info, {entry}", **given
     )
     assert_that(done.result).is_equal_to("failure")
     assert_that(done.log).contains(f"No file matches the coverage-files entry {entry}")
     alone = scene.action(
-        "collect-coverage", before=lay, coverage_files="a.info", **given
+        "collect-coverage", None, lay, coverage_files="a.info", **given
     )
     assert_that(alone.outputs["coverage-percent"]).is_equal_to("100")
 
@@ -151,5 +151,5 @@ def test_files_of_an_earlier_job_are_not_looked_for(tmp_path: Path) -> None:
             (workspace / folder / "lcov.info").write_text(text, "utf-8")
 
     scene = Scene(tmp_path, "reusable-coverage.yml")
-    done = scene.action("collect-coverage", before=lay, search_dir="coverage-artifacts")
+    done = scene.action("collect-coverage", None, lay, search_dir="coverage-artifacts")
     assert_that(done.outputs["coverage-percent"]).is_equal_to("100")

@@ -2,8 +2,7 @@
 """Bring the records of several jobs together (#2123).
 
 Matrix jobs stay separate. Shards are parts of one test run, so their counts are
-added. A re-run replaces the earlier attempt of the same job, and a job that did
-not report stays visible. The order in which records arrive never matters.
+added. A job that did not report stays visible. The order never matters.
 """
 
 from __future__ import annotations
@@ -54,36 +53,32 @@ class Joined:
 
 
 def collect(records: Sequence[Record], *, expected: Run | None = None) -> Jobs:
-    """Check group and run identity, then return the latest record per expected job."""
+    """Check group and run, then return the record of each expected job."""
     groups = {(_leg(d).group, _leg(d).group_name, _leg(d).members) for d in records}
     if len(groups) != 1:
         raise MergeError(f"expected records of one group, got {len(groups)}")
     for about in ("id", "server_url", "repository", "head_commit"):
         if len({getattr(d.run, about, None) for d in records}) > 1:
             raise MergeError(f"the records differ in run.{about}")
-    latest: dict[str, Record] = {}
-    for record in sorted(records, key=_attempt):
-        latest[_leg(record).leg_id] = record
+    by_job: dict[str, Record] = {}
     for record in records:
-        # Only the attempt that counts must be clear, so the order never matters.
-        leg, attempt = _leg(record).leg_id, _attempt(record)
-        if record != latest[leg] and attempt == _attempt(latest[leg]):
-            raise MergeError(f"two different records for {leg!r} in attempt {attempt}")
-    commits = {d.run.tested_commit for d in latest.values() if d.run}
+        if by_job.setdefault(_leg(record).leg_id, record) != record:
+            raise MergeError(f"two different records for {_leg(record).leg_id!r}")
+    commits = {d.run.tested_commit for d in records if d.run}
     if _leg(records[0]).group is Group.SHARDS:
         if expected and commits != {expected.tested_commit}:
             raise MergeError("it is from another run or commit (run.tested_commit)")
         if len(commits - {None}) > 1:
             raise MergeError("the shards differ in run.tested_commit")
-    members = _leg(records[0]).members or tuple(sorted(latest))
+    members = _leg(records[0]).members or tuple(sorted(by_job))
     return Jobs(
-        records=tuple(latest[leg] for leg in members if leg in latest),
-        missing=tuple(leg for leg in members if leg not in latest),
+        records=tuple(by_job[leg] for leg in members if leg in by_job),
+        missing=tuple(leg for leg in members if leg not in by_job),
     )
 
 
 def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Record:
-    """Combine the latest attempts, raising MergeError for incompatible records.
+    """Combine the records of shards; MergeError when they do not fit together.
 
     Missing shards stay visible. A threshold needs the merged raw coverage,
     because adding shard totals could count the same source twice.
@@ -92,7 +87,7 @@ def shards(records: Sequence[Record], coverage: Coverage | None = None) -> Recor
 
 
 def combine(jobs: Jobs, coverage: Coverage | None) -> Record:
-    """Combine the latest attempts after their identities have been checked."""
+    """Combine records that ``collect`` has checked."""
     parts, first = jobs.records, jobs.records[0]
     leg = _leg(first)
     if leg.group is not Group.SHARDS:

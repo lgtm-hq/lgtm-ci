@@ -582,6 +582,9 @@ jobs:
           path: ${{ steps.results.outputs.results-json }}
           retention-days: 7
           if-no-files-found: error
+          # A job that runs again replaces its own record. In the first attempt a name
+          # that is taken belongs to another job, and that is an error.
+          overwrite: ${{ github.run_attempt > 1 }}
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

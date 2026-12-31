@@ -33,7 +33,7 @@
 - `results-artifact-pattern` (string, optional, default `""`) — Artifact name or glob of the test records (results.v2, #2123) of one call, e.g. &lt;artifact-prefix&gt;-results-\*. The report is made from them alone, so no count and no coverage input is read. A job of that call without a record is named and makes this job fail. When nothing arrives, or a matching artifact holds no usable record, the comment says so and this job fails, unless job-result explains it
 - `junit-artifact` (string, optional, default `""`) — Artifact name or glob of JUnit XML reports (#1686), e.g. test-reports-\*. Each artifact is one job with a row of its own. Together with results-artifact-pattern it fails the job
 - `junit-path` (string, optional, default `""`) — Glob of the JUnit files inside each junit-artifact artifact, relative, no '..' (empty: \*\*/\*.xml)
-- `results-expected-count` (string, optional, default `""`) — How many artifacts junit-artifact, or how many jobs with a record results-artifact-pattern must find (empty: any number but 0). A missing one is shown as a job without a report, and more of them fail the job
+- `results-expected-count` (string, optional, default `""`) — How many artifacts junit-artifact or results-artifact-pattern must find (empty: any number but 0). Another number is named in the comment and fails the job
 - `coverage-threshold` (string, optional, default `"0"`) — The threshold for the coverage of coverage-file or coverage-percent, judged by its exact value (0: none). With coverage.py's file it is for lines and branches together, else for lines. coverage-threshold-lines takes its place
 - `coverage-threshold-lines` (string, optional, default `""`) — Minimum line coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
 - `coverage-threshold-branches` (string, optional, default `""`) — Minimum branch coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
@@ -44,7 +44,6 @@
 - `coverage-artifact-name` (string, optional, default `""`) — Artifact with coverage-file
 - `prebuilt-test-summary-file` (string, optional, default `""`) — Post this file as the test summary body (skips generation; used for matrix coverage artifacts)
 - `report-call` (string, optional, default `""`) — Name of the calling workflow's call; only for workflows of this library
-- `report-call-id` (string, optional, default `""`) — Id of that call: run attempt and job.check\_run\_id of a job each call has once
 - `report-tool` (string, optional, default `""`) — The test tool, such as pytest; shown in the run details
 - `report-matrix-key` (string, optional, default `""`) — Keys of the caller's matrix, with commas between them
 - `report-matrix` (string, optional, default `""`) — The caller's matrix as JSON, so that a job without a record is named

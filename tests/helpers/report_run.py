@@ -83,7 +83,6 @@ class Workflow:
             "GITHUB_EVENT_PATH": str(event),
             "GITHUB_OUTPUT": str(root / "outputs"),
             "REPORT_CALL": "sample",
-            "REPORT_CALL_ID": "7",
             "RESULTS_RUNNER": "run-sample",
             "TOOL": "sample",
             "RESULTS_DIR": "records",

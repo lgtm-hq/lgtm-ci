@@ -2288,6 +2288,18 @@ entries:
     prerequisites: []
     limitations: []
 
+  - id: upload-test-record
+    kind: composite-action
+    tier: preview
+    reason: "For the test workflows of this repository"
+    permissions:
+      contents: read
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
+    runners: []
+    package-managers: []
+    prerequisites: []
+    limitations: []
+
   - id: validate-action-pinning
     kind: composite-action
     tier: preview

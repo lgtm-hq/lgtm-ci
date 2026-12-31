@@ -31,7 +31,7 @@ PLAYWRIGHT = scenes.RUNNERS / "playwright/failed/playwright-report.json"
 SINGLE = {
     "shell": "shell-results-*",
     "playwright": "playwright-results-*",
-    "site": "site-tests-results-*",
+    "site": "site-test-results-*",
 }
 
 
@@ -59,7 +59,7 @@ def required(
 
 @pytest.mark.parametrize("language", SINGLE)
 def test_a_job_that_passes_when_it_runs_again(tmp_path: Path, language: str) -> None:
-    """The red record of the first attempt stays in the run and counts no more."""
+    """Its result has the same name, so it takes the place of the red one."""
     own = scenes.LANGUAGES[language]
     scene = scenes.play(tmp_path, language, "failed").scene
     assert_that(required(scene, SINGLE[language]).returncode).is_equal_to(1)
@@ -74,24 +74,106 @@ def test_a_job_that_passes_when_it_runs_again(tmp_path: Path, language: str) -> 
     assert_that(scene.comment).contains("passed").does_not_contain("1 test failed")
 
 
-def test_every_job_that_runs_again_replaces_the_whole_matrix(tmp_path: Path) -> None:
-    """ "Re-run all jobs" gives the preparing job another id too."""
-    first = scenes.play(tmp_path / "1", "python", "failed", "passed")
-    second = Scene(tmp_path / "2", "reusable-test-python.yml")
-    second.store = first.scene.store
-    second.context["github.run_attempt"] = "2"
-    second.jobs = 40  # GitHub never gives an id twice
+def _call(scene: Scene, *cases: str, versions: tuple[str, ...] = ("3.12",)) -> Any:
+    """Run a second call of the Python workflow in the same run; return its jobs."""
     own = scenes.LANGUAGES["python"]
-    second.job("validate-inputs", {})
-    second.context["needs.validate-inputs.outputs.package-manager"] = "uv"
-    names = ["3.12", "3.13"]
-    matrix = json.dumps({"include": [{"python-version": name} for name in names]})
-    made = Stand(outputs={"matrix": matrix, "matrix-count": "2"})
-    second.job("prepare", {own.matrix[1]: made})
-    for name in names:
-        second.job("test", {own.step: scenes.ran(own, "passed")}, python_version=name)
-    checked = required(second, "python-results-*", "2")
+    other = Scene(scene.root / f"call-{len(scene.store)}", own.workflow)
+    other.store, other.jobs = scene.store, 40  # GitHub never gives a number twice
+    other.context["github.run_attempt"] = scene.context["github.run_attempt"]
+    other.job("validate-inputs", {})
+    other.context["needs.validate-inputs.outputs.package-manager"] = "uv"
+    matrix = json.dumps({"include": [{"python-version": name} for name in versions]})
+    made = Stand(outputs={"matrix": matrix, "matrix-count": str(len(versions))})
+    other.job("prepare", {own.matrix[1]: made})
+    tests = [
+        other.job("test", {own.step: scenes.ran(own, case)}, python_version=version)
+        for version, case in zip(versions, cases, strict=True)
+    ]
+    return other, tests
+
+
+def test_every_job_that_runs_again_replaces_the_whole_matrix(tmp_path: Path) -> None:
+    """ "Re-run all jobs" is the same case as one job: each replaces its own result."""
+    scene = scenes.play(tmp_path, "python", "failed", "passed").scene
+    assert_that(required(scene, "python-results-*", "2").returncode).is_equal_to(1)
+    scene.context["github.run_attempt"] = "2"
+    _call(scene, "passed", "passed", versions=("3.12", "3.13"))
+    checked = required(scene, "python-results-*", "2")
     assert_that(checked.returncode).described_as(checked.stdout).is_equal_to(0)
+
+
+def test_two_calls_with_one_name_stay_red(tmp_path: Path) -> None:
+    """The second says so; running it again makes it green, and never the check."""
+    scene = scenes.play(tmp_path, "python", "passed").scene
+    other, (second,) = _call(scene, "passed")
+    assert_that(second.result).is_equal_to("failure")
+    assert_that(second.log).contains(
+        *("two results with one name", "python-results-3.12", "artifact-prefix"),
+        *("/job/93", "/job/133", "Running the jobs again does not help"),
+    )
+    assert_that(scene.store).contains_key("python-results-3.12-name-taken")
+    red = required(scene, "python-results-*")
+    assert_that(red.returncode).is_equal_to(1)
+    assert_that(red.stdout).contains(
+        "python-results-3.12-name-taken: Two calls in this"
+    )
+    # "Re-run failed jobs": only the second runs, and may replace the first result now.
+    other.context["github.run_attempt"] = "2"
+    again = {
+        scenes.LANGUAGES["python"].step: scenes.ran(
+            scenes.LANGUAGES["python"], "passed"
+        )
+    }
+    done = other.job("test", again, python_version="3.12")
+    assert_that(done and done.result).is_equal_to("success")
+    assert_that(required(other, "python-results-*").returncode).is_equal_to(1)
+    collected = other.job("aggregate")
+    assert_that(collected and collected.result).is_equal_to("failure")
+    assert_that(collected and collected.page).contains("Two calls in this run")
+
+
+def test_two_calls_with_one_name_and_other_jobs(tmp_path: Path) -> None:
+    """Their results never meet, but a check of both cannot tell whose job is whose."""
+    scene = scenes.play(tmp_path, "python", "passed").scene
+    other, (second,) = _call(scene, "passed", versions=("3.14",))
+    assert_that(second.result).is_equal_to("success")
+    collected = other.job("aggregate")
+    assert_that(collected and collected.result).is_equal_to("success")
+    checked = required(scene, "python-results-*")
+    assert_that(checked.returncode).is_equal_to(1)
+    assert_that(checked.stdout).contains("Two calls have its name")
+
+
+@pytest.mark.parametrize("there", ["the same", "another", "nothing"])
+def test_an_upload_that_failed_is_not_always_a_taken_name(
+    tmp_path: Path, there: str
+) -> None:
+    """GitHub can accept a record and still answer with an error."""
+    played = scenes.play(tmp_path / "one", "python", "passed")
+    scene = Scene(tmp_path / "two", "reusable-test-python.yml")
+    mine = played.scene.store["python-results-3.12"]
+    if there != "nothing":
+        case = "passed" if there == "the same" else "failed"
+        other = scenes.play(tmp_path / case, "python", case).scene
+        scene.store["x"] = (
+            mine if there == "the same" else other.store["python-results-3.12"]
+        )
+
+    def lay(workspace: Path) -> None:
+        """Leave the record where the job wrote it."""
+        shutil.copytree(mine, workspace.parent / "temp/lgtm-ci-record")
+
+    stands = (
+        {"Upload the record": Stand(outcome="failure")} if there == "nothing" else {}
+    )
+    given = {"name": "x", "named_by": "prefix"}
+    done = scene.action("upload-test-record", stands, lay, **given)
+    assert_that(done.result).described_as(done.log).is_equal_to(
+        "success" if there == "the same" else "failure"
+    )
+    assert_that("x-name-taken" in scene.store).is_equal_to(there == "another")
+    if there == "nothing":
+        assert_that(done.log).contains("Run the job again")
 
 
 def _pytest_leg(scene: Scene, version: str, case: str) -> None:
@@ -104,7 +186,8 @@ def _pytest_leg(scene: Scene, version: str, case: str) -> None:
 
     done = scene.action(
         "pytest-results",
-        before=lay,
+        None,
+        lay,
         report=f"report-{version}.json",
         matrix_key="python-version",
         matrix_value=version,
@@ -173,8 +256,9 @@ def test_a_damaged_artifact_beside_an_expected_number(
     done = scene.post(base.publisher_inputs({"with": given}, {}))
     assert_that(done.result).is_equal_to("failure")
     assert_that(done.steps["Write the report"]).is_equal_to("success")
-    rows = re.findall(r"^\| \*\*.*No report.*$", scene.comment or "", re.MULTILINE)
-    assert_that(rows).is_length(1)
+    comment = scene.comment or ""
+    assert_that(re.findall(r"^\| \*\*python-results-d.*$", comment, re.M)).is_length(1)
+    assert_that("2 expected, 1 found" in comment).is_equal_to(expected == "2")
 
 
 def _records(scene: Scene, pattern: str) -> list[dict[str, Any]]:
@@ -214,6 +298,50 @@ def test_a_comment_keeps_its_names_without_an_uploaded_report(tmp_path: Path) ->
     assert_that(
         [one for one in record.get("artifacts", []) if "path" in one]
     ).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [
+        ("github.event.pull_request.head.repo.fork", True),
+        ("github.event.pull_request.head.repo.full_name", None),
+        ("github.event_name", "push"),
+        ("inputs.publish-test-summary", False),
+    ],
+)
+def test_without_a_comment_the_record_has_counts_alone(
+    tmp_path: Path, where: str, value: Any
+) -> None:
+    """A fork gets no comment, so its record holds no text; nor does an unknown one."""
+    own = scenes.LANGUAGES["playwright"]
+    scene = Scene(tmp_path, own.workflow, upload_report=False, **own.inputs)
+    scene.context[where] = value
+    scene.job("test", {**own.stands, own.step: scenes.ran(own, "failed")})
+    (record,) = _records(scene, "playwright-results-*")
+    assert_that(record["tests"]["counts"]["failed"]).is_equal_to(1)
+    for word in ("adds wrongly", "mixed.spec", "expect("):
+        assert_that(json.dumps(record)).does_not_contain(word)
+
+
+@pytest.mark.parametrize("upload", ["true", "false"])
+def test_the_playwright_action_uploads_only_what_is_wanted(
+    tmp_path: Path, upload: str
+) -> None:
+    """The workflows around it upload under their own name, or not at all."""
+    scene = Scene(tmp_path, "reusable-test-e2e.yml")
+
+    def lay(workspace: Path) -> None:
+        """Leave the pages of a run."""
+        (workspace / "playwright-report").mkdir()
+        (workspace / "playwright-report/index.html").write_text("a secret", "utf-8")
+        source = scenes.RUNNERS / "playwright/flaky/playwright-report.json"
+        shutil.copy(source, workspace / "playwright-results.json")
+
+    ran = Stand(outputs={"exit-code": "0", "reporter": "html"}, does=lay)
+    given = {"package_manager": "npm", "reporter": "html", "upload_report": upload}
+    done = scene.action("run-playwright", {"Run Playwright": ran}, **given)
+    assert_that(done.result).described_as(done.log).is_equal_to("success")
+    assert_that("playwright-report" in scene.store).is_equal_to(upload == "true")
 
 
 def test_a_comment_level_record_names_no_more_than_the_comment() -> None:
@@ -299,6 +427,8 @@ def test_an_action_inside_a_workflow_writes_no_report_of_its_own() -> None:
         assert_that(str(given.get("job-summary"))).is_equal_to("false")
         if "flaky-tests" in given[""]:
             assert_that(given).contains_key("flaky-tests")
+        if "upload-report" in given[""]:
+            assert_that(str(given["upload-report"])).is_equal_to("false")
 
 
 @pytest.mark.parametrize(

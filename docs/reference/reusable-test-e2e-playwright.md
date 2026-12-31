@@ -17,7 +17,7 @@
 - [Playwright package mirrors and update records](../contract/apt.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Tests](../guides/testing.md)
-- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
+- [Which results count (#2123)](../contract/results-v2-accepted.md)
 
 ## Inputs
 

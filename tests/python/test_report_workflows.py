@@ -271,19 +271,6 @@ def test_a_custom_command_without_a_report(tmp_path: Path) -> None:
         assert_that(played.scene.comment).contains("Statements")
 
 
-def test_two_calls_with_one_prefix_keep_their_own_results(tmp_path: Path) -> None:
-    """The names hold the id of the call, so no call reads or replaces another's."""
-    first = scenes.play(tmp_path / "a", "python", "failed")
-    second = scenes.play(tmp_path / "b", "python", "passed")
-    second.scene.context["needs.prepare.outputs.call-id"] = "4711"
-    names = {*first.scene.store, *second.scene.store}
-    assert_that(names).is_length(1)  # both runs start with the same job number
-    second.scene.store = dict(first.scene.store)
-    done = second.scene.job("aggregate")
-    assert_that(done.result if done else "").is_equal_to("failure")
-    assert_that(done.page if done else "").contains("no test report")
-
-
 def test_shell_shards_are_one_run(tmp_path: Path) -> None:
     """Counts are added, kcov's files are merged, and one record is posted."""
     played = scenes.shards(tmp_path, "passed", "failed", coverage_threshold=60.0)
@@ -469,6 +456,7 @@ def test_only_the_merged_coverage_of_shards_is_linked(tmp_path: Path) -> None:
         merged.write_bytes(source.read_bytes())
 
     stands = {"Merge shard Cobertura reports": Stand(does=merge)}
+    played.scene.context["github.run_attempt"] = "2"
     played.scene.job("aggregate", stands)
     played.scene.publish()
     whole = played.scene.comment or ""

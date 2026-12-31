@@ -57,7 +57,7 @@ def results(
             (workspace / name).write_bytes(data)
 
     given = {"report": "report.json"} | inputs
-    return scene.action("pytest-results", before=lay, **given)
+    return scene.action("pytest-results", None, lay, **given)
 
 
 def _summary(**counts: Any) -> Change:
@@ -332,7 +332,7 @@ def covered(
         if source:
             shutil.copy(source, workspace / "cov.json")
 
-    return scene.action(action, before=lay, **more)
+    return scene.action(action, None, lay, **more)
 
 
 @pytest.mark.parametrize(
@@ -439,7 +439,7 @@ def test_a_coverage_file_a_caller_names_in_any_way(
 
     folder = "" if place == "app" else f"{outside}/"
     given = {"working_directory": "app", "coverage_file": f"{folder}cov.json"}
-    badge = scene.action("generate-coverage-badge", before=lay, **given)
+    badge = scene.action("generate-coverage-badge", None, lay, **given)
     assert_that(badge.result).described_as(badge.log).is_equal_to("success")
     assert_that(badge.outputs["coverage-percent"]).is_equal_to("70")
     given = {
@@ -447,7 +447,7 @@ def test_a_coverage_file_a_caller_names_in_any_way(
         "coverage_files": "cov.json",
         "output_file": f"{folder}merged.json",
     }
-    done = scene.action("collect-coverage", before=lay, **given)
+    done = scene.action("collect-coverage", None, lay, **given)
     assert_that(done.result).described_as(done.log).is_equal_to("success")
     assert_that(done.page).contains("75.00%")
     assert_that(done.page).does_not_contain(str(tmp_path))
@@ -550,14 +550,14 @@ def test_the_playwright_comment_action(scene: Scene) -> None:
         shutil.copy(PLAYWRIGHT / "failed/playwright-report.json", workspace / "r.json")
 
     given = {"results_path": "r.json", "report_url": "https://example.com/r"}
-    done = scene.action("generate-playwright-comment", before=lay, **given)
+    done = scene.action("generate-playwright-comment", None, lay, **given)
     body = done.outputs["comment-body"]
     assert_that(body).contains("adds wrongly", "https://example.com/r", "on a retry")
     assert_that(done.outputs).contains_entry(
         {"failed-tests": "1"}, {"success": "false"}, {"total-tests": "4"}
     )
     short = given | {"show_failed_tests": "false"}
-    done = scene.action("generate-playwright-comment", before=lay, **short)
+    done = scene.action("generate-playwright-comment", None, lay, **short)
     assert_that(done.outputs["comment-body"]).does_not_contain("adds wrongly</b>")
 
 
@@ -580,7 +580,7 @@ def merged(scene: Scene, *cases: str, place: Path | None = None, **inputs: str) 
     given = {"report_format": "json"} | inputs
     if place:
         given["input_dir"] = str(place)
-    return scene.action("merge-playwright-reports", before=lay, **given)
+    return scene.action("merge-playwright-reports", None, lay, **given)
 
 
 @pytest.mark.parametrize("outside", [False, True], ids=["workspace", "elsewhere"])

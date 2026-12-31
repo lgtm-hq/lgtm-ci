@@ -17,7 +17,7 @@
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Publishing split (#770)](../guides/publishing.md)
 - [Push (publish to registry)](../guides/docker.md)
-- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
+- [Which results count (#2123)](../contract/results-v2-accepted.md)
 
 ## Inputs
 

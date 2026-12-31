@@ -42,6 +42,7 @@ SHA = "89abcdef0123456789abcdef0123456789abcdef"
 PULL_REQUEST: dict[str, Any] = {
     "github.event_name": "pull_request",
     "github.event.pull_request.head.repo.fork": False,
+    "github.event.pull_request.head.repo.full_name": "octo-org/octo-repo",
     "github.event.pull_request.draft": False,
     "github.event.pull_request.head.sha": SHA[::-1],
     "github.run_id": RUN_ID,

@@ -44,6 +44,8 @@ SCRIPTS = (
     "merge-playwright-reports.sh",
     "prepare-junit-download.sh",
 )
+#: The action every record goes through; its steps run as they stand.
+UPLOADER = "upload-test-record"
 SHORT = "GITHUB_STEP_SUMMARY"
 STAMPED = 1_767_000_000
 
@@ -185,23 +187,24 @@ class Scene:
 
     def action(
         self,
-        name: str,
+        which: str,
         stands: Mapping[str, Stand] | None = None,
         before: Callable[[Path], object] | None = None,
+        /,
         **inputs: str,
     ) -> Done:
         """Run the steps of a composite action; ``before`` lays down files for it."""
-        path = base.PROJECT_ROOT / ".github/actions" / name / "action.yml"
+        path = base.PROJECT_ROOT / ".github/actions" / which / "action.yml"
         document = yaml.safe_load(path.read_text("utf-8"))
         given = {k.replace("_", "-"): v for k, v in inputs.items()}
         unknown = set(given) - set(document["inputs"])
         if unknown:
-            raise base.WiringError(f"{name} has no input {sorted(unknown)}")
+            raise base.WiringError(f"{which} has no input {sorted(unknown)}")
         context = dict(base.PULL_REQUEST)
         for key, spec in document["inputs"].items():
             context[f"inputs.{key}"] = given.get(key, str(spec.get("default", "")))
         self.jobs += 1
-        done = self._enter(f"{self.jobs}-{name}", context, before)
+        done = self._enter(f"{self.jobs}-{which}", context, before)
         self._walk(done, document["runs"]["steps"], stands or {}, path.parent)
         for key, spec in document.get("outputs", {}).items():
             value = base.render(spec["value"], done.context)
@@ -236,13 +239,14 @@ class Scene:
         steps: Sequence[Mapping[str, Any]],
         stands: Mapping[str, Stand],
         action: Path | None = None,
+        first: int = 0,
     ) -> None:
         """Walk the steps of a job in its workspace and keep what they leave."""
         unknown = set(stands) - {step.get("name") for step in steps}
         if unknown:
             folder = done.workspace.parent.name
             raise base.WiringError(f"{folder} has no step {sorted(unknown)}")
-        for number, step in enumerate(steps):
+        for number, step in enumerate(steps, first):
             self._step(step, done, stands, number, action)
         page = Path(done.context["runner.temp"]) / "page.md"
         done.page = page.read_text("utf-8") if page.is_file() else ""
@@ -288,17 +292,11 @@ class Scene:
     ) -> tuple[str, dict[str, str]]:
         """Do what a step says, where it is ours or about an artifact."""
         uses, run = str(step.get("uses", "")), str(step.get("run", ""))
-        if "-artifact@" in uses:
-            options = self._rendered(step.get("with"), done)
-            if "/upload-" in uses:
-                outcome = self._upload(options, done.workspace)
-                link = f"https://github.com/octo-org/octo-repo/{len(self.store)}"
-                sent = outcome == "success" and options["name"] in self.store
-                return outcome, {"artifact-url": link} if sent else {}
-            return self._download(options, done.workspace), {}
+        if "uses" in step:
+            return self._used(step, done, number, uses)
         known = (WAIT, POSTER, COMMANDS, *SCRIPTS)
         if not any(word in run for word in known) and not run.startswith("echo"):
-            return "success", {}
+            return "failure" if run.strip() == "exit 1" else "success", {}
         env = self._rendered(step.get("env"), done)
         if WAIT in run:
             return self._wait(run, env, done.workspace), {}
@@ -321,6 +319,36 @@ class Scene:
         if action:
             env["GITHUB_ACTION_PATH"] = str(action)
         return self._execute(str(step["run"]), env, done, number, folder)
+
+    def _used(
+        self, step: Mapping[str, Any], done: Done, number: int, uses: str
+    ) -> tuple[str, dict[str, str]]:
+        """Do what an action does that is ours or about an artifact."""
+        if uses.endswith(UPLOADER):
+            return self._nested(step, done, number), {}
+        if "-artifact@" not in uses:
+            return "success", {}
+        options = self._rendered(step.get("with"), done)
+        if "/upload-" in uses:
+            outcome = self._upload(options, done.workspace)
+            link = f"https://github.com/octo-org/octo-repo/{len(self.store)}"
+            sent = outcome == "success" and options["name"] in self.store
+            return outcome, {"artifact-url": link} if sent else {}
+        return self._download(options, done.workspace), {}
+
+    def _nested(self, step: Mapping[str, Any], done: Done, number: int) -> str:
+        """Run the action that uploads a record, in the job it is used in."""
+        folder = base.PROJECT_ROOT / ".github/actions" / UPLOADER
+        document = yaml.safe_load((folder / "action.yml").read_text("utf-8"))
+        own = ("steps.", "inputs.")
+        context = {k: v for k, v in done.context.items() if not k.startswith(own)}
+        for name, value in self._rendered(step.get("with"), done).items():
+            context[f"inputs.{name}"] = value
+        context["job.status"] = "success"
+        inner = Done("success", {}, {}, "", "", context, done.workspace)
+        self._walk(inner, document["runs"]["steps"], {}, folder, first=100 * number)
+        done.log += inner.log
+        return inner.result
 
     @staticmethod
     def _rendered(values: Mapping[str, Any] | None, done: Done) -> dict[str, str]:

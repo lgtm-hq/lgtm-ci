@@ -1149,8 +1149,6 @@ jobs:
       contents: read
     outputs:
       passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
-      # Tells the records of this call from those of another (#2123).
-      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1619,6 +1617,7 @@ jobs:
             || secrets.LGTM_CI_TOOLING_TOKEN }}
           # yamllint disable-line rule:line-length
           sparse-checkout-extra: |
+            .github/actions/upload-test-record/
             .github/actions/setup-python
             schemas/
             scripts/ci/
@@ -1797,6 +1796,7 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
+          RESULT_NAME: ${{ inputs.comment-marker }}-results-tests
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: ${{ inputs.test-job-name }}
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
@@ -1804,8 +1804,6 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: site-tests
-          REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
-          REPORT_INPUTS: ${{ toJSON(inputs) }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           RESULTS_RUNNER: run-command
           TOOL: vitest
@@ -1825,17 +1823,13 @@ jobs:
             tests | Run site tests | ${{ steps.test-run.outcome }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
-          name: site-tests-results-${{ github.run_attempt }}-${{ job.check_run_id }}-tests
-          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          retention-days: 7
-          if-no-files-found: error
-          # A rerun of this job replaces its own record.
-          overwrite: true
+          name: ${{ steps.test-record.outputs.result-name }}
+          named-by: comment-marker
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -1973,9 +1967,8 @@ jobs:
       comment-fields: ${{ inputs.comment-fields }}
       job-result: ${{ needs.site-test.result }}
       # The comment is made from the record the test job judged (#2123).
-      results-artifact-pattern: site-tests-results-${{ needs.site-test.outputs.call-id }}-*
-      report-call: ${{ needs.site-test.outputs.call-id != '' && 'site-tests' || '' }}
-      report-call-id: ${{ needs.site-test.outputs.call-id }}
+      results-artifact-pattern: ${{ inputs.comment-marker }}-results-tests{,-name-taken}
+      report-call: site-tests
       report-tool: vitest
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

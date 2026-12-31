@@ -22,7 +22,6 @@
 - [Python on the runner](../contract/python.md)
 - [Runner pinning](../guides/runners.md)
 - [Tests](../guides/testing.md)
-- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs
 

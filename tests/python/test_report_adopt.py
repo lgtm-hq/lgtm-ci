@@ -12,7 +12,7 @@ import report_run as run
 from assertpy import assert_that
 
 RUNNERS = run.samples.RUNNERS
-OWN = {"REPORT_CALL": "", "REPORT_CALL_ID": "", "TOOL": "", "RESULTS_DIR": ""}
+OWN = {"REPORT_CALL": "", "TOOL": "", "RESULTS_DIR": ""}
 JUNIT = OWN | {"JUNIT_DIR": "junit", "JUNIT_ARTIFACT": "reports-*"}
 MIXED = {"TESTS_PASSED": "7", "TESTS_FAILED": "1", "TESTS_TOTAL": "10"}
 
@@ -156,7 +156,7 @@ def test_the_record_of_all_shards_is_the_record_of_one_job(tmp_path: Path) -> No
     outputs = workflow.outputs()
     assert_that(outputs["results-json"]).is_equal_to("whole/results.v2.json")
     record = json.loads((tmp_path / "whole" / "results.v2.json").read_text("utf-8"))
-    assert_that(record["leg"]["group_name"]).is_equal_to("shell#7")
+    assert_that(record["leg"]["group_name"]).is_equal_to("shell")
     for call in ({"REPORT_CALL": "shell"}, OWN):
         own = call | {"RESULTS_DIR": "whole", "JOB_RESULT": "failure"}
         assert_that(workflow.report(**own)).is_equal_to(first)

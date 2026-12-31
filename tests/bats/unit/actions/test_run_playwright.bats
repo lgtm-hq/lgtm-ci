@@ -159,7 +159,7 @@ EOF
 }
 
 @test "run-playwright action: the HTML report upload gates on the normalised reporter" {
-	run grep -F "if: steps.run.outputs.reporter == 'html' && always()" \
+	run grep -F "if: always() && inputs.upload-report == 'true' && steps.run.outputs.reporter == 'html'" \
 		"${PROJECT_ROOT}/.github/actions/run-playwright/action.yml"
 	assert_success
 }

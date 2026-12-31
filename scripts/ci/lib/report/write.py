@@ -15,7 +15,7 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
-from . import evidence, fresh, github, identity, limits, strict
+from . import evidence, fresh, github, limits, strict
 from .codec import RecordError, dumps
 from .declare import (
     SHORT,
@@ -29,7 +29,7 @@ from .declare import (
 )
 from .figures import judge_flaky
 from .folders import Folders
-from .given import OWN_NAME, Given, Misuse
+from .given import Given, Misuse
 from .measured import Coverage, RawFile, Tool
 from .model import (
     Artifact,
@@ -236,12 +236,12 @@ def raw_coverage(given: Given, found: evidence.Found) -> dict[str, bytes]:
 
 def place(given: Given) -> Leg:
     """Return the place of this job among the jobs of its call."""
-    own = identity.key(given)
+    artifact = given.text("RESULT_NAME") or None
     if field := given.text("ACTION_KEY"):
-        # A matrix of the caller's own: no job of it knows the others or has their id.
-        name, value = given.call().partition("#")[0], given.text("ACTION_VALUE")
-        return Leg(leg_id=value, key=field, group_name=name, call_key=own)
-    leg = replace(given.jobs(), call_key=own)
+        # A matrix of the caller's own: no job of it knows the others.
+        value = given.text("ACTION_VALUE")
+        return Leg(leg_id=value, key=field, group_name=given.call(), artifact=artifact)
+    leg = replace(given.jobs(), artifact=artifact)
     if leg.group is None:
         return leg
     name = "MATRIX_VALUE" if leg.key else "SHARD_INDEX"
@@ -255,13 +255,6 @@ def place(given: Given) -> Leg:
             f"{name} is {value[:40]!r}, but the jobs are {', '.join(leg.members)}"
         )
     return replace(leg, leg_id=value)
-
-
-def advice(given: Given) -> str:
-    """Say what to set when nothing but the name tells this call from another."""
-    if given.text("REPORT_CALL_ID"):
-        return ""
-    return f"Only the name {given.call()!r} tells this call from others. {OWN_NAME}."
 
 
 def _named(given: Given, name: str) -> Tool | None:

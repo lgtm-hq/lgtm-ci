@@ -114,7 +114,7 @@ default 'json'), `coverage-threshold` (default 0) and the per-metric
 `coverage-threshold-lines`, `-branches`, `-functions` and `-statements`
 (default empty; see [Coverage thresholds](#coverage-thresholds)), `upload-coverage`
 (default false), `artifact-prefix` (default 'python'; artifacts upload as
-`<artifact-prefix>-coverage` and `<artifact-prefix>-results-<id>-<version>`, so a
+`<artifact-prefix>-coverage` and `<artifact-prefix>-results-<version>`, so a
 caller running this workflow twice in one run gives each call its own prefix —
 see [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
 `extras` (uv and poetry), `package-manager` (default 'uv'), `cache-mode` (default
@@ -1123,7 +1123,7 @@ is a low-noise build-only alternative safe to run without PR context. See
 [rust-testing.md](../rust-testing.md) and
 [reusable-workflows.md](../reusable-workflows.md#rust). `reusable-rust-test.yml`
 takes `artifact-prefix` (default `rust`;
-`<artifact-prefix>-results-<id>-<toolchain>`) like the other language test
+`<artifact-prefix>-results-<toolchain>`) like the other language test
 reusables — see
 [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091).
 

@@ -13,7 +13,7 @@
 - [Node package-manager contract (#1077)](../contract/node.md)
 - [Playwright E2E (`reusable-test-e2e-playwright.yml`)](../guides/playwright.md)
 - [Tests](../guides/testing.md)
-- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
+- [Which results count (#2123)](../contract/results-v2-accepted.md)
 
 ## Inputs
 

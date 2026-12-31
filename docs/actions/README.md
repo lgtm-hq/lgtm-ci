@@ -36,6 +36,7 @@ want a drop-in job without wiring these composites by hand.
 | `run-playwright`              | [testing](testing.md#run-playwright)                      | Playwright E2E execution                                     |
 | `install-playwright-browsers` | [testing](testing.md#install-playwright-browsers)         | Playwright browsers and system packages via any launcher     |
 | `merge-playwright-reports`    | [testing](testing.md#merge-playwright-reports)            | Merge sharded Playwright reports                             |
+| `upload-test-record`          | [testing](testing.md#upload-test-record)                  | Upload a test record under a name of its own                 |
 | `collect-coverage`            | [coverage](coverage.md#collect-coverage)                  | Aggregate coverage across formats                            |
 | `check-coverage-threshold`    | [coverage](coverage.md#check-coverage-threshold)          | Coverage threshold validation                                |
 | `generate-coverage-badge`     | [coverage](coverage.md#generate-coverage-badge)           | Coverage badge SVG/JSON                                      |

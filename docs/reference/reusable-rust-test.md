@@ -18,7 +18,6 @@
 - [Read-only variants](../guides/read-only.md)
 - [Runner pinning](../guides/runners.md)
 - [Rust](../guides/rust.md)
-- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs
 

@@ -181,4 +181,5 @@ def test_a_record_that_is_missing(scene: Scene, expected: str, result: str) -> N
     given |= {"results-expected-count": expected}
     done = scene.post(base.publisher_inputs({"with": given}, {}))
     assert_that(done.result).is_equal_to(result)
-    assert_that("record 2" in (scene.comment or "")).is_equal_to(expected == "2")
+    said = "2 expected, 1 found: python-results-3.12"
+    assert_that(said in (scene.comment or "")).is_equal_to(expected == "2")

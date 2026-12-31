@@ -134,7 +134,7 @@ def test_every_free_text_of_a_record_is_tried() -> None:
     """A field added later is not left out of the test below."""
     place = model.Leg(
         leg_id="1", group=declare.Group.MATRIX, members=("1", "2"),
-        key="k", group_name="g",
+        key="k", group_name="g", artifact="n",
     )  # fmt: skip
     measures = model.Timing(duration_ms=1, reported="1")
     seen: set[str] = set()

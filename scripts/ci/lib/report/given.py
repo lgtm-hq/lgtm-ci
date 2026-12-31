@@ -26,12 +26,6 @@ from .model import Leg
 Kind = TypeVar("Kind", bound=Word)
 NUMBER = re.compile(r"0*([0-9]{1,3}(?:\.[0-9]{1,30})?)")
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
-# GitHub Enterprise Server has no check_run_id: nothing stands after the "-" then.
-CALL_ID = re.compile(r"[0-9]{1,18}|[1-9][0-9]{0,8}-[0-9]{0,18}")
-OWN_NAME = (
-    "Give each call in a run a name of its own, with the input artifact-prefix "
-    "where the workflow has one"
-)
 
 
 class Misuse(ValueError):
@@ -154,22 +148,11 @@ class Given:
         return whole.name
 
     def call(self) -> str:
-        """Return the name of this call of a workflow, with its id when known.
-
-        The id is ``<github.run_attempt>-<job.check_run_id>`` of one job every call has
-        once, such as the one that prepares the matrix. GitHub gives each its own, so
-        two calls differ even when nobody named them, and the attempt says when the
-        call began.
-        """
-        name = self.need("REPORT_CALL", f"the name of this call. {OWN_NAME}")
+        """Return the name of this call of a workflow."""
+        name = self.need("REPORT_CALL", "the name of this call")
         if not NAME.fullmatch(name):
             raise Misuse("REPORT_CALL may hold letters, digits, '.', '_' and '-'")
-        own = self.text("REPORT_CALL_ID")
-        if own and not CALL_ID.fullmatch(own):
-            raise Misuse(
-                "REPORT_CALL_ID must be github.run_attempt, '-' and job.check_run_id"
-            )
-        return f"{name}#{own}" if own else name
+        return name
 
     def matrix(self, key: str) -> tuple[dict[tuple[str, ...], str], str]:
         """Return the name of each job by its values, and the keys that tell them apart.
@@ -202,7 +185,7 @@ class Given:
         elif group is Group.SHARDS:
             raise Misuse("SHARDS: true needs MATRIX_KEY and MATRIX_JSON")
         else:
-            return Leg(leg_id=call.partition("#")[0], group_name=call)
+            return Leg(leg_id=call, group_name=call)
         return Leg(
             leg_id=members[0], key=key, group=group, group_name=call, members=members
         )

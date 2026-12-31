@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: MIT
+# For license details, see the repository root LICENSE file.
+---
+name: "Upload test record"
+description: >-
+  Upload the test record (results.v2) that the job wrote into lgtm-ci-record in
+  the runner's temporary folder. The name is the identity of the result: in the
+  first attempt of a run a name that is taken fails the job, and a later attempt
+  replaces the result. For the test workflows of this repository
+author: "lgtm-hq"
+
+inputs:
+  name:
+    description: "Name of the artifact: the name of the call, then its job"
+    required: true
+  named-by:
+    description: >-
+      The input that gives the call its name, such as artifact-prefix. The error
+      of a taken name says to change it
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Upload the record
+      id: upload
+      continue-on-error: true
+      # Pinned to SHA for supply chain security
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/lgtm-ci-record
+        retention-days: 7
+        if-no-files-found: error
+        # A job that ran again replaces its own result. In the first attempt nobody
+        # has one yet, so what is there is another call's.
+        overwrite: ${{ github.run_attempt != '1' }}
+
+    - name: Download what has the name
+      if: steps.upload.outcome == 'failure'
+      continue-on-error: true
+      # Pinned to SHA for supply chain security
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/lgtm-ci-taken
+
+    - name: Tell a taken name from a failed upload
+      id: clash
+      if: steps.upload.outcome == 'failure'
+      shell: bash
+      env:
+        RESULT_NAME: ${{ inputs.name }}
+        NAMED_BY: ${{ inputs.named-by }}
+        MINE: ${{ runner.temp }}/lgtm-ci-record
+        THEIRS: ${{ runner.temp }}/lgtm-ci-taken
+        MARK: ${{ runner.temp }}/lgtm-ci-mark/name-taken.txt
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" clash
+
+    # The mark keeps the run red when this job runs again and replaces the other result.
+    - name: Mark the name as taken
+      if: steps.clash.outputs.taken == 'true'
+      # Pinned to SHA for supply chain security
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}-name-taken
+        path: ${{ runner.temp }}/lgtm-ci-mark/name-taken.txt
+        retention-days: 7
+        if-no-files-found: error
+        overwrite: true
+
+    - name: Fail on a taken name
+      if: always() && steps.clash.outputs.taken == 'true'
+      shell: bash
+      run: exit 1
+
+branding:
+  icon: "upload"
+  color: "blue"

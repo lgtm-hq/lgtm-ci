@@ -60,7 +60,7 @@ def _play(root: Path, jobs: dict[str, Any], case: str, result: str) -> Scene:
 
     texts = {key.replace("-", "_"): str(value) for key, value in given.items()}
     texts = {key: value for key, value in texts.items() if "${{" not in value}
-    done = scene.action("pytest-results", before=lay if case else None, **texts)
+    done = scene.action("pytest-results", None, lay if case else None, **texts)
     if done.result == "success":
         name = _step(jobs, "actions/upload-artifact@")["with"]["name"]
         record = done.workspace / done.outputs["results-json"]

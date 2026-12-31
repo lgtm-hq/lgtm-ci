@@ -60,6 +60,12 @@ inputs:
       Set false when the caller writes one itself
     required: false
     default: "true"
+  upload-report:
+    description: >-
+      Upload the HTML report as the artifact playwright-report (true/false). Set
+      false when the caller uploads it, or does not want it uploaded
+    required: false
+    default: "true"
   working-directory:
     description: "Working directory for running tests"
     required: false
@@ -259,7 +265,6 @@ runs:
       shell: bash
       env:
         REPORT_CALL: run-playwright
-        REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
         JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
         RESULTS_V2_OUTPUT: ${{ runner.temp }}/run-playwright/results.v2.json
         RESULTS_RUNNER: run-playwright
@@ -287,7 +292,7 @@ runs:
 
     - name: Upload report
       # The run step's normalised reporter: ' HTML ' runs the HTML reporter.
-      if: steps.run.outputs.reporter == 'html' && always()
+      if: always() && inputs.upload-report == 'true' && steps.run.outputs.reporter == 'html'
       # Pinned to SHA for supply chain security
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

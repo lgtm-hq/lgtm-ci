@@ -342,8 +342,6 @@ jobs:
 
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
-      # Tells the records of this call from those of another (#2123).
-      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
       tests-passed: ${{ steps.test-record.outputs.tests-passed }}
       tests-failed: ${{ steps.test-record.outputs.tests-failed }}
       tests-total: ${{ steps.test-record.outputs.tests-total }}
@@ -853,6 +851,7 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
           sparse-checkout-extra: |
+            .github/actions/upload-test-record/
             schemas/
             scripts/ci/
       # Runs before any upload in this job uses the prefix (#1091); the
@@ -1039,11 +1038,10 @@ jobs:
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
-          REPORT_INPUTS: ${{ toJSON(inputs) }}
           # lgtm-ci-readonly:omit:begin
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           # lgtm-ci-readonly:omit:end
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: ${{ inputs.job-name }}
           RESULTS_RUNNER: run-bats-tests
@@ -1084,18 +1082,13 @@ jobs:
             | ${{ steps.upload-coverage-report.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
-          # The id of the call keeps two calls apart that share a prefix.
-          name: ${{ inputs.artifact-prefix }}-results-${{ github.run_attempt }}-${{ job.check_run_id }}-tests
-          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          retention-days: 7
-          if-no-files-found: error
-          # A rerun of this job replaces its own record.
-          overwrite: true
+          name: ${{ steps.test-record.outputs.result-name }}
+          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -1220,8 +1213,6 @@ jobs:
       contents: read
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
-      # Tells the records of this call from those of another (#2123).
-      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       plan: ${{ steps.assignment.outputs.plan }}
     env:
@@ -2355,6 +2346,7 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
           sparse-checkout-extra: |
+            .github/actions/upload-test-record/
             schemas/
             scripts/ci/
       - name: Start resource monitor
@@ -2571,8 +2563,6 @@ jobs:
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.shard-setup.outputs.call-id }}
-          REPORT_INPUTS: ${{ toJSON(inputs) }}
           # lgtm-ci-readonly:omit:begin
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           # lgtm-ci-readonly:omit:end
@@ -2580,6 +2570,7 @@ jobs:
           MATRIX_KEY: shard
           MATRIX_JSON: ${{ needs.shard-setup.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.shard }}
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-shard-record-${{ matrix.shard }}
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: ${{ inputs.job-name }}
           RESULTS_RUNNER: run-bats-tests
@@ -2619,19 +2610,13 @@ jobs:
             | ${{ steps.upload-coverage-report.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
-          # The id of the call keeps two calls apart that share a prefix. A shard's
-          # record travels with its coverage file, which the report merges.
-          name: ${{ inputs.artifact-prefix }}-shard-record-${{ needs.shard-setup.outputs.call-id }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/lgtm-ci-record
-          retention-days: 7
-          if-no-files-found: error
-          # A rerun of this job replaces its own record.
-          overwrite: true
+          name: ${{ steps.test-record.outputs.result-name }}
+          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -3290,6 +3275,7 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
           sparse-checkout-extra: |
+            .github/actions/upload-test-record/
             schemas/
             scripts/ci/
       # Bounded retry (#1562): a transient download error (ECONNRESET on
@@ -3404,7 +3390,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_COUNT: ${{ inputs.coverage-shards }}
-          RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-shard-record-${{ needs.shard-setup.outputs.call-id }}-*
+          RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-shard-record-*
           DOWNLOAD_DIR: ${{ runner.temp }}/shard-records
           # Only a listed download returning 404 can use the full 300s.
           # Listings and 5xx stop at 90s, and a failed producer gets 10s.
@@ -3419,7 +3405,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ inputs.artifact-prefix }}-shard-record-${{ needs.shard-setup.outputs.call-id }}-*
+          pattern: ${{ inputs.artifact-prefix }}-shard-record-*
           path: ${{ runner.temp }}/shard-records
       - name: Merge shard Cobertura reports
         id: merge
@@ -3464,7 +3450,6 @@ jobs:
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.shard-setup.outputs.call-id }}
           # lgtm-ci-readonly:omit:begin
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           # lgtm-ci-readonly:omit:end
@@ -3474,6 +3459,7 @@ jobs:
           MATRIX_JSON: ${{ needs.shard-setup.outputs.matrix }}
           JOB_RESULT: ${{ needs.test-sharded.result }}
           RESULTS_DIR: ${{ runner.temp }}/shard-records
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COVERAGE: ${{ inputs.coverage }}
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
@@ -3485,18 +3471,13 @@ jobs:
             | ${{ steps.upload-merged-coverage.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
         if: always() && steps.report.outcome == 'success'
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
-          # The id of the call keeps two calls apart that share a prefix.
-          name: ${{ inputs.artifact-prefix }}-results-${{ needs.shard-setup.outputs.call-id }}-tests
-          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          retention-days: 7
-          if-no-files-found: error
-          # A rerun of this job replaces its own record.
-          overwrite: true
+          name: ${{ steps.report.outputs.result-name }}
+          named-by: artifact-prefix
       # #1422: merge the shards' bats-durations-shard.json (inside the TAP
       # artifacts downloaded above) into one bats-durations.json, on pushes
       # to the default branch only. Best effort like the shard step: the
@@ -3689,13 +3670,8 @@ jobs:
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the one record of this call (#2123), written by
       # whichever path ran. Without an id no job of this call began.
-      results-artifact-pattern: >-
-        ${{ inputs.artifact-prefix }}-results-${{ needs.test.outputs.call-id
-        || needs.shard-setup.outputs.call-id }}-*
-      report-call: >-
-        ${{ (needs.test.outputs.call-id || needs.shard-setup.outputs.call-id) != ''
-        && inputs.artifact-prefix || '' }}
-      report-call-id: ${{ needs.test.outputs.call-id || needs.shard-setup.outputs.call-id }}
+      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-tests{,-name-taken}
+      report-call: ${{ inputs.artifact-prefix }}
       report-tool: bats
       # The producer's own result (#1787). Without shards (shard-setup skipped) the
       # test job's; with them the first of set-up, shards and aggregate that did not

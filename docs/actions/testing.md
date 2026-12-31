@@ -284,8 +284,9 @@ With the conditions above, the comment shows:
 A job that succeeded without uploading the record fails the publisher, and so does one whose
 `job-result` nobody gave. In a matrix, pass `matrix-key` and `matrix-value`, upload each record as
 `pytest-results-<value>` and use `results-artifact-pattern: pytest-results-*`: the comment then has
-a row for each job. Only `results-expected-count` can tell that a job left no record at all. A
-whole job:
+a row for each job. Only `results-expected-count` can tell that a job left no record at all. Upload
+with `overwrite: ${{ github.run_attempt > 1 }}`: a job that runs again then replaces its own record,
+and a name that two jobs use fails the second one. A whole job:
 [examples/pytest-pipenv.yml](../../examples/pytest-pipenv.yml).
 
 Like `prepare-pypi-upload`, it copies `.github/actions`, `scripts` and
@@ -329,6 +330,7 @@ Run E2E tests using Playwright with browser automation.
     browser: "chromium" # 'chromium', 'firefox', 'webkit', 'all'
     reporter: "html" # 'json', 'html', 'junit'
     shard: "1/3" # optional, for parallel execution
+    upload-report: "true" # optional: 'false' when the caller uploads the HTML report
     cache-browsers: "true" # optional, exact-key browser cache (#1433)
     system-deps: "always" # optional: 'always', 'if-missing'
     browser-install-mode: "full" # optional: 'full', 'headless-shell'
@@ -539,3 +541,19 @@ invalid `expected-matrix` and a totals mismatch stay `::error::` either way.
 `passed`, `failed`, `skipped` and `xfailed`; empty after a blob merge). A
 `test.fail()` test that failed as declared is counted in `total-xfailed`, not
 `total-passed` (#1702). A test that passed on a retry is counted in `total-passed`.
+
+## upload-test-record
+
+Upload the record that `results_report.py write` left in `lgtm-ci-record` in the runner's temporary
+folder. The test workflows of this repository use it; its name is the identity of the result.
+
+```yaml
+- uses: lgtm-hq/lgtm-ci/.github/actions/upload-test-record@<sha> # vX.Y.Z
+  with:
+    name: python-results-3.13 # the name of the call, then its job
+    named-by: artifact-prefix # the input to change when the name is taken
+```
+
+In the first attempt of a run a taken name fails the job, and the artifact `<name>-name-taken` keeps
+the run red also after a re-run. A later attempt replaces the result
+([which results count](../contract/results-v2-accepted.md)).

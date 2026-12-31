@@ -46,7 +46,7 @@ the deprecation and removal rules are in [docs/governance.md](governance.md).
 | Kind | `stable` | `preview` | `internal` | `deprecated` | Total |
 | ---- | ---- | ---- | ---- | ---- | ---- |
 | Reusable workflows | 16 | 47 | 9 | 0 | 72 |
-| Composite actions | 4 | 45 | 3 | 0 | 52 |
+| Composite actions | 4 | 46 | 3 | 0 | 53 |
 
 ## Platforms
 
@@ -62,9 +62,9 @@ Enterprise Server** line of an entry names what it needs, with the source.
 
 | Platform | `yes` | `untested` | `no` |
 | -------- | ----- | ---------- | ---- |
-| github.com | 124 | 0 | 0 |
-| Enterprise Cloud | 0 | 124 | 0 |
-| Enterprise Server | 0 | 94 | 30 |
+| github.com | 125 | 0 | 0 |
+| Enterprise Cloud | 0 | 125 | 0 |
+| Enterprise Server | 0 | 95 | 30 |
 
 ### What GitHub Enterprise Server lacks
 
@@ -1669,6 +1669,7 @@ Validate Lintro Version
 | [`setup-rust`](#setup-rust) | `preview` | Setup Rust toolchain with cargo caching |
 | [`sign-artifact`](#sign-artifact) | `preview` | Sign release artifacts with Sigstore/Cosign keyless signing |
 | [`trigger-homebrew-update`](#trigger-homebrew-update) | `preview` | Dispatch an update-formula event to lgtm-hq/homebrew-tap (or another tap repository) after a release publishes to PyPI and GitHub Releases |
+| [`upload-test-record`](#upload-test-record) | `preview` | Upload the test record (results.v2) that the job wrote into lgtm-ci-record in the runner's temporary folder |
 | [`validate-action-pinning`](#validate-action-pinning) | `preview` | Ensure GitHub Actions references use SHA pins with Renovate version comments |
 | [`validate-package`](#validate-package) | `preview` | Validate package before publishing to PyPI, npm, or RubyGems |
 | [`verify-attestation`](#verify-attestation) | `preview` | Verify build attestations using gh attestation verify |
@@ -2373,6 +2374,21 @@ Dispatch an update-formula event to lgtm-hq/homebrew-tap (or another tap reposit
 - **Path:** [`.github/actions/trigger-homebrew-update/action.yml`](../.github/actions/trigger-homebrew-update/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **Permissions:** `contents: read`
+- **Runners:** —
+- **Package managers:** —
+
+#### `upload-test-record`
+
+Upload the test record (results.v2) that the job wrote into lgtm-ci-record in the runner's temporary folder
+
+> [!WARNING]
+> **Preview.** For the test workflows of this repository
+
+- **Path:** [`.github/actions/upload-test-record/action.yml`](../.github/actions/upload-test-record/action.yml)
+- **Tier:** preview
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support))
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —

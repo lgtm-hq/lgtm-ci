@@ -188,7 +188,7 @@ def test_a_tiny_percentage_is_the_same_number_everywhere(
         (workspace / "cov.json").write_text(text, encoding="utf-8")
 
     said = scene.action(
-        "generate-coverage-comment", before=lay, coverage_file="cov.json"
+        "generate-coverage-comment", None, lay, coverage_file="cov.json"
     )
     assert_that(said.result).described_as(said.log).is_equal_to("success")
     assert_that(said.outputs["lines-coverage"]).is_equal_to("0")
@@ -196,7 +196,8 @@ def test_a_tiny_percentage_is_the_same_number_everywhere(
     for threshold, result in (("0.0000001", "success"), ("0.00000021", "failure")):
         judged = scene.action(
             "check-coverage-threshold",
-            before=lay,
+            None,
+            lay,
             coverage_file="cov.json",
             threshold=threshold,
         )

@@ -278,8 +278,6 @@ jobs:
       # reporter input, so they cannot disagree (#1474).
       reporter: ${{ steps.reporter.outputs.reporter }}
       json-results: ${{ steps.reporter.outputs.json-results }}
-      # Tells the records of this call from those of another (#2123).
-      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1420,6 +1418,8 @@ jobs:
           extra-args: --grep ${{ inputs.tag-prefix }}${{ matrix.suite }}
           working-directory: ${{ inputs.working-directory }}
           flaky-tests: ${{ inputs.flaky-tests }}
+          # Uploaded below, under the name of this call and only when it is wanted.
+          upload-report: "false"
           # This workflow writes the report of the run itself (#2123).
           job-summary: "false"
       - name: Upload report
@@ -1448,6 +1448,9 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
+          RESULT_NAME: >-
+            ${{ inputs.artifact-prefix }}-results-${{ matrix.suite }}-${{
+            matrix.browser }}-${{ matrix.shard }}
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: E2E tests
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
@@ -1455,8 +1458,6 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.setup.outputs.call-id }}
-          REPORT_INPUTS: ${{ toJSON(inputs) }}
           TOOL: playwright
           MATRIX_KEY: suite, browser, shard
           MATRIX_JSON: ${{ needs.setup.outputs.matrix }}
@@ -1480,18 +1481,13 @@ jobs:
             | ${{ steps.upload-report.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
-          # The id of the call keeps two calls apart that share a prefix.
-          name: ${{ inputs.artifact-prefix }}-results-${{ needs.setup.outputs.call-id }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          retention-days: 7
-          if-no-files-found: error
-          # A rerun of this job replaces its own record.
-          overwrite: true
+          name: ${{ steps.test-record.outputs.result-name }}
+          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -2149,7 +2145,11 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ inputs.artifact-prefix }}-results-${{ needs.setup.outputs.call-id }}-*
+          # The names of this call's own jobs, and the marks beside them.
+          pattern: >-
+            ${{ inputs.artifact-prefix }}-results-{${{ join(fromJson(needs.setup.outputs.matrix).suite, ',') }},}-{${{
+            join(fromJson(needs.setup.outputs.matrix).browser, ',') }},}-{${{
+            join(fromJson(needs.setup.outputs.matrix).shard, ',') }},}{,-name-taken}
           path: ${{ runner.temp }}/lgtm-ci-records
       - name: Report on all test jobs
         # The shards of a browser are added up (#2123); this workflow posts no comment.
@@ -2159,7 +2159,6 @@ jobs:
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.setup.outputs.call-id }}
           TOOL: playwright
           MATRIX_KEY: suite, browser, shard
           SHARD_KEY: shard

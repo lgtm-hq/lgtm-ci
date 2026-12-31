@@ -427,12 +427,11 @@
           "minLength": 1,
           "maxLength": 200
         },
-        "call_key": {
-          "description": "Digest of what says which tests a call runs",
+        "artifact": {
+          "description": "Name of the artifact the record is uploaded as",
           "type": "string",
           "minLength": 1,
-          "maxLength": 16,
-          "pattern": "^([0-9a-f]{16})$(?!\\n)"
+          "maxLength": 2000
         },
         "members": {
           "description": "leg_id of every job expected in the group",

@@ -25,7 +25,6 @@
 - [Release workflows (`reusable-release-auto-tag`, `reusable-release-version-pr`)](../contract/release-workflows.md)
 - [Runner pinning](../guides/runners.md)
 - [Tests](../guides/testing.md)
-- [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 - [Version update hook (`version-update-script`)](../guides/version-hook.md)
 
 ## Inputs

@@ -156,6 +156,7 @@ name: Reusable Node.js Custom Test Workflow
         timeout-minutes: 5
         shell: bash
         env:
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.node-version }}
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: ${{ inputs.job-name }}
           FLAKY_TESTS: ${{ inputs.flaky-tests }}
@@ -164,8 +165,6 @@ name: Reusable Node.js Custom Test Workflow
           JOB_STATUS: ${{ job.status }}
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
-          REPORT_INPUTS: ${{ toJSON(inputs) }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
@@ -222,7 +221,6 @@ name: Reusable Node.js Custom Test Workflow
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
-          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           TOOL: ${{ inputs.test-tool }}
           MATRIX_KEY: node-version
@@ -239,7 +237,6 @@ name: Reusable Node.js Custom Test Workflow
 
 @@ summary-results-inputs
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
-      report-call-id: ${{ needs.prepare.outputs.call-id }}
       report-tool: ${{ inputs.test-tool }}
       report-matrix-key: node-version
       report-matrix: ${{ needs.prepare.outputs.matrix }}

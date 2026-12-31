@@ -26,9 +26,7 @@ def moment_of(given: Given) -> int | None:
     match = _SECONDS.fullmatch(text)
     if text and match is None:
         raise Misuse("STARTED_AT must be seconds since 1970, or 'job'")
-    return (
-        int(match[1]) * SECOND + int((match[2] or "").ljust(9, "0")) if match else None
-    )
+    return _nanoseconds(text)[0] if match else None
 
 
 def tick(folder: Path) -> str:
@@ -61,22 +59,23 @@ def job_began(given: Given) -> int | None:
 def too_old(given: Given, path: Path, written: int, since: int) -> str:
     """Say why a file is not of this run, or return an empty text."""
     old = "is older than this run"
-    if given.text("STARTED_AT") == JOB and (made := _made(path)) is not None:
-        return old if made < since // SECOND else ""  # some name whole seconds only
     if written < since:
         return old
-    whole = "." not in given.text("STARTED_AT") and given.text("STARTED_AT") != JOB
-    if whole and written // SECOND == since // SECOND:
-        # A caller's own start in whole seconds: both can be true.
-        return (
-            "was written in the second in which the tests began, so nobody can tell "
-            "whether it is of this run. Use the output started-at of the command start"
-        )
-    return ""
+    by_job = given.text("STARTED_AT") == JOB
+    made, exact = _made(path) if by_job else (written, "." in given.text("STARTED_AT"))
+    if made is None or (exact and made >= since) or made // SECOND > since // SECOND:
+        return ""
+    if exact or made // SECOND < since // SECOND:
+        return old
+    # One of the two times is in whole seconds: both can be true.
+    return (
+        "was written in the second in which the tests began, so nobody can tell "
+        "whether it is of this run. Use the output started-at of the command start"
+    )
 
 
-def _made(path: Path) -> float | None:
-    """Return when a report says that it was made, or None.
+def _made(path: Path) -> tuple[int | None, bool]:
+    """Return when a report says that it was made, and whether it names a fraction.
 
     A file that came with the checkout is new on the disk, whatever run it is from.
     pytest's JSON says ``created``, and a JUnit suite has a ``timestamp``. One without
@@ -87,14 +86,19 @@ def _made(path: Path) -> float | None:
         head = stream.read(HEAD)
     if head.lstrip().startswith(b"{"):
         match = _CREATED.search(head)
-        return float(match[1]) if match else None
+        return _nanoseconds(match[1].decode()) if match else (None, True)
     match = _STAMP.search(head)
     try:
         text = match[1].decode("ascii").replace("Z", "+00:00") if match else ""
         found = datetime.fromisoformat(text)
-        if found.tzinfo:
-            return found.timestamp()
-        both = (found, found.replace(tzinfo=timezone.utc))
-        return max(one.timestamp() for one in both)
+        both = [found] if found.tzinfo else [found, found.replace(tzinfo=timezone.utc)]
+        seconds = max(int(one.timestamp()) for one in both)
+        return seconds * SECOND + found.microsecond * 1000, "." in text
     except (ValueError, OverflowError, OSError):
-        return None
+        return None, True
+
+
+def _nanoseconds(text: str) -> tuple[int, bool]:
+    """Return a number of seconds as it is written, and whether it has a fraction."""
+    whole, _, part = text.partition(".")
+    return int(whole) * SECOND + int(part.ljust(9, "0")), bool(part)

@@ -163,7 +163,6 @@ runs:
       shell: bash
       env:
         REPORT_CALL: run-vitest
-        REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
         JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
         RESULTS_V2_OUTPUT: ${{ runner.temp }}/run-vitest/results.v2.json
         RESULTS_RUNNER: run-vitest

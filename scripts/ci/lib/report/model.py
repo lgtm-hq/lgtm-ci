@@ -16,7 +16,6 @@ from typing import Annotated
 from . import figures
 from .declare import (
     COMMIT,
-    DIGEST,
     LONG,
     MAX_COUNT,
     MAX_FILES,
@@ -99,9 +98,8 @@ class Leg:
         Group | None, Say("Kind of group; absent for a job on its own")
     ] = None
     group_name: Annotated[str | None, Say("The group's name", max=SHORT)] = None
-    call_key: Annotated[
-        str | None,
-        Say("Digest of what says which tests a call runs", max=16, pattern=DIGEST),
+    artifact: Annotated[
+        str | None, Say("Name of the artifact the record is uploaded as", max=LONG)
     ] = None
     members: Annotated[
         tuple[str, ...],

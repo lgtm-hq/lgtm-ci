@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -97,3 +98,35 @@ def test_a_start_that_is_no_time_is_a_mistake(tmp_path: Path, started: str) -> N
     flow = run.Workflow(tmp_path)
     given = {"TESTS_FORMAT": "tap", "TESTS_FILES": "out.tap", "STARTED_AT": started}
     assert_that(flow.run("write", RESULTS_V2_OUTPUT="r", **given)).is_equal_to(2)
+
+
+@pytest.mark.parametrize(
+    ("made", "written", "green"),
+    [
+        ("1767000000.1", 1767000000.1, False),  # both eight tenths before the job
+        ("1767000000.95", 1767000000.95, True),
+        ("1767000000.1", 1767000005.0, False),  # a checkout made the old file new
+        ("1767000000", 1767000005.0, False),  # nobody can tell
+        ("1767000001", 1767000005.0, True),
+        ("1766999999", 1767000005.0, False),
+    ],
+)
+def test_a_report_from_before_the_job_in_the_same_second(
+    tmp_path: Path, made: str, written: float, green: bool
+) -> None:
+    """A time is compared as exactly as it is written."""
+    flow = run.Workflow(tmp_path)
+    os.utime(tmp_path / "event.json", (1767000000.9, 1767000000.9))
+    source = run.samples.RUNNERS / "pytest/passed/pytest-report.json"
+    data = json.loads(source.read_text("utf-8"))
+    text = json.dumps(data | {"created": 0}).replace(
+        '"created": 0', f'"created": {made}', 1
+    )
+    (tmp_path / "r.json").write_text(text, encoding="utf-8")
+    os.utime(tmp_path / "r.json", (written, written))
+    given = {"TESTS_FORMAT": "pytest-json", "TESTS_FILES": "r.json", "TOOL": "pytest"}
+    code = flow.run(
+        "write", RESULTS_V2_OUTPUT="o", STARTED_AT="job", STRICT="true", **given
+    )
+    assert_that(code).is_equal_to(0)
+    assert_that(flow.outputs()["passed"]).is_equal_to(str(green).lower())

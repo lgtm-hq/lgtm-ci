@@ -201,18 +201,6 @@ def test_too_many_files_are_refused_not_dropped() -> None:
         shards([shard(name, artifacts=files) for name in THREE])
 
 
-def test_a_conflict_in_a_replaced_attempt_does_not_matter() -> None:
-    """Only the attempt that counts must be clear, in any order."""
-    parts = [
-        shard("1"),
-        shard("1", sample.counted(4)),
-        shard("1", sample.counted(5), attempt=2),
-    ]
-    for order in permutations(parts):
-        jobs = collect(order)
-        assert_that(jobs.records[0].tests.counts.passed).is_equal_to(5)
-
-
 def timed(name: str, start: str | None, clock: str | None = "wall-clock") -> Any:
     """Return a shard that ran for ten seconds."""
     timing = model.Timing(
@@ -311,17 +299,6 @@ def test_shards_of_a_coverage_job_and_without_a_run() -> None:
     )
     assert_that(whole.tests.state).is_equal_to(declare.TestsState.NOT_A_TEST_JOB)
     assert_that(whole.run).is_none()
-
-
-def test_a_rerun_replaces_the_earlier_attempt() -> None:
-    """Only the job that ran again changes, whatever arrives first."""
-    failed = shard("2", sample.failing("t"))
-    again = shard("2", sample.counted(9), attempt=2)
-    for order in permutations([shard("1"), failed, shard("3"), again]):
-        whole = shards(order)
-        assert_that(whole.tests.counts.failed).is_equal_to(0)
-        assert_that(whole.tests.counts.passed).is_equal_to(15)
-        assert_that(whole.run.attempt).is_equal_to(2)
 
 
 def test_matrix_jobs_stay_separate_in_the_expected_order() -> None:
@@ -504,16 +481,17 @@ def test_shards_with_other_choices_are_refused(about: str) -> None:
         shards([plain, replace(replace(plain, leg=two("2", tests).leg), **other)])
 
 
-def test_only_the_latest_shards_must_agree_on_the_tested_commit() -> None:
+def test_shards_must_agree_on_the_tested_commit() -> None:
     """A missing commit cannot hide a conflict between two known commits."""
     first, second = shard("1"), shard("2")
     old = replace(first, run=replace(first.run, tested_commit="a" * 40))
     current = replace(second, run=replace(second.run, tested_commit="b" * 40))
     with pytest.raises(merge.MergeError, match="tested_commit"):
         shards([old, shard("3"), current])
-    retry = replace(first, run=replace(current.run, attempt=2))
-    assert_that(shards([old, retry, current]).run.tested_commit).is_equal_to("b" * 40)
-    assert_that(shards([retry, current, shard("3")]).run.tested_commit).is_none()
+    again = replace(first, run=replace(current.run, attempt=2))
+    whole = shards([again, current])
+    assert_that((whole.run.attempt, whole.run.tested_commit)).is_equal_to((2, "b" * 40))
+    assert_that(shards([again, current, shard("3")]).run.tested_commit).is_none()
 
 
 def test_a_shard_that_cannot_report_retries_keeps_known_failures_and_retries() -> None:

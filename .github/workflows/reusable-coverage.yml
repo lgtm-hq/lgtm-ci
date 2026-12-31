@@ -271,8 +271,6 @@ jobs:
 
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
-      # Tells the records of this call from those of another (#2123).
-      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
       coverage-percent: ${{ steps.test-record.outputs.coverage-percent }}
       badge-url: ${{ steps.badge.outputs.badge-url }}
       passed: ${{ steps.test-record.outputs.passed }}
@@ -878,6 +876,7 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
+          RESULT_NAME: ${{ inputs.coverage-artifact-name }}-results-tests
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: ${{ inputs.comment-title }}
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
@@ -885,8 +884,6 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: coverage
-          REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
-          REPORT_INPUTS: ${{ toJSON(inputs) }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
           RESULTS_RUNNER: collect-coverage
           TOOL: coverage
@@ -908,18 +905,13 @@ jobs:
             | ${{ steps.upload-coverage.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
-          # Not ending in -coverage: a sibling call downloads every such artifact.
-          name: ${{ inputs.coverage-artifact-name }}-results-${{ github.run_attempt }}-${{ job.check_run_id }}-merged
-          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          retention-days: 7
-          if-no-files-found: error
-          # A rerun of this job replaces its own record.
-          overwrite: true
+          name: ${{ steps.test-record.outputs.result-name }}
+          named-by: coverage-artifact-name
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -1054,9 +1046,8 @@ jobs:
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the record this call wrote (#2123).
-      results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-${{ needs.coverage.outputs.call-id }}-*
-      report-call: ${{ needs.coverage.outputs.call-id != '' && 'coverage' || '' }}
-      report-call-id: ${{ needs.coverage.outputs.call-id }}
+      results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-tests{,-name-taken}
+      report-call: coverage
       report-tool: coverage
       job-result: ${{ needs.coverage.result }}
       tooling-ref: ${{ inputs.tooling-ref }}

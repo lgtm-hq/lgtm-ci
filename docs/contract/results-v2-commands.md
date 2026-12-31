@@ -55,10 +55,8 @@ does not depend on it.
 ## Variables of `write` and `report`
 
 - `REPORT_CALL`, needed: the name of this call, such as `artifact-prefix`.
-- `REPORT_CALL_ID`: `<github.run_attempt>-<job.check_run_id>` of a job that each call has once. It
-  tells two calls apart and says in which attempt the call began.
-- `REPORT_INPUTS`, for `write`: `toJSON(inputs)`. A digest of the inputs that say which tests these
-  are goes into the record, so that a call is known again when all jobs run again.
+- `RESULT_NAME`: the name of the artifact the record is uploaded as. The record keeps it, and it is
+  given on as the output `result-name`.
 - `MATRIX_KEY` and `MATRIX_JSON`: the matrix, as `include`, as the key with its values, or as the
   values alone.
   Several keys have commas between them, and `MATRIX_VALUE` their values in the same order. Only
@@ -196,7 +194,7 @@ Without `REPORT_CALL` the report is made of one of these, the first that is give
   or alone.
 
 A record is not used when it is damaged, from another run, commit or call, from a later attempt,
-for other jobs, or there twice with different content. The report says that its job has no usable
+or for other jobs. Of two records for one job none is used. The report says that the job has no usable
 record and why. Where every expected job has one, the damaged artifact gets a row of its own, and
 the run is red.
 
@@ -213,8 +211,7 @@ None of it needs a permission or a request.
 - **Start:** the tool's own, else `STARTED_AT`.
 - **End:** the tool's own, else the time its file was written.
 
-GitHub Enterprise Server has no `job.check_run_id`. The report links the run then, and only the
-name tells two calls apart.
+GitHub Enterprise Server has no `job.check_run_id`. The report links the run then.
 
 These need `actions: read`, which the job that posts does not have, so the report leaves them out:
 
@@ -224,12 +221,10 @@ These need `actions: read`, which the job that posts does not have, so the repor
 
 ## Two calls in one run
 
-Every record holds the name and the id of its call, and `report` refuses a record of another call.
-The id is part of the artifact's name too, so one call cannot replace the files of another. How
-calls are told apart after a re-run is in [Which results count](results-v2-accepted.md).
-
-Without the id only the name and the inputs are left. `write` then says so in the log and names the
-input to set.
+Each needs a name of its own ([the rule](results-v2-accepted.md#the-rule)). The action
+`upload-test-record` uploads a record and fails when its name is taken. The command **`clash`** serves
+it: it compares the record in `MINE` with the one in `THEIRS`, says whether another job has the name
+`RESULT_NAME`, and writes the sentence for the mark into `MARK`. `NAMED_BY` is the input to change.
 
 <!-- End guidance -->
 

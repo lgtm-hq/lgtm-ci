@@ -15,7 +15,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from . import adopt, evidence, github, write
-from .accepted import Accepted, Arrived, accepted
+from .accepted import Arrived, accepted
 from .declare import SHORT, CoverageState, Group, OnEmpty, TestsState, bounded
 from .given import Given, Misuse
 from .measured import Coverage, Tool
@@ -43,7 +43,7 @@ def entries(given: Given) -> Found:
     if given.text("REPORT_CALL"):
         found = accepted(given, given.jobs())
         tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
-        return _together(given, found.calls[0], found.problems, tool)
+        return together(given, found.calls[0], found.problems, tool)
     if given.text("JOB_RESULT") == "unknown":
         given = Given({**given.env, "JOB_RESULT": ""})
     if not given.text("RESULTS_DIR"):
@@ -52,7 +52,7 @@ def entries(given: Given) -> Found:
     if found.audits:
         found.problems |= dict.fromkeys(found.audits, "an audit is no test run")
     if len(found.calls) > 1:
-        names = [repr(call_name(call)) for call in found.calls]
+        names = [repr(call.name) for call in found.calls]
         raise Misuse(
             f"these are records of {len(names)} calls ({', '.join(names[:5])}); narrow "
             "results-artifact-pattern so that it names the artifacts of one"
@@ -61,35 +61,10 @@ def entries(given: Given) -> Found:
         refused = _listed(found.problems)
         nothing = adopt.nothing(given, _why(refused))
         return (Entry(nothing, adopt.ended(given)),), None, refused
-    (call,) = found.calls
-    rows, overall, refused = _together(given, call, found.problems)
-    extra = sum(row.name in found.problems for row in rows)
-    # What cannot be used has a row already, and may be the one that is missing.
-    lost = adopt.lost(given, len(rows) - extra, "results-artifact-pattern")[extra:]
-    if lost and overall is None:
-        overall = adopt.ended(given)
-    rows += tuple(Entry(None, None, f"record {number}") for number in lost)
-    return rows, overall, refused
+    return together(given, found.calls[0], found.problems)
 
 
-def call_name(call: Arrived) -> str:
-    """Return the name of a call without its id."""
-    return ((call.jobs and call.jobs.group_name) or "").partition("#")[0]
-
-
-def judged_calls(
-    given: Given,
-) -> tuple[list[tuple[tuple[Entry, ...], Job | None]], Accepted]:
-    """Return the entries of each call whose records count, and all that was found.
-
-    A pattern of the required check may name the records of several calls; each is
-    judged with the jobs its records expect.
-    """
-    found = accepted(given)
-    return [_together(given, call, {})[:2] for call in found.calls], found
-
-
-def _together(
+def together(
     given: Given, call: Arrived, problems: Mapping[str, str], tool: Tool | None = None
 ) -> Found:
     """Return the entries of the jobs of one call; its workflow names the ``tool``.
@@ -101,7 +76,9 @@ def _together(
     jobs, records = call.jobs, call.records
     ended, overall = _ended(given, jobs)
     names = jobs.members or (jobs.leg_id,)
-    refused = [*call.refused, *_listed(problems)]
+    if call.refused:
+        problems = {call.name or "the call": "; ".join(call.refused), **problems}
+    refused = _listed(problems)
     nothing = Record(
         schema="results.v2",
         source=STAND_IN,
@@ -112,24 +89,21 @@ def _together(
         coverage=Coverage(state=CoverageState.NOT_REQUESTED),
     )
     whole_call = all(name in records for name in names)
-    rows: tuple[Entry, ...]
     if jobs.group is Group.SHARDS:
-        rows = (_shards(given, call, nothing, overall, standalone=tool is None),)
-    else:
-        if given.flag("COVERAGE"):
-            raise Misuse(
-                "only shards have coverage to merge; other jobs judge their own"
-            )
-        if given.text("SHARD_KEY"):
-            names, records, ended = rows_of(given, jobs, records, ended)
-            jobs = replace(jobs, leg_id=names[0], members=names)
-        stand_in = {
-            name: replace(nothing, leg=replace(jobs, leg_id=name))
-            for name in names
-            if refused and name not in records
-        }
-        found = {**stand_in, **records}
-        rows = tuple(Entry(found.get(name), ended.get(name), name) for name in names)
+        call.refused = refused
+        return (_shards(given, call, nothing, overall, tool is None),), overall, refused
+    if given.flag("COVERAGE"):
+        raise Misuse("only shards have coverage to merge; other jobs judge their own")
+    if given.text("SHARD_KEY"):
+        names, records, ended = rows_of(given, jobs, records, ended)
+        jobs = replace(jobs, leg_id=names[0], members=names)
+    stand_in = {
+        name: replace(nothing, leg=replace(jobs, leg_id=name))
+        for name in names
+        if refused and name not in records
+    }
+    found = {**stand_in, **records}
+    rows = tuple(Entry(found.get(name), ended.get(name), name) for name in names)
     if whole_call:
         rows += tuple(
             Entry(
@@ -147,16 +121,9 @@ def _together(
 
 
 def _shards(
-    given: Given,
-    call: Arrived,
-    nothing: Record,
-    overall: Job | None,
-    *,
-    standalone: bool,
+    given: Given, call: Arrived, nothing: Record, overall: Job | None, standalone: bool
 ) -> Entry:
     """Return the one entry of all shards; from here on it is the record of one job."""
-    name = call_name(call)
-    own = nothing.leg.group_name if nothing.leg else None
     if standalone and any(
         record.coverage.state is not CoverageState.NOT_REQUESTED
         for record in call.records.values()
@@ -164,16 +131,27 @@ def _shards(
         # The caller's thresholds are for all shards together, and no shard knows them.
         why = (
             "These are the records of single shards, and their coverage is judged only "
-            f"together. Name the artifact of the whole run, such as {name}-results-*"
+            f"together. Name the result of the whole run, such as {call.name}-results-*"
         )
         tests = Tests(state=TestsState.UNREADABLE, reason=bounded(why)[0])
         found: Record | None = replace(nothing, tests=tests)
     else:
         found = whole(given, call, nothing)
     if found:
-        key = next((r.leg.call_key for r in call.records.values() if r.leg), None)
-        found = replace(found, leg=Leg(leg_id=name, group_name=own, call_key=key))
-    return Entry(found, overall, name)
+        artifact = given.text("RESULT_NAME") or None
+        leg = Leg(leg_id=call.name, group_name=call.name, artifact=artifact)
+        found = replace(found, leg=leg, tests=_with_reasons(found.tests, call.refused))
+    return Entry(found, overall, call.name)
+
+
+def _with_reasons(tests: Tests, refused: list[str]) -> Tests:
+    """Return the tests of all shards as not whole when anything was refused."""
+    if not refused:
+        return tests
+    known = (TestsState.COUNTED, TestsState.NONE_FOUND)
+    reason = bounded("; ".join([tests.reason or "", *refused]).lstrip("; "))[0]
+    state = TestsState.PARTIAL if tests.state in known else tests.state
+    return replace(tests, state=state, reason=reason)
 
 
 def alone(given: Given) -> list[Record]:
@@ -309,7 +287,4 @@ def whole(given: Given, arrived: Arrived, nothing: Record) -> Record | None:
         run = replace(nothing.run, tested_commit=None) if nothing.run else None
         return replace(nothing, run=run, leg=None, tests=tests, coverage=coverage)
     found = replace(found, coverage=evidence.marked(given, found.coverage))
-    if found.tests.reason and arrived.refused:
-        reason = "; ".join([found.tests.reason, *arrived.refused[:MOST_NAMED]])
-        found = replace(found, tests=replace(found.tests, reason=bounded(reason)[0]))
     return found
