@@ -417,7 +417,13 @@ class Scene:
         target.mkdir(parents=True)
         for path in there:
             if path.is_dir():
-                shutil.copytree(path, target, dirs_exist_ok=True)
+                # GitHub's upload leaves hidden files out unless it is told otherwise.
+                shutil.copytree(
+                    path,
+                    target,
+                    dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(".*"),
+                )
             else:
                 shutil.copy2(path, target / path.name)
         self.store.upload(name, target, overwrite=options.get("overwrite") == "true")
