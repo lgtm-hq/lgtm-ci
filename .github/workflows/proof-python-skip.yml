@@ -1,23 +1,47 @@
 ---
-# Part of #1297: source contracts only; hosted acceptance remains open.
+# Part of #1297. The four calls run a pinned, old reusable-test-python.yml
+# (v0.83.12). Since #2088 they no longer run on pull requests: the tests below
+# hold each guarantee against the current workflow in the normal CI tests.
+#
+# Tests without a file name are in
+# tests/python/test_reusable_test_python_pipeline_skip.py.
+#
+# Guarantee with pipeline-skip on         | Test
+# ----------------------------------------|-----------------------------------------
+# Checks kept: single, matrix, empty and  | test_skip_keeps_every_required_check
+#   commas-only version lists             |
+# A skip installs and tests nothing       | test_skip_runs_only_the_lightweight_step
+# A real test failure stays failing       | test_real_pytest_failure_fails_the_leg,
+#                                         | test_unsuccessful_job_fails_the_required_check
+# A cancelled run reports no pass         | test_unsuccessful_job_fails_the_required_check,
+#                                         | test_unsuccessful_leg_never_reports_passed
+# Pushes (and merge_group) run everything | test_other_events_run_everything
+# Draft outputs are empty                 | test_draft_runs_nothing_and_exports_nothing
+# Explicit draft override                 | test_draft_override_starts_every_check
+# Unknown egress preset is rejected       | test_skip_still_rejects_an_unknown_egress_preset
+# Triggers of this workflow               | test_workflow_and_fixture_contracts in
+#                                         | tests/python/test_python_skip_proof.py
+#
+# What a push run still proves: GitHub starts all four version shapes of the
+# pinned workflow, ignores pipeline-skip outside pull requests, runs the real
+# tests and delivers the outputs. A merge_group run would prove the same for the
+# merge queue, but none of this workflow was ever recorded: main has no merge
+# queue rule (checked 2026-12-31), so that hosted proof is not obtainable now.
+#
+# What only a hosted pull request run can show: the check names GitHub reports
+# for a skipped call, and a draft's skipped jobs. For the pinned workflow, run
+# 52924512870 (pull_request, 2026-12-31) recorded the names of all four shapes
+# with "Pipeline skip" run and "Run pytest" skipped. No hosted draft run, and no
+# hosted skip of the current workflow, is recorded here. The tests above read and
+# run its source; they do not replace that.
 name: Python Skip Proof
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   merge_group:
 permissions: {}
-# Caller-owned supersession, copied from ci.yml (#1352): a first PR attempt
-# cancels the superseded one; every other run and re-run attempt keeps a group
-# of its own.
-concurrency:
-  group: >-
-    proof-python-skip-caller-${{ github.workflow_ref }}-${{ github.event_name }}-${{
-    github.event_name == 'pull_request' && github.run_attempt == '1'
-    && github.event.pull_request.number || github.run_id }}-${{
-    github.event_name == 'pull_request' && github.run_attempt == '1' && 'pr' || github.run_attempt }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
+# No concurrency group: only pull request runs supersede each other (#1352), and
+# each push or merge_group run must finish.
 jobs:
   single:
     name: Proof Python Single
@@ -465,12 +489,11 @@ jobs:
         env:
           PROOF_NEEDS: ${{ toJSON(needs) }}
           PROOF_EVENT: ${{ github.event_name }}
-          PROOF_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PROOF_HEAD: ${{ github.sha }}
           PROOF_SHA: ${{ github.sha }}
           PROOF_REF: ${{ github.ref }}
           PROOF_RUN_ID: ${{ github.run_id }}
           PROOF_ATTEMPT: ${{ github.run_attempt }}
-          PROOF_DRAFT: ${{ github.event.pull_request.draft || false }}
           PROOF_CASE: positive
         run: python3 scripts/ci/actions/python-skip-proof-observe.py
       - name: Preserve observation even after assertion failure
