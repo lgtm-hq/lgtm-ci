@@ -104,8 +104,9 @@ name: Reusable Node.js Custom Test Workflow
 
 @@ publish-test-summary-description
         description: >-
-          Publish or update the test summary comment on the pull request for this workflow run (rich
-          coverage table per matrix cell when coverage is enabled)
+          Publish or update the test summary comment on the pull request: the counts,
+          what failed and, when it is measured, the coverage
+          of every version
 
 @@ comment-marker-default
         default: "node-coverage-report"
@@ -128,7 +129,7 @@ name: Reusable Node.js Custom Test Workflow
   test:
 
 @@ test-job-outputs
-      passed: ${{ steps.test-record.outputs.passed == 'true' }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
 
 @@ run-tests
       - name: Note when the tests begin
@@ -164,6 +165,8 @@ name: Reusable Node.js Custom Test Workflow
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.node-version }}
@@ -220,6 +223,7 @@ name: Reusable Node.js Custom Test Workflow
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           TOOL: ${{ inputs.test-tool }}
           MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}

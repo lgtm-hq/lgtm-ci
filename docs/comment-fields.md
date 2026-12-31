@@ -154,10 +154,10 @@ Each of these also raises one `::warning`. None of them fails the step.
 ## Where the block goes
 
 The poster (`scripts/ci/actions/post-pr-comment.sh`) inserts the block, so
-every comment gets it: the test summary, the prebuilt and rich-coverage
-summaries, quality, security, file breakdown, artifact previews and reports
-(`raw` ones included), link check, validate and the semantic PR title failure
-comment.
+every comment gets it: the test summary, a summary the caller wrote, quality,
+security, file breakdown, artifact previews and reports (`raw` ones included),
+link check, validate and the semantic PR title failure comment. The page of the
+run shows the same rows for tests and coverage.
 
 - The block sits directly under the body's first heading: the first line that
   is not blank and not a one-line HTML comment, when it is a `#` to `######`

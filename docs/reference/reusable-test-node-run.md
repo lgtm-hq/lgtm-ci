@@ -38,7 +38,7 @@
 - `upload-build-artifact` (boolean, optional, default `false`) — Upload a build artifact after the pre-test command
 - `build-artifact-path` (string, optional, default `"dist"`) — Path to upload when upload-build-artifact is true
 - `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
-- `publish-test-summary` (boolean, optional, default `true`) — Stage the PR test summary's coverage payload (pull\_request runs, single-version, coverage on) and, in reusable-test-node.yml, publish or update the comment (rich coverage table when coverage is enabled). The read-only variant has no publish job and does not reject a node-versions matrix for this input.
+- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version. The read-only variant has no publish job and ignores it.
 - `job-name` (string, optional, default `"Node.js Tests"`) — GitHub check name for the test job
 - `coverage-summary-file` (string, optional, default `"coverage/coverage-summary.json"`) — Coverage summary path relative to working-directory for the coverage test summary comments (Istanbul JSON)
 - `draft-pr-skip` (boolean, optional, default `true`) — Skip jobs on draft pull requests

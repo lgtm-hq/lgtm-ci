@@ -58,6 +58,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/github/output.sh
 source "${SCRIPT_DIR}/../lib/github/output.sh"
+# shellcheck source=../lib/github/host.sh
+source "${SCRIPT_DIR}/../lib/github/host.sh"
 # shellcheck source=../lib/github/summary.sh
 source "${SCRIPT_DIR}/../lib/github/summary.sh"
 # shellcheck source=../lib/github/comment_body_file.sh

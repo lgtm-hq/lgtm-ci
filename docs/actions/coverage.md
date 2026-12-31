@@ -16,6 +16,7 @@ Aggregate coverage from multiple sources and formats.
     input-format: "auto" # 'auto', 'istanbul', 'coverage-py', 'lcov'
     output-format: "" # '' (same as input, default), 'json', 'lcov', 'cobertura'
     merge-strategy: "union" # 'union', 'intersection'
+    job-summary: "true" # 'false' when the caller writes the report of the run
 ```
 
 **Outputs:** `merged-coverage-file`, `coverage-percent`, `lines-coverage`,

@@ -48,19 +48,29 @@ def empty(flat: Path) -> int:
 
 
 def replaced(flat: Path, separate: Path) -> list[str]:
-    """Return the files that are not in the flat folder as they were uploaded."""
-    lost = []
-    for path in sorted(separate.rglob("*")):
-        if path.is_dir():
-            continue
-        name = path.relative_to(separate)
-        places = [flat / name, flat.joinpath(*name.parts[1:])]
-        if not any(
-            place.is_file() and filecmp.cmp(path, place, shallow=False)
-            for place in places
-        ):
-            lost.append(name.as_posix())
-    return lost
+    """Return the files that are not in the flat folder as they were uploaded.
+
+    A single artifact lies in ``separate`` without a folder of its own. Which of the
+    two layouts it is holds for the whole download: a copy of one file somewhere else
+    must not stand in for the one that was replaced.
+    """
+    names = [
+        path.relative_to(separate)
+        for path in sorted(separate.rglob("*"))
+        if not path.is_dir()
+    ]
+
+    def missed(depth: int) -> list[str]:
+        """Return what is not there when ``depth`` folders are taken off."""
+        return [
+            name.as_posix()
+            for name in names
+            if not (place := flat.joinpath(*name.parts[depth:])).is_file()
+            or not filecmp.cmp(separate / name, place, shallow=False)
+        ]
+
+    several = missed(1)
+    return several if several and missed(0) else []
 
 
 def check(flat: Path, separate: Path) -> int:

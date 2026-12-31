@@ -13,8 +13,7 @@ readonly _LGTM_CI_TESTING_PARSE_LOADED=1
 _LGTM_CI_TESTING_PARSE_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 
 # Source all parse sub-modules
-# results.v1 contract builder (#1080): every parser's *_results_v1 wrapper
-# hands its counts to results_v1_build.
+# results.v1 contract builder (#1080), for the audits.
 # shellcheck source=./results.sh
 source "$_LGTM_CI_TESTING_PARSE_DIR/results.sh"
 

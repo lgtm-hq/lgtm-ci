@@ -40,7 +40,7 @@
 - `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for Model B Pages bundling
 - `pages-coverage-artifact-name` (string, optional, default `"rust-coverage-html"`) — Artifact name for flat Rust HTML coverage upload
 - `pages-coverage-upload-on` (string, optional, default `"push-main"`) — When to upload flat Rust HTML coverage (v1: push-main only)
-- `publish-test-summary` (boolean, optional, default `true`) — Stage the PR test summary's LCOV payload (pull\_request runs, single toolchain, coverage on) and, in reusable-rust-test.yml, publish or update the comment (rich coverage table when coverage is enabled, otherwise test pass/fail totals). The read-only variant has no publish job and does not reject a rust-toolchains matrix for this input.
+- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version. The read-only variant has no publish job and ignores it
 - `comment-marker` (string, optional, default `"rust-test-results"`) — Upsert marker for the Rust test summary comment
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)

@@ -175,6 +175,7 @@ class Scene:
         """Run the workflow that posts with these inputs."""
         self.jobs += 1
         context = dict(base.PULL_REQUEST) | {"job.workflow_sha": "abc"} | dict(inputs)
+        context["github.run_attempt"] = self.context["github.run_attempt"]
         self._environment(base.load(base.PUBLISHER), context)
         job = base.load(base.PUBLISHER)["jobs"]["publish-test-summary"]
         self._environment(job, context)
@@ -348,6 +349,7 @@ class Scene:
             "RUNNER_TEMP": str(temp),
             SHORT: str(temp / "page.md"),
             "SCRIPTS_DIR": str(base.PROJECT_ROOT / "scripts"),
+            "GITHUB_RUN_ATTEMPT": str(self.context["github.run_attempt"]),
         }
         os.utime(given["GITHUB_EVENT_PATH"], (STAMPED, STAMPED))
         found = subprocess.run(

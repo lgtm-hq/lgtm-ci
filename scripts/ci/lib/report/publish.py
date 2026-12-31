@@ -2,173 +2,186 @@
 """``report``: the records of all jobs of a call to the text of its comment (#2123).
 
 Which jobs there are, how each ended and where the report is posted comes from the
-workflow, never from a record. A record that is damaged, of another run or call, or
-there twice is not used. Its job then says that no record arrived, and why.
+workflow, never from a record. Which records count is said in ``accepted.py``. A job
+without one says that none arrived, and why.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
-from . import adopt, evidence, github, rows, write
-from .codec import MAX_BYTES, RecordError, loads
-from .declare import CoverageState, Group, OnEmpty, TestsState, bounded
-from .folders import Folders
-from .given import OWN_NAME, Given, Misuse
+from . import adopt, evidence, github, write
+from .accepted import Accepted, Arrived, accepted
+from .declare import SHORT, CoverageState, Group, OnEmpty, TestsState, bounded
+from .given import Given, Misuse
 from .measured import Coverage, Tool
 from .merge import MergeError, collect, combine
-from .model import Leg, Record, Run, Source
+from .model import Leg, Record, Source
+from .rows import together as rows_of
 from .table import Job
 from .tested import Tests
 from .view import Entry, Options
 
-RECORD, RAW = "results.v2.json", "coverage"
+RAW = "coverage"
 STAND_IN = Source(runner="report", version="unknown")  # no job wrote such a record
 MOST_NAMED = 5
-ELSEWHERE = "it is from another run or commit"
 
 
-@dataclass
-class Arrived:
-    """The records that can be used, and why others cannot."""
-
-    records: dict[str, Record] = field(default_factory=dict)
-    folders: dict[str, Path] = field(default_factory=dict)
-    refused: list[str] = field(default_factory=list)
+Found = tuple[tuple[Entry, ...], Job | None, list[str]]
 
 
-def entries(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
+def entries(given: Given) -> Found:
     """Return one entry for each expected job, how all ended, and what was refused.
 
     A caller of its own does not say which jobs there are. The records do then, or
     they are made from its files or numbers.
     """
-    if not given.text("REPORT_CALL"):
-        return _others(given)
-    folder = given.root / given.need("RESULTS_DIR", "the folder with the records")
-    tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
-    return _together(given, given.jobs(), tool, folder)
-
-
-def _others(given: Given) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
-    """Return the entries of a caller that is no workflow of this library."""
-    known = given.text("JOB_RESULT") != "unknown"
-    if not known:
+    if given.text("REPORT_CALL"):
+        found = accepted(given, given.jobs())
+        tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
+        return _together(given, found.calls[0], found.problems, tool)
+    if given.text("JOB_RESULT") == "unknown":
         given = Given({**given.env, "JOB_RESULT": ""})
     if not given.text("RESULTS_DIR"):
         return adopt.entries(given)
-    folder = given.root / given.text("RESULTS_DIR")
-    records, refused = _all(given, folder)
-    if not records:
+    found = accepted(given)
+    if found.audits:
+        found.problems |= dict.fromkeys(found.audits, "an audit is no test run")
+    if len(found.calls) > 1:
+        names = [repr(call_name(call)) for call in found.calls]
+        raise Misuse(
+            f"these are records of {len(names)} calls ({', '.join(names[:5])}); narrow "
+            "results-artifact-pattern so that it names the artifacts of one"
+        )
+    if not found.calls:
+        refused = _listed(found.problems)
         nothing = adopt.nothing(given, _why(refused))
         return (Entry(nothing, adopt.ended(given)),), None, refused
-    jobs, tool = adopt.jobs_of(records), next(iter(records.values())).tool
-    found, overall, more = _together(given, jobs, Tool(name=tool.name), folder)
-    lost = adopt.lost(given, len(records), "results-artifact-pattern")
+    (call,) = found.calls
+    rows, overall, refused = _together(given, call, found.problems)
+    extra = sum(row.name in found.problems for row in rows)
+    # What cannot be used has a row already, and may be the one that is missing.
+    lost = adopt.lost(given, len(rows) - extra, "results-artifact-pattern")[extra:]
     if lost and overall is None:
         overall = adopt.ended(given)
-    found += tuple(Entry(None, None, f"record {number}") for number in lost)
-    return found, overall, [*refused, *more]
+    rows += tuple(Entry(None, None, f"record {number}") for number in lost)
+    return rows, overall, refused
 
 
-def _all(given: Given, folder: Path) -> tuple[dict[str, Record], list[str]]:
-    """Return every record of this run in a folder, and why others are none."""
-    run = github.run(given)
-    records, refused = {}, []
-    for path in sorted(folder.rglob(RECORD)):
-        found = _loaded(path, Folders(given))
-        if isinstance(found, Record) and found.leg and _here(found, run):
-            records[str(path)] = found
-        else:
-            why = found if isinstance(found, str) else ELSEWHERE
-            refused.append(f"{path.relative_to(folder).as_posix()}: {why}")
-    return records, refused
+def call_name(call: Arrived) -> str:
+    """Return the name of a call without its id."""
+    return ((call.jobs and call.jobs.group_name) or "").partition("#")[0]
 
 
-def every_call(
+def judged_calls(
     given: Given,
-) -> tuple[list[tuple[tuple[Entry, ...], Job | None]], list[str]]:
-    """Return the entries of each call whose records lie in ``RESULTS_DIR``.
+) -> tuple[list[tuple[tuple[Entry, ...], Job | None]], Accepted]:
+    """Return the entries of each call whose records count, and all that was found.
 
     A pattern of the required check may name the records of several calls; each is
-    judged with the jobs it expects itself.
+    judged with the jobs its records expect.
     """
-    folder = given.root / given.need("RESULTS_DIR", "the folder with the records")
-    records, refused = _all(given, folder)
-    calls: dict[str, dict[str, Record]] = {}
-    for path, record in records.items():
-        name = (record.leg.group_name if record.leg else None) or ""
-        calls.setdefault(name, {})[path] = record
-    found = []
-    for own in calls.values():
-        tool = Tool(name=next(iter(own.values())).tool.name)
-        jobs, overall, _ = _together(given, adopt.jobs_of(own), tool, folder)
-        found.append((jobs, overall))
-    return found, refused
+    found = accepted(given)
+    return [_together(given, call, {})[:2] for call in found.calls], found
 
 
 def _together(
-    given: Given, jobs: Leg, tool: Tool, folder: Path
-) -> tuple[tuple[Entry, ...], Job | None, list[str]]:
-    """Return the entries of the jobs that belong together."""
-    run = github.run(given)
+    given: Given, call: Arrived, problems: Mapping[str, str], tool: Tool | None = None
+) -> Found:
+    """Return the entries of the jobs of one call; its workflow names the ``tool``.
+
+    A problem that no missing job explains gets a row of its own.
+    """
+    if call.jobs is None:
+        raise Misuse("a call without jobs")
+    jobs, records = call.jobs, call.records
     ended, overall = _ended(given, jobs)
-    arrived = _arrived(folder, jobs, run, Folders(given))
     names = jobs.members or (jobs.leg_id,)
-    lost = [name for name in names if name not in arrived.records]
+    refused = [*call.refused, *_listed(problems)]
     nothing = Record(
         schema="results.v2",
         source=STAND_IN,
-        tool=tool,
-        run=run,
+        tool=tool or Tool(name=call.tool),
+        run=github.run(given),
         leg=jobs,
-        tests=Tests(state=TestsState.MISSING, reason=_why(arrived.refused)),
+        tests=Tests(state=TestsState.MISSING, reason=_why(refused)),
         coverage=Coverage(state=CoverageState.NOT_REQUESTED),
     )
+    whole_call = all(name in records for name in names)
+    rows: tuple[Entry, ...]
     if jobs.group is Group.SHARDS:
-        whole_run = whole(given, arrived, nothing)
-        if whole_run:  # from here on it is the record of one job
-            whole_run = replace(
-                whole_run,
-                leg=Leg(
-                    leg_id=given.need("REPORT_CALL", "it"), group_name=given.call()
-                ),
+        rows = (_shards(given, call, nothing, overall, standalone=tool is None),)
+    else:
+        if given.flag("COVERAGE"):
+            raise Misuse(
+                "only shards have coverage to merge; other jobs judge their own"
             )
-        return (
-            (Entry(whole_run, overall, given.text("REPORT_CALL")),),
-            overall,
-            arrived.refused,
+        if given.text("SHARD_KEY"):
+            names, records, ended = rows_of(given, jobs, records, ended)
+            jobs = replace(jobs, leg_id=names[0], members=names)
+        stand_in = {
+            name: replace(nothing, leg=replace(jobs, leg_id=name))
+            for name in names
+            if refused and name not in records
+        }
+        found = {**stand_in, **records}
+        rows = tuple(Entry(found.get(name), ended.get(name), name) for name in names)
+    if whole_call:
+        rows += tuple(
+            Entry(
+                replace(
+                    nothing,
+                    leg=Leg(leg_id=bounded(name, SHORT)[0]),
+                    tests=replace(nothing.tests, reason=bounded(why)[0]),
+                ),
+                None,
+                name,
+            )
+            for name, why in problems.items()
         )
-    if given.flag("COVERAGE"):
-        raise Misuse("only shards have coverage to merge; other jobs judge their own")
-    records = arrived.records
-    if given.text("SHARD_KEY"):
-        names, records = rows.together(given, jobs, records)
-        jobs = replace(jobs, leg_id=names[0], members=names)
-        lost = [name for name in names if name not in records]
-    stand_in = {
-        name: replace(nothing, leg=replace(jobs, leg_id=name))
-        for name in lost
-        if arrived.refused
-    }
-    found = {**stand_in, **records}
-    return (
-        tuple(Entry(found.get(name), ended.get(name), name) for name in names),
-        overall,
-        arrived.refused,
-    )
+    return rows, overall, refused
+
+
+def _shards(
+    given: Given,
+    call: Arrived,
+    nothing: Record,
+    overall: Job | None,
+    *,
+    standalone: bool,
+) -> Entry:
+    """Return the one entry of all shards; from here on it is the record of one job."""
+    name = call_name(call)
+    own = nothing.leg.group_name if nothing.leg else None
+    if standalone and any(
+        record.coverage.state is not CoverageState.NOT_REQUESTED
+        for record in call.records.values()
+    ):
+        # The caller's thresholds are for all shards together, and no shard knows them.
+        why = (
+            "These are the records of single shards, and their coverage is judged only "
+            f"together. Name the artifact of the whole run, such as {name}-results-*"
+        )
+        tests = Tests(state=TestsState.UNREADABLE, reason=bounded(why)[0])
+        found: Record | None = replace(nothing, tests=tests)
+    else:
+        found = whole(given, call, nothing)
+    if found:
+        key = next((r.leg.call_key for r in call.records.values() if r.leg), None)
+        found = replace(found, leg=Leg(leg_id=name, group_name=own, call_key=key))
+    return Entry(found, overall, name)
 
 
 def alone(given: Given) -> list[Record]:
     """Return the record of every single job of a matrix, also of each shard."""
     if not given.text("SHARD_KEY"):
         return []
-    jobs, folder = given.jobs(), given.root / given.text("RESULTS_DIR")
-    records = _arrived(folder, jobs, github.run(given), Folders(given)).records
+    jobs = given.jobs()
+    records = accepted(given, jobs).calls[0].records
     return [records[name] for name in jobs.members if name in records]
 
 
@@ -205,83 +218,9 @@ def _ended(given: Given, jobs: Leg) -> tuple[Mapping[str, Job], Job | None]:
     return ended, None
 
 
-def _arrived(folder: Path, jobs: Leg, run: Run, folders: Folders) -> Arrived:
-    """Read every record in a folder and keep the latest of each expected job."""
-    arrived, twice = Arrived(), set()
-    for path in sorted(folder.rglob(RECORD)):
-        found = _loaded(path, folders)
-        wrong = found if isinstance(found, str) else _foreign(found, jobs, run)
-        if wrong or isinstance(found, str) or found.leg is None or found.run is None:
-            arrived.refused.append(f"{path.relative_to(folder).as_posix()}: {wrong}")
-            continue
-        name, attempt = found.leg.leg_id, found.run.attempt
-        known = arrived.records.get(name)
-        before = known.run.attempt if known and known.run else 0
-        if attempt == before and found != known:
-            twice.add((name, attempt))
-        if attempt > before:
-            arrived.records[name] = found
-            arrived.folders[name] = path.parent
-    for name, attempt in sorted(twice):
-        latest = arrived.records[name].run
-        if latest and latest.attempt == attempt:
-            del arrived.records[name]
-            arrived.refused.append(
-                f"two different records for {name!r} in attempt {attempt}"
-            )
-    return arrived
-
-
-def _loaded(path: Path, folders: Folders) -> Record | str:
-    """Return a record, or why its file holds none."""
-    try:
-        if path.stat().st_size > MAX_BYTES:
-            return f"the record is larger than {MAX_BYTES} bytes"
-        return folders.clean(loads(path.read_bytes()))
-    except OSError as error:
-        return error.strerror or "it cannot be read"
-    except RecordError as error:
-        return str(error)
-
-
-def _here(found: Record, run: Run, *, shards: bool = False) -> bool:
-    """Tell whether a record is from this run and these commits.
-
-    In a pull request the tested commit is a merge, so one head can have several.
-    """
-    # Compare shard commits together after choosing the latest attempts.
-    same: tuple[str, ...] = ("id", "server_url", "repository", "head_commit")
-    if not shards:
-        same += ("tested_commit",)
-    own = found.run
-    return own is not None and all(
-        getattr(own, name) == getattr(run, name) for name in same
-    )
-
-
-def _foreign(found: Record, jobs: Leg, run: Run) -> str:
-    """Say why a record is not one of this call, or return an empty text."""
-    own, leg = found.run, found.leg
-    if own is None or leg is None:
-        return "it does not say which job it is from"
-    theirs = (leg.group_name or "").partition("#")[0]
-    checks = (
-        (not _here(found, run, shards=jobs.group is Group.SHARDS), ELSEWHERE),
-        (own.attempt > run.attempt, "it is from a later attempt"),
-        (
-            leg.group_name != jobs.group_name,
-            f"it is from another call, named {theirs!r}. {OWN_NAME}",
-        ),
-        (
-            (leg.group, leg.key, leg.members) != (jobs.group, jobs.key, jobs.members),
-            "it was written for other jobs than this report expects",
-        ),
-        (
-            leg.leg_id not in (jobs.members or (jobs.leg_id,)),
-            f"it is from the job {leg.leg_id!r}, which this report does not expect",
-        ),
-    )
-    return next((why for wrong, why in checks if wrong), "")
+def _listed(problems: Mapping[str, str]) -> list[str]:
+    """Return each problem as one text."""
+    return [f"{name}: {why}" for name, why in problems.items()]
 
 
 def _why(refused: list[str]) -> str:

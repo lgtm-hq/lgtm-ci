@@ -7,7 +7,6 @@ the job fail, and an old file is never taken for one of this run.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -15,6 +14,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import TypeVar
 
+from . import fresh
 from .declare import CoverageState, MetricName, OnEmpty, Phase, TestsState, bounded
 from .folders import Folders
 from .given import Given, Misuse
@@ -27,10 +27,6 @@ from .tested import Tests
 Part = TypeVar("Part")
 OUTCOMES = ("success", "failure", "cancelled", "skipped", "")
 MOST_LOST = 3
-HEAD = 65_536
-_CREATED = re.compile(rb'"created":\s*([0-9]{9,11}(?:\.[0-9]{1,9})?)')
-_STAMP = re.compile(rb'<testsuite\b[^>]*?\stimestamp="([^"]{10,40})"')
-JOB = "job"  # as STARTED_AT
 # What a reader could stumble over; a new kind of file must not stop the job.
 UNFORESEEN = (
     ArithmeticError,
@@ -76,36 +72,26 @@ def steps(given: Given) -> list[tuple[Phase, str, str]]:
     return [(Phase(phase), name, outcome) for phase, name, outcome in rows]
 
 
-def began(given: Given) -> tuple[float, str]:
+def began(given: Given) -> tuple[int, str]:
     """Return when the tests began, or why no file can be theirs.
 
-    ``STARTED_AT`` is that time in whole seconds since 1970. A file from before is
+    ``STARTED_AT`` is that time in seconds since 1970. A file from before is
     left over from another run, as on a runner that keeps its workspace. Without the
     time nobody knows which run a file is from. ``job`` stands for the time the job
     began, for a caller who does not know when its own step ran the tests.
+    The result is in nanoseconds, as the file system has them.
     """
     ran = [outcome for phase, _, outcome in steps(given) if phase is Phase.TESTS]
     if ran and not given.text("EXIT_CODE") and set(ran) <= {"skipped", ""}:
         return 0, "the tests did not start"
-    if given.text("STARTED_AT") == JOB:
-        started = _job_began(given)
-    else:
-        started = given.whole("STARTED_AT", 10**11, least=1)
+    by_job = given.text("STARTED_AT") == fresh.JOB
+    started = fresh.job_began(given) if by_job else fresh.moment_of(given)
     if started is None:
         return 0, "the time the tests started is not known"
     return started, ""
 
 
-def _job_began(given: Given) -> int | None:
-    """Return when the job began: the runner writes the event's file before any step."""
-    path = Path(given.text("GITHUB_EVENT_PATH"))  # not set, it would be this folder
-    try:
-        return int(path.stat().st_mtime) if path.is_file() else None
-    except OSError:
-        return None
-
-
-def find(given: Given, name: str, since: float = 0, unknown: str = "") -> Found:
+def find(given: Given, name: str, since: int = 0, unknown: str = "") -> Found:
     """Return the content of the files a variable names.
 
     Args:
@@ -159,13 +145,13 @@ def _unread(given: Given, lines: list[list[str]], why: str) -> Found:
 
 def _mixed(stale: list[str], files: dict[Path, tuple[str, bytes, float]]) -> str:
     """Name both sets and keep the remedy visible even for long lists."""
-    fresh = ", ".join(shown for shown, *_ in files.values())
+    current = ", ".join(shown for shown, *_ in files.values())
     advice = "Clean the folder before the run"
-    return bounded(f"{advice}. {'; '.join(stale)}. Cannot report only {fresh}")[0]
+    return bounded(f"{advice}. {'; '.join(stale)}. Cannot report only {current}")[0]
 
 
 def _of_line(
-    given: Given, options: list[str], since: float, skipped: list[str]
+    given: Given, options: list[str], since: int, skipped: list[str]
 ) -> tuple[dict[Path, tuple[str, bytes, float]], list[str]]:
     """Use the first option with current files, including its stale matches.
 
@@ -182,9 +168,8 @@ def _of_line(
             shown = given.shown(path)
             try:
                 about = path.stat()
-                made = _made(path) if given.text("STARTED_AT") == JOB else None
-                if (about.st_mtime if made is None else made) < since:
-                    late.append(f"{shown} is older than this run")
+                if why := fresh.too_old(given, path, about.st_mtime_ns, since):
+                    late.append(f"{shown} {why}")
                 elif not chosen:
                     if about.st_size > MAX_JSON_BYTES:
                         raise Unreadable(f"{shown}: larger than {MAX_JSON_BYTES} bytes")
@@ -204,31 +189,6 @@ def _of_line(
         return {}, old
     skipped.extend(old)
     return found, stale
-
-
-def _made(path: Path) -> float | None:
-    """Return when a report says that it was made, or None.
-
-    A file that came with the checkout is new on the disk, whatever run it is from.
-    pytest's JSON says ``created``, and a JUnit suite has a ``timestamp``. One without
-    a zone may be local or UTC; the later one counts, so that no file of this run is
-    refused for it.
-    """
-    with path.open("rb") as stream:
-        head = stream.read(HEAD)
-    if head.lstrip().startswith(b"{"):
-        match = _CREATED.search(head)
-        return float(match[1]) if match else None
-    match = _STAMP.search(head)
-    try:
-        text = match[1].decode("ascii").replace("Z", "+00:00") if match else ""
-        found = datetime.fromisoformat(text)
-        if found.tzinfo:
-            return found.timestamp()
-        both = (found, found.replace(tzinfo=timezone.utc))
-        return max(one.timestamp() for one in both)
-    except (ValueError, OverflowError, OSError):
-        return None
 
 
 def tests(given: Given, found: Found, form: Format, exit_code: int | None) -> Report:

@@ -181,6 +181,28 @@ def test_each_miss_is_named(
     assert_that(capsys.readouterr().out.splitlines()).is_equal_to(expected)
 
 
+@pytest.mark.parametrize(
+    ("last", "code"),
+    [("        ${{ inputs.comment-fields }}\n", 0), ("        Team: blue\n", 1)],
+)
+def test_a_block_with_rows_of_the_workflow_may_hold_the_forward(
+    validator: ModuleType, tmp_path: Path, last: str, code: int
+) -> None:
+    """The caller's rows stand on a line of their own there, or they are missing."""
+    whole = wrapper("reusable-publish-a.yml")
+    line = "      comment-fields: ${{ inputs.comment-fields }}\n"
+    assert_that(whole).contains(line)
+    block = f"      comment-fields: |\n        Browser: chromium\n{last}"
+    root = make_repo(
+        tmp_path,
+        {
+            "reusable-publish-a.yml": action_publisher(),
+            "reusable-test.yml": whole.replace(line, block),
+        },
+    )
+    assert_that(validator.main(root)).is_equal_to(code)
+
+
 def test_pr_number_and_read_steps_need_no_forward(
     validator: ModuleType,
     tmp_path: Path,

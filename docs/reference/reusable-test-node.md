@@ -55,7 +55,7 @@
 - `upload-build-artifact` (boolean, optional, default `false`) — Upload a build artifact after the pre-test command
 - `build-artifact-path` (string, optional, default `"dist"`) — Path to upload when upload-build-artifact is true
 - `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
-- `publish-test-summary` (boolean, optional, default `true`) — Stage the PR test summary's coverage payload (pull\_request runs, single-version, coverage on) and, in reusable-test-node.yml, publish or update the comment (rich coverage table when coverage is enabled). The read-only variant has no publish job and does not reject a node-versions matrix for this input.
+- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version. The read-only variant has no publish job and ignores it.
 - `comment-marker` (string, optional, default `"node-test-results"`) — Unique marker for upserting this workflow's test summary comment
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)

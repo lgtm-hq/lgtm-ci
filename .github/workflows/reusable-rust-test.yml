@@ -138,12 +138,9 @@ on:
         default: "push-main"
       publish-test-summary:
         description: >-
-          Stage the PR test summary's LCOV payload (pull_request runs,
-          single toolchain, coverage on) and, in reusable-rust-test.yml,
-          publish or update the comment (rich coverage table when coverage is
-          enabled, otherwise test pass/fail totals). The read-only variant has
-          no publish job and does not reject a rust-toolchains matrix for this
-          input.
+          Publish or update the test summary comment on the pull request: the counts,
+          what failed and, when it is measured, the coverage
+          of every version. The read-only variant has no publish job and ignores it
         required: false
         type: boolean
         default: true
@@ -365,8 +362,9 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
+      server-stop: ${{ steps.server-stop.outputs.stopped }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1015,7 +1013,7 @@ jobs:
       tests-xfailed: ${{ steps.test-record.outputs.tests-xfailed }}
       tests-xpassed: ${{ steps.test-record.outputs.tests-xpassed }}
       coverage-percent: ${{ steps.test-record.outputs.coverage-percent }}
-      passed: ${{ steps.test-record.outputs.passed == 'true' }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
       pages-coverage-artifact-name: ${{ inputs.pages-coverage-artifact-name }}
       pages-coverage-uploaded: ${{ steps.record-pages-upload.outputs.uploaded }}
     # `github` inside a called workflow is the caller's context, so the group
@@ -1584,6 +1582,10 @@ jobs:
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          # lgtm-ci-readonly:omit:begin
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          # lgtm-ci-readonly:omit:end
           MATRIX_KEY: rust-toolchain
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.rust-toolchain }}
@@ -1639,6 +1641,8 @@ jobs:
         env:
           PASSED: ${{ steps.test-record.outputs.passed }}
           RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Record pages coverage upload result
         if: always()
@@ -2254,12 +2258,6 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      # Single-version calls (empty `rust-toolchains`) gate on the test job
-      # result alone and skip the download: a cost optimisation only, since
-      # the glob below is namespaced by artifact-prefix (#1091). That isolates
-      # calls that were given distinct prefixes; two calls that both keep the
-      # default still share names, and the availability wait keeps the newest
-      # artifact per name, so it cannot detect that case.
       # Bounded availability wait, then download (#803): the artifact listing
       # is eventually consistent, so a one-shot download can miss a leg whose
       # upload already succeeded. Only under-counts, 404s on a listed id and
@@ -2303,6 +2301,9 @@ jobs:
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          # lgtm-ci-readonly:omit:begin
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          # lgtm-ci-readonly:omit:end
           TOOL: cargo-nextest
           MATRIX_KEY: rust-toolchain
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
@@ -2432,17 +2433,11 @@ jobs:
       - prepare
       - test
       - aggregate
+    # Not on Enterprise Server: the jobs above stopped, nothing to report (#2102).
     if: >-
       always()
-      && (
-        needs.aggregate.result == 'success'
-        || needs.aggregate.result == 'failure'
-        || needs.aggregate.result == 'skipped'
-      )
-      && (
-        needs.test.result == 'success'
-        || needs.test.result == 'failure'
-      )
+      && needs.prepare.outputs.server-stop != 'true'
+      && needs.aggregate.result != 'skipped'
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
       && inputs.publish-test-summary
@@ -2467,9 +2462,12 @@ jobs:
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the records the aggregate job judged (#2123).
       results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
-      # The first of the test job and the aggregate job that did not succeed (#1203).
+      # The first of the preparing, the test and the aggregate job that did not succeed
+      # (#1203). The test job is only skipped after the first.
       job-result: >-
-        ${{ needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
+        ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        && needs.prepare.result
+        || needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
       report-call-id: ${{ needs.prepare.outputs.call-id }}
       report-tool: cargo-nextest

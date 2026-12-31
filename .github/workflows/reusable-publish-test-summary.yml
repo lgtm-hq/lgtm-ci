@@ -63,7 +63,8 @@ on:
           Artifact name or glob of the test records (results.v2, #2123) of one call, e.g.
           <artifact-prefix>-results-*. The report is made from them alone, so no count and no
           coverage input is read. A job of that call without a record is named and makes this job
-          fail. When nothing arrives, the comment says so with job-result
+          fail. When nothing arrives, or a matching artifact holds no usable record, the comment
+          says so and this job fails, unless job-result explains it
         required: false
         type: string
         default: ""
@@ -84,9 +85,9 @@ on:
         default: ""
       results-expected-count:
         description: >-
-          How many artifacts junit-artifact or results-artifact-pattern must find (empty: any
-          number but 0). A missing one is shown as a job without a report, and more of them fail
-          the job
+          How many artifacts junit-artifact, or how many jobs with a record
+          results-artifact-pattern must find (empty: any number but 0). A missing one is shown as a
+          job without a report, and more of them fail the job
         required: false
         type: string
         default: ""
@@ -129,8 +130,8 @@ on:
       job-result:
         description: >-
           Result of the test job: success, failure, cancelled or skipped (needs.<job>.result). The
-          report says so where the results do not explain it. This job runs only when the caller's
-          if: admits it
+          report says so where the results do not explain it. Without it (unknown), missing or
+          damaged results fail this job. It runs only when the caller's if: admits it
         required: false
         type: string
         default: "unknown"
@@ -163,7 +164,7 @@ on:
         default: ""
       report-call-id:
         description: >-
-          Id of that call, the job.check_run_id of a job each call has once
+          Id of that call: run attempt and job.check_run_id of a job each call has once
         required: false
         type: string
         default: ""
@@ -929,10 +930,11 @@ jobs:
           SKIP_OUTDATED_COMMIT: "true"
         run: bash .lgtm-ci-tooling/scripts/ci/actions/post-pr-comment.sh
       - name: Fail when results that must exist cannot be used
-        # The test job said success, so its results must be here and whole (#1787).
+        # Only a test job that says that it failed, was cancelled or was skipped explains
+        # why its results are not here or not whole (#1787, #2123).
         if: >-
           !cancelled() && steps.report.outputs.status == 'error'
-          && inputs.job-result == 'success'
+          && (inputs.job-result == 'success' || inputs.job-result == 'unknown')
         timeout-minutes: 1
         shell: bash
         env:

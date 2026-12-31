@@ -34,15 +34,17 @@ on:
           Name or glob of the artifacts with the results to verify: the test records
           (results.v2.json, #2123) of the test workflows, such as python-results-*,
           and the results.json of the audits. Every one must be readable and green,
-          every job of each call must have a record, and a run that found no test is
-          green when its tool said so. Empty skips this check
+          every job of each call must have a record, a matching artifact without one is
+          red, and a run that found no test is green when its tool said so. Empty skips
+          this check
         required: false
         type: string
         default: ""
       results-expected-count:
         description: >-
-          Number of results that results-artifact-pattern must find (empty: any
-          number but 0)
+          Number of different results that must count (empty: any number but 0): one for
+          each job with a record and for each audit, after a re-run the latest of each.
+          docs/contract/results-v2-accepted.md has every case
         required: false
         type: string
         default: ""

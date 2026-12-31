@@ -42,130 +42,82 @@ def _needs(**results: str) -> dict[str, str]:
     }
 
 
-AGGREGATE_PASSED = {"needs.aggregate.outputs.passed": "true"}
-NODE_PASSED = {"needs.aggregate-tests.outputs.passed": "true"}
 # (facade, scenario, needs, expected job-result or None when not admitted)
 SCENARIOS: list[tuple[str, str, dict[str, str], str | None]] = []
-for _facade in ("reusable-test-python.yml", "reusable-rust-test.yml"):
-    SCENARIOS += [
-        (
-            _facade,
-            "passed",
-            _needs(prepare="success", test="success", aggregate="success")
-            | AGGREGATE_PASSED,
-            "success",
-        ),
-        (
-            _facade,
-            "tests-failed",
-            _needs(prepare="success", test="failure", aggregate="failure"),
-            "failure",
-        ),
-        (
-            _facade,
-            "red-after-passed",
-            _needs(prepare="success", test="success", aggregate="failure")
-            | AGGREGATE_PASSED,
-            "failure",
-        ),
-        (
-            _facade,
-            "tests-failed-aggregate-cancelled",
-            _needs(prepare="success", test="failure", aggregate="cancelled"),
-            None,
-        ),
-        (
-            _facade,
-            "prepare-failed",
-            _needs(prepare="failure", test="skipped", aggregate="failure"),
-            None,
-        ),
-        (
-            _facade,
-            "test-cancelled",
-            _needs(prepare="success", test="cancelled", aggregate="failure"),
-            None,
-        ),
-    ]
-for _facade, _test in (
-    ("reusable-test-node.yml", "test_vitest"),
-    ("reusable-test-node-custom.yml", "test"),
+for _facade, _test, _collect in (
+    ("reusable-test-python.yml", "test", "aggregate"),
+    ("reusable-rust-test.yml", "test", "aggregate"),
+    ("reusable-test-node.yml", "test_vitest", "aggregate_tests"),
+    ("reusable-test-node-custom.yml", "test", "aggregate_tests"),
 ):
+    _green = {f"needs.{_collect.replace('_', '-')}.outputs.passed": "true"}
     SCENARIOS += [
         (
             _facade,
             "passed",
-            _needs(prepare="success", aggregate_tests="success", **{_test: "success"})
-            | NODE_PASSED,
+            _needs(prepare="success", **{_collect: "success", _test: "success"})
+            | _green,
             "success",
         ),
         (
             _facade,
             "tests-failed",
-            _needs(prepare="success", aggregate_tests="failure", **{_test: "failure"}),
+            _needs(prepare="success", **{_collect: "failure", _test: "failure"}),
             "failure",
         ),
         (
             _facade,
             "tests-failed-aggregate-cancelled",
-            _needs(
-                prepare="success", aggregate_tests="cancelled", **{_test: "failure"}
-            ),
+            _needs(prepare="success", **{_collect: "cancelled", _test: "failure"}),
             "failure",
         ),
         (
             _facade,
             "tests-failed-aggregate-skipped",
-            _needs(prepare="success", aggregate_tests="skipped", **{_test: "failure"}),
+            _needs(prepare="success", **{_collect: "skipped", _test: "failure"}),
             None,
         ),
         (
             _facade,
             "red-after-passed",
-            _needs(prepare="success", aggregate_tests="failure", **{_test: "success"})
-            | NODE_PASSED,
+            _needs(prepare="success", **{_collect: "failure", _test: "success"})
+            | _green,
             "failure",
         ),
         (
             _facade,
             "prepare-failed",
-            _needs(prepare="failure", aggregate_tests="failure", **{_test: "skipped"}),
+            _needs(prepare="failure", **{_collect: "failure", _test: "skipped"}),
             "failure",
         ),
         (
             _facade,
             "prepare-cancelled",
-            _needs(
-                prepare="cancelled", aggregate_tests="failure", **{_test: "skipped"}
-            ),
+            _needs(prepare="cancelled", **{_collect: "failure", _test: "skipped"}),
             "cancelled",
         ),
         (
             _facade,
             "test-cancelled",
-            _needs(
-                prepare="success", aggregate_tests="failure", **{_test: "cancelled"}
-            ),
+            _needs(prepare="success", **{_collect: "failure", _test: "cancelled"}),
             "cancelled",
         ),
         (
             _facade,
             "test-never-started",
-            _needs(prepare="success", aggregate_tests="failure", **{_test: "skipped"}),
+            _needs(prepare="success", **{_collect: "failure", _test: "skipped"}),
             "skipped",
         ),
         (
             _facade,
             "aggregate-cancelled",
-            _needs(
-                prepare="success", aggregate_tests="cancelled", **{_test: "success"}
-            ),
+            _needs(prepare="success", **{_collect: "cancelled", _test: "success"}),
             "cancelled",
         ),
         (
             _facade,
             "draft-skip",
-            _needs(prepare="success", aggregate_tests="skipped", **{_test: "skipped"}),
+            _needs(prepare="success", **{_collect: "skipped", _test: "skipped"}),
             None,
         ),
     ]

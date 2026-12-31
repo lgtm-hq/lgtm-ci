@@ -225,7 +225,8 @@
     "Fail on a red test run": {
       "env": {
         "PASSED": "${{ steps.record.outputs.passed }}",
-        "RESULT": "${{ steps.record.outputs.result }}"
+        "RESULT": "${{ steps.record.outputs.result }}",
+        "JOB_STATUS": "${{ job.status }}"
       },
       "name": "Fail on a red test run",
       "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate",
@@ -378,6 +379,8 @@
         "MATRIX_VALUE": "${{ matrix.python-version }}",
         "REPORT_CALL": "${{ inputs.artifact-prefix }}",
         "REPORT_CALL_ID": "${{ needs.prepare.outputs.call-id }}",
+        "REPORT_INPUTS": "${{ toJSON(inputs) }}",
+        "COMMENT_FIELDS": "${{ inputs.comment-fields }}",
         "RESULTS_RUNNER": "run-pytest",
         "RESULTS_SOURCE_VERSION": "${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}",
         "RESULTS_V2_OUTPUT": "${{ runner.temp }}/lgtm-ci-record/results.v2.json",

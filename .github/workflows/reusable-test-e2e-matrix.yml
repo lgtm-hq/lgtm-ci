@@ -203,8 +203,17 @@ on:
         description: >-
           JSON array with one entry per matrix job, from its test record:
           {"report": "<artifact>/playwright-results.json", "passed": n,
-          "failed": n, "skipped": n, "xfailed": n}
+          "failed": n, "skipped": n, "xfailed": n}. Without an uploaded report the
+          name of the matrix job stands in place of the artifact
         value: ${{ jobs.merge.outputs.shard-counts }}
+      total:
+        description: "Total number of tests across all matrix jobs, in every outcome"
+        value: ${{ jobs.merge.outputs.total }}
+      passed:
+        description: "Whether all matrix jobs passed (true/false)"
+        value: >-
+          ${{ jobs.merge.result != 'success' && jobs.merge.outputs.passed == 'true' && 'false'
+          || jobs.merge.outputs.passed }}
       report-url:
         description: >-
           DEPRECATED (#770), always empty. Kept so callers referencing it keep
@@ -270,7 +279,7 @@ jobs:
       reporter: ${{ steps.reporter.outputs.reporter }}
       json-results: ${{ steps.reporter.outputs.json-results }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1410,6 +1419,9 @@ jobs:
           shard: ${{ steps.shard.outputs.config }}
           extra-args: --grep ${{ inputs.tag-prefix }}${{ matrix.suite }}
           working-directory: ${{ inputs.working-directory }}
+          flaky-tests: ${{ inputs.flaky-tests }}
+          # This workflow writes the report of the run itself (#2123).
+          job-summary: "false"
       - name: Upload report
         id: upload-report
         if: inputs.upload-report && always()
@@ -1444,6 +1456,7 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.setup.outputs.call-id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
           TOOL: playwright
           MATRIX_KEY: suite, browser, shard
           MATRIX_JSON: ${{ needs.setup.outputs.matrix }}
@@ -1456,6 +1469,8 @@ jobs:
             ${{ inputs.working-directory }}/${{ needs.setup.outputs.json-results == 'true'
             && 'playwright-results.json' || 'playwright-results.xml' }}
           FLAKY_TESTS: ${{ inputs.flaky-tests }}
+          # Without the report nobody wants its texts in the record either.
+          DETAILS: ${{ !inputs.upload-report && 'none' || '' }}
           EXIT_CODE: ${{ steps.test.outputs.exit-code }}
           STEPS: |
             before-tests | Build shard config | ${{ steps.shard.outcome }}
@@ -1485,6 +1500,8 @@ jobs:
         env:
           PASSED: ${{ steps.test-record.outputs.passed }}
           RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
@@ -1603,6 +1620,8 @@ jobs:
       total-failed: ${{ steps.report.outputs.tests-failed }}
       total-xfailed: ${{ steps.report.outputs.tests-xfailed }}
       shard-counts: ${{ steps.report.outputs.job-counts }}
+      total: ${{ steps.report.outputs.tests-total }}
+      passed: ${{ job.status == 'success' && steps.report.outputs.passed == 'true' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -2104,6 +2123,8 @@ jobs:
           # report: the merge then warns per shard and fails without an
           # ::error:: of its own, so the failure points at the leg.
           test-result: ${{ needs.test.result }}
+          # This workflow writes the report of the run itself (#2123).
+          job-summary: "false"
       - name: Upload merged report
         id: upload-merged-report
         if: inputs.upload-report

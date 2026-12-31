@@ -162,8 +162,9 @@ on:
         default: "."
       publish-test-summary:
         description: >-
-          Publish or update the test summary comment on the pull request for this workflow run (rich
-          coverage table when coverage is enabled, otherwise test pass/fail totals)
+          Publish or update the test summary comment on the pull request: the counts,
+          what failed and, when it is measured, the coverage
+          of every version
         required: false
         type: boolean
         default: true
@@ -536,7 +537,7 @@ jobs:
       # Restrict the optimisation to PRs, even if a caller passes true elsewhere.
       pipeline-skip: ${{ inputs.pipeline-skip && github.event_name == 'pull_request' }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1862,6 +1863,8 @@ jobs:
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           MATRIX_KEY: python-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.python-version }}
@@ -1922,6 +1925,8 @@ jobs:
         env:
           PASSED: ${{ steps.record.outputs.passed }}
           RESULT: ${{ steps.record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
@@ -2547,12 +2552,6 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      # Single-version calls (empty `python-versions`) gate on the test job
-      # result alone and skip the download: a cost optimisation only, since
-      # the glob below is namespaced by artifact-prefix (#1091). That isolates
-      # calls that were given distinct prefixes; two calls that both keep the
-      # default still share names, and the availability wait keeps the newest
-      # artifact per name, so it cannot detect that case.
       # Bounded availability wait, then download (#803): the artifact listing
       # is eventually consistent, so a one-shot download can miss a leg whose
       # upload already succeeded. Only under-counts, 404s on a listed id and
@@ -2590,13 +2589,16 @@ jobs:
           path: ${{ runner.temp }}/lgtm-ci-records
       - name: Report on all test jobs
         # The same records and the same code as the comment (#2123).
-        if: always() && needs.prepare.outputs.pipeline-skip != 'true' && steps.egress.outcome == 'success'
+        if: >-
+          always() && needs.prepare.outputs.pipeline-skip != 'true'
+          && needs.prepare.outputs.matrix != '' && steps.egress.outcome == 'success'
         id: report
         timeout-minutes: 5
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           TOOL: pytest
           MATRIX_KEY: python-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
@@ -2778,15 +2780,7 @@ jobs:
     if: >-
       always()
       && needs.validate-inputs.result == 'success'
-      && (
-        needs.aggregate.result == 'success'
-        || needs.aggregate.result == 'failure'
-        || needs.aggregate.result == 'skipped'
-      )
-      && (
-        needs.test.result == 'success'
-        || needs.test.result == 'failure'
-      )
+      && needs.aggregate.result != 'skipped'
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
       && inputs.publish-test-summary
@@ -2813,9 +2807,12 @@ jobs:
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the records the aggregate job judged (#2123).
       results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
-      # The first of the test job and the aggregate job that did not succeed (#1203).
+      # The first of the preparing, the test and the aggregate job that did not succeed
+      # (#1203). The test job is only skipped after the first.
       job-result: >-
-        ${{ needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
+        ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        && needs.prepare.result
+        || needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
       report-call-id: ${{ needs.prepare.outputs.call-id }}
       report-tool: pytest

@@ -80,14 +80,14 @@ They do not establish saved minutes.
 `reusable-test-shell.yml` (BATS), `reusable-test-e2e.yml`,
 `reusable-test-e2e-playwright.yml`, and `reusable-test-e2e-matrix.yml` share a
 standard shape: they check out lgtm-ci tooling, run the language runner,
-optionally collect coverage, and post/update a PR summary comment via
+optionally collect coverage, write [a test record](../contract/results-v2.md)
+and show its report on the page of the run. All but `reusable-test-e2e.yml` and
+`reusable-test-e2e-matrix.yml` also post or update a pull request comment via
 `reusable-publish-test-summary.yml` when `pull-requests: write` is granted.
 
-With `coverage: false` (the default), the PR summary is totals-only — no
-Coverage / Code Coverage sections and no “Unable to retrieve coverage…”
-warning. With `coverage: true`, rich or totals-with-percent comments stay as
-today; a missing report still warns. See workflow-contract.md
-[What the comment says](../workflow-contract.md#what-the-comment-says).
+The comment and the page say the same, `comment-fields` included. Coverage is a
+section of its own when it was measured, and a report that is missing is named.
+See [What the comment says](../workflow-contract.md#what-the-comment-says).
 
 ### reusable-test-python.yml
 
@@ -1076,7 +1076,7 @@ replaces the whole published site, and both jobs share the
 tree should use Model B (`reusable-deploy-site-with-reports`) or
 `merge-existing-site` — see [pages-publishing.md](../pages-publishing.md).
 
-**Outputs:** `total-passed`, `total-failed`, `total-xfailed`, `shard-counts`
+**Outputs:** `passed`, `total`, `total-passed`, `total-failed`, `total-xfailed`, `shard-counts`
 (JSON array, one `{report, passed, failed, skipped, xfailed}` entry per shard
 report; empty with `reporter: junit`, whose legs write no JSON results),
 `report-url` (deprecated, always empty). A `test.fail()` test that failed as

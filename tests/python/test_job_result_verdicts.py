@@ -59,6 +59,7 @@ EXPECTED_EXPORTS = {
     ("reusable-site-quality.yml", "build-passed"),
     ("reusable-site-quality.yml", "passed"),
     ("reusable-site-quality.yml", "test-passed"),
+    ("reusable-test-e2e-matrix.yml", "passed"),
     ("reusable-test-e2e-playwright.yml", "passed"),
     ("reusable-test-e2e.yml", "passed"),
     ("reusable-test-node-custom.yml", "passed"),

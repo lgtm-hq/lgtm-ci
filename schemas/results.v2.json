@@ -427,6 +427,13 @@
           "minLength": 1,
           "maxLength": 200
         },
+        "call_key": {
+          "description": "Digest of what says which tests a call runs",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^([0-9a-f]{16})$(?!\\n)"
+        },
         "members": {
           "description": "leg_id of every job expected in the group",
           "type": "array",

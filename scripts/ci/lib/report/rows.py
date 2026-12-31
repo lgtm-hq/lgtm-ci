@@ -7,7 +7,7 @@ one of them are parts of one run, so their counts are added, as the shell shards
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 
 from . import write
@@ -15,22 +15,26 @@ from .declare import Group, TestsState, bounded
 from .given import Given, Misuse
 from .merge import MergeError, shards
 from .model import Leg, Record
+from .table import Job
 from .tested import Tests
+
+WORST = (Job.FAILURE, Job.TIMED_OUT, Job.CANCELLED, Job.SKIPPED, Job.SUCCESS)
 
 
 def together(
-    given: Given, jobs: Leg, records: Mapping[str, Record]
-) -> tuple[tuple[str, ...], dict[str, Record]]:
+    given: Given, jobs: Leg, records: Mapping[str, Record], ended: Mapping[str, Job]
+) -> tuple[tuple[str, ...], dict[str, Record], dict[str, Job]]:
     """Add the shards of each run up to one record.
 
     Args:
         given: The environment; ``SHARD_KEY`` names the key that numbers the shards.
         jobs: All jobs of the matrix.
         records: The records that arrived, by the name of their job.
+        ended: How each job ended, by its name, where the workflow knows.
 
     Returns:
-        The names of the runs in the order of the matrix, and the record of each run
-        of which any shard reported.
+        The names of the runs in the order of the matrix, the record of each run of
+        which any shard reported, and how each run ended: as the worst of its jobs.
     """
     telling, parts = _shards_of(given)
     order = tuple(parts)
@@ -51,7 +55,18 @@ def together(
             if len(parts[name]) > 1:
                 added = write.with_merged(given, added)
             found[name] = replace(added, leg=leg)
-    return order, found
+    return (
+        order,
+        found,
+        {name: job for name in order if (job := _worst(parts[name].values(), ended))},
+    )
+
+
+def _worst(jobs: Collection[str], ended: Mapping[str, Job]) -> Job | None:
+    """Return the worst end of some jobs; success only when all of them say so."""
+    known = [ended[name] for name in jobs if name in ended]
+    worst = min(known, key=WORST.index, default=None)
+    return None if worst is Job.SUCCESS and len(known) < len(jobs) else worst
 
 
 def _shards_of(given: Given) -> tuple[str, dict[str, dict[str, str]]]:

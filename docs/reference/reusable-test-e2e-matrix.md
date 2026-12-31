@@ -59,5 +59,7 @@
 - `total-passed` — Total tests passed across all matrix jobs
 - `total-failed` — Total tests failed across all matrix jobs
 - `total-xfailed` — Total expected failures across all matrix jobs: test.fail() tests that failed as declared, not counted in total-passed
-- `shard-counts` — JSON array with one entry per matrix job, from its test record: {"report": "&lt;artifact&gt;/playwright-results.json", "passed": n, "failed": n, "skipped": n, "xfailed": n}
+- `shard-counts` — JSON array with one entry per matrix job, from its test record: {"report": "&lt;artifact&gt;/playwright-results.json", "passed": n, "failed": n, "skipped": n, "xfailed": n}. Without an uploaded report the name of the matrix job stands in place of the artifact
+- `total` — Total number of tests across all matrix jobs, in every outcome
+- `passed` — Whether all matrix jobs passed (true/false)
 - `report-url` — DEPRECATED (#770), always empty. Kept so callers referencing it keep parsing; read the pages-url output of reusable-publish-test-results-pages.yml instead.

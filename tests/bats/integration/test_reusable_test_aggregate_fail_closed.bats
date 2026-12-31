@@ -547,7 +547,7 @@ _with_mutated() {
 
 @test "self-check: rejects publish gated on success-or-skipped only" {
 	run _with_mutated reusable-test-python.yml \
-		"/needs\.aggregate\.result == 'failure'/d" \
+		"s/needs\.aggregate\.result != 'skipped'/(needs.aggregate.result == 'success' || needs.aggregate.result == 'skipped')/" \
 		_assert_dependents_run_on_failure reusable-test-python.yml
 	assert_failure
 	assert_output --partial "must also run when aggregate fails"

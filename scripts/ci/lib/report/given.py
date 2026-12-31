@@ -26,6 +26,8 @@ from .model import Leg
 Kind = TypeVar("Kind", bound=Word)
 NUMBER = re.compile(r"0*([0-9]{1,3}(?:\.[0-9]{1,30})?)")
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+# GitHub Enterprise Server has no check_run_id: nothing stands after the "-" then.
+CALL_ID = re.compile(r"[0-9]{1,18}|[1-9][0-9]{0,8}-[0-9]{0,18}")
 OWN_NAME = (
     "Give each call in a run a name of its own, with the input artifact-prefix "
     "where the workflow has one"
@@ -154,15 +156,20 @@ class Given:
     def call(self) -> str:
         """Return the name of this call of a workflow, with its id when known.
 
-        The id is the ``job.check_run_id`` of one job every call has once, such as
-        the one that prepares the matrix. GitHub gives each its own, so two calls
-        differ even when nobody named them.
+        The id is ``<github.run_attempt>-<job.check_run_id>`` of one job every call has
+        once, such as the one that prepares the matrix. GitHub gives each its own, so
+        two calls differ even when nobody named them, and the attempt says when the
+        call began.
         """
         name = self.need("REPORT_CALL", f"the name of this call. {OWN_NAME}")
         if not NAME.fullmatch(name):
             raise Misuse("REPORT_CALL may hold letters, digits, '.', '_' and '-'")
-        number = self.whole("REPORT_CALL_ID", 10**18 - 1)
-        return name if number is None else f"{name}#{number}"
+        own = self.text("REPORT_CALL_ID")
+        if own and not CALL_ID.fullmatch(own):
+            raise Misuse(
+                "REPORT_CALL_ID must be github.run_attempt, '-' and job.check_run_id"
+            )
+        return f"{name}#{own}" if own else name
 
     def matrix(self, key: str) -> tuple[dict[tuple[str, ...], str], str]:
         """Return the name of each job by its values, and the keys that tell them apart.

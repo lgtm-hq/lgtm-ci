@@ -133,6 +133,8 @@ bounded_run_resolve || exit 1
 
 # shellcheck source=../lib/actions.sh
 source "$SCRIPT_DIR/../lib/actions.sh"
+# shellcheck source=../lib/github/host.sh
+source "$SCRIPT_DIR/../lib/github/host.sh"
 if [[ "$BOUNDED_RUN_MODE" == perl ]]; then
 	log_info "No coreutils timeout on PATH; gh calls are bounded by the perl watchdog in lib/bounded-run.sh"
 fi

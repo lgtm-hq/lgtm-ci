@@ -30,7 +30,7 @@
 - `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for Model B Pages bundling
 - `pages-coverage-artifact-name` (string, optional, default `"rust-coverage-html"`) — Artifact name for flat Rust HTML coverage upload
 - `pages-coverage-upload-on` (string, optional, default `"push-main"`) — When to upload flat Rust HTML coverage (v1: push-main only)
-- `publish-test-summary` (boolean, optional, default `true`) — Stage the PR test summary's LCOV payload (pull\_request runs, single toolchain, coverage on) and, in reusable-rust-test.yml, publish or update the comment (rich coverage table when coverage is enabled, otherwise test pass/fail totals). The read-only variant has no publish job and does not reject a rust-toolchains matrix for this input.
+- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version. The read-only variant has no publish job and ignores it
 - `artifact-prefix` (string, optional, default `"rust"`) — Namespace for this call's artifacts, the test records &lt;prefix&gt;-results-&lt;id&gt;-&lt;toolchain&gt;; give a second call in the same run its own prefix so that everybody can tell their results apart (#1091). Must match \[A-Za-z0-9\_.\]+ ('-' separates prefix from the rest of the name)
 - `job-name` (string, optional, default `"Rust Tests"`) — GitHub check name for the Rust test job
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).

@@ -139,7 +139,7 @@ runs:
       shell: bash
       env:
         REPORT_CALL: run-tests
-        REPORT_CALL_ID: ${{ job.check_run_id }}
+        REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
         JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
         RESULTS_V2_OUTPUT: ${{ runner.temp }}/run-tests/results.v2.json
         RESULTS_RUNNER: run-tests

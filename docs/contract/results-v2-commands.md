@@ -22,8 +22,8 @@ python3 -I scripts/ci/actions/results_report.py gate
 Three more serve the actions and the workflows that check results:
 
 - **`coverage`** judges a coverage file, or a percentage, without tests and without a report.
-- **`require`** fails unless every record in a folder belongs to a green call. A call lists its
-  jobs in its records, so a job without a record is missed. `reusable-required-check.yml` uses it.
+- **`require`** fails unless every result in a folder is green. `reusable-required-check.yml` uses it.
+  [Which results count](results-v2-accepted.md) is the same for it, for `report` and for `page`.
 - **`page`** writes a web page of a run, with the records beside it, for GitHub Pages.
 
 They need Python 3.10 and nothing else: no package, no network, no token. They read only
@@ -46,7 +46,8 @@ same. A run is red when
 - GitHub shows one of the jobs as anything but a success.
 
 `gate` needs `PASSED` and takes `RESULT` for its message, the outputs `passed` and `result`. When
-`PASSED` is empty, no record was written, and that is red too.
+`PASSED` is empty, no record was written, and that is red too. With `JOB_STATUS` it also adds a
+line to the page when a step after the record failed, because the report there is still green.
 
 When the renderer itself fails, the reader gets the headline and the log a warning. The verdict
 does not depend on it.
@@ -54,7 +55,10 @@ does not depend on it.
 ## Variables of `write` and `report`
 
 - `REPORT_CALL`, needed: the name of this call, such as `artifact-prefix`.
-- `REPORT_CALL_ID`: `job.check_run_id` of a job that each call has once. It tells two calls apart.
+- `REPORT_CALL_ID`: `<github.run_attempt>-<job.check_run_id>` of a job that each call has once. It
+  tells two calls apart and says in which attempt the call began.
+- `REPORT_INPUTS`, for `write`: `toJSON(inputs)`. A digest of the inputs that say which tests these
+  are goes into the record, so that a call is known again when all jobs run again.
 - `MATRIX_KEY` and `MATRIX_JSON`: the matrix, as `include`, as the key with its values, or as the
   values alone.
   Several keys have commas between them, and `MATRIX_VALUE` their values in the same order. Only
@@ -104,8 +108,11 @@ fell has nothing to measure.
   failures, which the JSON report lacks.
 - `EXIT_CODE`: the tool's exit code, empty when it never ran.
 - `STARTED_AT`, needed to trust a file: when the tests began, in seconds since 1970. The command
-  `start` gives it as the output `started-at`. Without the time, or when the tests did not
-  start, no file is read and the report says so. `job` stands for the time the job began.
+  `start` gives it as the output `started-at`, in nanoseconds, and waits for the clock of the file
+  system first: every file from before is older. A start in whole seconds, such as from `date +%s`,
+  leaves one second in which nobody can tell; a file from that second is not used. Without the
+  time, or when the tests did not start, no file is read and the report says so. `job` stands for
+  the time the job began.
   For a checkout file the reader uses the creation time in pytest JSON or a JUnit timestamp
   when available, since a checkout can make old results look new.
 - `INTERRUPTED`: `true` when the tool was stopped before it ended. Its files hold only a part
@@ -125,6 +132,8 @@ fell has nothing to measure.
   every threshold when no file was read. The table of
   [what a threshold gives](results-v2-readers.md#what-is-shown-and-what-a-threshold-gives) has
   every case.
+- `DETAILS`: `none` keeps the names, messages and paths of the tests out of the record, `comment`
+  only those that a comment does not show. The page of the job has them all.
 - `EACH_FILE`: a folder. Every test file in it is then a row of its own, as for the reports that
   the action `merge-playwright-reports` puts together.
 - `STRICT`: `true` for the action `pytest-results`, which refuses a report that contradicts
@@ -178,7 +187,7 @@ The expected jobs come from these variables, never from a record.
 Without `REPORT_CALL` the report is made of one of these, the first that is given:
 
 - `RESULTS_DIR`: the records of one call, which name all jobs of that call. Records of several
-  calls are refused with their names.
+  calls are refused with their names. `EXPECTED_COUNT` is the number of jobs with a record.
 - `JUNIT_DIR`, `JUNIT_PATH`, `EXPECTED_COUNT` and `JUNIT_SENTINEL`:
   [JUnit reports](../junit-artifact.md), one job for each artifact.
 - `TESTS_PASSED`, `TESTS_FAILED`, `TESTS_SKIPPED`, `TESTS_XFAILED`, `TESTS_XPASSED` and
@@ -188,7 +197,8 @@ Without `REPORT_CALL` the report is made of one of these, the first that is give
 
 A record is not used when it is damaged, from another run, commit or call, from a later attempt,
 for other jobs, or there twice with different content. The report says that its job has no usable
-record and why, and the log has a warning. A later attempt of a job replaces its earlier one.
+record and why. Where every expected job has one, the damaged artifact gets a row of its own, and
+the run is red.
 
 ## What comes from GitHub
 
@@ -214,12 +224,12 @@ These need `actions: read`, which the job that posts does not have, so the repor
 
 ## Two calls in one run
 
-GitHub gives every job its own number. The number of a job that each call has once, such as the
-one that prepares the matrix, is the id of the call. Every record holds the name and the id, and
-`report` refuses a record of another call. Where the id is part of the artifact's name too, one
-call cannot replace the files of another.
+Every record holds the name and the id of its call, and `report` refuses a record of another call.
+The id is part of the artifact's name too, so one call cannot replace the files of another. How
+calls are told apart after a re-run is in [Which results count](results-v2-accepted.md).
 
-Without the id only the name is left. `write` then says so in the log and names the input to set.
+Without the id only the name and the inputs are left. `write` then says so in the log and names the
+input to set.
 
 <!-- End guidance -->
 

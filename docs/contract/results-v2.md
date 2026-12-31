@@ -20,14 +20,22 @@ have [a smaller document](results.md) of their own.
 | `reusable-test-shell.yml`           | `<prefix>-results-<id>-tests`; with shards also `<prefix>-shard-record-<id>-<shard>`      |
 | `reusable-test-e2e-playwright.yml`  | `<results-artifact-name>-<id>-tests` (the name defaults to `playwright-results-<run_id>`) |
 | `reusable-test-e2e-matrix.yml`      | `<prefix>-results-<id>-<number of the job>`                                               |
+| `reusable-test-e2e.yml`             | `e2e-results-<id>-tests`, or `<report-artifact-name>-results-<id>-tests`                  |
 | `reusable-coverage.yml`             | `<coverage-artifact-name>-results-<id>-merged`                                            |
 | `reusable-site-quality.yml`         | `site-tests-results-<id>-tests`                                                           |
 
 <!-- markdownlint-enable MD013 -->
 
-`<id>` is the number GitHub gives to one job of the call. Two calls in one run never
-replace each other's record, also with the same prefix. Download the records of a call
-with `<prefix>-results-*`.
+`<id>` is the run attempt and the number GitHub gives to one job of the call, such as
+`1-4711`. Two calls in one run never replace each other's record, also with the same
+prefix. Download the records of a call with `<prefix>-results-*`; after a re-run the
+earlier ones are still there. [Which results count](results-v2-accepted.md) says how
+they are told apart.
+
+The artifacts are kept for seven days, and whoever can read the run can read them. A
+record names the tests that failed, with the first line of the failure (of BATS its output)
+and the place in the code. In the Playwright workflows `upload-report: false` turns that off: the record
+then holds the counts, or what the comment shows where one is posted. The report says so.
 
 ## What it holds
 
@@ -210,6 +218,7 @@ uv run python scripts/ci/lib/report/generate.py --check
 - [`reusable-coverage`](../reference/reusable-coverage.md)
 - [`reusable-rust-test`](../reference/reusable-rust-test.md)
 - [`reusable-site-quality`](../reference/reusable-site-quality.md)
+- [`reusable-test-e2e`](../reference/reusable-test-e2e.md)
 - [`reusable-test-e2e-matrix`](../reference/reusable-test-e2e-matrix.md)
 - [`reusable-test-e2e-playwright`](../reference/reusable-test-e2e-playwright.md)
 - [`reusable-test-node`](../reference/reusable-test-node.md)

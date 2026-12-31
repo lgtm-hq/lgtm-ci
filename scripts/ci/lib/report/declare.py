@@ -19,6 +19,7 @@ MAX_COUNT = 999_999_999
 MAX_ID = 2**53 - 1  # the largest whole number every JSON reader keeps exact
 SHORT, LONG = 200, 2000  # characters of a name, and of an id, path or message
 
+DIGEST = r"[0-9a-f]{16}"
 COMMIT = r"[0-9a-f]{40}([0-9a-f]{24})?"
 PERCENT = r"(100(\.0{1,30})?|[1-9]?[0-9](\.[0-9]{1,30})?)"
 TIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z"

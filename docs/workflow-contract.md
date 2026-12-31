@@ -337,3 +337,13 @@ steps:
 ## [Vulnerability suppression check (osv-scanner)](contract/vulnerability-suppression.md)
 
 ### [Cleanup PR title and body](contract/vulnerability-suppression.md#cleanup-pr-title-and-body)
+
+## [Which results count (#2123)](contract/results-v2-accepted.md)
+
+### [The rules](contract/results-v2-accepted.md#the-rules)
+
+### [The cases](contract/results-v2-accepted.md#the-cases)
+
+### [What makes two calls one](contract/results-v2-accepted.md#what-makes-two-calls-one)
+
+### [The old results document](contract/results-v2-accepted.md#the-old-results-document)

@@ -312,13 +312,13 @@ jobs:
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
       tests-passed: ${{ steps.test-record.outputs.tests-passed }}
       tests-failed: ${{ steps.test-record.outputs.tests-failed }}
       tests-total: ${{ steps.test-record.outputs.tests-total }}
       tests-xfailed: ${{ steps.test-record.outputs.tests-xfailed }}
       tests-xpassed: ${{ steps.test-record.outputs.tests-xpassed }}
-      passed: ${{ steps.test-record.outputs.passed == 'true' }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1010,7 +1010,8 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: playwright-tests
-          REPORT_CALL_ID: ${{ job.check_run_id }}
+          REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
           RESULTS_RUNNER: run-playwright-tests
           TOOL: playwright
           RUNTIME: Node.js
@@ -1018,12 +1019,17 @@ jobs:
           INSTALLER: ${{ inputs.package-manager }}
           TESTS_FORMAT: playwright-json
           TESTS_FILES: ${{ inputs.working-directory }}/playwright-results.json
-          # What was run; only on the page of this job, as before.
+          # What was run, and the caller's own rows; the comment gets the same.
           COMMENT_FIELDS: |
             ${{ inputs.browsers != '' && format('Browsers: {0}', inputs.browsers) || '' }}
             ${{ inputs.project != '' && format('Project: {0}', inputs.project) || '' }}
             ${{ inputs.grep != '' && format('Grep: {0}', inputs.grep) || '' }}
+            ${{ inputs.comment-fields }}
           FLAKY_TESTS: ${{ inputs.flaky-tests }}
+          # Without the report the record keeps what a comment shows, or counts alone.
+          DETAILS: >-
+            ${{ !inputs.upload-report && (inputs.publish-test-summary
+            && github.event_name == 'pull_request' && 'comment' || 'none') || '' }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
           STEPS: |
             before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
@@ -1044,7 +1050,8 @@ jobs:
           name: >-
             ${{ inputs.results-artifact-name != '' && inputs.results-artifact-name
             || (inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)
-            || format('playwright-results-{0}', github.run_id)) }}-${{ job.check_run_id }}-tests
+            || format('playwright-results-{0}', github.run_id)) }}-${{
+            github.run_attempt }}-${{ job.check_run_id }}-tests
           path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           retention-days: 7
           if-no-files-found: error
@@ -1058,6 +1065,8 @@ jobs:
         env:
           PASSED: ${{ steps.test-record.outputs.passed }}
           RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
@@ -1185,7 +1194,12 @@ jobs:
       comment-marker: ${{ inputs.comment-marker }}
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
-      comment-fields: ${{ inputs.comment-fields }}
+      # The same rows as on the page of the test job.
+      comment-fields: |
+        ${{ inputs.browsers != '' && format('Browsers: {0}', inputs.browsers) || '' }}
+        ${{ inputs.project != '' && format('Project: {0}', inputs.project) || '' }}
+        ${{ inputs.grep != '' && format('Grep: {0}', inputs.grep) || '' }}
+        ${{ inputs.comment-fields }}
       # The comment is made from the record the test job judged (#2123).
       results-artifact-pattern: >-
         ${{ inputs.results-artifact-name != '' && inputs.results-artifact-name

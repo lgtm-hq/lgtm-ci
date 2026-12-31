@@ -59,6 +59,19 @@ def test_a_file_that_replaced_another_is_red(tmp_path: Path) -> None:
     assert_that(done.page).contains(CHECK)
 
 
+def test_a_copy_elsewhere_does_not_stand_in_for_a_replaced_file(tmp_path: Path) -> None:
+    """The low file is still there, in a folder with the name of its artifact."""
+    low = MISS.format("a")
+    files = {
+        "a-coverage": {"lcov.info": low},
+        "b-coverage": {"lcov.info": HIT.format("b"), "a-coverage/lcov.info": low},
+    }
+    done = _run(tmp_path, files)
+    assert_that(done.steps[CHECK]).is_equal_to("failure")
+    assert_that(done.log).contains("a-coverage/lcov.info was replaced")
+    assert_that(done.result).is_equal_to("failure")
+
+
 @pytest.mark.parametrize(
     "files",
     [

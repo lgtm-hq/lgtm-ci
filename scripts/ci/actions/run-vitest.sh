@@ -83,7 +83,7 @@ run)
 	if [[ "$COVERAGE" == "true" ]]; then
 		VITEST_ARGS+=("--coverage")
 		VITEST_ARGS+=("--coverage.reporter=text")
-		# Always add json-summary for parse_vitest_coverage
+		# Always add json-summary: the record can be made from it
 		VITEST_ARGS+=("--coverage.reporter=json-summary")
 
 		# Add user-selected reporter in addition to json-summary

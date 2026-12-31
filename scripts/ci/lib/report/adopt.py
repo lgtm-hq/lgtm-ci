@@ -70,30 +70,6 @@ def ended(given: Given) -> Job | None:
     return given.pick("JOB_RESULT", Job) if known else None
 
 
-def jobs_of(records: Mapping[str, Record]) -> Leg:
-    """Return the jobs that the records say there are.
-
-    Args:
-        records: The records of this run by the path of their file.
-
-    Returns:
-        The place of the first job.
-
-    Raises:
-        Misuse: When they are from more than one call.
-    """
-    legs = [record.leg for record in records.values() if record.leg]
-    calls = sorted({leg.group_name or "" for leg in legs})
-    if len(calls) > 1:
-        named = ", ".join(repr(call.partition("#")[0]) for call in calls[:5])
-        raise Misuse(
-            f"these are records of {len(calls)} calls ({named}); narrow "
-            "results-artifact-pattern so that it names the artifacts of one"
-        )
-    first = legs[0]
-    return replace(first, leg_id=(first.members or (first.leg_id,))[0])
-
-
 def _with(given: Given, **env: str) -> Given:
     """Return what the writer of a record needs, with more of it."""
     own = {

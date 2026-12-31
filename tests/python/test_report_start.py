@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: MIT
+"""A report from before the tests is never one of this run (#2123)."""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+import pytest
+import report_run as run
+from assertpy import assert_that
+from report import fresh
+
+SECOND = 10**9
+TAP = "1..1\nok 1 adds\n"
+
+
+def _write(flow: run.Workflow, started: str) -> dict[str, str]:
+    """Write the record of a job that left ``out.tap``; return the outputs."""
+    given = {"TESTS_FORMAT": "tap", "TESTS_FILES": "out.tap", "EXIT_CODE": "0"}
+    code = flow.run("write", RESULTS_V2_OUTPUT="r.json", STARTED_AT=started, **given)
+    assert_that(code).is_equal_to(0)
+    outputs: dict[str, str] = flow.outputs()
+    return outputs
+
+
+def _start(flow: run.Workflow) -> str:
+    """Run the command ``start`` and return its output."""
+    assert_that(flow.run("start")).is_equal_to(0)
+    started: str = flow.outputs()["started-at"]
+    return started
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_file_of_the_same_second_belongs_to_its_side(
+    tmp_path: Path, before: bool
+) -> None:
+    """Written right before the start it is old; right after it is of this run."""
+    flow = run.Workflow(tmp_path)
+    report = tmp_path / "out.tap"
+    if before:
+        report.write_text(TAP, encoding="utf-8")
+    started = _start(flow)
+    if not before:
+        report.write_text(TAP, encoding="utf-8")
+    assert_that(_write(flow, started)["passed"]).is_equal_to(str(not before).lower())
+    assert_that([one.name for one in tmp_path.glob(".lgtm-ci-*")]).is_empty()
+
+
+def test_a_file_system_that_knows_only_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start waits for its clock, so a file of the second before is still old."""
+    clock, real = [time.time_ns()], os.utime
+
+    def coarse(path: Path) -> None:
+        """Give a file the time as such a file system keeps it."""
+        clock[0] += 300_000_000
+        whole = clock[0] // SECOND * SECOND
+        real(path, ns=(whole, whole))
+
+    for name in ("old", "new"):
+        (tmp_path / name).touch()
+    coarse(tmp_path / "old")
+    monkeypatch.setattr(fresh.os, "utime", coarse)
+    monkeypatch.setattr(fresh.time, "sleep", lambda _: None)
+    started = fresh.tick(tmp_path)
+    assert_that(started).matches(r"^[0-9]+\.000000000$")
+    coarse(tmp_path / "new")
+    limit = int(started.partition(".")[0]) * SECOND
+    old, new = ((tmp_path / name).stat().st_mtime_ns for name in ("old", "new"))
+    assert_that(old).is_less_than(limit)
+    assert_that(new).is_greater_than_or_equal_to(limit)
+
+
+@pytest.mark.parametrize(
+    ("written", "says"),
+    [(100.4, "nobody can tell"), (99.9, "older than this run"), (101.0, "")],
+)
+def test_a_start_in_whole_seconds_leaves_one_second_open(
+    tmp_path: Path, written: float, says: str
+) -> None:
+    """A caller's own ``date +%s`` cannot tell a file of that second, so it is red."""
+    flow = run.Workflow(tmp_path)
+    (tmp_path / "out.tap").write_text(TAP, encoding="utf-8")
+    os.utime(tmp_path / "out.tap", (written, written))
+    outputs = _write(flow, "100")
+    assert_that(outputs["passed"]).is_equal_to(str(not says).lower())
+    record = (tmp_path / "r.json").read_text("utf-8")
+    assert_that(record).contains(says)
+
+
+@pytest.mark.parametrize("started", ["1e5", "-1", "100.", "now", "1.0000000001"])
+def test_a_start_that_is_no_time_is_a_mistake(tmp_path: Path, started: str) -> None:
+    """The workflow gave it, so the command says so and stops."""
+    flow = run.Workflow(tmp_path)
+    given = {"TESTS_FORMAT": "tap", "TESTS_FILES": "out.tap", "STARTED_AT": started}
+    assert_that(flow.run("write", RESULTS_V2_OUTPUT="r", **given)).is_equal_to(2)

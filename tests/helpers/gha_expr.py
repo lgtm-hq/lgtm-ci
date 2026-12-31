@@ -329,13 +329,19 @@ class Parser:
             return self._format()
         if name.lower() == "fromjson":
             return self._from_json(_string(self.parse_or()))
+        if name.lower() == "tojson":
+            head = f"{self.take().text}."
+            own = {
+                k[len(head) :]: v for k, v in self.context.items() if k.startswith(head)
+            }
+            return json.dumps(own)
         if name == "join":
             return self._join()
-        if name == "endsWith":
-            text = _string(self.parse_or())
+        if name in ("endsWith", "contains"):
+            text = _string(self.parse_or()).casefold()
             self.take(",")
-            suffix = _string(self.parse_or())
-            return text.casefold().endswith(suffix.casefold())
+            part = _string(self.parse_or()).casefold()
+            return text.endswith(part) if name == "endsWith" else part in text
         return self._status(name)
 
     def _from_json(self, text: str) -> Any:

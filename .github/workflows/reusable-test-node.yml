@@ -204,11 +204,9 @@ on:
       publish-test-summary:
         # lgtm-ci-overlay:publish-test-summary-description:begin
         description: >-
-          Stage the PR test summary's coverage payload (pull_request runs,
-          single-version, coverage on) and, in reusable-test-node.yml, publish
-          or update the comment (rich coverage table when coverage is
-          enabled). The read-only variant has no publish job and does not
-          reject a node-versions matrix for this input.
+          Publish or update the test summary comment on the pull request: the counts,
+          what failed and, when it is measured, the coverage
+          of every version. The read-only variant has no publish job and ignores it.
         # lgtm-ci-overlay:publish-test-summary-description:end
         required: false
         type: boolean
@@ -424,7 +422,7 @@ jobs:
       # lgtm-ci-overlay:server-stop-output:end
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
       pages-coverage-node-version: ${{ steps.matrix.outputs.pages-coverage-node-version }}
 
     env:
@@ -1087,7 +1085,7 @@ jobs:
       tests-xfailed: ${{ steps.test-record.outputs.tests-xfailed }}
       tests-xpassed: ${{ steps.test-record.outputs.tests-xpassed }}
       coverage-percent: ${{ steps.test-record.outputs.coverage-percent }}
-      passed: ${{ steps.test-record.outputs.passed == 'true' }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
       # lgtm-ci-overlay:test-job-outputs:end
       pages-upload-outcome: ${{ steps.record-pages-upload-outcome.outputs.outcome }}
 
@@ -1807,6 +1805,10 @@ jobs:
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          # lgtm-ci-readonly:omit:begin
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          # lgtm-ci-readonly:omit:end
           MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.node-version }}
@@ -1916,6 +1918,8 @@ jobs:
         env:
           PASSED: ${{ steps.test-record.outputs.passed }}
           RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
@@ -3179,6 +3183,9 @@ jobs:
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          # lgtm-ci-readonly:omit:begin
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          # lgtm-ci-readonly:omit:end
           TOOL: vitest
           MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}

@@ -1148,9 +1148,9 @@ jobs:
     permissions:
       contents: read
     outputs:
-      passed: ${{ steps.test-record.outputs.passed == 'true' }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1804,7 +1804,9 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: site-tests
-          REPORT_CALL_ID: ${{ job.check_run_id }}
+          REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           RESULTS_RUNNER: run-command
           TOOL: vitest
           RUNTIME: Node.js
@@ -1828,7 +1830,7 @@ jobs:
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: site-tests-results-${{ job.check_run_id }}-tests
+          name: site-tests-results-${{ github.run_attempt }}-${{ job.check_run_id }}-tests
           path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           retention-days: 7
           if-no-files-found: error
@@ -1842,6 +1844,8 @@ jobs:
         env:
           PASSED: ${{ steps.test-record.outputs.passed }}
           RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.

@@ -47,8 +47,18 @@ on:
         required: false
         type: string
         default: "html"
+      flaky-tests:
+        description: >-
+          What a test that failed and passed on a retry means for the result: pass
+          (default: the run stays green and the report names each one) or fail (the
+          run is red)
+        required: false
+        type: string
+        default: "pass"
       upload-report:
-        description: "Upload test report as artifact"
+        description: >-
+          Upload test report as artifact. With false the test record, which is always
+          uploaded, holds counts and no name, message or path of a test
         required: false
         type: boolean
         default: true
@@ -172,6 +182,9 @@ on:
           Number of unexpected passes (tests marked to fail that passed without
           a strict marker); not in tests-passed, part of tests-total
         value: ${{ jobs.test.outputs.tests-xpassed }}
+      tests-total:
+        description: "Total number of tests"
+        value: ${{ jobs.test.outputs.tests-total }}
       passed:
         description: "Whether E2E tests passed"
         value: >-
@@ -228,11 +241,12 @@ jobs:
       contents: read
 
     outputs:
-      tests-passed: ${{ steps.test.outputs.tests-passed }}
-      tests-failed: ${{ steps.test.outputs.tests-failed }}
-      tests-xfailed: ${{ steps.test.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.test.outputs.tests-xpassed }}
-      passed: ${{ steps.test.outputs.tests-failed == '0' }}
+      tests-passed: ${{ steps.test-record.outputs.tests-passed }}
+      tests-failed: ${{ steps.test-record.outputs.tests-failed }}
+      tests-xfailed: ${{ steps.test-record.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.test-record.outputs.tests-xpassed }}
+      tests-total: ${{ steps.test-record.outputs.tests-total }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -698,6 +712,12 @@ jobs:
             .github/actions/
             schemas/
             scripts/ci/
+      - name: Record when the tests start
+        # A file from before this time is of another run (#2123).
+        id: tests-start
+        timeout-minutes: 1
+        shell: bash
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run Playwright
         id: test
         uses: ./.lgtm-ci-tooling/.github/actions/run-playwright
@@ -713,6 +733,9 @@ jobs:
           shard: ${{ inputs.shard }}
           extra-args: ${{ inputs.extra-args }}
           working-directory: ${{ inputs.working-directory }}
+          flaky-tests: ${{ inputs.flaky-tests }}
+          # This workflow writes the report of the run itself (#2123).
+          job-summary: "false"
       # Debug convenience only: nothing downloads this report, and the
       # Playwright step above already owns the job verdict.
       - name: Upload report
@@ -739,6 +762,73 @@ jobs:
         shell: bash
         run: |
           echo "::warning::E2E report upload failed; the test result is unaffected."
+      - name: Write test record
+        # The record (results.v2, #2123) is what the outputs, the gate and the page of
+        # the run are made of.
+        id: test-record
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          COMMENT_TITLE: ${{ inputs.job-name }}
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: e2e-tests
+          REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          RESULTS_RUNNER: run-playwright
+          TOOL: playwright
+          RUNTIME: Node.js
+          INSTALLER: ${{ inputs.package-manager }}
+          # The junit reporter writes no JSON.
+          TESTS_FORMAT: ${{ contains(inputs.reporter, 'junit') && 'junit' || 'playwright-json' }}
+          TESTS_FILES: >-
+            ${{ inputs.working-directory }}/${{ contains(inputs.reporter, 'junit')
+            && 'playwright-results.xml' || 'playwright-results.json' }}
+          COMMENT_FIELDS: |
+            ${{ inputs.browsers != '' && format('Browsers: {0}', inputs.browsers) || '' }}
+            ${{ inputs.project != '' && format('Project: {0}', inputs.project) || '' }}
+            ${{ inputs.shard != '' && format('Shard: {0}', inputs.shard) || '' }}
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
+          # Without the report nobody wants its texts in the record either.
+          DETAILS: ${{ !inputs.upload-report && 'none' || '' }}
+          EXIT_CODE: ${{ steps.test.outputs.exit-code }}
+          STEPS: |
+            tests | Run Playwright | ${{ steps.test.outcome }}
+          ARTIFACTS: >-
+            report | ${{ inputs.report-artifact-name != '' && inputs.report-artifact-name
+            || format('e2e-report-{0}', github.run_id) }}
+            | ${{ steps.upload-report.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        if: always() && steps.test-record.outcome == 'success'
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # The id of the call keeps two calls apart that share a name.
+          name: >-
+            ${{ inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)
+            || 'e2e-results' }}-${{ github.run_attempt }}-${{ job.check_run_id }}-tests
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of this job replaces its own record.
+          overwrite: true
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PASSED: ${{ steps.test-record.outputs.passed }}
+          RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

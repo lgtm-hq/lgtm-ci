@@ -39,7 +39,7 @@
 - `cache-mode` (string, optional, default `"read-write"`) — Shared dependency caches. read-write restores and saves, restore-only restores exact keys without saving, and off skips both. Use off for Pages coverage that must not consume shared caches.
 - `pre-test-command` (string, optional, default `""`) — Optional command to run after dependency install and before tests
 - `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
-- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request for this workflow run (rich coverage table per matrix cell when coverage is enabled)
+- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version
 - `comment-marker` (string, optional, default `"node-coverage-report"`) — Unique marker for upserting this workflow's test summary comment
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)

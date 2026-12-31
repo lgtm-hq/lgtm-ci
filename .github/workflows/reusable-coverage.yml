@@ -272,7 +272,7 @@ jobs:
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
       coverage-percent: ${{ steps.test-record.outputs.coverage-percent }}
       badge-url: ${{ steps.badge.outputs.badge-url }}
       passed: ${{ steps.test-record.outputs.passed }}
@@ -841,6 +841,8 @@ jobs:
           input-format: ${{ inputs.format }}
           output-format: ${{ inputs.output-format }}
           working-directory: ${{ inputs.working-directory }}
+          # This workflow writes the report of the run itself (#2123).
+          job-summary: "false"
       - name: Generate badge
         id: badge
         if: inputs.generate-badge
@@ -883,7 +885,9 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: coverage
-          REPORT_CALL_ID: ${{ job.check_run_id }}
+          REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           RESULTS_RUNNER: collect-coverage
           TOOL: coverage
           STEPS: |
@@ -910,7 +914,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Not ending in -coverage: a sibling call downloads every such artifact.
-          name: ${{ inputs.coverage-artifact-name }}-results-${{ job.check_run_id }}-merged
+          name: ${{ inputs.coverage-artifact-name }}-results-${{ github.run_attempt }}-${{ job.check_run_id }}-merged
           path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           retention-days: 7
           if-no-files-found: error
@@ -924,6 +928,8 @@ jobs:
         env:
           PASSED: ${{ steps.test-record.outputs.passed }}
           RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.

@@ -120,7 +120,8 @@ runs:
       env:
         STRICT: "true"
         REPORT_CALL: pytest-results
-        REPORT_CALL_ID: ${{ job.check_run_id }}
+        REPORT_CALL_ID: ${{ github.run_attempt }}-${{ job.check_run_id }}
+        REPORT_INPUTS: ${{ toJSON(inputs) }}
         JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
         RESULTS_V2_OUTPUT: results/pytest/${{ inputs.matrix-value || 'default' }}/results.v2.json
         RESULTS_RUNNER: pytest-results

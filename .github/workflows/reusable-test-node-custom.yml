@@ -123,8 +123,9 @@ on:
         default: pass
       publish-test-summary:
         description: >-
-          Publish or update the test summary comment on the pull request for this workflow run (rich
-          coverage table per matrix cell when coverage is enabled)
+          Publish or update the test summary comment on the pull request: the counts,
+          what failed and, when it is measured, the coverage
+          of every version
         required: false
         type: boolean
         default: true
@@ -308,7 +309,7 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ job.check_run_id }}
+      call-id: ${{ github.run_attempt }}-${{ job.check_run_id }}
       pages-coverage-node-version: ${{ steps.matrix.outputs.pages-coverage-node-version }}
 
     env:
@@ -919,7 +920,7 @@ jobs:
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     outputs:
-      passed: ${{ steps.test-record.outputs.passed == 'true' }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
       pages-upload-outcome: ${{ steps.record-pages-upload-outcome.outputs.outcome }}
 
     env:
@@ -1581,6 +1582,8 @@ jobs:
           JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          REPORT_INPUTS: ${{ toJSON(inputs) }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.node-version }}
@@ -1672,6 +1675,8 @@ jobs:
         env:
           PASSED: ${{ steps.test-record.outputs.passed }}
           RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
@@ -2876,6 +2881,7 @@ jobs:
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
           TOOL: ${{ inputs.test-tool }}
           MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}

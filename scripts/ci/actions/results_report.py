@@ -20,7 +20,6 @@ import os
 import secrets
 import signal
 import sys
-import time
 import traceback
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -34,7 +33,9 @@ if str(LIB) not in sys.path:  # python3 -I leaves it off
     sys.path.insert(0, str(LIB))
 
 codec: Any = import_module("report.codec")
+details: Any = import_module("report.details")
 evidence: Any = import_module("report.evidence")
+fresh: Any = import_module("report.fresh")
 gate: Any = import_module("report.gate")
 given_values: Any = import_module("report.given")
 github: Any = import_module("report.github")
@@ -46,6 +47,10 @@ view: Any = import_module("report.view")
 write: Any = import_module("report.write")
 escape: Any = import_module("workflow_command").escape_command_data
 MOST_WARNINGS = 10
+LATE = (
+    "\n> [!CAUTION]\n> **❌ This job failed after its report was written.** "
+    "What the report says stands, but a later step failed. The log has the reason.\n"
+)
 # A step of a composite action cannot have a time limit, so the command has one.
 MOST_SECONDS = 240
 
@@ -104,7 +109,7 @@ def shown(given: Any, path: Path | None, title: str, result: str, draw: Any) -> 
 def _save_record(given: Any, path: Path) -> Any:
     """Write the record and the raw coverage beside it; return the record."""
     record = write.record(given)
-    write.save(path, codec.dumps(record))
+    write.save(path, codec.dumps(details.reduced(given, record)))
     covered = write.raw_files(given)
     for why in write.left_out(given, covered)[:MOST_WARNINGS]:
         say("warning", "file not used", why)
@@ -202,7 +207,8 @@ def write_report(given: Any) -> None:
         _keep_whole(given, place, records)
     options, where = publish.options(given), github.address(given)
     own = given.text("REPORT_CALL")
-    if not path and own and _on_page(given, used, entries):
+    alone = own and _on_page(given, used, entries, verdict)
+    if not path and alone:
         print("The report of its only job is on the page of the run already")
         return
     shown(
@@ -244,17 +250,23 @@ def judge_coverage(given: Any) -> None:
 
 def require_green(given: Any) -> None:
     """Fail unless every record in a folder belongs to a green call."""
-    calls, refused = publish.every_call(given)
-    for why in refused:
-        say("error", "test record not used", why)
+    calls, found = publish.judged_calls(given)
+    wrong = [f"{name}: {why}" for name, why in found.problems.items()]
+    wrong += [
+        f"{name}: the audit failed" for name, ok in found.audits.items() if not ok
+    ]
     verdicts = [gate.judge(entries, overall) for entries, overall in calls]
-    for verdict in verdicts:
-        if not verdict.passed:
-            say("error", "tests", verdict.result)
-    green = verdicts and all(verdict.passed for verdict in verdicts) and not refused
-    if not green:
+    wrong += [verdict.result for verdict in verdicts if not verdict.passed]
+    wanted = given.whole("EXPECTED_COUNT", 10**6)
+    if wanted is not None and wanted != found.number:
+        wrong.append(f"{wanted} results were expected, and {found.number} count")
+    if not found.number:
+        wrong.append("there is no result in the artifacts")
+    for why in wrong:
+        say("error", "required results", why)
+    if wrong:
         raise Red
-    print(f"Test records: {len(verdicts)} calls passed")
+    print(f"{found.number} results of {len(calls) + len(found.audits)} calls passed")
 
 
 def write_page(given: Any) -> None:
@@ -270,12 +282,17 @@ def write_page(given: Any) -> None:
     print(f"Page: {given.shown(folder / 'index.html')} (jobs: {len(entries)})")
 
 
-def _on_page(given: Any, used: list[Any], entries: Any) -> bool:
-    """Tell whether the only job of a call wrote the same report itself."""
+def _on_page(given: Any, used: list[Any], entries: Any, verdict: Any) -> bool:
+    """Tell whether the only job of a call wrote the same report itself.
+
+    A job can fail after that. Its page then says something else than the result, and
+    this report corrects it.
+    """
     shards = given.flag("SHARDS") or given.text("SHARD_TOTAL")
     # Of a matrix with shards one entry can be several jobs, whose reports are parts.
     joined = given.text("SHARD_KEY") and len(given.jobs().members) > 1
-    return len(used) == len(entries) == 1 and not (shards or joined)
+    single = len(used) == len(entries) == 1 and not (shards or joined)
+    return single and gate.passes(used[0]) == verdict.passed
 
 
 def _keep_whole(given: Any, place: str, records: list[Any]) -> None:
@@ -294,6 +311,9 @@ def stop_red(given: Any) -> None:
     """
     if given.flag("PASSED"):
         print(f"The gate lets this run through: {given.text('RESULT')}")
+        page_of = given.text("GITHUB_STEP_SUMMARY")
+        if page_of and given.text("JOB_STATUS") in ("failure", "cancelled"):
+            append(Path(page_of), LATE)
         return
     lost = (
         "There is no usable record of this run; the step that writes it has the reason"
@@ -304,7 +324,7 @@ def stop_red(given: Any) -> None:
 
 def note_start(given: Any) -> None:
     """Set the output ``started-at``, for ``STARTED_AT`` of ``write``."""
-    put(given, {"started-at": str(int(time.time()))})
+    put(given, {"started-at": fresh.tick(given.root)})
 
 
 COMMANDS = {

@@ -30,21 +30,21 @@
 - `tests-xfailed` (string, optional, default `""`) — Number of expected failures: tests marked to fail that failed (see tests-passed)
 - `tests-xpassed` (string, optional, default `""`) — Number of unexpected passes: tests marked to fail that passed (see tests-passed)
 - `coverage-percent` (string, optional, default `""`) — Line coverage as a percentage, for coverage that left no file. It is ignored with results-artifact-pattern and with coverage-file
-- `results-artifact-pattern` (string, optional, default `""`) — Artifact name or glob of the test records (results.v2, #2123) of one call, e.g. &lt;artifact-prefix&gt;-results-\*. The report is made from them alone, so no count and no coverage input is read. A job of that call without a record is named and makes this job fail. When nothing arrives, the comment says so with job-result
+- `results-artifact-pattern` (string, optional, default `""`) — Artifact name or glob of the test records (results.v2, #2123) of one call, e.g. &lt;artifact-prefix&gt;-results-\*. The report is made from them alone, so no count and no coverage input is read. A job of that call without a record is named and makes this job fail. When nothing arrives, or a matching artifact holds no usable record, the comment says so and this job fails, unless job-result explains it
 - `junit-artifact` (string, optional, default `""`) — Artifact name or glob of JUnit XML reports (#1686), e.g. test-reports-\*. Each artifact is one job with a row of its own. Together with results-artifact-pattern it fails the job
 - `junit-path` (string, optional, default `""`) — Glob of the JUnit files inside each junit-artifact artifact, relative, no '..' (empty: \*\*/\*.xml)
-- `results-expected-count` (string, optional, default `""`) — How many artifacts junit-artifact or results-artifact-pattern must find (empty: any number but 0). A missing one is shown as a job without a report, and more of them fail the job
+- `results-expected-count` (string, optional, default `""`) — How many artifacts junit-artifact, or how many jobs with a record results-artifact-pattern must find (empty: any number but 0). A missing one is shown as a job without a report, and more of them fail the job
 - `coverage-threshold` (string, optional, default `"0"`) — The threshold for the coverage of coverage-file or coverage-percent, judged by its exact value (0: none). With coverage.py's file it is for lines and branches together, else for lines. coverage-threshold-lines takes its place
 - `coverage-threshold-lines` (string, optional, default `""`) — Minimum line coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
 - `coverage-threshold-branches` (string, optional, default `""`) — Minimum branch coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
 - `coverage-threshold-functions` (string, optional, default `""`) — Minimum function coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
 - `coverage-threshold-statements` (string, optional, default `""`) — Minimum statement coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
-- `job-result` (string, optional, default `"unknown"`) — Result of the test job: success, failure, cancelled or skipped (needs.&lt;job&gt;.result). The report says so where the results do not explain it. This job runs only when the caller's if: admits it
+- `job-result` (string, optional, default `"unknown"`) — Result of the test job: success, failure, cancelled or skipped (needs.&lt;job&gt;.result). The report says so where the results do not explain it. Without it (unknown), missing or damaged results fail this job. It runs only when the caller's if: admits it
 - `coverage-file` (string, optional, default `""`) — Path or glob of the coverage file inside coverage-artifact-name, or in the workspace without one: LCOV, Cobertura, JaCoCo, coverage.py, Istanbul or Go's profile; the format is recognised. Not for results-artifact-pattern, whose records have their coverage
 - `coverage-artifact-name` (string, optional, default `""`) — Artifact with coverage-file
 - `prebuilt-test-summary-file` (string, optional, default `""`) — Post this file as the test summary body (skips generation; used for matrix coverage artifacts)
 - `report-call` (string, optional, default `""`) — Name of the calling workflow's call; only for workflows of this library
-- `report-call-id` (string, optional, default `""`) — Id of that call, the job.check\_run\_id of a job each call has once
+- `report-call-id` (string, optional, default `""`) — Id of that call: run attempt and job.check\_run\_id of a job each call has once
 - `report-tool` (string, optional, default `""`) — The test tool, such as pytest; shown in the run details
 - `report-matrix-key` (string, optional, default `""`) — Keys of the caller's matrix, with commas between them
 - `report-matrix` (string, optional, default `""`) — The caller's matrix as JSON, so that a job without a record is named

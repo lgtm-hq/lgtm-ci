@@ -52,6 +52,7 @@ def _context(name: str, number: int, prefix: str | None = PREFIX) -> dict[str, A
     own = {} if prefix is None else {"inputs.artifact-prefix": prefix}
     context: dict[str, Any] = base.facade_context(name, {}) | {
         "job.check_run_id": identity,
+        "github.run_attempt": 1.0,
         "needs.prepare.outputs.call-id": str(4000 + number),
         "needs.setup.outputs.call-id": str(4000 + number),
         "needs.shard-setup.outputs.call-id": str(4000 + number),
@@ -158,7 +159,7 @@ PAGES = ("coverage-html", "rust-coverage-html")
 def test_the_names_a_caller_finds_with_the_default_prefix(workflow: str) -> None:
     """Callers download them by name, so a change here is one for them."""
     found = {
-        re.sub(r"-40\d\d-", "-ID-", name.text)
+        re.sub(r"-(1-)?40\d\d-", "-ID-", name.text)
         for name in _every("upload-artifact@", "name", None)
         if name.workflow == workflow and name.text not in PAGES
     }

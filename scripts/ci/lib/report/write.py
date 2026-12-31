@@ -15,7 +15,7 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
-from . import evidence, github, limits, strict
+from . import evidence, fresh, github, identity, limits, strict
 from .codec import RecordError, dumps
 from .declare import (
     SHORT,
@@ -236,15 +236,20 @@ def raw_coverage(given: Given, found: evidence.Found) -> dict[str, bytes]:
 
 def place(given: Given) -> Leg:
     """Return the place of this job among the jobs of its call."""
-    leg = given.jobs()
+    own = identity.key(given)
+    if field := given.text("ACTION_KEY"):
+        # A matrix of the caller's own: no job of it knows the others or has their id.
+        name, value = given.call().partition("#")[0], given.text("ACTION_VALUE")
+        return Leg(leg_id=value, key=field, group_name=name, call_key=own)
+    leg = replace(given.jobs(), call_key=own)
     if leg.group is None:
         return leg
     name = "MATRIX_VALUE" if leg.key else "SHARD_INDEX"
     value = given.need(name, "which of the jobs this is")
     keys = given.name("MATRIX_KEY") if leg.key else None
     if keys and "," in keys:
-        own = tuple(part.strip() for part in value.split(","))
-        value = given.matrix(keys)[0].get(own, value)
+        row = tuple(part.strip() for part in value.split(","))
+        value = given.matrix(keys)[0].get(row, value)
     if value not in leg.members:
         raise Misuse(
             f"{name} is {value[:40]!r}, but the jobs are {', '.join(leg.members)}"
@@ -282,9 +287,10 @@ def _timing(given: Given, own: Timing | None, written: float | None) -> Timing |
     and this command runs next, so it is now. A duration only comes from the tool.
     """
     timing = own or Timing()
-    known = given.text("STARTED_AT") != evidence.JOB  # else only the job's own start
-    started = given.whole("STARTED_AT", 10**11) if known else None
-    start = timing.started or (evidence.moment(started) if started else None)
+    known = given.text("STARTED_AT") != fresh.JOB  # else only the job's own start
+    started = fresh.moment_of(given) if known else None
+    begun = evidence.moment(started / fresh.SECOND) if started else None
+    start = timing.started or begun
     end = timing.finished or evidence.moment(written or time.time())
     if start and instant(end) < instant(start):
         start, end = timing.started, timing.finished or ""

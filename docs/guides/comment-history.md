@@ -21,8 +21,8 @@ Both inputs are accepted by:
 
 - the test summary publisher `reusable-publish-test-summary.yml`, whose
   archived entries are labelled with the run's totals line
-  (`42 passed, 1 failed · 91.2% cov`, or the line coverage for a rich coverage
-  table posted alone), and the facades that call it: `reusable-coverage.yml`,
+  (`42 passed, 1 failed · 91.2% cov`, or the coverage of a workflow without
+  tests), and the facades that call it: `reusable-coverage.yml`,
   `reusable-rust-test.yml`, `reusable-site-quality.yml`,
   `reusable-test-e2e-playwright.yml`, `reusable-test-node.yml`,
   `reusable-test-node-custom.yml`, `reusable-test-python.yml` and

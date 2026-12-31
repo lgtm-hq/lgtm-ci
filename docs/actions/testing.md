@@ -96,6 +96,15 @@ jobs:
 
 **Outputs:** `exit-code`, `status` ("passed" or "failed").
 
+## What the test actions share
+
+`run-tests`, `run-pytest`, `run-vitest`, `run-playwright` and `pytest-results` write
+[a test record](../contract/results-v2.md) and show its report on the page of the run.
+
+- `flaky-tests`: `pass` (default) or `fail`, for a test that passed only on a retry.
+- `job-summary`: `false` leaves the report off the page, for a caller who writes one itself.
+  `merge-playwright-reports` and `collect-coverage` have it too.
+
 ## run-tests
 
 Generic test runner that auto-detects and delegates to language-specific
@@ -272,7 +281,11 @@ With the conditions above, the comment shows:
 | failed before pytest ran (install, services) | none     | the job failed, there is no test report |
 | wrote no report, or one the action refuses   | none     | the job failed, there is no test report |
 
-A job that succeeded without uploading the record fails the publisher. A whole job:
+A job that succeeded without uploading the record fails the publisher, and so does one whose
+`job-result` nobody gave. In a matrix, pass `matrix-key` and `matrix-value`, upload each record as
+`pytest-results-<value>` and use `results-artifact-pattern: pytest-results-*`: the comment then has
+a row for each job. Only `results-expected-count` can tell that a job left no record at all. A
+whole job:
 [examples/pytest-pipenv.yml](../../examples/pytest-pipenv.yml).
 
 Like `prepare-pypi-upload`, it copies `.github/actions`, `scripts` and

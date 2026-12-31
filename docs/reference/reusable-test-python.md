@@ -47,7 +47,7 @@
 - `git-deps-host` (string, optional, default `"github.com"`) — Host the optional GIT\_DEPS\_TOKEN secret authenticates against for private git dependencies (#1021). Only this host's https:// URLs are rewritten; the host must also be reachable under the job's egress allowlist (github.com is in the pypi preset).
 - `git-deps-username` (string, optional, default `"x-access-token"`) — Username paired with GIT\_DEPS\_TOKEN in the rewritten URL. GitHub App installation tokens and fine-grained PATs use x-access-token.
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
-- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request for this workflow run (rich coverage table when coverage is enabled, otherwise test pass/fail totals)
+- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version
 - `comment-marker` (string, optional, default `"python-test-results"`) — Upsert marker for the Python test summary comment
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
