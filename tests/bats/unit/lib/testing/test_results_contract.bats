@@ -247,17 +247,6 @@ _convert() {
 # Parser conformance: every fixture through its parser and the schema
 # =============================================================================
 
-@test "conformance: every pytest report fixture validates (with and without coverage)" {
-	local f
-	for f in "$FIXTURES_DIR"/pytest/*.json; do
-		case "$f" in *coverage*) continue ;; esac
-		run _convert pytest_results_v1 "$f"
-		assert_success
-		run _convert pytest_results_v1 "$f" "$FIXTURES_DIR/pytest/coverage-standard.json"
-		assert_success
-		assert_output --partial '"lines": 85.5'
-	done
-}
 
 @test "conformance: pytest records the real coverage.py branch rate separately from the overall percentage (#1719)" {
 	local version

@@ -171,21 +171,3 @@ no_python_path() {
 	assert_success
 	assert_output "::warning::The report's stats.failed value is not a number; the comment says so"
 }
-
-@test "comment_sanitize: a real renderer without python3 runs under set -e, with and without a URL" {
-	local coverage="${BATS_TEST_TMPDIR}/coverage.json" outputs="${BATS_TEST_TMPDIR}/outputs"
-	printf '%s' '{"total":{"lines":{"pct":85.5},"branches":{"pct":75},"functions":{"pct":90},"statements":{"pct":85}}}' \
-		>"$coverage"
-	local url
-	for url in "" "https://o.github.io/r/report/"; do
-		: >"$outputs"
-		run env PATH="$(no_python_path)" GITHUB_OUTPUT="$outputs" COVERAGE_FILE="$coverage" \
-			REPORT_URL="$url" TEST_SUITE_NAME="Unit Tests" \
-			bash "${PROJECT_ROOT}/scripts/ci/actions/generate-coverage-comment.sh"
-		assert_success
-		assert_file_contains_literal "$outputs" "## 📊 Code Coverage Report — Unit Tests"
-		assert_file_contains_literal "$outputs" "| **Lines** | 🟢 86% | 80% |"
-		run grep -c "View Detailed Report" "$outputs"
-		assert_output "0"
-	done
-}

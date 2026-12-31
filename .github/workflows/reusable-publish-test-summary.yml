@@ -14,94 +14,66 @@ on:
         type: string
       tests-passed:
         description: >-
-          Number of tests passed. Ignored with results-artifact-pattern or
-          junit-artifact. Empty (the default) with all six tests-* counts
-          empty means no counts were given: the comment keeps job-result and
-          says the counts are unavailable, as test-counts-unavailable does
-          (#1787). "0" is a measured zero
+          Number of tests that passed. Only for tests that left no file: with
+          results-artifact-pattern or junit-artifact it is ignored. All of them empty: the comment
+          says that there is no test report.
         required: false
         type: string
         default: ""
       tests-failed:
         description: >-
-          Number of tests failed. Ignored with results-artifact-pattern or
-          junit-artifact. Empty (the default) with all six tests-* counts
-          empty means no counts were given: the comment keeps job-result and
-          says the counts are unavailable, as test-counts-unavailable does
-          (#1787). "0" is a measured zero
+          Number of tests that failed (see tests-passed)
         required: false
         type: string
         default: ""
       tests-total:
         description: >-
-          Total number of tests. Ignored with results-artifact-pattern or
-          junit-artifact. Empty (the default) with all six tests-* counts
-          empty means no counts were given: the comment keeps job-result and
-          says the counts are unavailable, as test-counts-unavailable does
-          (#1787). "0" is a measured zero
+          Number of all tests (see tests-passed). What it has beyond the other counts is shown as
+          another outcome; less than their sum fails the job
         required: false
         type: string
         default: ""
       tests-skipped:
         description: >-
-          Number of tests skipped, digits only (empty: 0; any other value is
-          ignored with a warning). The heading counts only passed and
-          failed tests as run; any rest of tests-total beyond passed, failed
-          and skipped is shown in an "Other" row. Ignored with results-artifact-pattern,
-          which reads counts.skipped, and with junit-artifact.
+          Number of tests that were skipped (see tests-passed)
         required: false
         type: string
         default: ""
       tests-xfailed:
         description: >-
-          Number of expected failures (tests marked to fail that failed),
-          digits only (empty: 0; any other value is ignored with a warning).
-          Shown in an "Expected failures" row; part of tests-total, not of
-          passed, failed or skipped. Ignored with results-artifact-pattern,
-          which reads counts.xfailed, and with junit-artifact.
+          Number of expected failures: tests marked to fail that failed (see tests-passed)
         required: false
         type: string
         default: ""
       tests-xpassed:
         description: >-
-          Number of unexpected passes (tests marked to fail that passed
-          without a strict marker), digits only (empty: 0; any other value is
-          ignored with a warning). Shown in an "Unexpected passes" row with a
-          note on the marker; part of tests-total. Ignored with
-          results-artifact-pattern, which reads counts.xpassed, and with
-          junit-artifact.
+          Number of unexpected passes: tests marked to fail that passed (see tests-passed)
         required: false
         type: string
         default: ""
       coverage-percent:
-        description: "Coverage percentage (test-summary fallback)"
+        description: >-
+          Line coverage as a percentage, for coverage that left no file. It is ignored with
+          results-artifact-pattern and with coverage-file
         required: false
         type: string
         default: ""
       results-artifact-pattern:
         description: >-
-          Artifact name or glob of the results.v1 documents (#1080) to render
-          the summary from, e.g. <artifact-prefix>-results-*. When set, the
-          tests-passed / tests-failed / tests-total / tests-skipped /
-          tests-xfailed / tests-xpassed / coverage-percent inputs
-          are ignored and the comment is rendered from results.json alone.
-          When no artifact matches, job-result decides (#1787): failure,
-          cancelled or skipped posts a comment that keeps that result and
-          says the results are unavailable, with no counts; any other value
-          fails the job, naming the pattern, the run and the commit. A
-          miscounted or malformed document fails the job whatever the result
+          Glob of the artifacts with the test records (results.v2, #2123) of one call, e.g.
+          <artifact-prefix>-results-*. With report-call it is a name, in which only * is
+          special: a value of report-matrix. The report is made from them alone, so no count and no
+          coverage input is read. A job of that call without a record is named and makes this job
+          fail. When nothing arrives, or a matching artifact holds no usable record, the comment
+          says so and this job fails, unless job-result explains it
         required: false
         type: string
         default: ""
       junit-artifact:
         description: >-
-          Artifact name or glob of JUnit XML reports to count from (#1686),
-          e.g. test-reports-*. Each matching artifact is one leg, summed like
-          matrix legs. When set, tests-passed / tests-failed / tests-total /
-          tests-skipped / tests-xfailed / tests-xpassed are ignored;
-          coverage-percent still applies. Setting it together with
-          results-artifact-pattern fails the job. Mapping and limits:
-          docs/junit-artifact.md
+          Artifact name or glob of JUnit XML reports (#1686), e.g. test-reports-*. Each artifact
+          is one job with a row of its own. Together with results-artifact-pattern it fails the
+          job
         required: false
         type: string
         default: ""
@@ -114,118 +86,73 @@ on:
         default: ""
       results-expected-count:
         description: >-
-          Number of results.v1 legs results-artifact-pattern (or artifacts
-          junit-artifact) must yield (empty: any non-zero number)
+          How many artifacts junit-artifact or results-artifact-pattern must find (empty: any
+          number but 0). Another number is named in the comment and fails the job
         required: false
         type: string
         default: ""
-      tests-total-excludes-skipped:
-        description: >-
-          Read the total as passed + failed instead of counts.total (Rust
-          has always excluded skipped tests), so no Other row shows. The
-          comment's Total row is still the sum of its rows, skipped
-          included
-        required: false
-        type: boolean
-        default: false
-      coverage-enabled:
-        description: >-
-          Whether coverage was requested for this run. When false (default),
-          omit coverage sections from the totals summary. Direct callers that
-          pass coverage-percent must set this to true or coverage will be omitted.
-        required: false
-        type: boolean
-        default: false
       coverage-threshold:
         description: >-
-          The single line coverage threshold the run's coverage gate took (0:
-          none, shown as -, never as 0%). coverage-threshold-lines, when set,
-          is the line threshold instead. Anything but a number from 0 to 100
-          fails the job
+          The threshold for the coverage of coverage-file or coverage-percent, judged by its exact
+          value (0: none). With coverage.py's file it is for lines and branches together, else for
+          lines. coverage-threshold-lines takes its place
         required: false
         type: string
         default: "0"
       coverage-threshold-lines:
         description: >-
-          Minimum line coverage percentage the gate enforced (empty: not
-          configured, and coverage-threshold applies; "0": a threshold of 0%,
-          shown as 0%). The rich coverage comment states each configured
-          threshold and whether it was met, resolved and judged by the code
-          check-coverage-threshold uses (#1775); the totals summary states
-          the line threshold and lists the others as checked by that gate.
-          A threshold on a metric the report does not measure is shown as
-          unavailable, never as met
+          Minimum line coverage in percent for the coverage of coverage-file (empty: none; 0 is a
+          threshold)
         required: false
         type: string
         default: ""
       coverage-threshold-branches:
         description: >-
-          Minimum branch coverage percentage the gate enforced (empty: not
-          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+          Minimum branch coverage in percent for the coverage of coverage-file (empty: none; 0 is
+          a threshold)
         required: false
         type: string
         default: ""
       coverage-threshold-functions:
         description: >-
-          Minimum function coverage percentage the gate enforced (empty: not
-          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+          Minimum function coverage in percent for the coverage of coverage-file (empty: none; 0
+          is a threshold)
         required: false
         type: string
         default: ""
       coverage-threshold-statements:
         description: >-
-          Minimum statement coverage percentage the gate enforced (empty: not
-          configured; "0": a threshold of 0%; see coverage-threshold-lines)
+          Minimum statement coverage in percent for the coverage of coverage-file (empty: none; 0
+          is a threshold)
         required: false
         type: string
         default: ""
       job-result:
         description: >-
-          Result of the upstream test job: success, failure, cancelled or
-          skipped (needs.<job>.result). With results-artifact-pattern it
-          decides what a run without results posts; see that input. This job
-          runs only when the caller's if: admits it: after the whole workflow
-          run is cancelled, a caller job guarded by !cancelled() does not run,
-          so a cancelled run may post no comment at all
+          Result of the test job: success, failure, cancelled or skipped (needs.<job>.result). The
+          report says so where the results do not explain it. Without it (unknown), missing or
+          damaged results fail this job. It runs only when the caller's if: admits it
         required: false
         type: string
         default: "unknown"
-      test-counts-unavailable:
+      stopped-job:
         description: >-
-          The caller has no test counts for this run: no results artifact, no
-          JUnit report and no count inputs (#1787). The comment keeps
-          job-result and says the counts are unavailable, with no totals and
-          no zero-count history, instead of rendering the tests-* defaults.
-          Setting it with results-artifact-pattern or junit-artifact fails the
-          job
-        required: false
-        type: boolean
-        default: false
-      rich-coverage-comment:
-        description: >-
-          Generate a rich coverage table (istanbul, coverage-py, or lcov) instead
-          of the pass/fail test summary. The test results are still downloaded
-          and checked as without it (#1787): missing results after success, or
-          a malformed or miscounted download, fail the job. When job-result is
-          not success, or the results are missing or carry no counts, the
-          comment is the test summary with the table below it
-        required: false
-        type: boolean
-        default: false
-      coverage-file:
-        description: "Path to coverage summary file for rich-coverage-comment"
+          Name and check run id of a job that failed before any test, as "Prepare | 123". Without
+          results the report names and links it (empty: not known)
         required: false
         type: string
         default: ""
-      coverage-format:
-        description: "Coverage format: istanbul, coverage-py, lcov, or auto"
+      coverage-file:
+        description: >-
+          Path or glob of the coverage file inside coverage-artifact-name, or in the workspace
+          without one: LCOV, Cobertura, JaCoCo, coverage.py, Istanbul or Go's profile; the format
+          is recognised. Not for results-artifact-pattern, whose records have their coverage
         required: false
         type: string
-        default: "auto"
+        default: ""
       coverage-artifact-name:
         description: >-
-          Download this workflow artifact before generating a rich coverage
-          summary (file path is coverage-file relative to the download directory)
+          Artifact with coverage-file
         required: false
         type: string
         default: ""
@@ -233,6 +160,30 @@ on:
         description: >-
           Post this file as the test summary body (skips generation; used for matrix
           coverage artifacts)
+        required: false
+        type: string
+        default: ""
+      report-call:
+        description: >-
+          Name of the calling workflow's call; only for workflows of this library
+        required: false
+        type: string
+        default: ""
+      report-tool:
+        description: >-
+          The test tool, such as pytest; shown in the run details
+        required: false
+        type: string
+        default: ""
+      report-matrix-key:
+        description: >-
+          Keys of the caller's matrix, with commas between them
+        required: false
+        type: string
+        default: ""
+      report-matrix:
+        description: >-
+          The caller's matrix as JSON, so that a job without a record is named
         required: false
         type: string
         default: ""
@@ -362,6 +313,8 @@ jobs:
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
+      # The list of the run's artifacts: two calls with one name are both in it (#2123).
+      actions: read
       contents: read
       pull-requests: write
 
@@ -826,7 +779,6 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
           sparse-checkout-extra: |
-            .github/actions/generate-coverage-comment
             schemas/
             scripts/ci/
       # One source of counts only (#1686): fail before any artifact
@@ -834,130 +786,49 @@ jobs:
       - name: Reject conflicting test summary sources
         if: inputs.junit-artifact != '' && inputs.results-artifact-pattern != ''
         shell: bash
-        env:
-          JUNIT_ARTIFACT: ${{ inputs.junit-artifact }}
-          RESULTS_ARTIFACT_PATTERN: ${{ inputs.results-artifact-pattern }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/reject-test-summary-sources.sh
-      - name: Validate rich coverage inputs
-        if: >-
-          inputs.rich-coverage-comment && inputs.prebuilt-test-summary-file == ''
-          && inputs.coverage-artifact-name != ''
-        shell: bash
-        env:
-          COVERAGE_FILE: ${{ inputs.coverage-file }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-rich-coverage-inputs.sh
-      # A new, empty directory under runner.temp for the coverage download
-      # (#1775), as for the results below: download-artifact extracts over
-      # whatever its path already holds, so a directory in the caller's
-      # checkout could hand the renderer a report the caller committed, or one
-      # an artifact that holds only a marker did not replace.
-      - name: Create coverage download directory
-        id: coverage-dir
-        if: >-
-          inputs.coverage-artifact-name != '' && inputs.prebuilt-test-summary-file == ''
-          && inputs.rich-coverage-comment
-        shell: bash
-        env:
-          DOWNLOAD_LABEL: coverage
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
-      # Tolerated (continue-on-error): the Check coverage report step below
-      # reads its outcome, never its conclusion, because a failed download
-      # concludes "success" (#1775). Never run without the directory above: an
-      # empty path would download into the checkout.
+        run: |
+          echo "::error::Set junit-artifact or results-artifact-pattern, not both: each names all test results"
+          exit 1
+      # Tolerated (continue-on-error): the report says that the file is not there, and a
+      # threshold on it is not met.
       - name: Download coverage artifact
         id: download-coverage
         if: >-
           inputs.coverage-artifact-name != '' && inputs.prebuilt-test-summary-file == ''
-          && inputs.rich-coverage-comment && steps.coverage-dir.outputs.path != ''
+          && inputs.results-artifact-pattern == ''
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.coverage-artifact-name }}
-          path: ${{ steps.coverage-dir.outputs.path }}
-      # Whether the report the rich comment reads really arrived (#1775): the
-      # download succeeded and the artifact holds the report, inside the
-      # directory made above and nowhere else. A producer that has no report
-      # the comment may show stages a marker in its place, so an artifact can
-      # arrive without one. Without the report the totals summary is posted,
-      # never a table computed from nothing or from another file. The renderer
-      # reads the path this step resolved, not one of its own.
-      - name: Check coverage report
-        id: coverage-report
-        if: >-
-          inputs.coverage-artifact-name != '' && inputs.prebuilt-test-summary-file == ''
-          && inputs.rich-coverage-comment
-        shell: bash
-        env:
-          DOWNLOAD_OUTCOME: ${{ steps.download-coverage.outcome }}
-          DOWNLOAD_DIR: ${{ steps.coverage-dir.outputs.path }}
-          COVERAGE_FILE: ${{ inputs.coverage-file }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/check-rich-coverage-report.sh
-      - name: Generate rich coverage summary
-        id: rich-coverage
-        if: >-
-          inputs.prebuilt-test-summary-file == '' && inputs.rich-coverage-comment &&
-          inputs.coverage-file != '' && inputs.coverage-artifact-name != '' &&
-          steps.coverage-report.outputs.available == 'true'
-        uses: ./.lgtm-ci-tooling/.github/actions/generate-coverage-comment
-        with:
-          coverage-file: ${{ steps.coverage-report.outputs.report }}
-          format: ${{ inputs.coverage-format }}
-          # The thresholds the run's gate enforced, resolved as it resolves
-          # them: a metric without one shows -, never "met against 0%"
-          # (#1775).
-          enforced-thresholds: "true"
-          threshold: ${{ inputs.coverage-threshold }}
-          threshold-lines: ${{ inputs.coverage-threshold-lines }}
-          threshold-branches: ${{ inputs.coverage-threshold-branches }}
-          threshold-functions: ${{ inputs.coverage-threshold-functions }}
-          threshold-statements: ${{ inputs.coverage-threshold-statements }}
-          test-suite-name: ${{ inputs.test-suite-name }}
-      # A new, empty directory under runner.temp for the results download
-      # (#1787): download-artifact leaves its path untouched when the pattern
-      # matches nothing, so a directory in the caller's checkout could hand the
-      # renderer a results.json the caller committed.
-      - name: Create results download directory
-        id: results-dir
-        # Whatever renderer posts (#1787): a rich coverage table never stands
-        # in for the test results this caller named.
+          path: ${{ runner.temp }}/lgtm-ci-coverage
+      - name: Collect test records
+        # Nothing that arrives is a result too: the report says which job left no record.
         if: inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == ''
-        shell: bash
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
-      # results.v1 documents (#1080): the only test data the totals summary
-      # reads when results-artifact-pattern is set. A malformed or miscounted
-      # document fails this job instead of posting an empty comment; no
-      # matching artifact at all is decided by job-result (#1787).
-      - name: Download results documents
-        # Whatever renderer posts (#1787): a rich coverage table never stands
-        # in for the test results this caller named. Never without the
-        # directory above: an empty path would download into the checkout.
-        if: >-
-          inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == ''
-          && steps.results-dir.outputs.path != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ${{ inputs.results-artifact-pattern }}
-          path: ${{ steps.results-dir.outputs.path }}
-          merge-multiple: false
-      # A new, empty directory under runner.temp for the JUnit download
-      # (#1787), as for the results above: a junit-download directory in the
-      # caller's checkout could hand the renderer reports the caller committed,
-      # in place of a missing upload or beside a partial one.
-      - name: Create JUnit download directory
-        id: junit-dir
-        if: >-
-          inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
-          && inputs.prebuilt-test-summary-file == ''
+        continue-on-error: true
         shell: bash
         env:
-          DOWNLOAD_LABEL: junit
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh
+          GH_TOKEN: ${{ github.token }}
+          DOWNLOAD_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
+          RESULTS_PATTERN: ${{ inputs.results-artifact-pattern }}
+          EXPECTED_COUNT: ${{ inputs.results-expected-count }}
+          # A workflow of this repository gives the name of its results, a caller a glob.
+          LITERAL: ${{ inputs.report-call != '' }}
+          MATRIX_KEY: ${{ inputs.report-matrix-key }}
+          MATRIX_JSON: ${{ inputs.report-matrix }}
+          WAIT_BUDGET_SECONDS: ${{ inputs.job-result == 'success' && '90' || '10' }}
+          MISSING_LEVEL: ${{ inputs.job-result == 'success' && 'error' || 'warning' }}
+        run: >-
+          bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
+          "$EXPECTED_COUNT" "$RESULTS_PATTERN"
       # download-artifact makes one sub-directory per artifact only when two
       # or more match (#1959): a sentinel artifact matched beside the caller's
       # keeps a single JUnit artifact in a directory named after it.
       - name: Prepare JUnit download sentinel
         id: junit-sentinel
-        if: steps.junit-dir.outputs.path != ''
+        if: >-
+          inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
+          && inputs.prebuilt-test-summary-file == ''
         shell: bash
         env:
           JUNIT_ARTIFACT: ${{ inputs.junit-artifact }}
@@ -972,80 +843,54 @@ jobs:
           retention-days: 1
           # The name is random, so this never replaces another artifact.
           overwrite: true
-      # JUnit reports (#1686): one sub-directory per artifact, each read into
-      # one results.v1 leg by render-test-summary.sh. Never without the
-      # directory and the sentinel above.
+      # JUnit reports (#1686): one sub-directory per artifact, and each is one job.
+      # Never without the directory and the sentinel above.
       - name: Download JUnit reports
-        if: >-
-          inputs.junit-artifact != '' && inputs.results-artifact-pattern == ''
-          && inputs.prebuilt-test-summary-file == '' && steps.junit-dir.outputs.path != ''
-          && steps.junit-sentinel.outputs.pattern != ''
+        if: steps.junit-sentinel.outputs.pattern != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ steps.junit-sentinel.outputs.pattern }}
-          path: ${{ steps.junit-dir.outputs.path }}
+          path: ${{ runner.temp }}/lgtm-ci-junit
           merge-multiple: false
-      # Runs beside a rich coverage table too (#1787): it validates the test
-      # results (missing after success, malformed or miscounted fails the job)
-      # and renders the producer's status the table cannot show.
-      - name: Generate test run summary
-        id: generate-test-summary
+      - name: Write the report
+        # One renderer for every tool and every caller (#2123).
+        id: report
         if: inputs.prebuilt-test-summary-file == ''
+        timeout-minutes: 5
         shell: bash
         env:
-          # The directory the download step wrote into, never a path in the
-          # caller's checkout (#1787).
-          RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && steps.results-dir.outputs.path || '' }}
-          JUNIT_DIR: ${{ inputs.junit-artifact != '' && steps.junit-dir.outputs.path || '' }}
-          # Set with an empty JUNIT_DIR, the renderer fails (#1787).
+          REPORT_CALL: ${{ inputs.report-call }}
+          TOOL: ${{ inputs.report-tool }}
+          MATRIX_KEY: ${{ inputs.report-matrix-key }}
+          MATRIX_JSON: ${{ inputs.report-matrix }}
+          JOB_RESULT: ${{ inputs.job-result }}
+          STOPPED_JOB: ${{ inputs.stopped-job }}
+          RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && format('{0}/lgtm-ci-records', runner.temp) || '' }}
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
+          JUNIT_DIR: ${{ steps.junit-sentinel.outputs.pattern != '' && format('{0}/lgtm-ci-junit', runner.temp) || '' }}
           JUNIT_ARTIFACT: ${{ inputs.junit-artifact }}
-          JUNIT_SENTINEL: ${{ inputs.junit-artifact != '' && steps.junit-sentinel.outputs.name || '' }}
+          JUNIT_SENTINEL: ${{ steps.junit-sentinel.outputs.name }}
           JUNIT_PATH: ${{ inputs.junit-path }}
           EXPECTED_COUNT: ${{ inputs.results-expected-count }}
-          # Identity of the expected results artifact, named when it is
-          # missing (#1787).
-          RESULTS_ARTIFACT_PATTERN: ${{ inputs.results-artifact-pattern }}
-          TESTS_TOTAL_EXCLUDES_SKIPPED: ${{ inputs.tests-total-excludes-skipped }}
-          TEST_SUITE_NAME: ${{ inputs.test-suite-name }}
           TESTS_PASSED: ${{ inputs.tests-passed }}
           TESTS_FAILED: ${{ inputs.tests-failed }}
           TESTS_TOTAL: ${{ inputs.tests-total }}
           TESTS_SKIPPED: ${{ inputs.tests-skipped }}
           TESTS_XFAILED: ${{ inputs.tests-xfailed }}
           TESTS_XPASSED: ${{ inputs.tests-xpassed }}
-          # The rich table, when posted, carries the coverage (#1787).
-          COVERAGE_ENABLED: ${{ inputs.coverage-enabled && steps.rich-coverage.outcome != 'success' }}
           COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
+          COVERAGE_FILES: >-
+            ${{ inputs.coverage-file != '' && inputs.coverage-artifact-name != ''
+            && format('{0}/lgtm-ci-coverage/{1}', runner.temp, inputs.coverage-file)
+            || inputs.coverage-file }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
           COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
           COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
           COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
-          TEST_COUNTS_UNAVAILABLE: ${{ inputs.test-counts-unavailable }}
-          # Read by the composer below; under runner.temp, never the checkout.
-          RESULTS_STATE_FILE: ${{ runner.temp }}/test-summary-results-state
-          JOB_RESULT: ${{ inputs.job-result }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-          COMMENT_OUTPUT: test-summary.md
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/render-test-summary.sh
-      # A passing coverage table must not hide the producer (#1787): unless the
-      # producer succeeded with real counts, the comment is the test summary
-      # (status, counts or the missing-results diagnostic) above the table.
-      - name: Compose test summary with coverage table
-        id: compose
-        if: steps.rich-coverage.outcome == 'success' && steps.generate-test-summary.outcome == 'success'
-        shell: bash
-        env:
-          COVERAGE_BODY: ${{ steps.rich-coverage.outputs.comment-body }}
-          TEST_SUMMARY_FILE: test-summary.md
-          JOB_RESULT: ${{ inputs.job-result }}
-          RESULTS_STATE_FILE: ${{ runner.temp }}/test-summary-results-state
-          COMMENT_OUTPUT: test-summary.md
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/compose-coverage-summary.sh
+          COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-report.md
+          COMMENT_TITLE: ${{ inputs.test-suite-name }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       - name: Detect PR number
         id: pr
         shell: bash
@@ -1059,22 +904,16 @@ jobs:
         run: bash .lgtm-ci-tooling/scripts/ci/actions/post-pr-comment.sh
       - name: Load test summary body
         id: read
-        if: >-
-          inputs.prebuilt-test-summary-file != '' ||
-          steps.generate-test-summary.outcome == 'success'
-          && (steps.rich-coverage.outcome != 'success' || steps.compose.outputs.mode == 'combined')
+        if: inputs.prebuilt-test-summary-file != '' || steps.report.outcome == 'success'
         shell: bash
         env:
           STEP: load-file
           COMMENT_FILE: >-
             ${{ inputs.prebuilt-test-summary-file != '' && inputs.prebuilt-test-summary-file
-            || 'test-summary.md' }}
+            || steps.report.outputs.comment-file }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/post-pr-comment.sh
       - name: Publish test summary from file
-        if: >-
-          inputs.prebuilt-test-summary-file != '' ||
-          steps.generate-test-summary.outcome == 'success'
-          && (steps.rich-coverage.outcome != 'success' || steps.compose.outputs.mode == 'combined')
+        if: inputs.prebuilt-test-summary-file != '' || steps.report.outcome == 'success'
         shell: bash
         env:
           STEP: post
@@ -1094,45 +933,29 @@ jobs:
           HISTORY: ${{ inputs.comment-history }}
           HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
-          HISTORY_SUMMARY: ${{ steps.generate-test-summary.outputs.history-summary }}
+          HISTORY_SUMMARY: ${{ steps.report.outputs.history-summary }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           GITHUB_SERVER_URL: ${{ github.server_url }}
           EVENT_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SKIP_OUTDATED_COMMIT: "true"
         run: bash .lgtm-ci-tooling/scripts/ci/actions/post-pr-comment.sh
-      - name: Publish test summary from coverage table
-        if: steps.rich-coverage.outcome == 'success' && steps.compose.outputs.mode == 'coverage'
+      - name: Fail when results that must exist cannot be used
+        # Only a test job that says that it failed, was cancelled or was skipped explains
+        # why its results are not here or not whole (#1787, #2123).
+        if: >-
+          !cancelled() && steps.report.outputs.status == 'error'
+          && (inputs.job-result == 'success' || inputs.job-result == 'unknown')
+        timeout-minutes: 1
         shell: bash
         env:
-          STEP: post
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PULL_REQUEST_HEAD_REPO_FULL_NAME: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
-          MARKER: ${{ inputs.comment-marker }}
-          MODE: upsert
-          DELETE_ON_EMPTY: "false"
-          FILE_PROVIDED: "false"
-          BODY_FROM_FILE: ""
-          BODY_FROM_INPUT: ${{ steps.rich-coverage.outputs.comment-body }}
-          HISTORY: ${{ inputs.comment-history }}
-          HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
-          COMMENT_FIELDS: ${{ inputs.comment-fields }}
-          # n/a: the report gives no line percentage (#1775).
-          HISTORY_SUMMARY: >-
-            ${{ steps.rich-coverage.outputs.lines-coverage != ''
-            && steps.rich-coverage.outputs.lines-coverage != 'n/a'
-            && format('{0}% line coverage', steps.rich-coverage.outputs.lines-coverage) || '' }}
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-          EVENT_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/post-pr-comment.sh
+          PASSED: ${{ steps.report.outputs.passed }}
+          RESULT: >-
+            ${{ steps.report.outputs.result }}${{ inputs.job-result == 'unknown'
+            && '. The caller gave no job-result, so nothing explains it' || '' }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

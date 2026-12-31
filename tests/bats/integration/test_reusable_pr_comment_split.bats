@@ -205,70 +205,12 @@ _aggregate_requires_prepare_success() {
 	assert_success
 }
 
-@test "reusable-publish-test-summary: uses generate-test-summary or coverage composite" {
-	run test -f "${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
-	# #1080: the totals summary is rendered from results.v1 documents by
-	# render-test-summary.sh, which delegates the markdown to generate-test-summary.sh.
-	run grep -q 'render-test-summary\.sh' \
+@test "reusable-publish-test-summary: one command writes the whole report" {
+	# Tests and coverage come from one renderer (#2123).
+	run grep -c 'results_report\.py report$' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_success
-	run grep -q 'generate-coverage-comment' \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
-}
-
-@test "reusable-publish-test-summary: threads coverage-enabled into generator" {
-	run grep -q 'coverage-enabled:' \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
-	# Off when the rich table is posted, which carries the coverage (#1787).
-	run grep -q "COVERAGE_ENABLED: \${{ inputs.coverage-enabled && steps.rich-coverage.outcome != 'success' }}" \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
-}
-
-@test "language test reusables: pass coverage-enabled from inputs.coverage" {
-	local workflow
-	for workflow in \
-		reusable-test-python.yml \
-		reusable-test-node.yml \
-		reusable-test-node-custom.yml \
-		reusable-rust-test.yml \
-		reusable-test-shell.yml; do
-		run grep -q 'coverage-enabled: \${{ inputs.coverage }}' \
-			"${PROJECT_ROOT}/.github/workflows/${workflow}"
-		assert_success
-	done
-}
-
-@test "reusable-publish-test-summary: tolerates missing coverage artifact" {
-	run grep -q 'id: download-coverage' \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
-	run grep -q 'continue-on-error: true' \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_success
-	# One step reads the tolerated download's outcome and whether the report
-	# is there (#1775); the comment path follows its answer. The conclusion,
-	# success even for a failed download, selects nothing.
-	run grep -c 'DOWNLOAD_OUTCOME: ${{ steps.download-coverage.outcome }}' \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_output "1"
-	run grep -c "steps.coverage-report.outputs.available == 'true'" \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_output "1"
-	# The results are checked and the test summary rendered whatever the
-	# check says (#1787); the composer decides which comment is posted.
-	run grep -c "steps.coverage-report.outputs.available != 'true'" \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_output "0"
-	run grep -c "steps.compose.outputs.mode == " \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_output "3"
-	run grep -c 'steps.download-coverage.conclusion' \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
-	assert_output "0"
+	assert_output 1
 }
 
 @test "reusable-security-audit: security-audit job has no pull-requests permission" {

@@ -47,22 +47,20 @@ outputs:
     value: ${{ steps.generate.outputs.badge-url }}
   badge-color:
     description: "Badge color (red, yellow, green, brightgreen)"
-    value: ${{ steps.calculate.outputs.badge-color }}
+    value: ${{ steps.generate.outputs.badge-color }}
 
 runs:
   using: "composite"
   steps:
     - name: Calculate coverage
+      # The figure a coverage threshold judges, so that both never differ (#2123).
       id: calculate
       shell: bash
-      working-directory: ${{ inputs.working-directory }}
       env:
-        STEP: calculate
-        COVERAGE_FILE: ${{ inputs.coverage-file }}
+        FILES_FROM: ${{ inputs.working-directory }}
+        COVERAGE_FILES: ${{ inputs.coverage-file }}
         COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
-        RED_THRESHOLD: ${{ fromJSON(format('[{0}]', inputs.thresholds))[0] || 50 }}
-        YELLOW_THRESHOLD: ${{ fromJSON(format('[{0}]', inputs.thresholds))[1] || 80 }}
-      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/generate-coverage-badge.sh"
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" coverage
 
     - name: Generate badge
       id: generate
@@ -70,7 +68,10 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         STEP: generate
-        COVERAGE_PERCENT: ${{ steps.calculate.outputs.coverage-percent }}
+        # A report that measured nothing, such as an empty map, has an unknown badge.
+        COVERAGE_PERCENT: >-
+          ${{ steps.calculate.outputs.coverage-percent
+          || steps.calculate.outputs.coverage-state == 'nothing-to-measure' && 'unknown' || '' }}
         FORMAT: ${{ inputs.format }}
         OUTPUT_PATH: ${{ inputs.output-path }}
         LABEL: ${{ inputs.label }}

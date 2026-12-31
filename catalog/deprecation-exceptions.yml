@@ -16,4 +16,12 @@
 # Entries stay after the removal ships; they are the audit trail.
 ---
 schema-version: 1
-exceptions: []
+exceptions:
+  - removal: reusable-test-node:input:coverage-artifact-name
+    issue: 2123
+    reason: "Approved in issuecomment-8225110838. The artifact it names no longer exists. A caller that
+      passes it must delete the line, or the workflow does not start; no known consumer does."
+  - removal: reusable-test-node-run:input:coverage-artifact-name
+    issue: 2123
+    reason: "Approved in issuecomment-8225110838. The artifact it names no longer exists. A caller that
+      passes it must delete the line, or the workflow does not start; no known consumer does."

@@ -232,7 +232,6 @@ ALLOWED_UNGUARDED: dict[StepKey, str] = {
                     "Detect PR number",
                     "Load test summary body",
                     "Publish test summary from file",
-                    "Publish test summary from coverage table",
                 ),
             ),
             (

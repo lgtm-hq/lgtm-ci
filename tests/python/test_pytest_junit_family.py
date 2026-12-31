@@ -11,7 +11,6 @@ report is on, which changes the JSON report's warnings and fails a run under
 lookup read the xunit1 report as they read xunit2.
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import report_samples as samples
 from assertpy import assert_that
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -103,20 +103,6 @@ def test_added_report_keeps_the_exit_status_and_warnings(
         assert_that(xunit2.stdout).contains(WARNING)
 
 
-def _bash(function: str, *args: str) -> str:
-    """Run a parse.sh function and return its standard output."""
-    script = f'source scripts/ci/lib/testing/parse.sh && {function} "$@"'
-    completed = subprocess.run(
-        ["bash", "-c", script, "bash", *args],
-        cwd=PROJECT_ROOT,
-        env={**os.environ, "RESULTS_SOURCE_VERSION": "t"},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return completed.stdout
-
-
 def _reports(tmp_path: Path) -> dict[str, Path]:
     """Write the suite's JUnit report in both families and return them."""
     reports = {}
@@ -127,11 +113,18 @@ def _reports(tmp_path: Path) -> dict[str, Path]:
     return reports
 
 
+def _tests(path: Path) -> Any:
+    """Return what the reader of every report finds in a file."""
+    files = [(path.name, path.read_bytes())]
+    form = samples.readers.Format.JUNIT
+    return samples.readers.read(form, files).tests
+
+
 def test_reasons_are_the_same_in_both_families(tmp_path: Path) -> None:
     """The reason lookup reads every expected-failure shape from xunit1."""
     reports = _reports(tmp_path)
     reasons = {
-        family: json.loads(_bash("junit_xfail_reasons", str(path)))
+        family: {test.id: test.reason for test in _tests(path).expected_failures.tests}
         for family, path in reports.items()
     }
     assert_that(reasons["xunit1"]).is_equal_to(reasons["xunit2"])
@@ -149,16 +142,14 @@ def test_reasons_are_the_same_in_both_families(tmp_path: Path) -> None:
 
 def test_counts_are_the_same_in_both_families(tmp_path: Path) -> None:
     """The JUnit reader accepts the xunit1 report, teardown shapes included."""
-    documents: dict[str, Any] = {
-        family: json.loads(_bash("junit_results_v1", str(path)))
-        for family, path in _reports(tmp_path).items()
+    counts = {
+        family: _tests(path).counts for family, path in _reports(tmp_path).items()
     }
-    assert_that(documents["xunit1"]["counts"]).is_equal_to(
-        documents["xunit2"]["counts"],
-    )
-    assert_that(documents["xunit1"]["counts"]).is_equal_to(
-        {"passed": 3, "failed": 1, "skipped": 0, "total": 11, "xfailed": 7},
-    )
+    found = counts["xunit1"]
+    assert_that(found).is_equal_to(counts["xunit2"])
+    assert_that((found.passed, found.failed, found.skipped)).is_equal_to((2, 1, 0))
+    # The suite has nine tests; two of them end a second time in their tear-down.
+    assert_that(found.expected_failures).is_equal_to(6)
 
 
 def _start_up_plugin(directory: Path, method: str, report: Path) -> dict[str, str]:

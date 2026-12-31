@@ -171,7 +171,7 @@ jobs:
 
 It differs from `reusable-required-check.yml` in what the one required context
 stands for. `reusable-required-check.yml` turns the result of a single upstream
-job (`needs.<job>.result`, optionally its `passed` output or a `results.v1`
+job (`needs.<job>.result`, optionally its `passed` output or a test
 document) into one named required context, and does not look at anything else.
 `reusable-all-checks-gate.yml` ignores your job graph and waits on every other
 workflow run, check run and commit status on the commit. Use the first to

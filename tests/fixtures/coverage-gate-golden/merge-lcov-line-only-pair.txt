@@ -2,7 +2,6 @@ exit=0
 --- outputs
 merged-coverage-file=merged.info
 merged-format=lcov
-coverage-percent=50.00
 --- merged.info
 DA:1,1
 DA:1,1

@@ -44,12 +44,9 @@ overlay, so a remote pin belongs in the facade.
 The custom variant keeps its own API: the required `test-command` input,
 `artifact-prefix` default `node_custom`, `comment-marker` default
 `node-coverage-report`, the `passed`, `pages-coverage-artifact-name` and
-`pages-coverage-uploaded` outputs, the `contents: read` +
-`pull-requests: write` union (no `actions: read`: its aggregate reads the
-matrix result, not results.v1 artifacts) and the check names listed in the
+`pages-coverage-uploaded` outputs and the check names listed in the
 catalog. Its jobs stay inline rather than calling the facade, which would
-add a check-name segment and the `actions: read` scope its callers do not
-grant.
+add a check-name segment.
 
 Every other `reusable-*.yml` is either a facade, generated, or listed in
 `scripts/ci/workflows/standalone-reusables.txt`;

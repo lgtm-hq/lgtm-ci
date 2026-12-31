@@ -94,6 +94,7 @@ jobs:
   web-coverage:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-node-custom.yml@<sha>
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:

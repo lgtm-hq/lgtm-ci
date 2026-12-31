@@ -13,7 +13,10 @@
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
 - [Org ruleset check names](../contract/rulesets.md)
 - [Org ruleset gate (`reusable-required-check.yml`)](../guides/ruleset-gate.md)
+- [Permissions by mode](../contract/permissions.md)
 - [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
+- [The commands that write a record and a report (#2123)](../contract/results-v2-commands.md)
+- [Which results count (#2123)](../contract/results-v2-accepted.md)
 
 ## Inputs
 
@@ -22,8 +25,8 @@
 - `passed-output` (string, optional, default `""`) — When non-empty, must be the string true (e.g. needs.test.outputs.passed)
 - `status-output` (string, optional, default `""`) — When non-empty, must equal status-expected (e.g. needs.quality.outputs.status)
 - `status-expected` (string, optional, default `"passed"`) — Expected status-output value when status-output is set
-- `results-artifact-pattern` (string, optional, default `""`) — Artifact name or glob of results.v1 documents (#1080) to verify: every results.json must validate against schemas/results.v1.json and report status "passed" or "no-tests" (an empty leg is not a failure, like the passed output). Empty skips the document check.
-- `results-expected-count` (string, optional, default `""`) — Number of results.v1 legs results-artifact-pattern must yield (empty: any non-zero number)
+- `results-artifact-pattern` (string, optional, default `""`) — Glob of the artifacts with the results to verify, compared with the list of the run, so the caller grants actions read: the test records (results.v2.json, #2123) of the test workflows, such as python-results-\*, and the results.json of the audits. Every one must be readable and green, every job of each call must have a record, a matching artifact without one is red, and a run that found no test is green when its tool said so. Empty skips this check
+- `results-expected-count` (string, optional, default `""`) — Number of results that results-artifact-pattern must find (empty: any number but 0): one for each artifact with a valid record or audit. docs/contract/results-v2-accepted.md has every case
 - `draft-pr-skip` (boolean, optional, default `false`) — Skip this gate on draft pull requests
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).

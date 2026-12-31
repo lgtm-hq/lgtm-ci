@@ -20,6 +20,9 @@ load "../../helpers/common"
 WORKFLOWS_DIR="${PROJECT_ROOT}/.github/workflows"
 EVAL="${PROJECT_ROOT}/tests/helpers/gha_expr.py"
 FAIL_STEP_NAME="Fail if any matrix leg failed"
+REPORT_STEP_NAME="Report on all test jobs"
+# Gives the reason; the fail step after it is the one that counts.
+GATE_STEP_NAME="Fail on a red test run"
 PREP_STEP_NAME="Fail if matrix preparation did not succeed"
 
 # Prints the body of a top-level job, with whole-line comments dropped so prose
@@ -93,6 +96,11 @@ _step_if() {
 	_step_block "$1" "$2" "$3" | sed -n 's/^        if:[[:space:]]*//p'
 }
 
+# Prints the expression a step gives to one variable, without its braces.
+_step_env() {
+	_step_block "$1" "$2" "$3" | sed -n "s/^          $4: \${{ \(.*\) }}\$/\1/p"
+}
+
 # Prints the ids of every job whose `needs:` includes the given job.
 _dependents_of() {
 	awk -v dep="$2" '
@@ -154,8 +162,9 @@ _base_ctx() {
 		"inputs.publish-test-summary:=true" \
 		"needs.validate-inputs.result=success" \
 		"needs.prepare.result=success" \
+		"needs.prepare.outputs.matrix={}" \
 		"needs.${upstream}.result=success" \
-		"steps.aggregate.outputs.passed=true" \
+		"steps.report.outputs.passed=true" \
 		"job.status=success"
 	if [[ "$multi" != "-" ]]; then
 		printf '%s\n' "inputs.${multi}=3.12,3.13"
@@ -186,7 +195,7 @@ _simulate() {
 	fi
 	prep="$(_eval "$(_step_if "$workflow" "$agg" "$PREP_STEP_NAME")" "${ctx[@]}")"
 	if [[ "$prep" == "true" ]]; then
-		ctx+=("job.status=failure" "steps.aggregate.outputs.passed=")
+		ctx+=("job.status=failure" "steps.report.outputs.passed=")
 	fi
 	fail="$(_eval "$(_step_if "$workflow" "$agg" "$FAIL_STEP_NAME")" "${ctx[@]}")"
 	# Job outputs are value expressions: no implicit success() wrapper.
@@ -199,7 +208,7 @@ _assert_fail_closed() {
 	local workflow="$1"
 	local agg upstream multi pskip
 	read -r agg upstream multi pskip < <(_wiring "$workflow")
-	local block step names last expected_if actual_if
+	local block step names last final expected_if actual_if
 
 	block="$(_job_block "$workflow" "$agg")"
 	[[ -n "$block" ]] || { fail "${workflow}: missing ${agg} job"; return 1; }
@@ -208,16 +217,27 @@ _assert_fail_closed() {
 	[[ -n "$step" ]] || { fail "${workflow}: ${agg} lacks '${FAIL_STEP_NAME}' step"; return 1; }
 	grep -qE '^[[:space:]]+exit 1$' <<<"$step" ||
 		{ fail "${workflow}: fail step must exit 1"; return 1; }
+	# It must work in a job whose tooling was never checked out.
+	! grep -qF ".lgtm-ci-tooling" <<<"$step" ||
+		{ fail "${workflow}: fail step must be inline"; return 1; }
+	step="$(_step_block "$workflow" "$agg" "$GATE_STEP_NAME")"
+	grep -qE '^ +run: python3 -I .*/results_report\.py gate$' <<<"$step" ||
+		{ fail "${workflow}: ${agg} lacks the gate that says why"; return 1; }
+
+	# The report counts a job that ended otherwise as red, whatever the records say.
+	step="$(_step_block "$workflow" "$agg" "$REPORT_STEP_NAME")"
+	grep -qE '^        id: report$' <<<"$step" ||
+		{ fail "${workflow}: '${REPORT_STEP_NAME}' must have the id report"; return 1; }
+	[[ "$(_step_env "$workflow" "$agg" "$REPORT_STEP_NAME" JOB_RESULT)" == "needs.${upstream}.result" ]] ||
+		{ fail "${workflow}: the report must get the result of ${upstream}"; return 1; }
 
 	# Pin the whole condition (whitespace-insensitive) so `always()` and the
-	# `||` cannot drift: with `&&`, a failed leg plus a passing summary would
+	# `||` cannot drift: with `&&`, a failed leg plus a passing report would
 	# let the check pass.
+	last="$FAIL_STEP_NAME"
+	expected_if="always() && (needs.${upstream}.result != 'success' || steps.report.outputs.passed != 'true')"
 	if [[ "$pskip" == "yes" ]]; then
-		expected_if="always() && (needs.${upstream}.result != 'success' || (needs.prepare.outputs.pipeline-skip != 'true' && steps.aggregate.outputs.passed != 'true'))"
-	elif [[ "$multi" == "-" ]]; then
-		expected_if="always() && (needs.${upstream}.result != 'success' || steps.aggregate.outputs.passed != 'true')"
-	else
-		expected_if="always() && (needs.${upstream}.result != 'success' || (inputs.${multi} != '' && steps.aggregate.outputs.passed != 'true'))"
+		expected_if="always() && (needs.${upstream}.result != 'success' || (needs.prepare.outputs.pipeline-skip != 'true' && steps.report.outputs.passed != 'true'))"
 	fi
 	actual_if="$(_step_if "$workflow" "$agg" "$FAIL_STEP_NAME")"
 	[[ "${actual_if//[[:space:]]/}" == "${expected_if//[[:space:]]/}" ]] ||
@@ -230,9 +250,9 @@ _assert_fail_closed() {
 	names="$(_step_names "$workflow" "$agg" |
 		grep -vxF -e 'Fail on unknown egress-preset' -e 'Verify harden-runner agent' \
 			-e 'Recheck harden-runner agent')"
-	last="$(tail -n 1 <<<"$names")"
-	[[ "$last" == "$FAIL_STEP_NAME" ]] ||
-		{ fail "${workflow}: '${FAIL_STEP_NAME}' must be the last ${agg} step (got '${last}')"; return 1; }
+	final="$(tail -n 1 <<<"$names")"
+	[[ "$final" == "$last" ]] ||
+		{ fail "${workflow}: '${last}' must be the last ${agg} step (got '${final}')"; return 1; }
 
 	# The prepare guard must come right after harden-runner, before any
 	# checkout or artifact download, so a broken prepare fails fast.
@@ -272,13 +292,13 @@ _assert_scenarios() {
 	_expect "$workflow" "run=true prep=false fail=false passed=true" || return 1
 	# A failed leg fails the check.
 	_expect "$workflow" "run=true prep=false fail=true passed=false" \
-		"${up}=failure" "steps.aggregate.outputs.passed=false" || return 1
+		"${up}=failure" "steps.report.outputs.passed=false" || return 1
 	# A cancelled leg fails the check.
 	_expect "$workflow" "run=true prep=false fail=true passed=false" \
-		"${up}=cancelled" "steps.aggregate.outputs.passed=" || return 1
+		"${up}=cancelled" "steps.report.outputs.passed=" || return 1
 	# Lost or empty summaries (no aggregate verdict) fail the check.
 	_expect "$workflow" "run=true prep=false fail=true passed=false" \
-		"steps.aggregate.outputs.passed=" || return 1
+		"steps.report.outputs.passed=" || return 1
 	# Failed / cancelled prepare: the matrix is skipped, the check must fail.
 	_expect "$workflow" "run=true prep=true fail=true passed=false" \
 		"needs.prepare.result=failure" "${up}=skipped" || return 1
@@ -291,18 +311,18 @@ _assert_scenarios() {
 	# Draft PR without draft-pr-skip still gates.
 	_expect "$workflow" "run=true prep=false fail=true passed=false" \
 		"github.event.pull_request.draft:=true" "inputs.draft-pr-skip:=false" \
-		"${up}=failure" "steps.aggregate.outputs.passed=false" || return 1
+		"${up}=failure" "steps.report.outputs.passed=false" || return 1
 	# Push events (no pull_request payload) gate.
 	_expect "$workflow" "run=true prep=false fail=true passed=false" \
 		"github.event_name=push" "github.event.pull_request.draft:=null" \
-		"${up}=failure" "steps.aggregate.outputs.passed=false" || return 1
+		"${up}=failure" "steps.report.outputs.passed=false" || return 1
 	_expect "$workflow" "run=true prep=false fail=false passed=true" \
 		"github.event_name=push" "github.event.pull_request.draft:=null" || return 1
 
 	if [[ "$pskip" == "yes" ]]; then
 		_expect "$workflow" "run=true prep=false fail=false passed=true" \
 			"inputs.pipeline-skip:=true" "needs.prepare.outputs.pipeline-skip=true" \
-			"steps.aggregate.outputs.passed=" || return 1
+			"steps.report.outputs.passed=" || return 1
 		_expect "$workflow" "run=true prep=false fail=true passed=false" \
 			"inputs.pipeline-skip:=true" "needs.prepare.outputs.pipeline-skip=true" \
 			"${up}=failure" || return 1
@@ -312,11 +332,11 @@ _assert_scenarios() {
 		# Single-version calls: the summary steps are skipped (no verdict
 		# output), so the test job result alone decides.
 		_expect "$workflow" "run=true prep=false fail=false passed=true" \
-			"inputs.${multi}=" "steps.aggregate.outputs.passed=" || return 1
+			"inputs.${multi}=" "steps.report.outputs.passed=" || return 1
 		_expect "$workflow" "run=true prep=false fail=true passed=false" \
-			"inputs.${multi}=" "steps.aggregate.outputs.passed=" "${up}=failure" || return 1
+			"inputs.${multi}=" "steps.report.outputs.passed=" "${up}=failure" || return 1
 		_expect "$workflow" "run=true prep=true fail=true passed=false" \
-			"inputs.${multi}=" "steps.aggregate.outputs.passed=" \
+			"inputs.${multi}=" "steps.report.outputs.passed=" \
 			"needs.prepare.result=failure" "${up}=skipped" || return 1
 	fi
 }
@@ -457,19 +477,16 @@ _with_mutated() {
 	_assert_dependents_run_on_failure reusable-test-node-custom.yml
 }
 
-# Since #1080 the aggregate reads this call's results.v1 documents for
-# single- and multi-version calls alike (the public outputs are derived from
-# them), so neither step may be gated on the multi-version input.
-@test "python/rust: single-version calls download and aggregate their results too" {
-	local wf step expected
-	for wf in reusable-test-python.yml reusable-rust-test.yml; do
-		expected=""
-		[[ "$wf" != reusable-test-python.yml ]] || expected="needs.prepare.outputs.pipeline-skip != 'true'"
-		for step in "Wait for and download matrix results" "Aggregate matrix results"; do
-			[[ "$(_step_if "$wf" aggregate "$step")" == "$expected" ]] || {
-				echo "${wf}: '${step}' must run unconditionally (got if: $(_step_if "$wf" aggregate "$step"))" >&2
-				return 1
-			}
+# The aggregate reads the records of single- and multi-version calls alike (the
+# public outputs come from them), so no step may be gated on the version input.
+@test "test workflows: single-version calls download and aggregate their results too" {
+	local wf agg upstream multi pskip step
+	for wf in reusable-test-python.yml reusable-rust-test.yml reusable-test-node.yml reusable-test-node-custom.yml; do
+		read -r agg upstream multi pskip < <(_wiring "$wf")
+		for step in "Wait for and download test records" "Download test records" "$REPORT_STEP_NAME"; do
+			run _step_if "$wf" "$agg" "$step"
+			refute_output --partial "version"
+			refute_output --partial "matrix-count"
 		done
 	done
 }
@@ -488,15 +505,15 @@ _with_mutated() {
 
 @test "self-check: rejects a fail step wired to the wrong upstream job" {
 	run _with_mutated reusable-test-node.yml \
-		"s/needs\.test-vitest\.result != 'success'/needs.test.result != 'success'/" \
+		"s/JOB_RESULT: \${{ needs\.test-vitest\.result }}/JOB_RESULT: \${{ needs.test.result }}/" \
 		_assert_fail_closed reusable-test-node.yml
 	assert_failure
-	assert_output --partial "fail step condition must be exactly"
+	assert_output --partial "the report must get the result of test-vitest"
 }
 
 @test "self-check: rejects a fail step joined with && instead of ||" {
 	run _with_mutated reusable-test-node-custom.yml \
-		"s/!= 'success' || steps\.aggregate/!= 'success' \&\& steps.aggregate/" \
+		"s/!= 'success' || steps\.report/!= 'success' \&\& steps.report/" \
 		_assert_fail_closed reusable-test-node-custom.yml
 	assert_failure
 	assert_output --partial "fail step condition must be exactly"
@@ -530,7 +547,7 @@ _with_mutated() {
 
 @test "self-check: rejects publish gated on success-or-skipped only" {
 	run _with_mutated reusable-test-python.yml \
-		"/needs\.aggregate\.result == 'failure'/d" \
+		"s/needs\.aggregate\.result != 'skipped'/(needs.aggregate.result == 'success' || needs.aggregate.result == 'skipped')/" \
 		_assert_dependents_run_on_failure reusable-test-python.yml
 	assert_failure
 	assert_output --partial "must also run when aggregate fails"

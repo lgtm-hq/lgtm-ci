@@ -80,8 +80,9 @@ def _hang(directory: Path) -> int:
     while not (directory / "grandchild.pid").exists():
         time.sleep(0.01)
     (directory / "ready").write_text(str(os.getpid()), encoding="utf-8")
+    # Not signal.pause(): a signal just before it is only handled after the next one.
     while True:
-        signal.pause()
+        time.sleep(0.05)
 
 
 def main() -> int:

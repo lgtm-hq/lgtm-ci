@@ -112,14 +112,20 @@ on:
         default: "npm"
       results-artifact-name:
         description: >-
-          Artifact name for the results.v1 document (#1080) this run writes.
-          Empty resolves to <report-artifact-name>-results when
-          report-artifact-name is set (so sibling calls that already keep
-          their reports apart keep their results apart too), else
-          playwright-results-<run_id>.
+          First part of the name of the artifact with the test record
+          (results.v2, #2123), which is <results-artifact-name>-tests. Empty resolves
+          to <report-artifact-name>-results when report-artifact-name is set, else
+          playwright-results. Two calls in one run need two names.
         required: false
         type: string
         default: ""
+      flaky-tests:
+        description: >-
+          What a test that failed and passed on a retry means for the result: pass (default: the
+          run stays green and the report names each one) or fail (the run is red)
+        required: false
+        type: string
+        default: pass
       publish-test-summary:
         description: >-
           Publish or update the test summary comment on the pull request for
@@ -303,12 +309,12 @@ jobs:
 
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
-      tests-passed: ${{ steps.parse.outputs.tests-passed }}
-      tests-failed: ${{ steps.parse.outputs.tests-failed }}
-      tests-total: ${{ steps.parse.outputs.tests-total }}
-      tests-xfailed: ${{ steps.parse.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.parse.outputs.tests-xpassed }}
-      passed: ${{ steps.run.outputs.exit-code == '0' }}
+      tests-passed: ${{ steps.test-record.outputs.tests-passed }}
+      tests-failed: ${{ steps.test-record.outputs.tests-failed }}
+      tests-total: ${{ steps.test-record.outputs.tests-total }}
+      tests-xfailed: ${{ steps.test-record.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.test-record.outputs.tests-xpassed }}
+      passed: ${{ job.status == 'success' && steps.test-record.outputs.passed == 'true' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -808,9 +814,11 @@ jobs:
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
           sparse-checkout-extra: |
+            .github/actions/upload-test-record/
             schemas/
             scripts/ci/
       - name: Setup Node.js
+        id: node-setup
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
@@ -838,6 +846,7 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/setup-node.sh
       - name: Install dependencies
+        id: deps
         shell: bash
         env:
           PACKAGE_MANAGER: ${{ inputs.package-manager }}
@@ -921,6 +930,17 @@ jobs:
         with:
           path: ${{ steps.playwright-cache.outputs.cache-path }}
           key: ${{ steps.playwright-cache.outputs.cache-key }}
+      - name: Note when the tests begin
+        # A file from before this moment is left over and never read (#2123).
+        id: tests-start
+        timeout-minutes: 1
+        shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: >-
+            ${{ inputs.results-artifact-name || inputs.report-artifact-name != ''
+            && format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run Playwright
         id: run
         shell: bash
@@ -936,46 +956,6 @@ jobs:
           WEB_SERVER: ${{ inputs.web-server }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-playwright-tests.sh
         continue-on-error: true
-      # Native JSON report -> results/playwright/default/results.json
-      # (results.v1, #1080); every tests-* output is read back from it.
-      - name: Parse results
-        id: parse
-        if: always() && steps.server-stop.outcome != 'failure'
-        shell: bash
-        env:
-          STEP: parse
-          WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          REPORT_PATH: ${{ inputs.working-directory }}/playwright-results.json
-          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-playwright-tests.sh
-      - name: Generate summary
-        if: always() && steps.server-stop.outcome != 'failure'
-        shell: bash
-        env:
-          STEP: summary
-          RESULTS_FILE: ${{ steps.parse.outputs.results-json }}
-          BROWSERS: ${{ inputs.browsers }}
-          PROJECT: ${{ inputs.project }}
-          GREP: ${{ inputs.grep }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-playwright-tests.sh
-      # The results.v1 document the summary comment and required-check
-      # verdicts read (#1080). Not gated by upload-report: the HTML report is
-      # a debug convenience, the document is the contract.
-      - name: Upload results
-        if: always() && steps.parse.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: >-
-            ${{ inputs.results-artifact-name != '' && inputs.results-artifact-name
-            || (inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)
-            || format('playwright-results-{0}', github.run_id)) }}
-          path: results/playwright/default/results.json
-          retention-days: 7
-          if-no-files-found: error
-          # run_id is stable across a rerun of the same run; the later attempt
-          # is authoritative.
-          overwrite: true
       - name: Evaluate report upload gate
         id: upload-gate
         if: always() && steps.server-stop.outcome != 'failure'
@@ -1017,20 +997,76 @@ jobs:
         shell: bash
         run: |
           echo "::warning::Playwright report upload failed; the test result is unaffected."
-      - name: Fail on Playwright errors
-        # always(): re-raise even if a prior always() step (report upload) failed.
-        # A run step that failed before publishing exit-code (pre-run
-        # validation) must fail the job too, not pass it silently (#804).
-        if: >-
-          always()
-          && (
-            steps.run.outcome == 'failure'
-            || (steps.run.outputs.exit-code != '' && steps.run.outputs.exit-code != '0')
-          )
+      - name: Write test record
+        # The record (results.v2, #2123) is what the outputs, the gate, the page of
+        # the run and the comment are made of.
+        id: test-record
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 5
         shell: bash
         env:
-          EXIT_CODE: ${{ steps.run.outputs.exit-code || '1' }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/fail-with-exit-code.sh
+          RESULT_NAME: >-
+            ${{ inputs.results-artifact-name || inputs.report-artifact-name != ''
+            && format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          COMMENT_TITLE: ${{ inputs.job-name }}
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          REPORT_CALL: playwright-tests
+          RESULTS_RUNNER: run-playwright-tests
+          TOOL: playwright
+          RUNTIME: Node.js
+          RUNTIME_VERSION: ${{ steps.node-setup.outputs.node-version }}
+          INSTALLER: ${{ inputs.package-manager }}
+          TESTS_FORMAT: playwright-json
+          TESTS_FILES: ${{ inputs.working-directory }}/playwright-results.json
+          # What was run, and the caller's own rows; the comment gets the same.
+          COMMENT_FIELDS: |
+            ${{ inputs.browsers != '' && format('Browsers: {0}', inputs.browsers) || '' }}
+            ${{ inputs.project != '' && format('Project: {0}', inputs.project) || '' }}
+            ${{ inputs.grep != '' && format('Grep: {0}', inputs.grep) || '' }}
+            ${{ inputs.comment-fields }}
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
+          # Without the report the record keeps what the comment shows, and only where the
+          # job below posts one: anywhere else it has counts alone.
+          DETAILS: >-
+            ${{ !inputs.upload-report && (github.event_name == 'pull_request'
+            && github.event.pull_request.head.repo.fork == false
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && inputs.publish-test-summary
+            && (!inputs.draft-pr-skip || github.event.pull_request.draft == false)
+            && 'comment' || 'none') || '' }}
+          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
+          STEPS: |
+            before-tests | Setup Node.js | ${{ steps.node-setup.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Install Playwright browsers | ${{ steps.install-browsers.outcome }}
+            tests | Run Playwright | ${{ steps.run.outcome }}
+          ARTIFACTS: >-
+            report | ${{ inputs.report-artifact-name != '' && inputs.report-artifact-name
+            || format('playwright-report-{0}', github.run_id) }}
+            | ${{ steps.upload-report.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
+        if: always() && steps.test-record.outcome == 'success'
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
+        with:
+          name: ${{ steps.test-record.outputs.result-name }}
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PASSED: ${{ steps.test-record.outputs.passed }}
+          RESULT: ${{ steps.test-record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -1148,6 +1184,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       # Scoped to upserting the PR test-summary comment only.
       pull-requests: write
@@ -1157,21 +1194,18 @@ jobs:
       comment-marker: ${{ inputs.comment-marker }}
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
-      comment-fields: ${{ inputs.comment-fields }}
-      # The comment is rendered from this run's results.v1 artifact (#1080).
+      # The same rows as on the page of the test job.
+      comment-fields: |
+        ${{ inputs.browsers != '' && format('Browsers: {0}', inputs.browsers) || '' }}
+        ${{ inputs.project != '' && format('Project: {0}', inputs.project) || '' }}
+        ${{ inputs.grep != '' && format('Grep: {0}', inputs.grep) || '' }}
+        ${{ inputs.comment-fields }}
+      # The comment is made from the record the test job judged (#2123).
       results-artifact-pattern: >-
-        ${{ inputs.results-artifact-name != '' && inputs.results-artifact-name
-        || (inputs.report-artifact-name != '' && format('{0}-results', inputs.report-artifact-name)
-        || format('playwright-results-{0}', github.run_id)) }}
-      results-expected-count: "1"
-      # The producer's own result (#1787): a cancelled or never-started test
-      # job stays cancelled or skipped, so a comment without results says
-      # what happened instead of FAILED.
-      job-result: >-
-        ${{ needs.test.result == 'success'
-        && (needs.test.outputs.passed == 'true' && 'success' || 'failure')
-        || (needs.test.result == 'cancelled' || needs.test.result == 'skipped')
-        && needs.test.result
-        || 'failure' }}
+        ${{ inputs.results-artifact-name || inputs.report-artifact-name != ''
+        && format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests
+      report-call: playwright-tests
+      report-tool: playwright
+      job-result: ${{ needs.test.result }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

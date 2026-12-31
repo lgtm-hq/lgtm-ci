@@ -32,6 +32,12 @@ inputs:
     description: "Shard artifact name prefix, used with expected-matrix"
     required: false
     default: "playwright"
+  job-summary:
+    description: >-
+      Write the report of this run on the page of the workflow run (true/false).
+      Set false when the caller writes one itself
+    required: false
+    default: "true"
   test-result:
     description: >-
       Result of the job that ran the shards (needs.<job>.result). When it is
@@ -50,24 +56,24 @@ outputs:
     value: ${{ steps.collect.outputs.report-count }}
   total-passed:
     description: "Total tests passed across all reports"
-    value: ${{ steps.parse.outputs.total-passed }}
+    value: ${{ steps.record.outputs.tests-passed }}
   total-failed:
     description: "Total tests failed across all reports"
-    value: ${{ steps.parse.outputs.total-failed }}
+    value: ${{ steps.record.outputs.tests-failed }}
   total-skipped:
     description: "Total tests skipped across all reports"
-    value: ${{ steps.parse.outputs.total-skipped }}
+    value: ${{ steps.record.outputs.tests-skipped }}
   total-xfailed:
     description: >-
       Total expected failures across all reports: test.fail() tests that
       failed as declared, not counted in total-passed (#1702)
-    value: ${{ steps.parse.outputs.total-xfailed }}
+    value: ${{ steps.record.outputs.tests-xfailed }}
   shard-counts:
     description: >-
       JSON array of per-report counts from the JSON merge
       ([{"report", "passed", "failed", "skipped", "xfailed"}]); empty after a
       blob merge
-    value: ${{ steps.merge.outputs.shard-counts }}
+    value: ${{ steps.record.outputs.job-counts }}
 
 runs:
   using: "composite"
@@ -101,29 +107,32 @@ runs:
         TEST_RESULT: ${{ inputs.test-result }}
       run: $SCRIPTS_DIR/ci/actions/merge-playwright-reports.sh
 
-    - name: Parse merged results
-      id: parse
-      if: steps.merge.outputs.merged-path != ''
+    # The counts of every report, and the report of all of them on the page of the run.
+    - name: Read the reports
+      id: record
+      if: steps.merge.outcome == 'success'
       shell: bash
       env:
-        STEP: parse-merged
-        MERGED_PATH: ${{ steps.merge.outputs.merged-path }}
-      run: |
-        $SCRIPTS_DIR/ci/actions/merge-playwright-reports.sh
+        REPORT_CALL: merge-playwright-reports
+        TOOL: playwright
+        RESULTS_RUNNER: merge-playwright-reports
+        RESULTS_V2_OUTPUT: ${{ runner.temp }}/merge-playwright-reports/results.v2.json
+        # The caller downloaded them for this run.
+        STARTED_AT: "1"
+        TESTS_FORMAT: ${{ steps.merge.outputs.json-reports != '' && 'playwright-json' || 'none' }}
+        TESTS_FILES: ${{ steps.merge.outputs.json-reports }}
+        EACH_FILE: ${{ inputs.input-dir }}
+        COMMENT_TITLE: Playwright Merged Results
+        PAGE: ${{ inputs.job-summary }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
 
-    - name: Generate summary
-      if: steps.collect.outputs.report-count != '0'
+    - name: Fail on a report that cannot be read
+      if: steps.record.outputs.status == 'error'
       shell: bash
       env:
-        STEP: summary
-        TOTAL_PASSED: ${{ steps.parse.outputs.total-passed }}
-        TOTAL_FAILED: ${{ steps.parse.outputs.total-failed }}
-        TOTAL_SKIPPED: ${{ steps.parse.outputs.total-skipped }}
-        TOTAL_XFAILED: ${{ steps.parse.outputs.total-xfailed }}
-        REPORT_COUNT: ${{ steps.collect.outputs.report-count }}
-        UNPARSEABLE_COUNT: ${{ steps.merge.outputs.unparseable-count }}
-      run: $SCRIPTS_DIR/ci/actions/merge-playwright-reports.sh
-
+        PASSED: "false"
+        RESULT: ${{ steps.record.outputs.result }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
 branding:
   icon: "layers"
   color: "green"

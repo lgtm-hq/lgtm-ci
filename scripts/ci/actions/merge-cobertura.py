@@ -98,9 +98,8 @@ def coverage_percent(merged: dict[str, dict[int, int]]) -> int:
         merged: Filename → line-number → hits mapping.
 
     Returns:
-        Integer percent in ``[0, 100]``. Zero valid lines yields ``0``.
-        Rounding is half-up so it matches awk ``printf '%.0f'`` used by
-        ``parse-coverage``.
+        Integer percent in ``[0, 100]``, rounded half up. Zero valid lines
+        yields ``0``.
     """
     lines_covered, lines_valid = _coverage_counts(merged)
     if lines_valid == 0:

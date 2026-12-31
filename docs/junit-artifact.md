@@ -2,8 +2,8 @@
 
 A caller of `reusable-publish-test-summary.yml` that does not use an lgtm-ci test reusable can
 hand the workflow its JUnit XML reports instead of three numbers. The workflow downloads the
-artifact, counts every test case itself (skipped tests and expected failures included), lists the
-expected failures with their reasons, and renders the usual test summary comment.
+artifact, counts every test case itself (skipped tests and expected failures included), names what
+failed, and posts the usual report.
 
 ## Inputs
 
@@ -16,9 +16,9 @@ When `junit-artifact` is set:
 
 - `tests-passed`, `tests-failed`, `tests-total`, `tests-skipped`, `tests-xfailed` and
   `tests-xpassed` are ignored;
-- `coverage-percent` (with `coverage-enabled: true`) still applies: a JUnit report carries no
-  coverage;
-- `results-expected-count`, when set, is the number of artifacts the glob must match;
+- `coverage-file` and `coverage-percent` still apply: a JUnit report carries no coverage;
+- `results-expected-count`, when set, is the number of artifacts the glob must match; a missing
+  one is shown as a job without a report, and the run is red;
 - `job-result`, `comment-history`, `comment-fields` and the rest behave as before.
 
 `junit-path` is a relative, `/`-separated glob: `*`, `?` and `[...]` match within one name,
@@ -27,25 +27,16 @@ When `junit-artifact` is set:
 fails it as an artifact without a matching file, saying so.
 
 **Precedence.** `junit-artifact` and `results-artifact-pattern` are two sources of the same counts,
-so setting both fails the job before any artifact (coverage, results or JUnit) is downloaded, with
-the error "junit-artifact and results-artifact-pattern cannot both be set".
-`prebuilt-test-summary-file` takes precedence over both. A successful `rich-coverage-comment` decides
-what is posted, but the reports are still downloaded and checked beside it (#1787): see
-[Test summary without results](reusable-workflows.md#test-summary-without-results-1787).
+so setting both fails the job before any artifact is downloaded. `prebuilt-test-summary-file` takes
+precedence over both.
 
-Each matching artifact becomes one results.v1 document (`tool: junit`, `source.runner:
-junit-artifact`, `matrix: {key: artifact, value: <artifact name>}`), and the documents are summed as
-matrix legs are (see [workflow-contract.md](workflow-contract.md)): counts added, the
-expected-failure lists joined in artifact order without repeats and cut at 50 entries, with the rest
-counted as omitted (the reader itself lists at most 100 per artifact and counts the rest). Several
-files inside one artifact are summed into its leg; several `<testsuite>` elements, and `<testsuite>`
-elements nested in `<testsuites>`, are summed within a file.
+Each artifact is one job with a row of its own, named after the artifact. Several files inside one
+artifact are one run, and so are several `<testsuite>` elements in one file.
 
-**Failures.** No artifact matching `junit-artifact`, or an artifact without a file matching
-`junit-path`, fails the job and names the artifact. A file that cannot be read safely (below) does
-not fail the job: its leg has status `error`, and the comment says no test counts were parsed;
-the reader never counts such a file as passed. The comment's Build line still follows the
-caller's `job-result`, as it does for `results-artifact-pattern`.
+**Failures.** When no artifact matches `junit-artifact`, or one holds no file that matches
+`junit-path`, the comment names it and the run is red. So is a file that cannot be read safely
+(below): it has no counts, and the comment gives the reason. A failed test makes the comment red
+whatever `job-result` says.
 
 ## Mapping
 
@@ -129,38 +120,27 @@ At most five ids are named, then `and N more`. When the shape names fewer cases 
 a line break included, becomes `?`) and to 60 characters. Nothing else about the report changes:
 no counts are read, and the leg is an `error` leg, as for any unreadable report.
 
-The reason is shown where an unreadable report already is, and is never written into `results.v1`:
-
-| Where                | What it shows                                                                       |
-| -------------------- | ----------------------------------------------------------------------------------- |
-| Job log              | the `JUnit report unreadable` warning, with the whole reason                        |
-| Job summary          | one line per unreadable artifact (ten at most), when `GITHUB_STEP_SUMMARY` is set   |
-| Test summary comment | the first reason and a count of the others, instead of `No test counts were parsed` |
-
-The job summary and the comment take the text through the shared sanitiser
-([comment-sanitize.md](comment-sanitize.md)). Any other unreadable reason is shown the same way.
+The comment, the page of the run and the job log show the reason. The text passes through the shared
+sanitiser ([comment-sanitize.md](comment-sanitize.md)), like every text of a report.
 
 ## Limits and untrusted XML
 
 A JUnit report is written by the code under test, so the reader treats it as hostile. It is
-`scripts/ci/lib/testing/junit_reader.py` (the artifact walk) with
-`scripts/ci/lib/testing/junit_cases.py` (one file), standard-library scripts run as
-`python3 -I`.
+`scripts/ci/lib/report/readers/junit.py`, the same that reads the JUnit files of the test workflows,
+with `scripts/ci/lib/testing/junit_cases.py` for the safety of the XML. Both use the standard library
+and run as `python3 -I`.
 
-| Limit                                 | Value                        |
-| ------------------------------------- | ---------------------------- |
-| One file                              | 16 MiB                       |
-| All files of one artifact             | 64 MiB                       |
-| Files per artifact                    | 1,000                        |
-| Entries walked per artifact           | 20,000 files and directories |
-| Test cases per artifact               | 50,000                       |
-| Element nesting                       | 32 levels                    |
-| Test id or reason kept                | 500 characters (`…`)         |
-| Expected failures listed per artifact | 100 (the rest counted)       |
+| Limit                      | Value                        |
+| -------------------------- | ---------------------------- |
+| One file                   | 16 MiB                       |
+| Files per artifact         | 1,000                        |
+| Entries looked at          | 20,000 files and directories |
+| Element nesting            | 32 levels                    |
+| Test id, message or reason | 2,000 characters             |
+| Tests named in one list    | 50, 1,000 for skipped tests  |
 
-Over any limit, the leg is unreadable; the walk stops as soon as it passes the entry or file
-limit, so a huge artifact is never listed in full. The reader also refuses, in two independent
-layers:
+A file over a limit is unreadable, and what a list leaves out is counted. The reader also refuses,
+in two independent layers:
 
 - **before parsing, anything but UTF-8 text**: invalid UTF-8 bytes, any NUL byte (so UTF-16 and
   UTF-32, with or without a byte-order mark, never reach the parser), or an XML declaration
@@ -175,15 +155,8 @@ layers:
   Either layer alone refuses every such file; nothing is ever fetched or read besides the report;
 - **a file that is not well-formed** (truncated, for example), whose root is not `<testsuite>` or
   `<testsuites>`, or that places a test case outside a `<testsuite>`;
-- **a symbolic link anywhere in the artifact**, to a file or a directory, matched or not.
-  `actions/upload-artifact` stores the files a link points to, never the link, so a link in a
-  downloaded artifact is unexpected; refusing all of them keeps the walk inside the artifact.
-
-Test ids and reasons reach the comment only through the shared sanitiser
-([comment-sanitize.md](comment-sanitize.md)), as every expected-failure reason does. The reason
-in the job-log warning for an unreadable file is the reader's own text: file names and test ids
-have any character outside a small safe set replaced by `?`, and its own sentences hold no line
-break.
+- **a symbolic link that leads out of the artifact**, to a file or a directory. Only files that lie
+  in the artifact are read.
 
 No permission or egress host is added: the artifact download uses the pinned
 `actions/download-artifact` the workflow already uses for `results-artifact-pattern`, under the
@@ -231,6 +204,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -265,6 +239,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -281,13 +256,9 @@ legs so a lost leg fails the comment job.
 ## The Python reusable
 
 `reusable-test-python.yml` counts from the pytest-json-report file, which does not record the
-`reason=` of `@pytest.mark.xfail`: for a marked test that raised, the reason shown is the
-exception. pytest's own JUnit output does record it. `pytest_results_v1` (in
-`scripts/ci/lib/testing/parse/pytest.sh`) and the parse step of `run-pytest.sh` (`JUNIT_FILE`)
-take the marker reasons from a JUnit report of the same run when one is given, matching each
-JSON test id to pytest's JUnit `classname` and `name`; ids and counts are unchanged. The
-reusable and the `run-pytest` action write that report and pass it on (#1833) when nothing in
-the caller's arguments or pytest configuration mentions JUnit settings; otherwise they add none,
-and read the caller's own report only when its path is a plain option. The rules and the order of
-the reason sources are in
-[workflow-contract.md](workflow-contract.md#expected-failure-reasons-from-pytest).
+`reason=` of `@pytest.mark.xfail`: for a marked test that raised, the reason would be the exception.
+pytest's own JUnit output does record it. The reusable and the `run-pytest` action write that report
+beside the other (#1833) when nothing in the caller's arguments or pytest configuration mentions
+JUnit settings, and the record takes the reasons from it. Otherwise they add none, and read the
+caller's own report only when its path is a plain option. The rules and the order of the sources are
+in [workflow-contract.md](workflow-contract.md#expected-failure-reasons-from-pytest).

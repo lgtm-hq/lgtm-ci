@@ -16,6 +16,7 @@ test-suite-coverage:
   if: always()
   uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-required-check.yml@<sha>
   permissions:
+    actions: read
     contents: read
   with:
     job-name: "🧪 Test Suite & Coverage"

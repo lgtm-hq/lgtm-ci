@@ -4,10 +4,12 @@
 
 load "../../../../../helpers/common"
 load "../../../../../helpers/mocks"
+load "../../../../../helpers/coverage_reader"
 
 setup() {
 	[[ -n "$LIB_DIR" ]] || { echo "LIB_DIR is not set; cannot source library files" >&2; return 1; }
 	setup_temp_dir
+	scrub_ci_step_env
 	save_path
 	export LIB_DIR
 	export BATS_TEST_TMPDIR
@@ -614,14 +616,10 @@ convert_and_read() {
 	run bash -c '
 		command() { case "$*" in *pycobertura* | *nyc* | *"-v lcov"*) return 1 ;; *) builtin command "$@" ;; esac; }
 		source "$LIB_DIR/testing/coverage/merge.sh"
-		source "$LIB_DIR/testing/coverage/extract.sh"
 		convert_coverage "$1" "$2" "$3" lcov || exit 9
-		cat "$2"
-		echo "metrics=$(_lcov_read_metrics "$2")"
-		coverage_report_readable "$2" >/dev/null
-		echo "readable=$?"
 	' _ "$input" "$outfile" "$format"
 	assert_success
+	run bash -c 'cat "$1"; echo "$2"' _ "$outfile" "$(read_coverage "$outfile")"
 }
 
 @test "convert_coverage: istanbul without nyc writes LF/LH the strict reader accepts (#1692)" {
@@ -640,7 +638,7 @@ JSON
 	assert_line "DA:1,0"
 	assert_line "DA:1,3"
 	assert_line "DA:2,0"
-	assert_line "metrics=2 1 absent absent absent absent"
+	assert_line "percent=50"
 	assert_line "readable=0"
 	run grep -c "^LF:" "${BATS_TEST_TMPDIR}/converted.lcov"
 	assert_output "2"
@@ -648,8 +646,8 @@ JSON
 
 @test "convert_coverage: cobertura without pycobertura writes closed records the strict reader accepts (#1692)" {
 	convert_and_read "${FIXTURES_DIR}/coverage/sample_cobertura.xml" cobertura
-	assert_line "LF:2"
-	assert_line "LH:2"
+	assert_line "LF:100"
+	assert_line "LH:85"
 	assert_line "readable=0"
 
 	# A self-closing class and a class the file never closes still end as
@@ -669,7 +667,7 @@ JSON
 </coverage>
 XML
 	convert_and_read "$input" cobertura
-	assert_line "metrics=2 1 absent absent absent absent"
+	assert_line "percent=50"
 	assert_line "readable=0"
 	run grep -c "^end_of_record$" "${BATS_TEST_TMPDIR}/converted.lcov"
 	assert_output "2"
@@ -679,12 +677,11 @@ XML
 	run bash -c '
 		command() { case "$*" in *"-v lcov"*) return 1 ;; *) builtin command "$@" ;; esac; }
 		source "$LIB_DIR/testing/coverage/merge.sh"
-		source "$LIB_DIR/testing/coverage/extract.sh"
 		merge_lcov_files "$1" "$2" "$3" || exit 9
-		coverage_report_readable "$1"
-		echo "readable=$?"
 	' _ "${BATS_TEST_TMPDIR}/merged.info" "${FIXTURES_DIR}/coverage/lcov-line-only.info" \
 		"${FIXTURES_DIR}/coverage/lcov-empty.info"
 	assert_success
-	assert_output "readable=0"
+	run read_coverage "${BATS_TEST_TMPDIR}/merged.info"
+	assert_output "percent=50
+readable=0"
 }

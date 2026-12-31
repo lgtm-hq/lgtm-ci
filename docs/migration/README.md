@@ -5,6 +5,8 @@ Apply changes starting with the oldest applicable release.
 
 ## v0.120 and later
 
+- [v0.135](v0.135.md) — **Breaking.** One record and one report for every test run. Read
+  the new record instead of the old summary files, and drop `coverage-artifact-name`.
 - [v0.131](v0.131.md) — **Breaking.** A failure signature counts only when the failed
   job's step shape agrees. Name the step on your custom `signatures`. Grant
   `attestations: read` if you call the recovery plan directly.

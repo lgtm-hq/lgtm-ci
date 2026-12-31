@@ -9,11 +9,11 @@
       "Setup Python",
       "Install dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
-      "Parse results",
-      "Generate summary",
-      "Upload matrix test summary",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": false, \"git-deps\": \"false\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
       "Checkout repository",
@@ -25,12 +25,12 @@
       "Cache uv dependencies",
       "Install dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
       "Prune uv cache",
-      "Parse results",
-      "Generate summary",
-      "Upload matrix test summary",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": false, \"git-deps\": \"false\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
       "Pipeline skip"
@@ -49,11 +49,11 @@
       "Install dependencies",
       "Remove git auth for private dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
-      "Parse results",
-      "Generate summary",
-      "Upload matrix test summary",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": false, \"git-deps\": \"true\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
       "Checkout repository",
@@ -67,12 +67,12 @@
       "Install dependencies",
       "Remove git auth for private dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
       "Prune uv cache",
-      "Parse results",
-      "Generate summary",
-      "Upload matrix test summary",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": false, \"git-deps\": \"true\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
       "Pipeline skip"
@@ -89,13 +89,12 @@
       "Setup Python",
       "Install dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
-      "Parse results",
-      "Generate summary",
-      "Check coverage threshold",
-      "Upload matrix test summary",
       "Upload coverage report",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": true, \"git-deps\": \"false\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
       "Checkout repository",
@@ -107,14 +106,13 @@
       "Cache uv dependencies",
       "Install dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
       "Prune uv cache",
-      "Parse results",
-      "Generate summary",
-      "Check coverage threshold",
-      "Upload matrix test summary",
       "Upload coverage report",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": true, \"git-deps\": \"false\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
       "Pipeline skip"
@@ -133,13 +131,12 @@
       "Install dependencies",
       "Remove git auth for private dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
-      "Parse results",
-      "Generate summary",
-      "Check coverage threshold",
-      "Upload matrix test summary",
       "Upload coverage report",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": true, \"git-deps\": \"true\", \"pipeline-skip\": \"false\", \"platform\": \"Linux-X64-ubuntu26\"}": [
       "Checkout repository",
@@ -153,14 +150,13 @@
       "Install dependencies",
       "Remove git auth for private dependencies",
       "Setup pytest",
+      "Note when the tests begin",
       "Run pytest",
       "Prune uv cache",
-      "Parse results",
-      "Generate summary",
-      "Check coverage threshold",
-      "Upload matrix test summary",
       "Upload coverage report",
-      "Fail on pytest errors"
+      "Write test record",
+      "Upload test record",
+      "Fail on a red test run"
     ],
     "{\"coverage\": true, \"git-deps\": \"true\", \"pipeline-skip\": \"true\", \"platform\": \"\"}": [
       "Pipeline skip"
@@ -178,21 +174,6 @@
         "key": "uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-${{ hashFiles('**/pyproject.toml', '**/requirements*.txt', '**/uv.lock') }}",
         "path": "~/.cache/uv",
         "restore-keys": "uv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-${{ matrix.python-version }}-\nuv-v3-${{ steps.py.outputs.platform }}-${{ steps.uv-version.outputs.version }}-\n"
-      }
-    },
-    "Check coverage threshold": {
-      "id": "coverage-gate",
-      "name": "Check coverage threshold",
-      "uses": "./.lgtm-ci-tooling/.github/actions/check-coverage-threshold",
-      "with": {
-        "coverage-file": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
-        "coverage-format": "${{ inputs.coverage-format == 'lcov' && 'lcov' || (inputs.coverage-format == 'xml' && 'cobertura' || 'coverage-py') }}",
-        "coverage-percent": "${{ steps.parse.outputs.coverage-percent }}",
-        "threshold": "${{ inputs.coverage-threshold }}",
-        "threshold-branches": "${{ inputs.coverage-threshold-branches }}",
-        "threshold-functions": "${{ inputs.coverage-threshold-functions }}",
-        "threshold-lines": "${{ inputs.coverage-threshold-lines }}",
-        "threshold-statements": "${{ inputs.coverage-threshold-statements }}"
       }
     },
     "Checkout and harden": {
@@ -241,22 +222,16 @@
       "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh\"",
       "shell": "bash"
     },
-    "Fail on pytest errors": {
+    "Fail on a red test run": {
       "env": {
-        "EXIT_CODE": "${{ steps.run.outputs.exit-code }}"
+        "JOB_STATUS": "${{ job.status }}",
+        "PASSED": "${{ steps.record.outputs.passed }}",
+        "RESULT": "${{ steps.record.outputs.result }}"
       },
-      "name": "Fail on pytest errors",
-      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/fail-with-exit-code.sh",
-      "shell": "bash"
-    },
-    "Generate summary": {
-      "env": {
-        "RESULTS_FILE": "${{ steps.parse.outputs.results-json }}",
-        "STEP": "summary"
-      },
-      "name": "Generate summary",
-      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
-      "shell": "bash"
+      "name": "Fail on a red test run",
+      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate",
+      "shell": "bash",
+      "timeout-minutes": "1"
     },
     "Get uv version": {
       "env": {
@@ -272,6 +247,7 @@
         "EXTRAS": "${{ inputs.extras }}",
         "STEP": "deps"
       },
+      "id": "deps",
       "name": "Install dependencies",
       "run": "bash \"${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh\"",
       "shell": "bash",
@@ -285,21 +261,15 @@
         "version": "0.14.0"
       }
     },
-    "Parse results": {
+    "Note when the tests begin": {
       "env": {
-        "COVERAGE_FILE": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
-        "EXIT_CODE": "${{ steps.run.outputs.exit-code }}",
-        "JUNIT_FILE": "${{ steps.run.outputs.junit-file }}",
-        "MATRIX_KEY": "python-version",
-        "MATRIX_VALUE": "${{ matrix.python-version }}",
-        "RESULTS_FILE": "${{ inputs.working-directory }}/pytest-results.json",
-        "RESULTS_SOURCE_VERSION": "${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}",
-        "STEP": "parse"
+        "RESULT_NAME": "${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}"
       },
-      "id": "parse",
-      "name": "Parse results",
-      "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
-      "shell": "bash"
+      "id": "tests-start",
+      "name": "Note when the tests begin",
+      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start",
+      "shell": "bash",
+      "timeout-minutes": "1"
     },
     "Pipeline skip": {
       "name": "Pipeline skip",
@@ -361,11 +331,13 @@
         "STEP": "setup",
         "WORKING_DIRECTORY": "${{ inputs.working-directory }}"
       },
+      "id": "pytest-setup",
       "name": "Setup pytest",
       "run": "bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh",
       "shell": "bash"
     },
     "Upload coverage report": {
+      "id": "upload-coverage",
       "name": "Upload coverage report",
       "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
       "with": {
@@ -376,16 +348,51 @@
         "retention-days": "7"
       }
     },
-    "Upload matrix test summary": {
-      "name": "Upload matrix test summary",
-      "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "Upload test record": {
+      "name": "Upload test record",
+      "timeout-minutes": "10",
+      "uses": "./.lgtm-ci-tooling/.github/actions/upload-test-record",
       "with": {
-        "if-no-files-found": "error",
-        "name": "${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}",
-        "overwrite": "true",
-        "path": "results/pytest/${{ matrix.python-version }}/results.json",
-        "retention-days": "7"
+        "name": "${{ steps.record.outputs.result-name }}"
       }
+    },
+    "Write test record": {
+      "env": {
+        "ARTIFACTS": "coverage | ${{ inputs.artifact-prefix }}-coverage | ${{ steps.upload-coverage.outputs.artifact-url }}\n",
+        "COMMENT_FIELDS": "${{ inputs.comment-fields }}",
+        "COMMENT_TITLE": "${{ inputs.job-name }}",
+        "COVERAGE": "${{ inputs.coverage }}",
+        "COVERAGE_FILES": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
+        "COVERAGE_THRESHOLD": "${{ inputs.coverage-threshold }}",
+        "COVERAGE_THRESHOLD_BRANCHES": "${{ inputs.coverage-threshold-branches }}",
+        "COVERAGE_THRESHOLD_FUNCTIONS": "${{ inputs.coverage-threshold-functions }}",
+        "COVERAGE_THRESHOLD_LINES": "${{ inputs.coverage-threshold-lines }}",
+        "COVERAGE_THRESHOLD_STATEMENTS": "${{ inputs.coverage-threshold-statements }}",
+        "EXIT_CODE": "${{ steps.run.outputs.exit-code }}",
+        "FLAKY_TESTS": "${{ inputs.flaky-tests }}",
+        "INSTALLER": "${{ needs.prepare.outputs.package-manager }}",
+        "JOB_CHECK_RUN_ID": "${{ job.check_run_id }}",
+        "JOB_STATUS": "${{ job.status }}",
+        "JUNIT_FILE": "${{ steps.run.outputs.junit-file }}",
+        "MATRIX_JSON": "${{ needs.prepare.outputs.matrix }}",
+        "MATRIX_KEY": "python-version",
+        "MATRIX_VALUE": "${{ matrix.python-version }}",
+        "REPORT_CALL": "${{ inputs.artifact-prefix }}",
+        "RESULTS_RUNNER": "run-pytest",
+        "RESULTS_SOURCE_VERSION": "${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}",
+        "RESULTS_V2_OUTPUT": "${{ runner.temp }}/lgtm-ci-record/results.v2.json",
+        "RESULT_NAME": "${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}",
+        "STARTED_AT": "${{ steps.tests-start.outputs.started-at }}",
+        "STEPS": "before-tests | Setup Python | ${{ steps.py.outcome }}\nbefore-tests | Install dependencies | ${{ steps.deps.outcome }}\nbefore-tests | Install Pipenv or Poetry dependencies | ${{ steps.pm-deps.outcome }}\nbefore-tests | Setup pytest | ${{ steps.pytest-setup.outcome }}\ntests | Run pytest | ${{ steps.run.outcome }}\n",
+        "TESTS_FILES": "${{ inputs.working-directory }}/pytest-results.json",
+        "TESTS_FORMAT": "pytest-json",
+        "TOOL": "pytest"
+      },
+      "id": "record",
+      "name": "Write test record",
+      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write",
+      "shell": "bash",
+      "timeout-minutes": "5"
     }
   }
 }

@@ -102,8 +102,8 @@ the code path uses decides it.
 Scopes still forced on every caller of a producer workflow are the ones its
 _unconditional_ jobs need: `reusable-sbom.yml` requires `security-events: write`,
 `id-token: write` and `attestations: write` (all declared by its `sbom` job), and
-`reusable-coverage.yml` requires `pull-requests: write` (declared by
-`publish-test-summary`). For the complete union a given workflow requires, use
+`reusable-coverage.yml` requires `actions: read` and `pull-requests: write` (declared
+by `publish-test-summary`). For the complete union a given workflow requires, use
 the [caller examples](../reusable-workflows.md). Their permissions are checked by
 `tests/bats/integration/test_reusable_permission_unions.bats`.
 

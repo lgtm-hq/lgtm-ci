@@ -22,7 +22,9 @@ from two processes would fight over its lock. The working directory is shared.
 folder, ``report.tap`` with one plan and continuous numbers, and the file list
 rewritten to the order of those numbers, which ``bats-durations.py`` relies on.
 The console stream keeps each result line together with its diagnostics; its
-numbers start again for every process.
+numbers start again for every process. With ``--scope`` every process gets the same
+list of scripts (``bats_coverage_scope.py``), and ``not-measured.json`` beside the
+report names the files it has no true figure for (#2178).
 
 SIGTERM and SIGINT stop every process and what it started. kcov's memory grows with
 the tests it runs, so more processes for the same files need little more of it.
@@ -33,6 +35,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import importlib
+import json
 import os
 import re
 import shutil
@@ -46,12 +49,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
-from typing import IO, NoReturn
+from typing import IO, Any, NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 plan = importlib.import_module("bats_coverage_plan")
 collector = importlib.import_module("bats-durations")
 results = importlib.import_module("bats_coverage_join")
+scopes = importlib.import_module("bats_coverage_scope")
 
 # #856: a nested shell traces the unexpanded PS4 assignment and kcov's parser
 # reports its literal ${LINENO}. Cosmetic; only this exact line is dropped.
@@ -278,10 +282,32 @@ def run_parts(commands: list[tuple[list[str], dict[str, str]]], tap: Path) -> in
     return status
 
 
+def name_not_measured(scope: Any, coverage: Path) -> None:
+    """Write which files the finished report has no true figure for, and tell the log.
+
+    Without a report there is no figure, and one that cannot be read is said later.
+    """
+    report = results.find_cobertura(coverage)
+    if report is None:
+        return
+    try:
+        hits = results.hits_by_place(report)
+    except ValueError:
+        return
+    missing = scopes.not_measured(scope, hits)
+    told = f"{len(scope.scripts)} Bash scripts, {len(missing)} files not measured"
+    print(f"coverage-scope {told}", flush=True)
+    for one in missing:
+        print(f"coverage-scope not measured ({one['why']}): {one['file']}", flush=True)
+    text = json.dumps({"not_measured": missing})
+    (coverage / scopes.RESULT).write_text(text, encoding="utf-8")
+
+
 def run(args: argparse.Namespace, scratch: Path) -> int:
     """Run the files in as many processes as asked and leave one set of results."""
     file_list, coverage = Path(args.files), Path(args.coverage_dir)
     report = Path(args.report_dir) if args.report_dir else None
+    (coverage / scopes.RESULT).unlink(missing_ok=True)
     files = collector.read_file_list(file_list)
     count = plan.process_count(args.processes, len(files))
     if count > 1 and plan.has_suite_setup(files):
@@ -317,7 +343,9 @@ def run(args: argparse.Namespace, scratch: Path) -> int:
             folders=[part.coverage for part in parts],
             target=coverage / "cov.xml",
         )
-        return status or int(not merged)
+        status = status or int(not merged)
+    if args.scope:
+        name_not_measured(scope=args.scope, coverage=coverage)
     return status
 
 
@@ -330,9 +358,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report-dir", default="", help="For bats' report.tap.")
     parser.add_argument("--durations", default="", help="Seconds per file.")
     parser.add_argument("--processes", type=int, default=0, help="0: one per core.")
+    parser.add_argument("--scope", default="", help="JSON of bats_coverage_scope.py.")
     parser.add_argument("--kcov-arg", action="append", default=[])
     parser.add_argument("--bats-arg", action="append", default=[])
     args = parser.parse_args(argv)
+    if args.scope:
+        args.scope = scopes.load(Path(args.scope))
+        args.kcov_arg += scopes.kcov_args(args.scope)
     if KCOV_TRACE[0] in os.environ:
         # Below another kcov: Popen closes its descriptor, and bats would then hang
         # on the trace of its own output.

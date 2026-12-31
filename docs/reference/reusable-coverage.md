@@ -20,6 +20,7 @@
 - [Push (publish to registry)](../guides/docker.md)
 - [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
 - [Test summary without results (#1787)](../guides/test-summary.md)
+- [Which results count (#2123)](../contract/results-v2-accepted.md)
 
 ## Inputs
 

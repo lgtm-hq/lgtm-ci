@@ -13,6 +13,7 @@
 - [Node package-manager contract (#1077)](../contract/node.md)
 - [Playwright E2E (`reusable-test-e2e-playwright.yml`)](../guides/playwright.md)
 - [Tests](../guides/testing.md)
+- [Which results count (#2123)](../contract/results-v2-accepted.md)
 
 ## Inputs
 
@@ -23,7 +24,8 @@
 - `browser-install-mode` (string, optional, default `"full"`) — full (default) installs the full browsers; headless-shell installs chromium's headless shell only (playwright install --only-shell, Playwright 1.49 or newer), which headed chromium runs cannot use.
 - `shard` (string, optional, default `""`) — Shard configuration (e.g., "1/3" for shard 1 of 3)
 - `reporter` (string, optional, default `"html"`) — Reporter to use: json, html, junit
-- `upload-report` (boolean, optional, default `true`) — Upload test report as artifact
+- `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
+- `upload-report` (boolean, optional, default `true`) — Upload test report as artifact. With false the test record, which is always uploaded, holds counts and no name, message or path of a test
 - `report-artifact-name` (string, optional, default `""`) — Artifact name for the uploaded report. Empty resolves to e2e-report-&lt;run\_id&gt;, which is distinct from reusable-test-e2e-playwright.yml's playwright-report-&lt;run\_id&gt; so a caller can run both in one run without colliding.
 - `extra-args` (string, optional, default `""`) — Additional arguments to pass to Playwright
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
@@ -52,4 +54,5 @@
 - `tests-failed` — Number of tests failed
 - `tests-xfailed` — Number of expected failures (tests marked to fail that failed); not in tests-passed, part of tests-total
 - `tests-xpassed` — Number of unexpected passes (tests marked to fail that passed without a strict marker); not in tests-passed, part of tests-total
+- `tests-total` — Total number of tests
 - `passed` — Whether E2E tests passed

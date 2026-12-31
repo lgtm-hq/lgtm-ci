@@ -10,6 +10,12 @@ inputs:
     description: "Glob pattern or comma-separated list of coverage files"
     required: false
     default: ""
+  search-dir:
+    description: >-
+      Folder below working-directory in which coverage files are looked for when
+      coverage-files is empty
+    required: false
+    default: "."
   input-format:
     description: "Input format: auto, istanbul, coverage-py, lcov"
     required: false
@@ -29,6 +35,12 @@ inputs:
     description: "Output file path for merged coverage"
     required: false
     default: ""
+  job-summary:
+    description: >-
+      Write the report of this run on the page of the workflow run (true/false).
+      Set false when the caller writes one itself
+    required: false
+    default: "true"
   working-directory:
     description: "Working directory"
     required: false
@@ -47,7 +59,7 @@ outputs:
     value: ${{ steps.merge.outputs.merged-format }}
   coverage-percent:
     description: "Overall coverage percentage"
-    value: ${{ steps.merge.outputs.coverage-percent }}
+    value: ${{ steps.summary.outputs.coverage-percent }}
   lines-coverage:
     description: "Lines coverage percentage"
     value: ${{ steps.summary.outputs.lines-coverage }}
@@ -72,6 +84,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         STEP: detect
+        SEARCH_DIR: ${{ inputs.search-dir }}
       run: $SCRIPTS_DIR/ci/actions/collect-coverage.sh
 
     - name: Merge coverage
@@ -91,14 +104,12 @@ runs:
     - name: Generate summary
       id: summary
       shell: bash
-      working-directory: ${{ inputs.working-directory }}
       env:
-        STEP: summary
-        COVERAGE_FILE: ${{ steps.merge.outputs.merged-coverage-file }}
-        COVERAGE_FORMAT: ${{ steps.merge.outputs.merged-format }}
-        COVERAGE_PERCENT: ${{ steps.merge.outputs.coverage-percent }}
-      run: $SCRIPTS_DIR/ci/actions/collect-coverage.sh
-
+        FILES_FROM: ${{ inputs.working-directory }}
+        COVERAGE_FILES: ${{ steps.merge.outputs.merged-coverage-file }}
+        COMMENT_TITLE: Coverage
+        PAGE: ${{ inputs.job-summary }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
 branding:
   icon: "pie-chart"
   color: "blue"

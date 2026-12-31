@@ -31,8 +31,10 @@ on:
         default: "json"
       coverage-threshold:
         description: >-
-          Minimum line coverage percentage to pass (0: no line threshold from
-          this input)
+          Minimum coverage percentage to pass (0: no threshold from this
+          input). It is for the total coverage.py gives: with branches measured
+          that is lines and branches together, not lines alone.
+          coverage-threshold-lines, when set, takes its place
         required: false
         type: number
         default: 0
@@ -86,6 +88,13 @@ on:
         required: false
         type: string
         default: ""
+      flaky-tests:
+        description: >-
+          What a test that failed and passed on a retry means for the result: pass (default: the
+          run stays green and the report names each one) or fail (the run is red)
+        required: false
+        type: string
+        default: pass
       junit-reasons:
         description: >-
           Add a JUnit report of the run (--junitxml under RUNNER_TEMP, xunit1
@@ -153,8 +162,9 @@ on:
         default: "."
       publish-test-summary:
         description: >-
-          Publish or update the test summary comment on the pull request for this workflow run (rich
-          coverage table when coverage is enabled, otherwise test pass/fail totals)
+          Publish or update the test summary comment on the pull request: the counts,
+          what failed and, when it is measured, the coverage
+          of every version
         required: false
         type: boolean
         default: true
@@ -309,8 +319,8 @@ on:
         required: false
 
     outputs:
-      # Every value below is read from this call's results.v1 documents by
-      # the aggregate job (#1080): the same numbers the matrix legs wrote,
+      # Every value below is read from this call's test records by the
+      # aggregate job (#2123): the same numbers the matrix legs wrote,
       # for a single version and a matrix alike.
       tests-passed:
         description: "Number of tests passed"
@@ -521,6 +531,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      check-run-id: ${{ job.check_run_id }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       # The validated selector, passed on from validate-inputs (#1982).
       package-manager: ${{ needs.validate-inputs.outputs.package-manager }}
@@ -1147,15 +1158,15 @@ jobs:
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     outputs:
-      tests-passed: ${{ steps.parse.outputs.tests-passed }}
-      tests-failed: ${{ steps.parse.outputs.tests-failed }}
-      tests-total: ${{ steps.parse.outputs.tests-total }}
-      tests-xfailed: ${{ steps.parse.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.parse.outputs.tests-xpassed }}
-      coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
+      tests-passed: ${{ steps.record.outputs.tests-passed }}
+      tests-failed: ${{ steps.record.outputs.tests-failed }}
+      tests-total: ${{ steps.record.outputs.tests-total }}
+      tests-xfailed: ${{ steps.record.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.record.outputs.tests-xpassed }}
+      coverage-percent: ${{ steps.record.outputs.coverage-percent }}
       passed: >-
         ${{ job.status == 'success'
-        && (needs.prepare.outputs.pipeline-skip == 'true' || steps.run.outputs.exit-code == '0') }}
+        && (needs.prepare.outputs.pipeline-skip == 'true' || steps.record.outputs.passed == 'true') }}
 
     steps:
       - name: Harden runner
@@ -1723,6 +1734,7 @@ jobs:
           GIT_DEPS_USERNAME: ${{ inputs.git-deps-username }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/configure-git-deps-auth.sh"
       - name: Install dependencies
+        id: deps
         if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager == 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
@@ -1734,6 +1746,7 @@ jobs:
       # PYTHON_PACKAGE_MANAGER (pipenv or poetry) for Setup pytest and Run
       # pytest. Poetry installs the extras (poetry sync --extras, #2004).
       - name: Install Pipenv or Poetry dependencies
+        id: pm-deps
         if: needs.prepare.outputs.pipeline-skip != 'true' && needs.prepare.outputs.package-manager != 'uv'
         shell: bash
         working-directory: ${{ inputs.working-directory }}
@@ -1769,6 +1782,7 @@ jobs:
       # With pipenv or poetry (PYTHON_PACKAGE_MANAGER from that install):
       # checks that the plugins are locked, never installs them.
       - name: Setup pytest
+        id: pytest-setup
         if: needs.prepare.outputs.pipeline-skip != 'true'
         shell: bash
         env:
@@ -1776,6 +1790,16 @@ jobs:
           COVERAGE: ${{ inputs.coverage }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
+      - name: Note when the tests begin
+        # A file from before this moment is left over and never read (#2123).
+        id: tests-start
+        if: needs.prepare.outputs.pipeline-skip != 'true'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run pytest
         if: needs.prepare.outputs.pipeline-skip != 'true'
         id: run
@@ -1801,84 +1825,8 @@ jobs:
           STEP: prune
           CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/setup-python.sh"
-      # Native report -> results/pytest/<version>/results.json (results.v1,
-      # #1080); every tests-* / coverage-percent output is read back from it.
-      - name: Parse results
-        id: parse
-        if: always() && needs.prepare.outputs.pipeline-skip != 'true'
-        shell: bash
-        env:
-          STEP: parse
-          RESULTS_FILE: ${{ inputs.working-directory }}/pytest-results.json
-          COVERAGE_FILE: >-
-            ${{ steps.run.outputs.coverage-file != '' &&
-            format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
-            || '' }}
-          # The run's JUnit report, an absolute path: the expected failures'
-          # marker reasons (#1833).
-          JUNIT_FILE: ${{ steps.run.outputs.junit-file }}
-          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-          MATRIX_KEY: python-version
-          MATRIX_VALUE: ${{ matrix.python-version }}
-          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
-      - name: Generate summary
-        if: always() && needs.prepare.outputs.pipeline-skip != 'true'
-        shell: bash
-        env:
-          STEP: summary
-          RESULTS_FILE: ${{ steps.parse.outputs.results-json }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-pytest.sh
-      - name: Check coverage threshold
-        id: coverage-gate
-        if: >-
-          inputs.coverage && (inputs.coverage-threshold != 0
-          || inputs.coverage-threshold-lines != '' || inputs.coverage-threshold-branches != ''
-          || inputs.coverage-threshold-functions != '' || inputs.coverage-threshold-statements != '')
-          && needs.prepare.outputs.pipeline-skip != 'true'
-        uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
-        with:
-          coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
-          threshold: ${{ inputs.coverage-threshold }}
-          # Per-metric thresholds (#1775): with one set, every metric is read
-          # from the report the PR comment reads.
-          threshold-lines: ${{ inputs.coverage-threshold-lines }}
-          threshold-branches: ${{ inputs.coverage-threshold-branches }}
-          threshold-functions: ${{ inputs.coverage-threshold-functions }}
-          threshold-statements: ${{ inputs.coverage-threshold-statements }}
-          coverage-file: >-
-            ${{ steps.run.outputs.coverage-file != '' &&
-            format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
-            || '' }}
-          coverage-format: >-
-            ${{ inputs.coverage-format == 'lcov' && 'lcov' ||
-            (inputs.coverage-format == 'xml' && 'cobertura' ||
-            'coverage-py') }}
-      # A gate that fails after the parser wrote the document must reach the
-      # document too, or the uploaded artifact would carry a false "passed".
-      - name: Record gate verdict in results
-        if: always() && (steps.coverage-gate.outcome == 'failure') && needs.prepare.outputs.pipeline-skip != 'true'
-        shell: bash
-        env:
-          RESULTS_FILE: ${{ steps.parse.outputs.results-json }}
-          STATUS: failed
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/results-update.sh
-      - name: Upload matrix test summary
-        if: always() && needs.prepare.outputs.pipeline-skip != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # Namespaced by artifact-prefix so two calls in one run keep their
-          # own summaries (#1091); the version suffix separates matrix legs.
-          name: ${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}
-          path: results/pytest/${{ matrix.python-version }}/results.json
-          retention-days: 7
-          if-no-files-found: error
-          # The aggregate job's verdict reads this summary, so no
-          # continue-on-error — overwrite only, so a rerun of this same
-          # call's leg replaces its earlier attempt. Isolation between calls
-          # comes from artifact-prefix, never from overwrite (#728/#752).
-          overwrite: true
       - name: Upload coverage report
+        id: upload-coverage
         if: >-
           needs.prepare.outputs.pipeline-skip != 'true'
           &&
@@ -1905,15 +1853,75 @@ jobs:
           # attempt. Isolation between calls comes from artifact-prefix,
           # never from overwrite (#728/#752).
           overwrite: true
-      - name: Fail on pytest errors
+      - name: Write test record
+        # The record (results.v2, #2123) is what the outputs, the gate, the page of
+        # the run and the comment are made of.
+        id: record
         if: >-
-          steps.run.outputs.exit-code != ''
-          && steps.run.outputs.exit-code != '0'
-          && needs.prepare.outputs.pipeline-skip != 'true'
+          always() && needs.prepare.outputs.pipeline-skip != 'true'
+          && steps.egress.outcome == 'success'
+        timeout-minutes: 5
         shell: bash
         env:
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          MATRIX_KEY: python-version
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          MATRIX_VALUE: ${{ matrix.python-version }}
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          COMMENT_TITLE: ${{ inputs.job-name }}
+          RESULTS_RUNNER: run-pytest
+          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          TOOL: pytest
+          INSTALLER: ${{ needs.prepare.outputs.package-manager }}
+          TESTS_FORMAT: pytest-json
+          TESTS_FILES: ${{ inputs.working-directory }}/pytest-results.json
+          JUNIT_FILE: ${{ steps.run.outputs.junit-file }}
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/fail-with-exit-code.sh
+          STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
+          JOB_STATUS: ${{ job.status }}
+          JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          STEPS: |
+            before-tests | Setup Python | ${{ steps.py.outcome }}
+            before-tests | Install dependencies | ${{ steps.deps.outcome }}
+            before-tests | Install Pipenv or Poetry dependencies | ${{ steps.pm-deps.outcome }}
+            before-tests | Setup pytest | ${{ steps.pytest-setup.outcome }}
+            tests | Run pytest | ${{ steps.run.outcome }}
+          COVERAGE: ${{ inputs.coverage }}
+          COVERAGE_FILES: >-
+            ${{ steps.run.outputs.coverage-file != '' &&
+            format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file)
+            || '' }}
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
+          COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
+          COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
+          COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
+          ARTIFACTS: |
+            coverage | ${{ inputs.artifact-prefix }}-coverage | ${{ steps.upload-coverage.outputs.artifact-url }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+      - name: Upload test record
+        # The name is the identity of the result: nobody else may have it.
+        if: >-
+          always() && needs.prepare.outputs.pipeline-skip != 'true'
+          && steps.record.outcome == 'success'
+        timeout-minutes: 10
+        uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
+        with:
+          name: ${{ steps.record.outputs.result-name }}
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && needs.prepare.outputs.pipeline-skip != 'true' && steps.egress.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PASSED: ${{ steps.record.outputs.passed }}
+          RESULT: ${{ steps.record.outputs.result }}
+          # A step after the record can have failed: the page then says so.
+          JOB_STATUS: ${{ job.status }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -2046,15 +2054,15 @@ jobs:
       actions: read
       contents: read
     outputs:
-      tests-passed: ${{ steps.aggregate.outputs.tests-passed }}
-      tests-failed: ${{ steps.aggregate.outputs.tests-failed }}
-      tests-total: ${{ steps.aggregate.outputs.tests-total }}
-      tests-xfailed: ${{ steps.aggregate.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.aggregate.outputs.tests-xpassed }}
-      coverage-percent: ${{ steps.aggregate.outputs.coverage-percent }}
+      tests-passed: ${{ steps.report.outputs.tests-passed }}
+      tests-failed: ${{ steps.report.outputs.tests-failed }}
+      tests-total: ${{ steps.report.outputs.tests-total }}
+      tests-xfailed: ${{ steps.report.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.report.outputs.tests-xpassed }}
+      coverage-percent: ${{ steps.report.outputs.coverage-percent }}
       passed: >-
         ${{ job.status == 'success' && needs.prepare.result == 'success' && needs.test.result == 'success'
-        && (needs.prepare.outputs.pipeline-skip == 'true' || steps.aggregate.outputs.passed == 'true') }}
+        && (needs.prepare.outputs.pipeline-skip == 'true' || steps.report.outputs.passed == 'true') }}
 
     env:
       # Every tooling consumer below runs only when the pipeline is not
@@ -2538,54 +2546,67 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      # Single-version calls (empty `python-versions`) gate on the test job
-      # result alone and skip the download: a cost optimisation only, since
-      # the glob below is namespaced by artifact-prefix (#1091). That isolates
-      # calls that were given distinct prefixes; two calls that both keep the
-      # default still share names, and the availability wait keeps the newest
-      # artifact per name, so it cannot detect that case.
       # Bounded availability wait, then download (#803): the artifact listing
       # is eventually consistent, so a one-shot download can miss a leg whose
       # upload already succeeded. Only under-counts, 404s on a listed id and
-      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried;
-      # an over-count fails at once as sibling contamination (#752).
-      - name: Wait for and download matrix results
+      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried.
+      # The list says too when two calls gave their results one name (#2123).
+      - name: Wait for and download test records
+        # A record that does not arrive is no reason to stop here: the report names its
+        # job, and the gate below fails.
         if: needs.prepare.outputs.pipeline-skip != 'true'
+        id: wait
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          DOWNLOAD_DIR: python-results
-          # By-name matrix check only for a multi-version call; a single
-          # version downloads its exact artifact name (#752).
-          MATRIX_JSON: ${{ inputs.python-versions != '' && needs.prepare.outputs.matrix || '' }}
-          MATRIX_KEY: ${{ inputs.python-versions != '' && 'python-version' || '' }}
+          DOWNLOAD_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
+          MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
+          MATRIX_KEY: python-version
           EXPECTED_COUNT: ${{ needs.prepare.outputs.matrix-count }}
-          ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
-          RESULTS_PATTERN: >-
-            ${{ inputs.python-versions != '' && format('{0}-results-*', inputs.artifact-prefix)
-            || format('{0}-results-{1}', inputs.artifact-prefix, inputs.python-version || '3.12') }}
+          RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-results-*
           # Only a listed download returning 404 can use the full 300s.
           # Listings and 5xx stop at 90s, and a failed producer gets 10s.
           WAIT_BUDGET_SECONDS: ${{ needs.test.result == 'success' && '300' || '10' }}
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
           "$EXPECTED_COUNT" "$RESULTS_PATTERN"
-      - name: Aggregate matrix results
-        if: needs.prepare.outputs.pipeline-skip != 'true'
-        id: aggregate
+      - name: Report on all test jobs
+        # The same records and the same code as the comment (#2123).
+        if: >-
+          always() && needs.prepare.outputs.pipeline-skip != 'true'
+          && needs.prepare.outputs.matrix != '' && steps.egress.outcome == 'success'
+        id: report
+        timeout-minutes: 5
         shell: bash
         env:
-          RESULTS_DIR: python-results
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          TOOL: pytest
+          MATRIX_KEY: python-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/aggregate-results.sh
+          JOB_RESULT: ${{ needs.test.result }}
+          RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
+          COMMENT_TITLE: ${{ inputs.job-name }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+      - name: Fail on a red test run
+        # Says why, in the words of the report (#2123).
+        if: always() && steps.report.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PASSED: ${{ steps.report.outputs.passed }}
+          RESULT: ${{ steps.report.outputs.result }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Fail if any matrix leg failed
-        # Fail closed (#1058): the required check (aggregate-gate) reads
-        # this job's result, so a failing matrix leg must fail the job, not
-        # just set `passed=false`.
+        # Fail closed (#1058): the required check (aggregate-gate) reads this job's
+        # result. Inline, so that it also stops a job that never got its tooling.
         if: >-
           always()
           && (needs.test.result != 'success'
-          || (needs.prepare.outputs.pipeline-skip != 'true' && steps.aggregate.outputs.passed != 'true'))
+          || (needs.prepare.outputs.pipeline-skip != 'true' && steps.report.outputs.passed != 'true'))
         shell: bash
         run: |
           echo "::error::A matrix test leg failed or its results could not be aggregated; failing the check."
@@ -2744,15 +2765,7 @@ jobs:
     if: >-
       always()
       && needs.validate-inputs.result == 'success'
-      && (
-        needs.aggregate.result == 'success'
-        || needs.aggregate.result == 'failure'
-        || needs.aggregate.result == 'skipped'
-      )
-      && (
-        needs.test.result == 'success'
-        || needs.test.result == 'failure'
-      )
+      && needs.aggregate.result != 'skipped'
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
       && inputs.publish-test-summary
@@ -2768,6 +2781,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -2777,35 +2791,22 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
-      # The comment is rendered from this call's results.v1 artifacts, the
-      # same ones the aggregate verdict read (#1080): single version by exact
-      # name, matrix by prefix glob.
-      results-artifact-pattern: >-
-        ${{ inputs.python-versions != '' && format('{0}-results-*', inputs.artifact-prefix)
-        || format('{0}-results-{1}', inputs.artifact-prefix, inputs.python-version || '3.12') }}
-      results-expected-count: ${{ needs.prepare.outputs.matrix-count }}
-      coverage-enabled: ${{ inputs.coverage }}
-      coverage-threshold: ${{ inputs.coverage-threshold }}
-      coverage-threshold-lines: ${{ inputs.coverage-threshold-lines }}
-      coverage-threshold-branches: ${{ inputs.coverage-threshold-branches }}
-      coverage-threshold-functions: ${{ inputs.coverage-threshold-functions }}
-      coverage-threshold-statements: ${{ inputs.coverage-threshold-statements }}
+      # The comment is made from the records the aggregate job judged (#2123).
+      # A name for each job of the matrix, whose value takes the place of the *.
+      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-*
+      # The first of the preparing, the test and the aggregate job that did not succeed
+      # (#1203). The test job is only skipped after the first.
       job-result: >-
-        ${{ needs.aggregate.result == 'success'
-        && needs.aggregate.outputs.passed == 'true'
-        && 'success' || 'failure' }}
-      rich-coverage-comment: ${{ inputs.coverage }}
-      # Same name the test job uploaded (#1091): the rich coverage comment
-      # must read this call's coverage, not a sibling call's.
-      coverage-artifact-name: >-
-        ${{ inputs.coverage && inputs.upload-coverage
-        && format('{0}-coverage', inputs.artifact-prefix) || '' }}
-      coverage-file: >-
-        ${{ inputs.coverage-format == 'xml' && 'coverage.xml' ||
-        (inputs.coverage-format == 'lcov' && 'coverage.lcov' || 'coverage.json') }}
-      coverage-format: >-
-        ${{ inputs.coverage-format == 'lcov' && 'lcov' ||
-        (inputs.coverage-format == 'xml' && 'cobertura' ||
-        'coverage-py') }}
+        ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
+        && needs.prepare.result
+        || needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
+      # Named and linked in the report: it refuses inputs before any test runs.
+      stopped-job: >-
+        ${{ needs.prepare.result == 'failure'
+        && format('Prepare Python Matrix | {0}', needs.prepare.outputs.check-run-id) || '' }}
+      report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
+      report-tool: pytest
+      report-matrix-key: python-version
+      report-matrix: ${{ needs.prepare.outputs.matrix }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

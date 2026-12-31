@@ -222,7 +222,7 @@ Reporters are passed as
 used to drop the HTML report while the job stayed green (#804). The flag
 replaces the consumer's `playwright.config` reporters, so add custom ones to
 `reporters` rather than to the config. Output locations are pinned:
-`playwright-results.json` (parsed for the summary), `playwright-results.xml`,
+`playwright-results.json` (read for the test record), `playwright-results.xml`,
 `playwright-report/`. A missing `playwright-report/` after the run **fails the
 job**, even when every test passed. HTML/JUnit/blob reports upload when
 `upload-report: true`, on failure by default (`upload-report-when: failure`) or

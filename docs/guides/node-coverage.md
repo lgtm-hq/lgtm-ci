@@ -42,8 +42,8 @@ jobs, inner names are static; see [workflow-contract.md](../workflow-contract.md
 
 **test summaries:** Set `publish-test-summary: true` (default) to post or update one
 comment per workflow run. All publish paths delegate to
-`reusable-publish-test-summary.yml` — rich coverage when `coverage: true`
-(single runtime only), pass/fail totals otherwise. Multi-runtime matrices
+`reusable-publish-test-summary.yml`: the counts and what failed, and the coverage
+when `coverage: true`. Multi-runtime matrices
 (`node-versions`, `python-versions`, `rust-toolchains`) are **compat mode**
 only: `coverage: false` and `publish-test-summary: false`. See
 [workflow-contract.md](../workflow-contract.md) (§ Compat vs coverage contract).

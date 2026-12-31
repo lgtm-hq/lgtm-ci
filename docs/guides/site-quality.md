@@ -17,6 +17,7 @@ jobs:
   site-quality:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-site-quality.yml@<sha>
     permissions:
+      actions: read
       contents: read
       # Declared by the `publish-test-summary` job.
       pull-requests: write

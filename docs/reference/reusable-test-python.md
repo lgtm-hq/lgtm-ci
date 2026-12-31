@@ -32,7 +32,7 @@
 - `test-path` (string, optional, default `"tests"`) — Path to test files or directory
 - `coverage` (boolean, optional, default `false`) — Whether to collect coverage
 - `coverage-format` (string, optional, default `"json"`) — Coverage output format: xml, json, lcov
-- `coverage-threshold` (number, optional, default `0`) — Minimum line coverage percentage to pass (0: no line threshold from this input)
+- `coverage-threshold` (number, optional, default `0`) — Minimum coverage percentage to pass (0: no threshold from this input). It is for the total coverage.py gives: with branches measured that is lines and branches together, not lines alone. coverage-threshold-lines, when set, takes its place
 - `coverage-threshold-lines` (string, optional, default `""`) — Minimum line coverage percentage to pass, as a string. Empty: not configured, and coverage-threshold applies. "0": a threshold of 0%, shown as 0% and met by any measured value. When set, it is the line threshold whatever coverage-threshold says. With any coverage-threshold-&lt;metric&gt; input set, the gate reads every metric from the run's coverage report, the report the PR comment reads, and the comment states each threshold and whether it was met (#1775). A metric the report does not measure never meets its threshold. Anything but a number from 0 to 100 fails the gate
 - `coverage-threshold-branches` (string, optional, default `""`) — Minimum branch coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see coverage-threshold-lines)
 - `coverage-threshold-functions` (string, optional, default `""`) — Minimum function coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see coverage-threshold-lines)
@@ -40,6 +40,7 @@
 - `upload-coverage` (boolean, optional, default `false`) — Upload coverage report as artifact
 - `markers` (string, optional, default `""`) — pytest markers to filter tests
 - `extra-args` (string, optional, default `""`) — Additional arguments to pass to pytest
+- `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `junit-reasons` (boolean, optional, default `true`) — Add a JUnit report of the run (--junitxml under RUNNER\_TEMP, xunit1 family) so expected failures show their marker reasons (#1833). Added only when nothing in the arguments or pytest configuration mentions JUnit settings. Set false for a project whose own plugin adds --junitxml while pytest starts.
 - `extras` (string, optional, default `""`) — Comma-separated extras of the project to install (e.g. dev,full): uv sync --extra or poetry sync --extras, one per name. A name that is not an extra name fails before any job that reads a credential, as does an empty element with poetry and any non-empty value with pipenv, which has no extras flag (declare them on the dependency in the Pipfile)
 - `package-manager` (string, optional, default `"uv"`) — Python package manager: uv (default when omitted), pipenv (pipenv verify, then pipenv sync --dev from the Pipfile.lock in working-directory) or poetry (poetry check --lock, then poetry sync from the poetry.lock in working-directory). With pipenv or poetry, pytest, pytest-json-report and, with coverage, pytest-cov must be in the lockfile and are never installed. Never inferred from lockfiles; any other value, an explicit empty one included, fails in a shell-only validate-inputs job with no token, before any job that checks out code or reads a credential (#1982)
@@ -47,7 +48,7 @@
 - `git-deps-host` (string, optional, default `"github.com"`) — Host the optional GIT\_DEPS\_TOKEN secret authenticates against for private git dependencies (#1021). Only this host's https:// URLs are rewritten; the host must also be reachable under the job's egress allowlist (github.com is in the pypi preset).
 - `git-deps-username` (string, optional, default `"x-access-token"`) — Username paired with GIT\_DEPS\_TOKEN in the rewritten URL. GitHub App installation tokens and fine-grained PATs use x-access-token.
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
-- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request for this workflow run (rich coverage table when coverage is enabled, otherwise test pass/fail totals)
+- `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version
 - `comment-marker` (string, optional, default `"python-test-results"`) — Upsert marker for the Python test summary comment
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)

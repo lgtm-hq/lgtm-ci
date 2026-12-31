@@ -1,5 +1,6 @@
 exit=0
 --- outputs
+badge-color=yellow
 badge-file=badge.json
 badge-url=https://img.shields.io/badge/coverage-62.5%25-yellow?style=flat
 --- badge.json

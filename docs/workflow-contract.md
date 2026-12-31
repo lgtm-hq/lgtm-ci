@@ -142,7 +142,7 @@ steps:
 
 ### [Reusable workflows and scripts](contract/test-summaries.md#reusable-workflows-and-scripts)
 
-### [Comment body selection](contract/test-summaries.md#comment-body-selection)
+### [What the comment says](contract/test-summaries.md#what-the-comment-says)
 
 ### [Coverage format integrity (#1078)](contract/test-summaries.md#coverage-format-integrity-1078)
 
@@ -310,7 +310,29 @@ steps:
 
 ## [Supplier tool pins and digests](contract/supplier-pins.md)
 
+## [The commands that write a record and a report (#2123)](contract/results-v2-commands.md)
+
+### [Whether a run is red](contract/results-v2-commands.md#whether-a-run-is-red)
+
+### [Variables of `write` and `report`](contract/results-v2-commands.md#variables-of-write-and-report)
+
+### [Variables of `write`](contract/results-v2-commands.md#variables-of-write)
+
+### [Outputs of `write` and `report`](contract/results-v2-commands.md#outputs-of-write-and-report)
+
+### [Paths](contract/results-v2-commands.md#paths)
+
+### [Variables of `report`](contract/results-v2-commands.md#variables-of-report)
+
+### [Results of a caller's own](contract/results-v2-commands.md#results-of-a-callers-own)
+
+### [What comes from GitHub](contract/results-v2-commands.md#what-comes-from-github)
+
+### [Two calls in one run](contract/results-v2-commands.md#two-calls-in-one-run)
+
 ## [The record of a test run (`schemas/results.v2.json`, #2123)](contract/results-v2.md)
+
+### [Where it is](contract/results-v2.md#where-it-is)
 
 ### [What it holds](contract/results-v2.md#what-it-holds)
 
@@ -325,3 +347,13 @@ steps:
 ## [Vulnerability suppression check (osv-scanner)](contract/vulnerability-suppression.md)
 
 ### [Cleanup PR title and body](contract/vulnerability-suppression.md#cleanup-pr-title-and-body)
+
+## [Which results count (#2123)](contract/results-v2-accepted.md)
+
+### [The rule](contract/results-v2-accepted.md#the-rule)
+
+### [The cases](contract/results-v2-accepted.md#the-cases)
+
+### [Names](contract/results-v2-accepted.md#names)
+
+### [The results document of an audit](contract/results-v2-accepted.md#the-results-document-of-an-audit)

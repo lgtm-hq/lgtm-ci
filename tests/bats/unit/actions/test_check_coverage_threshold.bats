@@ -13,13 +13,6 @@ teardown() {
 	teardown_temp_dir
 }
 
-@test "check-coverage-threshold: outputs for readable percentages are unchanged (#1692)" {
-	local name
-	for name in threshold-below threshold-met threshold-zero; do
-		run golden_matches "${PROJECT_ROOT}/tests/fixtures/coverage-gate-golden/${name}.txt" coverage_gate_render "$name" "${BATS_TEST_TMPDIR}/${name}"
-		assert_success
-	done
-}
 
 @test "check-coverage-threshold: an unreadable percentage fails, even at threshold 0 (#1692)" {
 	local threshold outputs="${BATS_TEST_TMPDIR}/github-output"

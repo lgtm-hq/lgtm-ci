@@ -111,8 +111,7 @@ does this: it names no owner or repository, clones nothing, a fork or mirror
 serves its own copy, and it carries no `$/` ref, so it runs on GitHub
 Enterprise Server and on self-hosted runners older than 2.336.0 (#1451).
 `pytest-results` stages the same way and runs the staged scripts directly,
-with no sibling action; the staged `schemas/results.v1.json` is what its
-results.v1 document is validated against (#1834).
+with no sibling action (#1834).
 `scripts/ci/quality/validate-results-schema-sparse-checkout.sh` fails when an
 action that reaches `lib/testing/results.sh` stages its tooling and the
 staging script does not copy `schemas`. `prepare-pypi-upload`'s

@@ -37,6 +37,7 @@ setup() {
 	export ImageOS=ubuntu24 RUNNER_ARCH=X64
 
 	mkdir -p "$BATS_TEST_TMPDIR/scripts/ci/lib"
+	echo 'echo one' >"$BATS_TEST_TMPDIR/scripts/ci/lib/one.sh"
 	mkdir -p "$BATS_TEST_TMPDIR/tests"
 	# Write fixture .bats via echo so the parent file's bats gather does not
 	# treat embedded @test lines in a heredoc as real tests.
@@ -1844,7 +1845,7 @@ EOF
 	chmod +x "${MOCK_BIN}/bats"
 }
 
-@test "run-coverage: passes --timing when bats supports it, run-tests does not (#1422)" {
+@test "run-coverage/run-tests: pass --timing when bats supports it (#1422, #2123)" {
 	_mock_bats_with_timing
 
 	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report PARALLEL=1
@@ -1853,6 +1854,13 @@ EOF
 	assert_output "1"
 
 	: >"$BATS_CALLS"
+	run run_coverage STEP=run-tests TEST_PATH=tests
+	assert_success
+	run grep -c -- '--tap --timing tests$' "$BATS_CALLS"
+	assert_output "1"
+}
+
+@test "run-tests: omits --timing when bats lacks it (#2123)" {
 	run run_coverage STEP=run-tests TEST_PATH=tests
 	assert_success
 	run grep -c -- '--timing' "$BATS_CALLS"
@@ -1941,11 +1949,10 @@ EOF
 	run grep -cE '^ok [0-9]+ .* # in [0-9]+ ms$' "$BATS_TEST_TMPDIR/bats-report.tap"
 	assert_output "2"
 
-	run run_coverage STEP=parse-results EXIT_CODE=1 RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-	assert_success
-	run jq -c '[.counts.total, .counts.passed, .counts.failed, .counts.skipped]' \
-		"$BATS_TEST_TMPDIR/results.json"
-	assert_output '[4,2,1,1]'
+	run grep -cE '^not ok ' "$BATS_TEST_TMPDIR/bats-report.tap"
+	assert_output "1"
+	run grep -cE '^ok .* # skip' "$BATS_TEST_TMPDIR/bats-report.tap"
+	assert_output "1"
 
 	run cat "$BATS_TEST_TMPDIR/bats-version.txt"
 	assert_output --regexp '^[0-9]+\.[0-9]+'

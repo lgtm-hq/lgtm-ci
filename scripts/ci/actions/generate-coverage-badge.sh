@@ -3,11 +3,10 @@
 # Purpose: Generate coverage badge SVG/JSON for README display
 #
 # Required environment variables:
-#   STEP - Which step to run: calculate, generate, summary
+#   STEP - Which step to run: generate, summary
 #
 # Optional environment variables:
-#   COVERAGE_FILE - Path to coverage file (for extracting percentage)
-#   COVERAGE_PERCENT - Coverage percentage (if not extracting from file)
+#   COVERAGE_PERCENT - Coverage percentage (needed by generate)
 #   FORMAT - Badge format: svg, json, shields (default: svg)
 #   OUTPUT_PATH - Output path for badge file (default: badge.svg)
 #   LABEL - Badge label (default: coverage)
@@ -66,7 +65,7 @@ calculate)
 	;;
 
 generate)
-	: "${COVERAGE_PERCENT:=0}"
+	: "${COVERAGE_PERCENT:=}"
 	: "${FORMAT:=svg}"
 	: "${OUTPUT_PATH:=}"
 	: "${LABEL:=coverage}"
@@ -75,6 +74,12 @@ generate)
 	: "${WORKING_DIRECTORY:=.}"
 
 	cd "$WORKING_DIRECTORY"
+	if [[ -z "$COVERAGE_PERCENT" ]]; then
+		log_error "Nothing was measured: neither coverage-file nor coverage-percent gives a coverage"
+		exit 1
+	fi
+	color="$(get_badge_color "$COVERAGE_PERCENT" "$RED_THRESHOLD" "$YELLOW_THRESHOLD")"
+	set_github_output "badge-color" "$color"
 
 	# Validate FORMAT upfront (before OUTPUT_PATH logic)
 	case "$FORMAT" in
@@ -126,14 +131,14 @@ generate)
 	;;
 
 summary)
-	: "${COVERAGE_PERCENT:=0}"
+	: "${COVERAGE_PERCENT:=}"
 	: "${BADGE_FILE:=}"
 	: "${BADGE_URL:=}"
 
 	add_github_summary "## Coverage Badge"
 	add_github_summary ""
 
-	# A percentage that is not a number is unknown, never "invalid%" (#1692).
+	# A percentage that is missing or no number is unknown, never 0% or "invalid%" (#1692).
 	COVERAGE_TEXT="${COVERAGE_PERCENT}%"
 	_badge_is_percent "$COVERAGE_PERCENT" || COVERAGE_TEXT="unknown"
 

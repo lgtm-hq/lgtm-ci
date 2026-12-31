@@ -90,7 +90,7 @@ step_block() {
 @test "reusable-required-check: creates a fresh directory before downloading requested results" {
 	run awk '
 		/^      - name: Create results download directory$/ { create = NR }
-		/^      - name: Download results documents$/ { download = NR }
+		/^      - name: Collect results documents$/ { download = NR }
 		/^      - name: Assert required check$/ { gate = NR }
 		END { exit !(create && create < download && download < gate) }
 	' "$WORKFLOW"
@@ -99,12 +99,12 @@ step_block() {
 	assert_line "        id: results-dir"
 	assert_line "        if: inputs.results-artifact-pattern != ''"
 	assert_line "        run: bash .lgtm-ci-tooling/scripts/ci/actions/make-results-download-dir.sh"
-	run step_block "Download results documents"
+	run step_block "Collect results documents"
 	assert_line "        if: inputs.results-artifact-pattern != '' && steps.results-dir.outputs.path != ''"
-	assert_output --partial "uses: actions/download-artifact@"
-	assert_line "          pattern: \${{ inputs.results-artifact-pattern }}"
-	assert_line "          path: \${{ steps.results-dir.outputs.path }}"
-	assert_line "          merge-multiple: false"
+	assert_output --partial "scripts/ci/actions/wait-for-artifacts.sh"
+	assert_line "          RESULTS_PATTERN: \${{ inputs.results-artifact-pattern }}"
+	assert_line "          DOWNLOAD_DIR: \${{ steps.results-dir.outputs.path }}"
+	assert_line "          RESULTS_LIST: \${{ runner.temp }}/lgtm-ci-results.json"
 }
 
 @test "reusable-required-check: gate gets the download path only when results are requested" {
