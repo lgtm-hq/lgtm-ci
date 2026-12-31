@@ -59,6 +59,48 @@ def test_a_record_of_another_tool_in_the_file_changes_nothing() -> None:
         assert_that(figures["lines"][:2]).is_equal_to((19, 38))
 
 
+GENINFO = """TN:
+SF:a.c
+FN:1,a
+FNDA:1,a
+FNF:1
+FNH:1
+DA:1,1
+LF:1
+LH:1
+end_of_record
+SF:b.h
+FN:1,b
+FNDA:1,b
+FNF:1
+FNH:1
+DA:1,1
+DA:2,0
+LF:2
+LH:{hit}
+end_of_record
+"""
+
+
+@pytest.mark.parametrize("hit", [1, 2])
+def test_geninfo_is_not_taken_for_llvm_cov(hit: int) -> None:
+    """Its order can be the same, and only the first record has a ``TN``."""
+    coverage = sample.read(GENINFO.format(hit=hit))
+    assert_that(str(coverage.state)).is_equal_to(
+        "measured" if hit == 1 else "unreadable"
+    )
+
+
+@pytest.mark.parametrize(
+    "gone", ["BRDA:2,0,0,0\n", "BRDA:2,0,1,1\n", "BRDA:383,0,1,-\n"]
+)
+def test_half_a_condition_is_a_damaged_file(gone: str) -> None:
+    """llvm-cov writes both ways of every condition."""
+    (text,) = [text for text in RECORDS.values() if gone in text]
+    coverage = sample.read(text.replace(gone, "", 1))
+    assert_that(str(coverage.state)).is_equal_to("unreadable")
+
+
 @dataclass
 class _File:
     """A source file as llvm-cov sees it."""

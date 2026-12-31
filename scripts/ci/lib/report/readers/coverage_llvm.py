@@ -24,7 +24,8 @@ hold for every file:
 
 A branch of a macro is one entry in the list for all branches of that call, and a branch
 that is always taken is in the list only. So totals of branches have no bound but this:
-none ran if none of the list did.
+none ran if none of the list did. Every condition is in the list twice, as true and as
+false.
 
 The totals of llvm-cov are the figure, as in its own report.
 """
@@ -32,6 +33,7 @@ The totals of llvm-cov are the figure, as in its own report.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from functools import partial
 
 from .coverage_units import Key
@@ -49,17 +51,23 @@ LONGEST = 60
 def ends(rows: list[str]) -> set[int]:
     """Return the numbers of the lines that end a record of llvm-cov.
 
+    geninfo of lcov 1 can have the same order, with ``TN`` before its first record only.
+    So what follows such a record is its own.
+
     Args:
         rows: The lines of the whole file. Records of other tools may be among them.
     """
     found: set[int] = set()
-    order = ""
+    order, geninfo = "", False
     for number, row in enumerate(rows, start=1):
         tag = row.strip().partition(":")[0]
         if tag == "SF" and order != " TN":
             order = ""
         elif tag == "end_of_record":
-            if LAYOUT.fullmatch(order.strip()):
+            named = order.startswith(" TN SF")
+            same = LAYOUT.fullmatch(order.removeprefix(" TN SF").strip()) is not None
+            geninfo = same if named else geninfo
+            if same and not geninfo:
                 found.add(number)
             order = ""
         elif tag in LISTS and order.endswith(f" {tag}"):
@@ -109,4 +117,6 @@ def _room(functions: int, begins: list[int], first: int, last: int) -> int:
 
 def branches_fit(hit: int, branches: dict[Key, int]) -> bool:
     """Tell whether llvm-cov can count so many branches that ran."""
-    return not hit or any(branches.values())
+    on_a_line = Counter(line for line, *_ in branches)
+    pairs = all(number % 2 == 0 for number in on_a_line.values())
+    return pairs and (not hit or any(branches.values()))
