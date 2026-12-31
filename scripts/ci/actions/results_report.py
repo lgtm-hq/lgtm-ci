@@ -19,11 +19,9 @@ from __future__ import annotations
 import io
 import os
 import secrets
-import signal
 import sys
 import traceback
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
@@ -34,6 +32,7 @@ if str(LIB) not in sys.path:  # python3 -I leaves it off
     sys.path.insert(0, str(LIB))
 
 again: Any = import_module("report.again")
+alarm: Any = import_module("report.alarm")
 codec: Any = import_module("report.codec")
 details: Any = import_module("report.details")
 evidence: Any = import_module("report.evidence")
@@ -345,37 +344,13 @@ COMMANDS = {
 }
 
 
-@contextmanager
-def limited(seconds: int) -> Iterator[None]:
-    """Stop a command that hangs, so that it cannot hold the job for hours.
-
-    Windows has no such signal; only the time limit of the job holds there.
-    """
-    if not hasattr(signal, "SIGALRM"):
-        yield
-        return
-
-    def stop(*_: object) -> None:
-        """End what hangs; a reader that is stopped gets a little time to say so."""
-        signal.alarm(max(1, seconds // 8))
-        raise TimeoutError(None, f"it took longer than {seconds} seconds")
-
-    before = signal.signal(signal.SIGALRM, stop)
-    signal.alarm(seconds)
-    try:
-        yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, before)
-
-
 def main(arguments: list[str], env: Mapping[str, str]) -> int:
     """Run one command."""
     if len(arguments) != 1 or arguments[0] not in COMMANDS:
         say("error", "test report", f"name one command: {' or '.join(COMMANDS)}")
         return 2
     try:
-        with limited(MOST_SECONDS):
+        with alarm.limited(MOST_SECONDS):
             COMMANDS[arguments[0]](given_values.Given(env))
         return 0
     except Red:
