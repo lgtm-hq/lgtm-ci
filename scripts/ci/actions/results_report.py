@@ -140,6 +140,7 @@ def write_record(given: Any) -> None:
     entry = view.Entry(record, ended, record.leg.leg_id)
     verdict = gate.judge([entry])
     more = {"results-json": place, "result-name": given.text("RESULT_NAME")}
+    more["reason"] = record.tests.reason or record.coverage.reason or ""
     if given.flag("STRICT") and strict.usable(record.tests, record.coverage):
         # A run that broke off is a red result, and none that cannot be used.
         verdict = replace(verdict, status=verdict.status.replace("error", "failed"))

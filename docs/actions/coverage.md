@@ -11,7 +11,7 @@ Aggregate coverage from multiple sources and formats.
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/collect-coverage@<sha> # vX.Y.Z
   with:
-    coverage-files: "coverage/*.json" # glob or comma-separated
+    coverage-files: "coverage/*.json" # globs or names, separated by commas or line breaks
     search-dir: "." # where to look when coverage-files is empty
     input-format: "auto" # 'auto', 'istanbul', 'coverage-py', 'lcov'
     output-format: "" # '' (same as input, default), 'json', 'lcov', 'cobertura'
@@ -23,6 +23,15 @@ Aggregate coverage from multiple sources and formats.
 `branches-coverage`, `functions-coverage`. Auto-detects format from file
 content; merges coverage across Python and JavaScript projects. Every entry of
 `coverage-files` must find a file: the others alone would be a part (#2123).
+
+Data files of coverage.py (`.coverage`, `.coverage.*`) need the `coverage` command in the job. Only
+the files you name count, and they stay as they are: the action works on copies, whatever lies
+beside them and whatever `data_file` or `parallel` say in the project's configuration. Every named
+file is in the result: when coverage.py cannot read one, the action fails and names it.
+
+Separate the entries of `coverage-files` with commas or line breaks. A blank can be a part of a
+name. A list with blanks works too when every word finds a file and no single name can be meant. The
+output file must not be one of the inputs, also not through a link.
 
 Format integrity (#1078): a detected format is checked against the file's
 content before merging, so a mislabeled file fails by name rather than

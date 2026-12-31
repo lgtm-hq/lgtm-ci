@@ -36,29 +36,22 @@ merged_output_name() {
 	esac
 }
 
-# Render coverage.py data (COVERAGE_FILE, or the default .coverage) straight
-# to the requested OUTPUT_FORMAT when the CLI can produce it, so a request
-# for lcov or cobertura does not detour through JSON. Sets MERGED_FORMAT.
-# Usage: render_coverage_py_data <output-path>
+# Join coverage.py data files and render them straight to the requested
+# OUTPUT_FORMAT when the CLI can produce it, so a request for lcov or
+# cobertura does not detour through JSON. Sets MERGED_FORMAT.
+# Usage: render_coverage_py_data <output-path> <data-file>...
 render_coverage_py_data() {
-	local out="$1" render_format="${OUTPUT_FORMAT:-}"
+	local out="$1" render_format="${OUTPUT_FORMAT:-}" form
+	shift
 	if [[ -z "$render_format" ]]; then
 		[[ "$INPUT_FORMAT" == "cobertura" ]] && render_format="cobertura" || render_format="json"
 	fi
 	case "$render_format" in
-	lcov)
-		coverage lcov -o "$out"
-		MERGED_FORMAT="lcov"
-		;;
-	cobertura)
-		coverage xml -o "$out"
-		MERGED_FORMAT="cobertura"
-		;;
-	*)
-		coverage json -o "$out"
-		MERGED_FORMAT="json"
-		;;
+	lcov) form=lcov MERGED_FORMAT=lcov ;;
+	cobertura) form=xml MERGED_FORMAT=cobertura ;;
+	*) form=json MERGED_FORMAT=json ;;
 	esac
+	python3 -I "$SCRIPT_DIR/../lib/testing/coverage_py_data.py" "$form" "$out" "$@"
 }
 
 # Fail by name when no converter exists for src -> dst
@@ -85,6 +78,45 @@ coverage_readable() {
 refuse_unreadable_coverage() {
 	github_annotation "::error::The coverage report cannot be read: $1"
 	exit 1
+}
+
+# Stop with an error of this title.
+# Usage: refuse TITLE TEXT
+refuse() {
+	github_annotation "::error title=$1::$2"
+	exit 1
+}
+
+# Put the file of this name, else those a glob finds, into found_files; fail
+# without one. A name can have a bracket or a star in it.
+# Usage: find_files ENTRY
+find_files() {
+	local entry="${1/#-/./-}" file IFS='' # no option of a command, and no split
+	local -a expanded
+	shopt -s nullglob
+	# shellcheck disable=SC2206
+	[[ -f "$entry" ]] && expanded=("$entry") || expanded=($entry)
+	shopt -u nullglob
+	found_files=()
+	for file in "${expanded[@]}"; do
+		[[ ! -f "$file" ]] || found_files+=("${file/#-/./-}")
+	done
+	[[ ${#found_files[@]} -gt 0 ]]
+}
+
+# Put a finished report in its place, all at once. An output that is one of the
+# inputs, also through a link, is refused: the caller would lose that file.
+# Usage: publish_report FINISHED OUTPUT INPUT...
+publish_report() {
+	local finished="$1" output="$2" input aside
+	shift 2
+	[[ ! -d "$output" ]] || refuse "coverage output" "The output file $output is a folder"
+	for input in "$@"; do
+		[[ ! "$output" -ef "$input" ]] || refuse "coverage output" "The output file $output is the same file as the input $input. Name another output file"
+	done
+	aside=$(mktemp "$(dirname "$output")/.lgtm-ci-coverage-XXXXXX")
+	cp "$finished" "$aside" && mv -f "$aside" "$output" && return
+	rm -f "$aside" && exit 1
 }
 
 : "${STEP:?STEP is required}"
@@ -174,14 +206,7 @@ merge)
 
 	# Parse coverage files (comma-separated or newline-separated)
 	# Supports glob patterns that will be expanded
-	patterns=()
-	if [[ "$COVERAGE_FILES" == *","* ]]; then
-		# Comma-separated
-		IFS=',' read -ra patterns <<<"$COVERAGE_FILES"
-	else
-		# Newline-separated
-		mapfile -t patterns <<<"$COVERAGE_FILES"
-	fi
+	mapfile -t patterns <<<"${COVERAGE_FILES//,/$'\n'}"
 
 	# Expand glob patterns and filter to existing files
 	existing_files=()
@@ -190,29 +215,27 @@ merge)
 		pattern="${pattern#"${pattern%%[![:space:]]*}"}"
 		pattern="${pattern%"${pattern##*[![:space:]]}"}"
 		[[ -z "$pattern" ]] && continue
-		found=${#existing_files[@]}
 
-		# Expand glob pattern (nullglob-safe)
-		shopt -s nullglob
-		# shellcheck disable=SC2206
-		expanded=($pattern)
-		shopt -u nullglob
-
-		# No match: a name with a bracket can still be a file.
-		for file in "${expanded[@]:-$pattern}"; do
-			[[ ! -f "$file" ]] || existing_files+=("$file")
-		done
-		# The coverage of the others alone would be that of a part (#2123).
-		if [[ ${#existing_files[@]} -eq $found ]]; then
-			github_annotation "::error title=coverage file missing::No file matches the coverage-files entry $pattern"
-			exit 1
+		# A blank can be a part of a name, or stand between names, such as YAML puts
+		# there for lines after `>-`. Then every word has to find a file: `a b` never
+		# stands for the file `a` alone (#2123). When both can be meant, nobody guesses.
+		whole=() listed=() missing=""
+		find_files "$pattern" && whole=("${found_files[@]}")
+		if [[ "$pattern" == *[[:space:]]* && ! -f "$pattern" ]]; then
+			read -ra words <<<"$pattern"
+			for word in "${words[@]}"; do
+				find_files "$word" && listed+=("${found_files[@]}") || missing="${missing:-$word}"
+			done
+			[[ -z "$missing" ]] || listed=()
 		fi
+		[[ ${#whole[@]} -eq 0 || ${#listed[@]} -eq 0 ]] ||
+			refuse "coverage files" "The coverage-files entry $pattern can be one name or several. Separate entries with commas or line breaks"
+		[[ ${#whole[@]} -gt 0 || ${#listed[@]} -gt 0 ]] ||
+			refuse "coverage file missing" "No file matches the coverage-files entry ${missing:-$pattern}"
+		existing_files+=("${whole[@]}" "${listed[@]}")
 	done
 
-	if [[ ${#existing_files[@]} -eq 0 ]]; then
-		log_error "No valid coverage files found"
-		exit 1
-	fi
+	[[ ${#existing_files[@]} -gt 0 ]] || die "No valid coverage files found"
 
 	log_info "Merging ${#existing_files[@]} coverage files..."
 
@@ -255,7 +278,8 @@ merge)
 			file_format="$INPUT_FORMAT"
 			;;
 		esac
-		if ! validate_coverage_file "$file" "$file_format"; then
+		if ! reason=$(validate_coverage_file "$file" "$file_format" 2>&1); then
+			log_error "$reason"
 			log_error "Coverage file is not valid $file_format: $file"
 			exit 1
 		fi
@@ -283,7 +307,7 @@ merge)
 
 	# Create temp file for merging in input format
 	temp_merged=$(mktemp)
-	trap 'rm -f "$temp_merged"' EXIT
+	trap 'rm -f "$temp_merged" "$temp_merged.converted"' EXIT
 
 	# Track the actual format of the merged temp file (may differ from INPUT_FORMAT)
 	MERGED_FORMAT="$INPUT_FORMAT"
@@ -341,15 +365,15 @@ merge)
 			fi
 		done
 
-		if [[ ${#existing_files[@]} -eq 1 ]] && is_coverage_py_data_file "${existing_files[0]}"; then
-			# A lone .coverage data file is SQLite; render it to a report so the
-			# output is never binary data under a .json name (#1078)
+		if [[ "$all_binary" == "true" ]]; then
+			# A data file is SQLite; render it to a report so the output is
+			# never binary data under a .json name (#1078)
 			if ! command -v coverage &>/dev/null; then
-				log_error "Cannot read coverage.py data file without the coverage CLI: ${existing_files[0]}"
+				log_error "Cannot read coverage.py data file without the coverage CLI: ${existing_files[*]}"
 				log_error "Install coverage, or produce a JSON/XML report in the test job instead"
 				exit 1
 			fi
-			COVERAGE_FILE="${existing_files[0]}" render_coverage_py_data "$temp_merged"
+			render_coverage_py_data "$temp_merged" "${existing_files[@]}"
 		elif [[ ${#existing_files[@]} -eq 1 ]]; then
 			cp "${existing_files[0]}" "$temp_merged"
 			# Detect actual format of the copied report; only report formats
@@ -365,13 +389,6 @@ merge)
 				exit 1
 				;;
 			esac
-		elif [[ "$all_binary" == "true" ]] && command -v coverage &>/dev/null; then
-			# Only use coverage combine for actual .coverage binary files
-			# Use --keep to preserve original files for debugging/re-runs
-			coverage combine --keep "${existing_files[@]}"
-			# Combined data lands in the default .coverage; render it the same
-			# way a lone data file is rendered
-			render_coverage_py_data "$temp_merged"
 		else
 			# Files are XML/JSON reports, not binary - can't use coverage combine
 			log_error "Cannot merge ${#existing_files[@]} coverage-py/cobertura files"
@@ -396,6 +413,7 @@ merge)
 	if [[ -z "$OUTPUT_FILE" ]]; then
 		OUTPUT_FILE=$(merged_output_name "$OUTPUT_FORMAT")
 	fi
+	OUTPUT_FILE="${OUTPUT_FILE/#-/./-}"
 
 	# Convert to output format if different from merged format
 	if [[ "$MERGED_FORMAT" != "$OUTPUT_FORMAT" ]]; then
@@ -411,22 +429,17 @@ merge)
 			# A converter that cannot read this report layout may still exit 0
 			# with a header-only file; hold it to the same content check as
 			# an input before it becomes the report
-			if ! validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT"; then
-				rm -f "$temp_converted"
-				log_error "Conversion produced no usable $OUTPUT_FORMAT report from $MERGED_FORMAT input"
-				exit 1
-			fi
-			mv "$temp_converted" "$OUTPUT_FILE"
+			validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT" || die "Conversion produced no usable $OUTPUT_FORMAT report from $MERGED_FORMAT input"
+			publish_report "$temp_converted" "$OUTPUT_FILE" "${existing_files[@]}"
 			log_info "Conversion successful"
 		else
-			rm -f "$temp_converted"
 			log_error "Conversion failed: cannot convert from $MERGED_FORMAT to $OUTPUT_FORMAT"
 			log_error "Merged file was: $temp_merged"
 			log_error "This would produce an incorrectly labeled output file"
 			exit 1
 		fi
 	else
-		cp "$temp_merged" "$OUTPUT_FILE"
+		publish_report "$temp_merged" "$OUTPUT_FILE" "${existing_files[@]}"
 	fi
 
 	if [[ -f "$OUTPUT_FILE" ]]; then
@@ -442,15 +455,12 @@ merge)
 	;;
 
 convert)
-	: "${INPUT_FILE:=}"
+	INPUT_FILE="${INPUT_FILE-}" INPUT_FILE="${INPUT_FILE/#-/./-}"
 	: "${INPUT_FORMAT:=auto}"
 	: "${OUTPUT_FORMAT:=lcov}"
 	: "${OUTPUT_FILE:=}"
 
-	if [[ -z "$INPUT_FILE" ]] || [[ ! -f "$INPUT_FILE" ]]; then
-		log_error "Input file not found: $INPUT_FILE"
-		exit 1
-	fi
+	[[ -f "$INPUT_FILE" ]] || die "Input file not found: $INPUT_FILE"
 
 	# Determine output file if not specified
 	if [[ -z "$OUTPUT_FILE" ]]; then
@@ -461,6 +471,7 @@ convert)
 		*) OUTPUT_FILE="coverage.out" ;;
 		esac
 	fi
+	OUTPUT_FILE="${OUTPUT_FILE/#-/./-}"
 
 	if [[ "$INPUT_FORMAT" == "auto" ]]; then
 		INPUT_FORMAT=$(detect_coverage_format "$INPUT_FILE") || {
@@ -494,20 +505,11 @@ convert)
 	# OUTPUT_FILE on failure
 	temp_converted=$(mktemp)
 	trap 'rm -f "$temp_converted"' EXIT
-	if ! convert_coverage "$INPUT_FILE" "$temp_converted" "$INPUT_FORMAT" "$OUTPUT_FORMAT"; then
-		log_error "Failed to convert coverage"
-		exit 1
-	fi
-	if ! validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT"; then
-		log_error "Conversion produced no usable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
-		exit 1
-	fi
+	convert_coverage "$INPUT_FILE" "$temp_converted" "$INPUT_FORMAT" "$OUTPUT_FORMAT" || die "Failed to convert coverage"
+	validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT" || die "Conversion produced no usable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
 	# What every later reader will make of the converted file (#1692).
-	if ! coverage_readable "$temp_converted"; then
-		log_error "Conversion produced an unreadable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
-		exit 1
-	fi
-	mv "$temp_converted" "$OUTPUT_FILE"
+	coverage_readable "$temp_converted" || die "Conversion produced an unreadable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
+	publish_report "$temp_converted" "$OUTPUT_FILE" "$INPUT_FILE"
 	log_success "Converted coverage written to: $OUTPUT_FILE"
 	set_github_output "converted-file" "$OUTPUT_FILE"
 	;;

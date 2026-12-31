@@ -145,7 +145,11 @@ runs:
       shell: bash
       env:
         PASSED: "false"
-        RESULT: ${{ steps.record.outputs.result }}
+        # The headline, and why: the file is missing, broken or of an earlier run.
+        RESULT: >-
+          ${{ steps.record.outputs.reason != ''
+          && format('{0}: {1}', steps.record.outputs.result, steps.record.outputs.reason)
+          || steps.record.outputs.result }}
       run: python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" gate
 branding:
   icon: "check-circle"

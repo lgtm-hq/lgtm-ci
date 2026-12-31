@@ -238,6 +238,8 @@ def test_a_report_of_an_earlier_run_is_refused(scene: Scene) -> None:
     done = results(scene, old)
     assert_that(done.result).is_equal_to("failure")
     assert_that(done.page).contains("older than this run")
+    error = next(line for line in done.log.splitlines() if "::error" in line)
+    assert_that(error).ends_with("is older than this run")
 
 
 # --- run-pytest, run-vitest, run-playwright, run-tests --------------------------------

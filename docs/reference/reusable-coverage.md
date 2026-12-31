@@ -21,7 +21,7 @@
 
 ## Inputs
 
-- `coverage-files` (string, optional, default `""`) — Glob pattern or comma-separated list of coverage files
+- `coverage-files` (string, optional, default `""`) — Glob patterns or names of coverage files, separated by commas or line breaks
 - `format` (string, optional, default `"auto"`) — Input coverage format: auto, istanbul, coverage-py, lcov
 - `output-format` (string, optional, default `""`) — Format of the merged report: json, lcov, cobertura. Empty (default) keeps the input format, so LCOV stays LCOV end-to-end; a format no converter implements fails the job with "unsupported coverage conversion: &lt;src&gt; -&gt; &lt;dst&gt;" (#1078).
 - `threshold` (number, optional, default `0`) — Minimum line coverage percentage to pass (0: no line threshold from this input)
