@@ -13,10 +13,12 @@ from assertpy import assert_that
 from workflow_run import Stand
 
 ALL = tuple(scenes.LANGUAGES)
-MATRICES = ("python",)
+MATRICES = ("python", "node", "custom")
 #: What the report of the failed run names in each language.
 FAILED = {
     "python": ("test_add_wrong", "Lines and branches", "pytest · uv"),
+    "node": ("adds wrongly", "Statements", "vitest · Node.js v22.21.0 · npm"),
+    "custom": ("adds wrongly</b>", "Statements", "jest · Node.js v22.21.0"),
 }
 
 
@@ -214,7 +216,7 @@ def test_a_coverage_threshold(
 
 
 METRICS = ("lines", "branches", "functions", "statements")
-MEASURED = {"python": METRICS[:2]}
+MEASURED = {"python": METRICS[:2], "node": METRICS}
 
 
 @pytest.mark.parametrize("language", MEASURED)
@@ -251,6 +253,17 @@ def test_coverage_that_is_not_there_meets_no_threshold(tmp_path: Path) -> None:
     )
     agrees(played, green=False)
     assert_that(played.scene.comment).contains("was not measured (threshold 0%)")
+
+
+def test_a_custom_command_without_a_report(tmp_path: Path) -> None:
+    """It has no counts, which is no failure; a failed command is one."""
+    for case, green in (("passed", True), ("failed", False)):
+        played = scenes.play(
+            tmp_path / case, "custom", case, test_report_path="", coverage=True
+        )
+        agrees(played, green=green)
+        assert_that(played.scene.comment).contains("left no report to count")
+        assert_that(played.scene.comment).contains("Statements")
 
 
 def test_two_calls_with_one_prefix_keep_their_own_results(tmp_path: Path) -> None:

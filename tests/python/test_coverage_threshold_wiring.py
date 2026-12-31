@@ -54,8 +54,6 @@ class Facade:
 
 
 FACADES = (
-    Facade("reusable-test-node.yml", "coverage-threshold"),
-    Facade("reusable-test-node-run.yml", "coverage-threshold", publishes=False),
     Facade("reusable-rust-test.yml", "coverage-threshold"),
     Facade("reusable-rust-test-run.yml", "coverage-threshold", publishes=False),
     Facade("reusable-coverage.yml", "threshold", always_gates=True),
@@ -68,7 +66,6 @@ PUBLISHING = [facade for facade in FACADES if facade.publishes]
 LINE_ONLY_CALLERS = ("reusable-test-shell.yml",)
 #: Publishing workflows without any coverage threshold.
 NO_THRESHOLD_CALLERS = (
-    "reusable-test-node-custom.yml",
     "reusable-test-e2e-playwright.yml",
     "reusable-site-quality.yml",
 )

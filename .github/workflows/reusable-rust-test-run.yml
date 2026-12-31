@@ -4,7 +4,7 @@
 # Read-only variant (#1081): the facade's jobs without its mutation jobs, so
 # the permission union a caller must grant holds no write scope. Job ids and
 # names match the facade, so check names under the caller's job id do too.
-# Results stay in this call's artifacts (results.v1, #1080); see
+# Results stay in this call's artifacts (test records, #2123); see
 # docs/reusable-workflows.md "Read-only variants" to publish them separately.
 ---
 name: Reusable Rust Test Workflow (read-only)

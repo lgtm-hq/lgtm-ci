@@ -24,6 +24,7 @@ def _scene(tmp_path: Path) -> Scene:
 # --- run-pytest, run-vitest, run-playwright, run-tests --------------------------------
 RUNS = {
     "run-pytest": ("Run pytest", "python", {}),
+    "run-vitest": ("Run vitest", "node", {"package_manager": "npm"}),
 }
 
 

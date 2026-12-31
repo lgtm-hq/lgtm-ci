@@ -26,13 +26,12 @@
 - `node-version` (string, optional, default `"22"`) — Node.js version to use
 - `node-versions` (string, optional, default `""`) — Comma-separated Node.js versions for a test matrix
 - `test-command` (string, required) — Shell command to run after dependency install (e.g. bun run test:coverage). Runs in working-directory.
-- `test-report-path` (string, optional, default `""`) — Result file the command writes, relative to working-directory; a glob may name several. Empty: the command reports no counts. Read only by the preview of the new report (#2123), docs/contract/report-preview.md
+- `test-report-path` (string, optional, default `""`) — Result file the command writes, relative to working-directory; a glob may name several. Empty: the report has the result of the command and the coverage, but no counts and no names of tests
 - `test-report-format` (string, optional, default `"junit"`) — Format of test-report-path: junit, jest-json (Jest and Vitest), playwright-json or tap (node:test)
 - `test-tool` (string, optional, default `"tests"`) — Name of the test tool for the report, such as jest or mocha
 - `coverage` (boolean, optional, default `false`) — Whether the custom command produces coverage output
 - `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for Model B Pages bundling
 - `artifact-prefix` (string, optional, default `"node_custom"`) — Namespace for this call's artifacts (&lt;prefix&gt;-coverage); give a second call in the same run its own prefix so the two calls' coverage payloads do not overwrite each other (#1091). Defaults to node\_custom rather than node so a caller that also runs reusable-test-node.yml in the same run does not collide with it ('-' is the reserved separator, hence the underscore). Must match \[A-Za-z0-9\_.\]+
-- `coverage-artifact-name` (string, optional, default `""`) — Artifact name for the coverage payload handed to the test-summary comment. Empty (the default) resolves to &lt;artifact-prefix&gt;-coverage, so a caller running this workflow more than once in a single run isolates it by artifact-prefix alone; set it only to pick a name outside that scheme. An explicitly empty value no longer suppresses the rich coverage comment (#1091): use coverage: false for that.
 - `pages-coverage-artifact-name` (string, optional, default `"coverage-html"`) — Artifact name for flat Node HTML coverage upload. The default matches reusable-test-node.yml; a caller that enables Pages coverage on both in one run must override one of them.
 - `pages-coverage-upload-on` (string, optional, default `"push-main"`) — When to upload flat Node HTML coverage (v1: push-main only)
 - `pages-coverage-source-subpath` (string, optional, default `"coverage"`) — Coverage HTML directory relative to working-directory for flat Pages artifact staging
@@ -40,6 +39,7 @@
 - `package-manager` (string, optional, default `"npm"`) — Package manager for dependency install: npm, bun, pnpm
 - `cache-mode` (string, optional, default `"read-write"`) — Shared dependency caches. read-write restores and saves, restore-only restores exact keys without saving, and off skips both. Use off for Pages coverage that must not consume shared caches.
 - `pre-test-command` (string, optional, default `""`) — Optional command to run after dependency install and before tests
+- `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request for this workflow run (rich coverage table per matrix cell when coverage is enabled)
 - `comment-marker` (string, optional, default `"node-coverage-report"`) — Unique marker for upserting this workflow's test summary comment
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run

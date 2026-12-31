@@ -37,11 +37,8 @@ from publisher_run import (
     POST_TABLE,
     Run,
     assert_no_post,
-    facade_context,
     istanbul_summary,
-    job_outputs,
     run_direct,
-    run_publisher,
 )
 
 COVERAGE_FILE = "coverage/coverage-summary.json"
@@ -274,37 +271,6 @@ def test_given_zero_counts_stay_measured_zeroes(tmp_path: Path) -> None:
     assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to("0 tests")
 
 
-def test_custom_node_success_keeps_its_no_counts_notice(tmp_path: Path) -> None:
-    """test-counts-unavailable on a green job: the notice stays above the table."""
-    facade = "reusable-test-node-custom.yml"
-    base = facade_context(
-        facade,
-        {
-            "inputs.coverage": True,
-            "inputs.publish-test-summary": True,
-            "inputs.artifact-prefix": "web",
-            "needs.prepare.result": "success",
-            "needs.test.result": "success",
-            "needs.aggregate-tests.result": "success",
-        },
-    )
-    context = base | job_outputs(
-        facade, "aggregate-tests", base | {"steps.aggregate.outputs.passed": "true"}
-    )
-    artifacts = {"web-coverage": {COVERAGE_FILE: istanbul_summary(tmp_path, 100)}}
-    run = run_publisher(tmp_path / "run", facade, context, artifacts)
-    if run is None:
-        pytest.fail("the comment job's if: did not admit this state")
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.output("compose", "mode")).is_equal_to("combined")
-    assert_that(run.comment).contains(
-        "### 📊 Status: ⚠️ NO COUNTS",
-        "reported no test counts",
-        "### 📊 Coverage status:",
-    )
-    assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to(
-        "results unavailable"
-    )
 
 
 # Round 4: no evidence of a pass keeps the summary; a failed run shows.

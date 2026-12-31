@@ -112,8 +112,8 @@ on:
       # lgtm-ci-overlay:artifact-prefix-input:begin
       artifact-prefix:
         description: >-
-          Namespace for this call's artifacts (<prefix>-coverage,
-          <prefix>-coverage-<version>, <prefix>-results-<version>,
+          Namespace for this call's artifacts (<prefix>-coverage-<version>,
+          <prefix>-results-<id>-<version>,
           <prefix>-build-<version>); give a second call in the same run its
           own prefix so the two calls' coverage and result summaries do not
           overwrite each other (#1091). Must match [A-Za-z0-9_.]+ ('-'
@@ -122,17 +122,6 @@ on:
         type: string
         default: "node"
       # lgtm-ci-overlay:artifact-prefix-input:end
-      coverage-artifact-name:
-        description: >-
-          Artifact name for the coverage payload handed to the test-summary
-          comment. Empty (the default) resolves to <artifact-prefix>-coverage,
-          so a caller running this workflow more than once in a single run
-          isolates it by artifact-prefix alone; set it only to pick a name
-          outside that scheme. An explicitly empty value no longer suppresses
-          the rich coverage comment (#1091): use coverage: false for that.
-        required: false
-        type: string
-        default: ""
       pages-coverage-artifact-name:
         # lgtm-ci-overlay:pages-coverage-artifact-name-description:begin
         description: >-
@@ -205,6 +194,13 @@ on:
         type: string
         default: "dist"
       # lgtm-ci-overlay:vitest-step-inputs:end
+      flaky-tests:
+        description: >-
+          What a test that failed and passed on a retry means for the result: pass (default: the
+          run stays green and the report names each one) or fail (the run is red)
+        required: false
+        type: string
+        default: pass
       publish-test-summary:
         # lgtm-ci-overlay:publish-test-summary-description:begin
         description: >-
@@ -423,12 +419,12 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
-      # lgtm-ci-overlay:matrix-count-output:begin
+      # lgtm-ci-overlay:server-stop-output:begin
       server-stop: ${{ steps.server-stop.outputs.stopped }}
+      # lgtm-ci-overlay:server-stop-output:end
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
-      # lgtm-ci-overlay:matrix-count-output:end
+      call-id: ${{ job.check_run_id }}
       pages-coverage-node-version: ${{ steps.matrix.outputs.pages-coverage-node-version }}
 
     env:
@@ -1085,13 +1081,13 @@ jobs:
 
     outputs:
       # lgtm-ci-overlay:test-job-outputs:begin
-      tests-passed: ${{ steps.parse.outputs.tests-passed }}
-      tests-failed: ${{ steps.parse.outputs.tests-failed }}
-      tests-total: ${{ steps.parse.outputs.tests-total }}
-      tests-xfailed: ${{ steps.parse.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.parse.outputs.tests-xpassed }}
-      coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
-      passed: ${{ steps.run.outputs.exit-code == '0' }}
+      tests-passed: ${{ steps.test-record.outputs.tests-passed }}
+      tests-failed: ${{ steps.test-record.outputs.tests-failed }}
+      tests-total: ${{ steps.test-record.outputs.tests-total }}
+      tests-xfailed: ${{ steps.test-record.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.test-record.outputs.tests-xpassed }}
+      coverage-percent: ${{ steps.test-record.outputs.coverage-percent }}
+      passed: ${{ steps.test-record.outputs.passed == 'true' }}
       # lgtm-ci-overlay:test-job-outputs:end
       pages-upload-outcome: ${{ steps.record-pages-upload-outcome.outputs.outcome }}
 
@@ -1749,10 +1745,8 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
       - name: Note when the tests begin
-        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        # A file from before this moment is left over and never read (#2123).
         id: tests-start
-        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
-        continue-on-error: true
         timeout-minutes: 1
         shell: bash
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
@@ -1777,140 +1771,7 @@ jobs:
           COMMAND: ${{ inputs.post-test-command }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
-      # Native report -> results/vitest/<version>/results.json (results.v1,
-      # #1080); every tests-* / coverage-percent output is read back from it.
-      - name: Parse results
-        id: parse
-        if: always()
-        shell: bash
-        env:
-          STEP: parse
-          RESULTS_FILE: ${{ inputs.working-directory }}/vitest-results.json
-          COVERAGE_FILE: ${{ inputs.working-directory }}/coverage/coverage-summary.json
-          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-          MATRIX_KEY: node-version
-          MATRIX_VALUE: ${{ matrix.node-version }}
-          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
-      - name: Generate summary
-        if: always()
-        shell: bash
-        env:
-          STEP: summary
-          RESULTS_FILE: ${{ steps.parse.outputs.results-json }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-vitest.sh
-      - name: Check coverage threshold
-        id: coverage-gate
-        if: >-
-          inputs.coverage && (inputs.coverage-threshold != 0
-          || inputs.coverage-threshold-lines != '' || inputs.coverage-threshold-branches != ''
-          || inputs.coverage-threshold-functions != '' || inputs.coverage-threshold-statements != '')
-        uses: ./.lgtm-ci-tooling/.github/actions/check-coverage-threshold
-        with:
-          coverage-percent: ${{ steps.parse.outputs.coverage-percent }}
-          threshold: ${{ inputs.coverage-threshold }}
-          # Per-metric thresholds (#1775): with one set, every metric is read
-          # from the report the PR comment reads.
-          threshold-lines: ${{ inputs.coverage-threshold-lines }}
-          threshold-branches: ${{ inputs.coverage-threshold-branches }}
-          threshold-functions: ${{ inputs.coverage-threshold-functions }}
-          threshold-statements: ${{ inputs.coverage-threshold-statements }}
-          coverage-file: >-
-            ${{ inputs.working-directory == '.' && inputs.coverage-summary-file ||
-            format('{0}/{1}', inputs.working-directory, inputs.coverage-summary-file) }}
-          coverage-format: istanbul
-      # A gate that fails after the parser wrote the document must reach the
-      # document too, or the uploaded artifact would carry a false "passed".
-      - name: Record gate verdict in results
-        if: always() && (steps.coverage-gate.outcome == 'failure' || steps.post-test.outcome == 'failure')
-        shell: bash
-        env:
-          RESULTS_FILE: ${{ steps.parse.outputs.results-json }}
-          STATUS: failed
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/results-update.sh
-      - name: Upload matrix test summary
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # Namespaced by artifact-prefix so two calls in one run keep their
-          # own summaries (#1091); the version suffix separates matrix legs.
-          name: ${{ inputs.artifact-prefix }}-results-${{ matrix.node-version }}
-          path: results/vitest/${{ matrix.node-version }}/results.json
-          retention-days: 7
-          if-no-files-found: error
-          # The aggregate job's verdict reads this summary, so no
-          # continue-on-error — overwrite only, so a rerun of this same
-          # call's leg replaces its earlier attempt. Isolation between calls
-          # comes from artifact-prefix, never from overwrite (#728/#752).
-          overwrite: true
       # lgtm-ci-overlay:run-tests:end
-      - name: Stage coverage for test summary
-        if: >-
-          always()
-          && inputs.coverage
-          && inputs.publish-test-summary
-          && inputs.node-versions == ''
-          && github.event_name == 'pull_request'
-          && github.event.pull_request.head.repo.fork == false
-        shell: bash
-        env:
-          WORKING_DIRECTORY: ${{ inputs.working-directory }}
-          COVERAGE_SUMMARY_FILE: ${{ inputs.coverage-summary-file }}
-          COVERAGE: ${{ inputs.coverage }}
-          # lgtm-ci-overlay:summary-gate-evidence:begin
-          # What the coverage gate judged (#1775). With only the single line
-          # threshold the gate takes the percentage the Parse results step
-          # reports, read from coverage/coverage-summary.json whatever
-          # coverage-summary-file says, and judges 0 when it reports none.
-          # The comment computes its own numbers from the staged report, so
-          # the staging step gets that report and that percentage: it stages
-          # the report only when the comment would show the percentage the
-          # gate judged, and otherwise stages none, which sends the comment
-          # to the test totals. With a per-metric threshold the gate reads
-          # coverage-summary-file itself, and with no threshold nothing is
-          # gated: GATE_EVIDENCE_FILE is then empty and coverage-summary-file
-          # is staged as always.
-          GATE_EVIDENCE_FILE: >-
-            ${{ inputs.coverage-threshold != 0 && inputs.coverage-threshold-lines == ''
-            && inputs.coverage-threshold-branches == '' && inputs.coverage-threshold-functions == ''
-            && inputs.coverage-threshold-statements == ''
-            && 'coverage/coverage-summary.json' || '' }}
-          GATE_LINE_PERCENT: ${{ steps.parse.outputs.coverage-percent }}
-          # lgtm-ci-overlay:summary-gate-evidence:end
-        run: >-
-          bash .lgtm-ci-tooling/scripts/ci/actions/stage-node-coverage-test-summary.sh
-      # Convenience payload for the test-summary comment, never the test
-      # verdict — the publisher downloads it with continue-on-error and skips
-      # the rich comment when it is absent.
-      - name: Upload coverage for test summary
-        id: upload-summary-coverage
-        if: >-
-          always()
-          && inputs.coverage
-          && inputs.publish-test-summary
-          && inputs.node-versions == ''
-          && github.event_name == 'pull_request'
-          && github.event.pull_request.head.repo.fork == false
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # Explicit coverage-artifact-name, else <artifact-prefix>-coverage;
-          # the facade's publish-test-summary job resolves the same expression (#1091).
-          name: >-
-            ${{ inputs.coverage-artifact-name != '' && inputs.coverage-artifact-name
-            || format('{0}-coverage', inputs.artifact-prefix) }}
-          path: node-coverage-staged/
-          retention-days: 7
-          if-no-files-found: ignore
-          # overwrite only covers a rerun of this same call replacing its
-          # earlier attempt. Isolation between calls comes from
-          # artifact-prefix, never from overwrite (#728/#752).
-          overwrite: true
-      - name: Warn on failed summary coverage upload
-        if: always() && steps.upload-summary-coverage.outcome == 'failure'
-        shell: bash
-        run: |
-          echo "::warning::Summary coverage upload failed; the test result is unaffected."
       # lgtm-ci-overlay:coverage-report-steps:begin
       - name: Stage coverage report
         if: always() && inputs.upload-coverage && inputs.coverage
@@ -1937,13 +1798,10 @@ jobs:
           # never from overwrite (#728/#752).
           overwrite: true
       - name: Write test record
-        # Preview of the new report (#2123): nothing below reads it, and a mistake
-        # in it never changes the result of this job.
+        # The record (results.v2, #2123) is what the outputs, the gate, the page of
+        # the run and the comment are made of.
         id: test-record
-        if: >-
-          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
-          && steps.egress.outcome == 'success'
-        continue-on-error: true
+        if: always() && steps.egress.outcome == 'success'
         timeout-minutes: 5
         shell: bash
         env:
@@ -1953,7 +1811,7 @@ jobs:
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.node-version }}
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          COMMENT_TITLE: ${{ inputs.job-name }}
           RESULTS_RUNNER: run-vitest
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
           TOOL: vitest
@@ -1962,6 +1820,7 @@ jobs:
           INSTALLER: ${{ inputs.package-manager }}
           TESTS_FORMAT: jest-json
           TESTS_FILES: ${{ inputs.working-directory }}/vitest-results.json
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
           EXIT_CODE: ${{ steps.run.outputs.exit-code }}
           STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
           JOB_STATUS: ${{ job.status }}
@@ -1987,16 +1846,14 @@ jobs:
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       # lgtm-ci-overlay:coverage-report-steps:end
       - name: Upload test record
-        if: >-
-          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
-          && steps.test-record.outcome == 'success'
-        continue-on-error: true
+        if: always() && steps.test-record.outcome == 'success'
         timeout-minutes: 5
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # The id of the call keeps two calls apart that share a prefix.
-          name: ${{ inputs.artifact-prefix }}-report-${{ needs.prepare.outputs.call-id }}-${{ matrix.node-version }}
+          # The id of the call keeps two calls apart that share a prefix; the version
+          # separates the jobs of the matrix. The aggregate job and the comment read it.
+          name: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-${{ matrix.node-version }}
           path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           retention-days: 7
           if-no-files-found: error
@@ -2050,16 +1907,15 @@ jobs:
         env:
           PAGES_UPLOAD_OUTCOME: ${{ steps.pages-upload.outcome }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/record-pages-upload-outcome.sh
-      # lgtm-ci-overlay:fail-on-test-errors:begin
-      - name: Fail on vitest errors
-        if: >-
-          steps.run.outputs.exit-code != ''
-          && steps.run.outputs.exit-code != '0'
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 1
         shell: bash
         env:
-          EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/fail-with-exit-code.sh
-      # lgtm-ci-overlay:fail-on-test-errors:end
+          PASSED: ${{ steps.test-record.outputs.passed }}
+          RESULT: ${{ steps.test-record.outputs.result }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -2792,13 +2648,13 @@ jobs:
       contents: read
     outputs:
       # lgtm-ci-overlay:aggregate-outputs:begin
-      tests-passed: ${{ steps.aggregate.outputs.tests-passed }}
-      tests-failed: ${{ steps.aggregate.outputs.tests-failed }}
-      tests-total: ${{ steps.aggregate.outputs.tests-total }}
-      tests-xfailed: ${{ steps.aggregate.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.aggregate.outputs.tests-xpassed }}
-      coverage-percent: ${{ steps.aggregate.outputs.coverage-percent }}
-      passed: ${{ needs.test-vitest.result == 'success' && steps.aggregate.outputs.passed == 'true' }}
+      tests-passed: ${{ steps.report.outputs.tests-passed }}
+      tests-failed: ${{ steps.report.outputs.tests-failed }}
+      tests-total: ${{ steps.report.outputs.tests-total }}
+      tests-xfailed: ${{ steps.report.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.report.outputs.tests-xpassed }}
+      coverage-percent: ${{ steps.report.outputs.coverage-percent }}
+      passed: ${{ needs.test-vitest.result == 'success' && steps.report.outputs.passed == 'true' }}
       # lgtm-ci-overlay:aggregate-outputs:end
 
     env:
@@ -3274,42 +3130,78 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      # lgtm-ci-overlay:aggregate-steps:begin
+      # lgtm-ci-overlay:wait-for-records:begin
       # Bounded availability wait, then download (#803): the artifact listing
       # is eventually consistent, so a one-shot download can miss a leg whose
       # upload already succeeded. Only under-counts, 404s on a listed id and
       # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried;
       # an over-count fails at once as sibling contamination (#752).
-      - name: Wait for and download matrix results
+      - name: Wait for and download test records
+        # A record that does not arrive is no reason to stop here: the report names its
+        # job, and the gate below fails.
+        id: wait
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          DOWNLOAD_DIR: node-results
+          DOWNLOAD_DIR: ${{ runner.temp }}/lgtm-ci-records
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_KEY: node-version
           EXPECTED_COUNT: ${{ needs.prepare.outputs.matrix-count }}
-          ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
+          RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
           # Only a listed download returning 404 can use the full 300s.
           # Listings and 5xx stop at 90s, and a failed producer gets 10s.
           WAIT_BUDGET_SECONDS: ${{ needs.test-vitest.result == 'success' && '300' || '10' }}
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
-          "$EXPECTED_COUNT" "${ARTIFACT_PREFIX}-results-*"
-      - name: Aggregate matrix results
-        id: aggregate
+          "$EXPECTED_COUNT" "$RESULTS_PATTERN"
+      # lgtm-ci-overlay:wait-for-records:end
+      - name: Download test records
+        # Needs no permission, unlike the step before.
+        # lgtm-ci-overlay:download-condition:begin
+        if: steps.wait.outcome == 'failure'
+        # lgtm-ci-overlay:download-condition:end
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
+          path: ${{ runner.temp }}/lgtm-ci-records
+      # lgtm-ci-overlay:aggregate-steps:begin
+      - name: Report on all test jobs
+        # The same records and the same code as the comment (#2123).
+        if: always() && needs.prepare.outputs.matrix != '' && steps.egress.outcome == 'success'
+        id: report
+        timeout-minutes: 5
         shell: bash
         env:
-          RESULTS_DIR: node-results
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ needs.prepare.outputs.call-id }}
+          TOOL: vitest
+          MATRIX_KEY: node-version
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/aggregate-results.sh
+          JOB_RESULT: ${{ needs.test-vitest.result }}
+          RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          COMMENT_TITLE: ${{ inputs.job-name }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       # lgtm-ci-overlay:aggregate-steps:end
+      - name: Fail on a red test run
+        # Says why, in the words of the report (#2123).
+        if: always() && steps.report.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PASSED: ${{ steps.report.outputs.passed }}
+          RESULT: ${{ steps.report.outputs.result }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Fail if any matrix leg failed
-        # Fail closed (#1058): rulesets require this context directly, so a
-        # failing matrix leg must fail the job, not just set `passed=false`.
+        # Fail closed (#1058): rulesets require this context directly. Inline, so
+        # that it also stops a job that never got its tooling.
         # lgtm-ci-overlay:aggregate-fail-condition:begin
         if: >-
           always()
-          && (needs.test-vitest.result != 'success' || steps.aggregate.outputs.passed != 'true')
+          && (needs.test-vitest.result != 'success' || steps.report.outputs.passed != 'true')
         # lgtm-ci-overlay:aggregate-fail-condition:end
         shell: bash
         run: |
@@ -3449,53 +3341,25 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
+      # The comment is made from the records the aggregate job judged (#2123).
+      # Without a matrix, when preparing it failed, there is no job to name.
+      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-${{ needs.prepare.outputs.call-id }}-*
       # lgtm-ci-overlay:summary-results-inputs:begin
-      # The comment is rendered from this call's results.v1 artifacts, the
-      # same ones the aggregate verdict read (#1080).
-      results-artifact-pattern: ${{ format('{0}-results-*', inputs.artifact-prefix) }}
-      results-expected-count: ${{ needs.prepare.outputs.matrix-count }}
-      coverage-threshold: ${{ inputs.coverage-threshold }}
-      coverage-threshold-lines: ${{ inputs.coverage-threshold-lines }}
-      coverage-threshold-branches: ${{ inputs.coverage-threshold-branches }}
-      coverage-threshold-functions: ${{ inputs.coverage-threshold-functions }}
-      coverage-threshold-statements: ${{ inputs.coverage-threshold-statements }}
-      # Preview of the new report (#2123); read only with the variable set.
-      # Without a matrix, when preparing it failed, there is no job to report.
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
       report-call-id: ${{ needs.prepare.outputs.call-id }}
       report-tool: vitest
       report-matrix-key: node-version
       report-matrix: ${{ needs.prepare.outputs.matrix }}
-      report-job-result: ${{ needs.test-vitest.result }}
       # lgtm-ci-overlay:summary-results-inputs:end
-      # The producer's own result (#1787), in order: a failed or cancelled
-      # prepare job; a failed test job, ahead of a cancelled or skipped
-      # aggregate; a cancelled or never-started test job, ahead of the
-      # aggregate failure its missing results cause; then the aggregate's
-      # verdict.
+      # The producer's own result (#1787): the first of the preparing, the test and the
+      # aggregate job that did not succeed. The test job is only skipped after the first.
       # lgtm-ci-overlay:publish-job-result:begin
       job-result: >-
         ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
         && needs.prepare.result
-        || needs.test-vitest.result == 'failure' && 'failure'
-        || (needs.test-vitest.result == 'cancelled' || needs.test-vitest.result == 'skipped')
-        && needs.test-vitest.result
-        || needs.aggregate-tests.result == 'success'
-        && (needs.aggregate-tests.outputs.passed == 'true' && 'success' || 'failure')
-        || needs.aggregate-tests.result == 'cancelled' && 'cancelled'
-        || 'failure' }}
+        || needs.test-vitest.result != 'success' && needs.test-vitest.result
+        || needs.aggregate-tests.result }}
       # lgtm-ci-overlay:publish-job-result:end
-      coverage-enabled: ${{ inputs.coverage }}
-      rich-coverage-comment: ${{ inputs.coverage }}
-      # Same resolution as the test job's upload (#1091): explicit
-      # coverage-artifact-name, else <artifact-prefix>-coverage.
-      coverage-artifact-name: >-
-        ${{ inputs.coverage && (inputs.coverage-artifact-name != '' && inputs.coverage-artifact-name
-        || format('{0}-coverage', inputs.artifact-prefix)) || '' }}
-      coverage-file: >-
-        ${{ inputs.working-directory == '.' && inputs.coverage-summary-file ||
-        format('{0}/{1}', inputs.working-directory, inputs.coverage-summary-file) }}
-      coverage-format: istanbul
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
 # lgtm-ci-readonly:omit:end

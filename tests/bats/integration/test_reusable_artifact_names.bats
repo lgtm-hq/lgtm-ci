@@ -104,40 +104,6 @@ _uploads_missing_overwrite() {
 	assert_output --partial 'default: "site-lychee-report"'
 }
 
-# Since #1091 the per-call coverage name comes from artifact-prefix. The
-# override input stays for callers that want a name outside that scheme and
-# defaults to empty, which the upload resolves to <artifact-prefix>-coverage:
-# node-coverage for reusable-test-node.yml (unchanged) and node_custom-coverage
-# for the custom variant (was node-custom-coverage; '-' is the reserved
-# separator). The two defaults stay distinct so a caller running both in one
-# run does not collide.
-@test "reusable-test-node variants: coverage-artifact-name defaults to empty and resolves from the prefix" {
-	local entry wf job prefix tpl resolved_node="" resolved_custom=""
-	for entry in \
-		"reusable-test-node.yml:test-vitest:node" \
-		"reusable-test-node-custom.yml:test:node_custom"; do
-		IFS=: read -r wf job prefix <<<"$entry"
-		run awk '/^      coverage-artifact-name:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
-			"${WORKFLOW_DIR}/${wf}"
-		assert_success
-		assert_output --partial 'default: ""'
-		tpl="$(_lang_with_value "$wf" "$job" "Upload coverage for test summary" name)"
-		run _lang_render_coverage_name "$tpl" "$prefix" ""
-		assert_success
-		assert_output "${prefix}-coverage"
-		run _lang_render_coverage_name "$tpl" "$prefix" "my-cov"
-		assert_success
-		assert_output "my-cov"
-		if [[ "$wf" == "reusable-test-node.yml" ]]; then
-			resolved_node="$(_lang_render_coverage_name "$tpl" "$prefix" "")"
-		else
-			resolved_custom="$(_lang_render_coverage_name "$tpl" "$prefix" "")"
-		fi
-	done
-	[ "$resolved_node" = "node-coverage" ]
-	[ "$resolved_custom" = "node_custom-coverage" ]
-}
-
 # reusable-coverage.yml's handoff has no tolerance guard, so a caller invoking
 # it twice in one run (per working directory, say) must be able to keep the two
 # uploads apart instead of having overwrite silently pick one.
@@ -187,24 +153,6 @@ _uploads_missing_overwrite() {
 	assert_success
 }
 
-# The summary publisher must read the same name the test job uploaded, or the
-# rich coverage comment silently degrades to pass/fail totals. Both sites must
-# spell out the identical resolution (override, else <artifact-prefix>-coverage);
-# a literal on either side would split the handoff for every non-default prefix.
-@test "reusable-test-node variants: summary publisher resolves coverage-artifact-name like the upload" {
-	local wf expected
-	expected="\${{ inputs.coverage && (inputs.coverage-artifact-name != '' && inputs.coverage-artifact-name || format('{0}-coverage', inputs.artifact-prefix)) || '' }}"
-	for wf in reusable-test-node.yml reusable-test-node-custom.yml; do
-		run _lang_publish_coverage_name "$wf"
-		assert_success
-		assert_output "$expected"
-	done
-	run grep -rF "'node-coverage'" \
-		"${WORKFLOW_DIR}/reusable-test-node.yml" \
-		"${WORKFLOW_DIR}/reusable-test-node-custom.yml"
-	assert_failure
-}
-
 @test "reusable-link-check: report publisher reuses link-report-artifact-name" {
 	run grep -F 'artifact-name: ${{ inputs.link-report-artifact-name }}' \
 		"${WORKFLOW_DIR}/reusable-link-check.yml"
@@ -226,43 +174,6 @@ _uploads_missing_overwrite() {
 	run grep -F 'playwright-report-${{ github.run_id }}' \
 		"${WORKFLOW_DIR}/reusable-test-e2e.yml"
 	assert_failure
-}
-
-# Convenience/report payloads only: their verdict lives in a separate step, and
-# every in-repo consumer already tolerates a missing artifact. A storage hiccup
-# must not redden an otherwise green job (#696 pattern).
-@test "reusable workflows: convenience report uploads are non-fatal and warn" {
-	local entry wf step
-	for entry in \
-		"reusable-link-check.yml:Upload link report" \
-		"reusable-site-quality.yml:Upload lychee report" \
-		"reusable-security-audit.yml:Upload comment artifact" \
-		"reusable-validate.yml:Upload validation report" \
-		"reusable-test-shell.yml:Upload test results" \
-		"reusable-test-shell.yml:Upload coverage report" \
-		"reusable-test-node.yml:Upload coverage for test summary" \
-		"reusable-test-node-custom.yml:Upload coverage for test summary" \
-		"reusable-rust-test.yml:Upload LCOV for test summary" \
-		"reusable-test-e2e.yml:Upload report" \
-		"reusable-test-e2e-playwright.yml:Upload Playwright report"; do
-		wf="${entry%%:*}"
-		step="${entry#*:}"
-		run awk -v step="      - name: ${step}" '
-			$0 == step { in_step = 1; next }
-			in_step && /^      - name: / { exit }
-			in_step && /^        continue-on-error: true$/ { found = 1 }
-			END { exit !found }
-		' "${WORKFLOW_DIR}/${wf}"
-		assert_success
-		# The warn step directly follows the upload it reports on.
-		run awk -v step="      - name: ${step}" '
-			$0 == step { in_step = 1; next }
-			in_step && /^      - name: Warn on/ { found = 1; exit }
-			in_step && /^      - name: / { exit }
-			END { exit !found }
-		' "${WORKFLOW_DIR}/${wf}"
-		assert_success
-	done
 }
 
 # The uploads these warnings report on are always()-gated, so the warning must be
@@ -890,50 +801,6 @@ _lang_job_validates_prefix() {
 			return 1
 		}
 	done
-}
-
-# The *-publish workflows are consumers in a separate caller job: they must
-# take the same input, validate it before the download, and download the
-# prefixed name/glob, or a non-default prefix on the producer strands the
-# Pages publish on a 404 (#1091).
-@test "reusable-test-*-publish: the publish consumers accept and apply the prefix" {
-	local entry wf prefix key expected value
-	for entry in \
-		"reusable-test-python-publish.yml|python|name|\${{ inputs.artifact-prefix }}-coverage" \
-		"reusable-test-node-publish.yml|node|pattern|\${{ inputs.artifact-prefix }}-coverage-*"; do
-		IFS='|' read -r wf prefix key expected <<<"$entry"
-		run awk '/^      artifact-prefix:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
-			"${WORKFLOW_DIR}/${wf}"
-		assert_success
-		assert_output --partial "default: \"${prefix}\""
-		run _lang_job_validates_prefix "$wf" publish
-		assert_success
-		value="$(_lang_with_value "$wf" publish "Download coverage" "$key")"
-		[ "$value" = "$expected" ] || {
-			echo "${wf}: Download coverage ${key} is ${value}, expected ${expected}" >&2
-			return 1
-		}
-		# The validator precedes the download in the same job.
-		run awk '
-			/^  publish:$/ { in_job = 1 }
-			in_job && /validate-artifact-prefix\.sh$/ { v = NR }
-			in_job && /^      - name: Download coverage$/ { d = NR }
-			END { exit !(v && d && v < d) }
-		' "${WORKFLOW_DIR}/${wf}"
-		assert_success
-	done
-	# The Node merge script receives the prefix the glob was built from.
-	run awk '
-		/^      - name: Merge coverage report$/ { in_step = 1; next }
-		in_step && /^      - name: / { exit }
-		in_step && /^          ARTIFACT_PREFIX: \$\{\{ inputs\.artifact-prefix \}\}$/ { ok = 1 }
-		END { exit !ok }
-	' "${WORKFLOW_DIR}/reusable-test-node-publish.yml"
-	assert_success
-	run grep -nE "name: python-coverage$|pattern: node-coverage-\*$" \
-		"${WORKFLOW_DIR}/reusable-test-python-publish.yml" \
-		"${WORKFLOW_DIR}/reusable-test-node-publish.yml"
-	assert_failure
 }
 
 # Every job that runs a script sourcing results.sh validates against

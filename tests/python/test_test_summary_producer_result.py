@@ -334,8 +334,6 @@ def test_comment_job_depends_on_every_job_it_reads(facade: str) -> None:
 @pytest.mark.parametrize(
     ("facade", "test_job"),
     [
-        ("reusable-test-node.yml", "test-vitest"),
-        ("reusable-test-node-custom.yml", "test"),
         ("reusable-test-shell.yml", "test-sharded"),
     ],
 )

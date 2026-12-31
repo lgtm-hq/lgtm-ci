@@ -56,8 +56,44 @@ LANGUAGES = {
         matrix=("python-version", "Generate Python matrix"),
         setup="Setup Python",
     ),
+    "node": Language(
+        "reusable-test-node.yml",
+        "test-vitest",
+        "vitest",
+        {
+            "vitest-report.json": "vitest-results.json",
+            "coverage/coverage-summary.json": "coverage/coverage-summary.json",
+        },
+        "Run vitest",
+        collect="aggregate-tests",
+        matrix=("node-version", "Generate Node.js matrix"),
+        inputs={"package_manager": "npm"},
+        stands={"Setup Node.js": Stand(outputs=NODE)},
+        setup="Install dependencies",
+    ),
+    "custom": Language(
+        "reusable-test-node-custom.yml",
+        "test",
+        "jest",
+        {
+            "junit.xml": "reports/junit.xml",
+            "coverage/coverage-summary.json": "coverage/coverage-summary.json",
+        },
+        "Run custom test command",
+        tells_code=False,
+        collect="aggregate-tests",
+        matrix=("node-version", "Generate Node.js matrix"),
+        inputs={
+            "package_manager": "npm",
+            "test_command": "npm test",
+            "test_report_path": "reports/junit.xml",
+            "test_tool": "jest",
+        },
+        stands={"Setup Node.js": Stand(outputs=NODE)},
+        setup="Install dependencies",
+    ),
 }
-WITH_COVERAGE = ("python",)
+WITH_COVERAGE = ("python", "node", "custom")
 
 
 @dataclass

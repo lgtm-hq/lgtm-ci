@@ -425,24 +425,8 @@ _with_mutated() {
 	refute_output --partial 'pipeline-skip'
 }
 
-@test "reusable-test-node: aggregate-tests fails closed (structure)" {
-	_assert_fail_closed reusable-test-node.yml
-}
-
-@test "reusable-test-node: aggregate-tests fails closed (scenarios)" {
-	_assert_scenarios reusable-test-node.yml
-}
-
 @test "reusable-test-node: jobs needing aggregate-tests still run when it fails" {
 	_assert_dependents_run_on_failure reusable-test-node.yml
-}
-
-@test "reusable-test-node-custom: aggregate-tests fails closed (structure)" {
-	_assert_fail_closed reusable-test-node-custom.yml
-}
-
-@test "reusable-test-node-custom: aggregate-tests fails closed (scenarios)" {
-	_assert_scenarios reusable-test-node-custom.yml
 }
 
 @test "reusable-test-node-custom: jobs needing aggregate-tests still run when it fails" {

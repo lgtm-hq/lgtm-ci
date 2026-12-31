@@ -31,7 +31,6 @@ from assertpy import assert_that
 from publisher_run import (
     FIXTURES,
     POST_FILE,
-    POST_TABLE,
     RUN_ID,
     SHA,
     Run,
@@ -273,134 +272,14 @@ def _node_artifacts(
     return artifacts
 
 
-@pytest.mark.parametrize(
-    ("result", "status"),
-    [("failure", "Status: ❌ FAILED"), ("cancelled", "Status: ⏭️ CANCELLED")],
-)
-def test_node_passing_coverage_never_hides_the_producer(
-    tmp_path: Path, result: str, status: str
-) -> None:
-    """No results after a failed or cancelled test job: status above the table."""
-    context = _node_context(result, "failure", passed=False)
-    run = _ran(
-        run_publisher(
-            tmp_path, NODE, context, _node_artifacts(tmp_path, context, None, 100)
-        )
-    )
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.output("compose", "mode")).is_equal_to("combined")
-    assert_that(run.posted_by).is_equal_to(POST_FILE)
-    comment = run.comment
-    assert_that(comment).contains(
-        status,
-        "Test results unavailable",
-        # The comment escapes the glob's markdown.
-        f"{IDENTITY} has no artifact matching web-results-\\*",
-        "### 📊 Coverage status: ✅ PASSED",
-        "| **Lines** | 🟢 100% | 80% |",
-    )
-    (
-        assert_that(comment)
-        .does_not_contain("### 📊 Status: ✅ PASSED")
-        .does_not_contain("| **Total** |")
-        .does_not_contain("**Line Coverage**")
-    )
-    assert_that(comment.index(status)).is_less_than(
-        comment.index("### 📊 Coverage Details")
-    )
-    assert_that(run.stderr).contains(
-        f"{IDENTITY} has no artifact matching web-results-*"
-    )
 
 
-def test_node_failed_threshold_stays_visible_below_the_counts(tmp_path: Path) -> None:
-    """Failed tests and a missed threshold: counts first, the table's verdict kept."""
-    context = _node_context("failure", "failure", passed=False)
-    run = _ran(
-        run_publisher(
-            tmp_path,
-            NODE,
-            context,
-            _node_artifacts(tmp_path, context, "valid-full.json", 50),
-        )
-    )
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.comment).contains(
-        "Status: ❌ FAILED",
-        "| Failed | 2 |",
-        "### 📊 Coverage status: ⚠️ BELOW TARGET",
-        "| **Lines** | 🔴 50% | 80% |",
-    )
-    assert_that(run.comment.index("| Failed | 2 |")).is_less_than(
-        run.comment.index("BELOW TARGET")
-    )
 
 
-def test_node_success_with_results_posts_the_table_alone(tmp_path: Path) -> None:
-    """A passed producer with real counts keeps the rich table as its comment."""
-    context = _node_context("success", "success", passed=True)
-    run = _ran(
-        run_publisher(
-            tmp_path,
-            NODE,
-            context,
-            _node_artifacts(tmp_path, context, "valid-minimal.json", 100),
-        )
-    )
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.output("compose", "mode")).is_equal_to("coverage")
-    assert_that(run.posted_by).is_equal_to(POST_TABLE)
-    assert_that(run.comment).starts_with("## 📊 Code Coverage Report")
-    # The results were still checked beside the table.
-    assert_that(run.ran).contains(
-        "Download results documents", "Generate test run summary"
-    )
-    assert_that(run.ran.index("Validate rich coverage inputs")).is_less_than(
-        run.ran.index("Generate rich coverage summary"),
-    )
 
 
-@pytest.mark.parametrize(
-    ("fixture", "error"),
-    [
-        pytest.param(
-            None, "::error title=test results missing::", id="missing-after-success"
-        ),
-        pytest.param(
-            "invalid-missing-required.json",
-            "$.counts: missing required property total",
-            id="malformed",
-        ),
-    ],
-)
-def test_node_table_does_not_stand_in_for_results(
-    tmp_path: Path, fixture: str | None, error: str
-) -> None:
-    """A usable coverage table never lets missing or malformed results through."""
-    context = _node_context("success", "success", passed=True)
-    run = _ran(
-        run_publisher(
-            tmp_path, NODE, context, _node_artifacts(tmp_path, context, fixture, 100)
-        )
-    )
-    _assert_no_post(run, error)
-    assert_that(run.ran).contains("Generate rich coverage summary")
 
 
-def test_node_partial_matrix_fails_beside_the_table(tmp_path: Path) -> None:
-    """Two expected legs and one document: the table cannot rescue the miscount."""
-    context = _node_context("failure", "failure", passed=False) | {
-        "needs.prepare.outputs.matrix-count": "2"
-    }
-    run = _ran(
-        run_publisher(
-            tmp_path,
-            NODE,
-            context,
-            _node_artifacts(tmp_path, context, "valid-full.json", 100),
-        )
-    )
-    _assert_no_post(run, "expected 2 results.json legs")
 
 
 # Coverage: no merged report means no rich table, not a validation failure.
@@ -467,80 +346,8 @@ def test_coverage_failure_after_collection_keeps_status_above_the_table(
 # Custom Node and site quality: counts only when measured.
 
 
-@pytest.mark.parametrize(
-    ("test", "aggregate", "status"),
-    [
-        ("failure", "failure", "Status: ❌ FAILED"),
-        ("cancelled", "failure", "Status: ⏭️ CANCELLED"),
-        ("skipped", "failure", "Status: ⏭️ SKIPPED"),
-        ("success", "success", "Status: ⚠️ NO COUNTS"),
-    ],
-)
-def test_custom_node_never_invents_counts(
-    tmp_path: Path, test: str, aggregate: str, status: str
-) -> None:
-    """A custom command reports no counts: its status, and no zero totals or history."""
-    base = facade_context(
-        NODE_CUSTOM,
-        {
-            "inputs.publish-test-summary": True,
-            "needs.prepare.result": "success",
-            "needs.test.result": test,
-            "needs.aggregate-tests.result": aggregate,
-        },
-    )
-    verdict = {
-        "steps.aggregate.outputs.passed": "true" if test == "success" else "false"
-    }
-    context = base | job_outputs(NODE_CUSTOM, "aggregate-tests", base | verdict)
-    run = _ran(run_publisher(tmp_path, NODE_CUSTOM, context, {}))
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.comment).contains(status, "reported no test counts")
-    for invented in NO_INVENTED_COUNTS:
-        assert_that(run.comment).does_not_contain(invented)
-    assert_that(run.output(GENERATE_ID, "history-summary")).is_equal_to(
-        "results unavailable"
-    )
 
 
-def test_custom_node_failure_with_coverage_keeps_its_status_above_the_table(
-    tmp_path: Path,
-) -> None:
-    """With coverage on, a failed custom command is not hidden by a passing table."""
-    base = facade_context(
-        NODE_CUSTOM,
-        {
-            "inputs.coverage": True,
-            "inputs.publish-test-summary": True,
-            "inputs.artifact-prefix": "web",
-            "needs.prepare.result": "success",
-            "needs.test.result": "failure",
-            "needs.aggregate-tests.result": "failure",
-        },
-    )
-    context = base | job_outputs(
-        NODE_CUSTOM,
-        "aggregate-tests",
-        base | {"steps.aggregate.outputs.passed": "false"},
-    )
-    artifacts = {
-        "web-coverage": {
-            "coverage/coverage-summary.json": istanbul_summary(tmp_path, 100)
-        }
-    }
-    run = _ran(run_publisher(tmp_path, NODE_CUSTOM, context, artifacts))
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.comment).contains(
-        "Status: ❌ FAILED", "reported no test counts", "### 📊 Coverage status:"
-    )
-    assert_that(run.comment.index("reported no test counts")).is_less_than(
-        run.comment.index("### 📊 Coverage Details"),
-    )
-    (
-        assert_that(run.comment)
-        .does_not_contain("| **Total** |")
-        .does_not_contain("No tests ran")
-    )
 
 
 def _site_context(result: str, parsed: dict[str, str]) -> dict[str, Any]:
