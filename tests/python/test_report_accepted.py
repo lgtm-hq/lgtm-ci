@@ -303,6 +303,11 @@ def test_a_red_check_says_where_and_why(
     assert_that(_said(flow, capsys, case)).contains(*words)
 
 
+def test_a_folder_that_is_not_there_is_red(flow: run.Workflow) -> None:
+    """Nothing was downloaded, so nothing can have passed."""
+    assert_that(flow.run("require", RESULTS_DIR="gone")).is_equal_to(1)
+
+
 def test_a_red_result_of_an_earlier_attempt_says_so(
     flow: run.Workflow, capsys: pytest.CaptureFixture[str]
 ) -> None:

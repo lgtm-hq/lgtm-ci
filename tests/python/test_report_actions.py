@@ -670,6 +670,18 @@ def test_a_coverage_file_nobody_can_read_is_red(scene: Scene) -> None:
     assert_that(wrong.result).is_equal_to("failure")
 
 
+def test_a_report_of_coverage_py_needs_its_meta(scene: Scene, tmp_path: Path) -> None:
+    """Its version says how to read the figures, so without one none is taken."""
+    whole = json.loads(COVERAGE.read_text("utf-8"))
+    assert_that(whole).contains_key("meta", "totals")
+    del whole["meta"]
+    path = tmp_path / "short-of-its-meta.json"
+    path.write_text(json.dumps(whole), "utf-8")
+    done = covered(scene, "check-coverage-threshold", path, coverage_file="cov.json")
+    assert_that(done.outputs["passed"]).described_as(done.log).is_equal_to("false")
+    assert_that(done.outputs["coverage-percent"]).is_empty()
+
+
 def test_the_coverage_comment_action(scene: Scene) -> None:
     """The body is the report, and the outputs name each metric."""
     given: dict[str, Any] = {"coverage_file": "cov.json", "test_suite_name": "Unit"}
