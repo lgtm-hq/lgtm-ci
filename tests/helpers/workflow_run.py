@@ -46,6 +46,7 @@ SCRIPTS = (
     "make-results-download-dir.sh",
     "merge-playwright-reports.sh",
     "prepare-junit-download.sh",
+    "stage-node-coverage.sh",
     WAIT,
 )
 #: The action every record goes through; its steps run as they stand.

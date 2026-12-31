@@ -274,6 +274,19 @@ plus the Pages coverage HTML inputs (see
 [reusable-workflows.md](../reusable-workflows.md#pages-coverage-html-inputs-reusable-test-node)).
 `vitest` itself must be a devDependency; the workflow never installs it.
 
+**Where the coverage report goes:** to `coverage/` in `working-directory`. Vitest is told so and
+its own `root` or `coverage.reportsDirectory` does not change it. Your folder counts instead:
+
+- when `coverage-summary-file` names another file,
+- when `extra-args` has `--coverage.reportsDirectory`,
+- when `post-test-command` is set, because it may use the report,
+- when `coverage/` exists before the tests, because Vitest deletes its report folder first and
+  yours may hold sources.
+
+If your report then goes elsewhere, name it with `coverage-summary-file`.
+
+The uploaded coverage artifact has the content of `coverage/` only.
+
 **Outputs:** `tests-passed`, `tests-failed`, `tests-total`, `tests-xfailed`,
 `tests-xpassed`, `coverage-percent`, `passed`. `tests-xfailed` and
 `tests-xpassed` (#1702) count expected failures and unexpected passes; neither
