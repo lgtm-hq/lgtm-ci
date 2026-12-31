@@ -9,7 +9,7 @@ inputs:
   lintro-image:
     description: "Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)"
     required: true
-    default: "ghcr.io/lgtm-hq/py-lintro@sha256:eee9a617b51a2e5c15733bd0942e52f039841f8625509a98e58c6664a6c61ef6"
+    default: "ghcr.io/lgtm-hq/py-lintro@sha256:403da431d22e3cb46aca172d7c3665e17d3f27b051a85acb273807755723e905"
   tools:
     description: "Comma-separated list of lintro tools to run (empty = all)"
     required: false
@@ -100,7 +100,7 @@ runs:
       env:
         # Keep this Renovate-managed copy aligned with the lintro-image default.
         # yamllint disable-line rule:line-length
-        LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:eee9a617b51a2e5c15733bd0942e52f039841f8625509a98e58c6664a6c61ef6"
+        LINTRO_DEFAULT_IMAGE: "ghcr.io/lgtm-hq/py-lintro@sha256:403da431d22e3cb46aca172d7c3665e17d3f27b051a85acb273807755723e905"
         STEP: ${{ inputs.mode }}
         TOOLS: ${{ inputs.tools }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
