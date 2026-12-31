@@ -1,0 +1,11 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "cover run check_arms.py two && reports",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "55d197017a0c21b23015569e45c337582d00ffd5687dd34196248267f1cb8a50",
+    "coverage.lcov": "d76e904d143dd533e2053c5a479a82a2510e4e0a536b0b7c6597961290e2e920",
+    "coverage.xml": "0182657b3f6b521768f3895fc4138afb3eb3d58897c8a34a4d3573b8f361eff6",
+    "terminal.txt": "8206c57aa15da8cbaf6f55efbe1c543d7a17d7addfbb5f9aa56a692ce8cc2277"
+  }
+}

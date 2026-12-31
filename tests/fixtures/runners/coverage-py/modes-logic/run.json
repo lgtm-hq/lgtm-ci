@@ -1,0 +1,9 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "modes && \"$PY\" -m coverage run --include=\"$PWD/logic.py\" logic.py && \"$PY\" -m coverage json -q -o \"$OUT/coverage.json\" && \"$PY\" -m coverage report",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "2be96caba9f96ab22af8a9ac6c0a5a9038e3132da3986fc47b76b89f01b89df2",
+    "terminal.txt": "9397d703e84af94a4180eddb5322f76e60218e993754bbb451cde219fcd5de70"
+  }
+}

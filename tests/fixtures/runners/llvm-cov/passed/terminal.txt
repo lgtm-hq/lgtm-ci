@@ -1,0 +1,29 @@
+info: cargo-llvm-cov currently setting cfg(coverage); you can opt-out it by passing --no-cfg-coverage
+   Compiling calc v0.0.0 (/work)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.79s
+     Running unittests src/lib.rs (target/llvm-cov-target/debug/deps/calc-f2b3fceb8f0637b0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/passed.rs (target/llvm-cov-target/debug/deps/passed-2f6afc4c20e5165c)
+
+running 5 tests
+test adds ... ok
+test compares ... ok
+test divides ... ok
+test doubles ... ok
+test filters ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+Filename                      Regions    Missed Regions     Cover   Functions  Missed Functions  Executed       Lines      Missed Lines     Cover    Branches   Missed Branches     Cover
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+/work/src/lib.rs                   38                 5    86.84%           9                 1    88.89%          32                 5    84.38%           0                 0         -
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+TOTAL                              38                 5    86.84%           9                 1    88.89%          32                 5    84.38%           0                 0         -
+
+    Finished report saved to /work/out/passed/cobertura.xml
+
+    Finished report saved to /work/out/passed/lcov.info

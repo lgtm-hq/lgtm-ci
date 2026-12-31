@@ -1,0 +1,33 @@
+{
+  "terminal": [
+    "ok yes",
+    "ok none",
+    "Functions    : 100% ( 1/1 )",
+    "Lines        : 100% ( 4/4 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      4,
+      4
+    ],
+    "branches": [
+      2,
+      3
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "statements": [
+      4,
+      4
+    ]
+  },
+  "note": "c8's own merge of the raw data of two runs, one that calls pick(true) of project/strict.cjs and one that never loads the file. The run that loaded it is all that counts: 1 of 1 function."
+}

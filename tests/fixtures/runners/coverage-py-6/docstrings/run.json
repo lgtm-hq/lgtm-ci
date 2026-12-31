@@ -1,0 +1,9 @@
+{
+  "versions": "Python 3.10.22\nCoverage.py, version 6.2 with C extension",
+  "command": "cover run --branch --include='sample_*.py' -m unittest -v test_sample_cards && cover json -o \"$OUT/coverage.json\" && cover report -m",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "d958098125ac06a9c6ac8d66b07655e3a8c39dd1d4cd0f5ca8ba759511499fb2",
+    "terminal.txt": "3e91d915b0e13c53424d503903ebbfa96194e5cd969ccfcf945136b74676d23d"
+  }
+}

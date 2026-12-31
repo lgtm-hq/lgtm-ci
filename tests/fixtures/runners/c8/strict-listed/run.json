@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nunknown",
+  "command": "shard none strict.cjs",
+  "exit_code": 0,
+  "files": {
+    "coverage-final.json": "4c5e40a2e2936d8f522876c0ed404a991a570033984c4fa2935bef375bb106fb",
+    "lcov.info": "04447c786b3df6187cdb51ec06ad9cc8b9637700ac4e253b237b5b46ac198565",
+    "terminal.txt": "57feab8930c01035394bebd2762e5fe9e61a1e93832d1e6a767cb4c9b9c7b344"
+  }
+}

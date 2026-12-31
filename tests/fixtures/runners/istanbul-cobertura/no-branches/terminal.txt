@@ -1,0 +1,18 @@
+
+ RUN  v5.1.2 /work
+      Coverage enabled with istanbul
+
+ ✓ plain.test.js (1 test) 2ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  12:14:28
+   Duration  141ms (transform 67%, import 18%, worker 12%, tests 3%)
+
+ % Coverage report from istanbul
+----------|---------|----------|---------|---------|-------------------
+File      | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+----------|---------|----------|---------|---------|-------------------
+All files |      50 |      100 |      50 |      50 |                   
+ plain.js |      50 |      100 |      50 |      50 | 7                 
+----------|---------|----------|---------|---------|-------------------

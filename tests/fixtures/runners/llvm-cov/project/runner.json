@@ -1,0 +1,9 @@
+{
+  "image": "docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c",
+  "setup": "case \"$(uname -sm)\" in 'Linux aarch64') asset=aarch64-unknown-linux-gnu sum=ec696360f94e7fca7ab941f4ac234edb5e6172c3132eff7fd6458b240f8d22b9 ;; *) asset=x86_64-unknown-linux-gnu sum=d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482 ;; esac && mkdir -p .bin && curl -fsSL -o llvm-cov.tar.gz https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-$asset.tar.gz && echo \"$sum  llvm-cov.tar.gz\" | shasum -a 256 -c - && tar -xzf llvm-cov.tar.gz -C .bin && rustup component add llvm-tools-preview 2>/dev/null && cargo build --tests --quiet",
+  "versions": "cargo --version && .bin/cargo-llvm-cov llvm-cov --version",
+  "each": "cover() { .bin/cargo-llvm-cov llvm-cov \"$@\"; }",
+  "cases": {
+    "passed": "cover --no-report -- --test-threads=1 && cover report && cover report --cobertura --output-path \"$OUT/cobertura.xml\" && cover report --lcov --output-path \"$OUT/lcov.info\""
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "cover run check_credit.py && cover run check_credit.py && reports",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "667aa1b55a883f324d5879e97693a8edad64739f4467b40e9a5d0e319817d71f",
+    "coverage.lcov": "4b1f56abbdaf614816ff0faa7aeeffaa17e9b960cc49ba865df2df6aa1219b8d",
+    "coverage.xml": "5f127330ee1fb0ffd9b737552311af6013a4f57994a5b3781624c13a8713e943",
+    "terminal.txt": "24cb57e83fa0017e37f5c789cc68c4f5918dc9a65dd8531578d164d8302a5372"
+  }
+}

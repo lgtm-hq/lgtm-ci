@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nunknown",
+  "command": "merged yes none",
+  "exit_code": 0,
+  "files": {
+    "coverage-final.json": "86844f3075552bcb7d7c992075ae804b6f6a45f513a65463b1c4a34d3b570905",
+    "lcov.info": "36abfb9a04a0c21c7b108e9a982774cd37c176f2e7185db7cea137657848b7fc",
+    "terminal.txt": "becf2795d5143ae732bd0f14e7cc8bda3d2ea0343bb35564530c49549bb8fff1"
+  }
+}

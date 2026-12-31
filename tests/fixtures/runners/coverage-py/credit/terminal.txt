@@ -1,0 +1,10 @@
+ok credit
+Combined 1 file
+Wrote JSON report to /work/out/credit/coverage.json
+Wrote XML report to /work/out/credit/coverage.xml
+Wrote LCOV report to /work/out/credit/coverage.lcov
+Name               Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------
+sample_credit.py       9      0      6      2    87%   9->11, 11->13
+--------------------------------------------------------------
+TOTAL                  9      0      6      2    87%

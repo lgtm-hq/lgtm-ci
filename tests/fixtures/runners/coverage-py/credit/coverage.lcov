@@ -1,0 +1,24 @@
+SF:sample_credit.py
+DA:4,1
+DA:6,1
+DA:7,1
+DA:8,1
+DA:9,1
+DA:10,1
+DA:11,1
+DA:12,1
+DA:13,1
+LF:9
+LH:9
+FN:5,13,total
+FNDA:1,total
+FNF:1
+FNH:1
+BRDA:7,0,jump to line 8,1
+BRDA:9,0,jump to line 10,1
+BRDA:9,0,jump to line 11,0
+BRDA:11,0,jump to line 12,1
+BRDA:11,0,jump to line 13,0
+BRF:6
+BRH:4
+end_of_record

@@ -1,0 +1,19 @@
+{
+  "terminal": [
+    "2 passed in",
+    "Combined 2 files",
+    "sample_shapes.py       8      2      2      1    70%   7, 20",
+    "sample_words.py        8      0      4      1    92%   6->8",
+    "TOTAL                 16      2      6      2    82%"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 4, "total": 4 },
+  "duration": true,
+  "coverage": {
+    "lines": [14, 16],
+    "branches": [4, 6],
+    "functions": [4, 5],
+    "lines_and_branches": [18, 22]
+  },
+  "note": "Two runs of two tests each write parallel data, which coverage combine joins. The terminal gives statements, missed statements and branches; BrPart is not the missed branches. Counted in the sources: the guard marked 'pragma: no cover' and its raise are no statements and no branches, and the loop marked 'pragma: no branch' has no branches. Of the 6 branches left, the negative side in area and the word that already has its mark in shout are not taken. Only coverage.lcov counts functions: unused is not called."
+}

@@ -46,7 +46,9 @@ SHA = "89abcdef0123456789abcdef0123456789abcdef"
 PULL_REQUEST: dict[str, Any] = {
     "github.event_name": "pull_request",
     "github.event.pull_request.head.repo.fork": False,
+    "github.event.pull_request.head.repo.full_name": "octo-org/octo-repo",
     "github.event.pull_request.draft": False,
+    "github.event.pull_request.head.sha": SHA[::-1],
     "github.run_id": RUN_ID,
     "github.run_attempt": "1",
     "github.sha": SHA,
@@ -100,7 +102,9 @@ def _typed(spec: Mapping[str, Any], value: Any) -> Any:
 
 def call_inputs(name: str) -> dict[str, Any]:
     """Return workflow ``name``'s workflow_call inputs (PyYAML reads ``on`` as True)."""
-    inputs: dict[str, Any] = load(name)[True]["workflow_call"]["inputs"]
+    document = load(name)
+    events = document.get(True) or document["on"]
+    inputs: dict[str, Any] = (events.get("workflow_call") or {}).get("inputs") or {}
     return inputs
 
 
@@ -118,6 +122,22 @@ def facade_context(name: str, overrides: Mapping[str, Any]) -> dict[str, Any]:
             context[f"inputs.{input_name}"] = _typed(spec, spec["default"])
     context.update(overrides)
     return context
+
+
+def github_environment(workspace: Path, outputs: Path) -> dict[str, str]:
+    """Return what the runner sets for a step, with the event in its file."""
+    event = outputs.with_suffix(".event.json")
+    event.write_text(json.dumps({"pull_request": {"head": {"sha": SHA[::-1]}}}))
+    return {
+        "GITHUB_WORKSPACE": str(workspace),
+        "GITHUB_OUTPUT": str(outputs),
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_EVENT_PATH": str(event),
+    } | {
+        f"GITHUB_{key.partition('.')[2].upper()}": str(value)
+        for key, value in PULL_REQUEST.items()
+        if key.startswith("github.") and key.count(".") == 1
+    }
 
 
 def publisher_job(name: str) -> dict[str, Any]:
@@ -258,6 +278,7 @@ class Run:
 
     failed: bool = False
     stderr: str = ""
+    log: str = ""
     comment: str = ""
     posted_by: str = ""
     ran: list[str] = field(default_factory=list)

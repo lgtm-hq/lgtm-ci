@@ -1,0 +1,33 @@
+{
+  "terminal": [
+    "ok yes",
+    "ok no",
+    "Branches     : 100% ( 4/4 )",
+    "Lines        : 100% ( 3/3 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      3,
+      3
+    ],
+    "branches": [
+      4,
+      4
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "statements": [
+      3,
+      3
+    ]
+  },
+  "note": "c8's own merge of the raw data of two runs, one that calls pick(true) and one that calls pick(false). Both arms ran, and V8 now counts 4 branches: the body of the function, both arms and what follows them. This is what the two shards mean together."
+}

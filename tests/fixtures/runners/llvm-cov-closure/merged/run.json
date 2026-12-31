@@ -1,0 +1,9 @@
+{
+  "versions": "cargo 1.99.1 (5f94df478 2026-08-27)\ncargo-llvm-cov 0.9.4",
+  "command": "cover --no-report && cover --no-clean --lcov --output-path \"$OUT/lcov.info\" && cover report",
+  "exit_code": 0,
+  "files": {
+    "lcov.info": "e6048dce0fb1ed8df4d9b13799d22b3933a57aa9738d3c40f06e07edb969e4a8",
+    "terminal.txt": "b4bdf6c009cf3797569921ae30c63f70c7a0cf5c1481c42755410e61d0692169"
+  }
+}

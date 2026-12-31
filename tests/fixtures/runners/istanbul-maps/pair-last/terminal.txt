@@ -1,0 +1,2 @@
+last left out: statements 1/2, branches 0/2, functions 0/1, lines 1/1
+Istanbul's own merge of both runs: statements 2/3, branches 1/4, functions 1/2, lines 1/1

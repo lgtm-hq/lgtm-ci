@@ -1,0 +1,16 @@
+=== RUN   TestDivide
+--- PASS: TestDivide (0.00s)
+PASS
+coverage: 28.6% of statements in ./...
+ok  	example.com/multi/calc	0.002s	coverage: 28.6% of statements in ./...
+=== RUN   TestSum
+--- PASS: TestSum (0.00s)
+PASS
+coverage: 28.6% of statements in ./...
+ok  	example.com/multi/text	0.003s	coverage: 28.6% of statements in ./...
+example.com/multi/calc/calc.go:7:	Add		100.0%
+example.com/multi/calc/calc.go:12:	Divide		66.7%
+example.com/multi/calc/calc.go:20:	Unused		0.0%
+example.com/multi/text/text.go:11:	Sum		100.0%
+example.com/multi/text/text.go:16:	Shout		0.0%
+total:					(statements)	57.1%

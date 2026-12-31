@@ -1,0 +1,148 @@
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM "https://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage branch-rate="0" branches-covered="0" branches-valid="0" complexity="0" line-rate="0.8275862068965517" lines-covered="24" lines-valid="29" timestamp="1798635729" version="2.0.3">
+    <sources>
+        <source>/work</source>
+    </sources>
+    <packages>
+        <package line-rate="0.8275862068965517" branch-rate="0" name="src" complexity="0">
+            <classes>
+                <class branch-rate="0" complexity="0" filename="src/lib.rs" line-rate="0.8275862068965517" name="src.lib.rs">
+                    <methods>
+                        <method name="calc::larger::&lt;&amp;str&gt;" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="22" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::larger::&lt;i32&gt;" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="22" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::larger::&lt;_&gt;" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="22" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::larger::&lt;_&gt;" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="22" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::above::{closure#0}" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="2" number="38" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::doubled::{closure#0}" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="2" number="32" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::doubled::{closure#1}" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="2" number="32" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::above::{closure#0}" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="38" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::doubled::{closure#0}" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="32" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::doubled::{closure#1}" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="32" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::add" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="4" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::above" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="36" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::divide" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="9" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::unused" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="17" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::doubled" signature="" complexity="0" line-rate="1" branch-rate="1">
+                            <lines>
+                                <line hits="1" number="31" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::add" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="4" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::above" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="36" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::divide" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="9" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::unused" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="17" branch="false"/>
+                            </lines>
+                        </method>
+                        <method name="calc::doubled" signature="" complexity="0" line-rate="0" branch-rate="0">
+                            <lines>
+                                <line hits="0" number="31" branch="false"/>
+                            </lines>
+                        </method>
+                    </methods>
+                    <lines>
+                        <line branch="false" hits="1" number="4"/>
+                        <line branch="false" hits="1" number="5"/>
+                        <line branch="false" hits="1" number="6"/>
+                        <line branch="false" hits="1" number="9"/>
+                        <line branch="false" hits="1" number="10"/>
+                        <line branch="false" hits="0" number="11"/>
+                        <line branch="false" hits="1" number="12"/>
+                        <line branch="false" hits="1" number="13"/>
+                        <line branch="false" hits="1" number="14"/>
+                        <line branch="false" hits="0" number="17"/>
+                        <line branch="false" hits="0" number="18"/>
+                        <line branch="false" hits="0" number="19"/>
+                        <line branch="false" hits="2" number="22"/>
+                        <line branch="false" hits="2" number="23"/>
+                        <line branch="false" hits="0" number="24"/>
+                        <line branch="false" hits="2" number="26"/>
+                        <line branch="false" hits="2" number="28"/>
+                        <line branch="false" hits="1" number="31"/>
+                        <line branch="false" hits="2" number="32"/>
+                        <line branch="false" hits="1" number="33"/>
+                        <line branch="false" hits="1" number="36"/>
+                        <line branch="false" hits="1" number="37"/>
+                        <line branch="false" hits="2" number="38"/>
+                        <line branch="false" hits="2" number="39"/>
+                        <line branch="false" hits="2" number="40"/>
+                        <line branch="false" hits="2" number="41"/>
+                        <line branch="false" hits="1" number="42"/>
+                        <line branch="false" hits="1" number="43"/>
+                        <line branch="false" hits="1" number="44"/>
+                    </lines>
+                </class>
+            </classes>
+        </package>
+    </packages>
+</coverage>

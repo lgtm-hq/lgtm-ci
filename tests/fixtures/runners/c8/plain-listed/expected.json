@@ -1,0 +1,32 @@
+{
+  "terminal": [
+    "ok none",
+    "Functions    : 0% ( 0/1 )",
+    "Lines        : 0% ( 0/1 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      0,
+      1
+    ],
+    "branches": [
+      0,
+      1
+    ],
+    "functions": [
+      0,
+      1
+    ],
+    "statements": [
+      0,
+      1
+    ]
+  },
+  "note": "The script prints its own result and never loads project/plain.cjs. With --all c8 lists the file all the same, with one function and one branch that stand for the whole file. The file has no function: the one that is counted here is made up."
+}

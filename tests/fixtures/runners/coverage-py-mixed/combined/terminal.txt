@@ -1,0 +1,9 @@
+ok imported
+ok called
+Wrote JSON report to /work/out/combined/coverage.json
+Wrote LCOV report to /work/out/combined/coverage.lcov
+Name               Stmts   Miss Branch BrPart  Cover   Missing
+--------------------------------------------------------------
+sample_choice.py       4      1      2      1    67%   8
+--------------------------------------------------------------
+TOTAL                  4      1      2      1    67%
