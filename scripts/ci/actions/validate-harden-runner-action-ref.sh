@@ -127,37 +127,22 @@ _check_harden_with_blocks() {
 	local block
 	local next_step_re='^[[:space:]]{6}- (name|uses|run):'
 
-	# The waived scorecard block (SCORECARD_NEEDS_AE) hardens with whatever
-	# the egress-preset job outputs. Its publication step writes that output
-	# (#2173), so the list the step takes in gets the same analysis,
-	# and the waiver only applies while the scorecard job needs that job.
+	# The waived scorecard block (SCORECARD_NEEDS_AE) hardens with whatever the
+	# publication step of the egress-preset job writes (#2173), so the list that
+	# very step takes in gets the same analysis. The waiver only applies while
+	# scorecard_allowlist.py can follow the wiring from the scan job to it.
 	local scorecard_waiver=0
 	if [[ "$wf_name" == "reusable-scorecards.yml" ]]; then
-		local out_block
-		out_block="$(awk '
-			/^  egress-preset:$/ { in_job = 1; next }
-			in_job && /^  [A-Za-z0-9_-]+:$/ { in_job = 0 }
-			in_job && /^      allowed-endpoints: \$\{\{ steps\.scorecard-publication\.outputs\.allowed-endpoints \}\}$/ { wired = 1 }
-			in_job && wired && sub(/^          ALLOWED_ENDPOINTS:/, "          allowed-endpoints:") { on = 1; print; next }
-			on && /^            / { print; next } { on = 0 }
-		' "$workflow")"
-		if [[ -z "$out_block" ]]; then
-			echo "${wf_name}: egress-preset job must output allowed-endpoints for the scorecard job" >&2
-			violations=$((violations + 1))
-		else
+		local composed
+		if composed="$(_with_yaml scripts/ci/actions/scorecard_allowlist.py "$workflow")"; then
+			scorecard_waiver=1
 			while IFS= read -r msg; do
 				[[ -z "$msg" ]] && continue
 				echo "${wf_name}: egress-preset outputs.allowed-endpoints: ${msg}" >&2
 				violations=$((violations + 1))
-			done < <(_allowed_endpoints_violations <<<"$out_block")
-		fi
-		if awk '
-			/^  scorecards:$/ { in_job = 1; next }
-			in_job && /^  [A-Za-z0-9_-]+:$/ { in_job = 0 }
-			in_job && /^    needs: egress-preset$/ { found = 1 }
-			END { exit !found }
-		' "$workflow"; then
-			scorecard_waiver=1
+			done < <(_allowed_endpoints_violations <<<"$composed")
+		else
+			violations=$((violations + 1))
 		fi
 	fi
 
@@ -319,23 +304,23 @@ _check_checkout_and_harden() {
 
 # The one step that may come before harden-runner: the stop on GitHub Enterprise
 # Server (#2102), and only as server_stop.py writes it, compared as a whole.
-# Prints `file<TAB>first line<TAB>last line` per such step.
-_generated_stops() {
+# sync_inline_blocks.py prints `file<TAB>first line<TAB>last line` per such step.
+# Run one Python script of this repository with the first python3 that has PyYAML.
+_with_yaml() {
 	local python
 	for python in python3 "$REPO_ROOT/.venv/bin/python"; do
 		if "$python" -c 'import yaml' 2>/dev/null; then
-			WORKFLOWS_DIR="$WORKFLOWS_DIR" "$python" \
-				"$REPO_ROOT/scripts/ci/bootstrap/sync_inline_blocks.py" --server-stops
+			WORKFLOWS_DIR="$WORKFLOWS_DIR" "$python" "$REPO_ROOT/$1" "${@:2}"
 			return
 		fi
 	done
-	echo "validate-harden-runner-action-ref: needs python3 with PyYAML to compare the server stop" >&2
+	echo "validate-harden-runner-action-ref: needs python3 with PyYAML to run $1" >&2
 	return 1
 }
 
 GENERATED_STOPS=""
 if grep -rqF 'lgtm-ci-server-stop:begin' "$WORKFLOWS_DIR"; then
-	GENERATED_STOPS="$(_generated_stops)"
+	GENERATED_STOPS="$(_with_yaml scripts/ci/bootstrap/sync_inline_blocks.py --server-stops)"
 fi
 
 _check_harden_is_first_step() {

@@ -9,8 +9,10 @@ The steps of the ``egress-preset`` job run from the workflow text, with their
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -117,25 +119,36 @@ def _run_step(step: dict[str, Any], context: dict[str, Any], folder: Path) -> No
         context[f"steps.{step['id']}.outputs.{name}"] = value
 
 
-def _run(tmp_path: Path, repository: Repository, **inputs: Any) -> Run:
-    """Run the decision steps and evaluate what the scorecards job gets."""
-    document = workflow_document(WORKFLOW.read_bytes())
-    decide, scan = document["jobs"]["egress-preset"], document["jobs"]["scorecards"]
+def _decide(
+    tmp_path: Path,
+    document: dict[Any, Any],
+    repository: Repository,
+    inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Run the decision steps and return the contexts the scorecards job sees."""
+    decide = document["jobs"]["egress-preset"]
     context = _context(document, repository, inputs)
-    summary = tmp_path / "summary"
-    summary.write_text("", encoding="utf-8")
+    (tmp_path / "summary").write_text("", encoding="utf-8")
     for step in decide["steps"]:
         if step.get("id") in DECISION_STEPS:
             (tmp_path / step["id"]).unlink(missing_ok=True)
             _run_step(step, context, tmp_path)
     for name, value in decide["outputs"].items():
         context[f"needs.egress-preset.outputs.{name}"] = _text(evaluate(value, context))
+    return context
+
+
+def _run(tmp_path: Path, repository: Repository, **inputs: Any) -> Run:
+    """Run the decision steps and evaluate what the scorecards job gets."""
+    document = workflow_document(WORKFLOW.read_bytes())
+    decide, scan = document["jobs"]["egress-preset"], document["jobs"]["scorecards"]
+    context = _decide(tmp_path, document, repository, inputs)
     harden = "step-security/harden-runner@"
     publish = _step(scan, "ossf/scorecard-action@")["publish_results"]
     return Run(
         publish=_text(evaluate(publish, context)),
         endpoints=_text(evaluate(_step(scan, harden)["allowed-endpoints"], context)),
-        summary=summary.read_text(encoding="utf-8"),
+        summary=(tmp_path / "summary").read_text(encoding="utf-8"),
         composed=_text(evaluate(_step(decide, harden)["allowed-endpoints"], context)),
     )
 
@@ -212,3 +225,87 @@ def test_the_callers_own_list_cannot_bring_the_service_back(
     if mode == "append":
         kept |= set(_run(tmp_path, PRIVATE).endpoints.split())
     assert_that(set(run.endpoints.split())).is_equal_to(kept)
+
+
+# What StepSecurity's agent matches (matchWildcardDomain in dnsproxy.go of agent
+# v0.18.2, which the pinned harden-runner installs): the text before the first
+# `*` as a prefix and the text up to the second one as a suffix.
+@pytest.mark.parametrize("mode", ["replace", "append"])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "api.*.dev:443",
+        "API.*.Dev:8443",
+        "api.*.dev.:443",
+        "api.*.dev",
+        "api.score*:443",
+        "api.security*cards.dev:443",
+        "*:443",
+        "*.dev:443",
+        "*.score*.dev:443",
+        "a*.s*.d*:443",
+        "**.example.com:443",
+        "api.*.dev.*.example.com:443",
+        "api.scorecard.dev.*:443",
+    ],
+)
+def test_a_wildcard_that_covers_the_service_goes(
+    tmp_path: Path,
+    mode: str,
+    entry: str,
+) -> None:
+    """A wildcard anywhere in the host counts, however often and however written."""
+    run = _run(
+        tmp_path,
+        PRIVATE,
+        allowed_endpoints=f"a.example.com:443 {entry}",
+        allowed_endpoints_mode=mode,
+    )
+
+    assert_that(run.endpoints.split()).contains("a.example.com:443")
+    assert_that(run.endpoints.split()).does_not_contain(entry)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["api.*.example.com:443", "*.api.dev:443", "web.*.dev:443", "api.*.devel:443"],
+)
+def test_a_wildcard_that_does_not_cover_the_service_stays(
+    tmp_path: Path,
+    entry: str,
+) -> None:
+    """Only what would let the scan job reach the service is dropped."""
+    run = _run(tmp_path, PRIVATE, allowed_endpoints=entry)
+
+    assert_that(run.endpoints).is_equal_to(entry)
+
+
+@pytest.mark.parametrize("profile", ["block", "none", "audit"])
+@pytest.mark.parametrize(
+    ("repository", "publish"),
+    [(PUBLIC, "true"), (PRIVATE, "false")],
+    ids=["public", "private"],
+)
+def test_a_generated_copy_decides_the_same_under_every_profile(
+    tmp_path: Path,
+    load_script: Callable[[str], ModuleType],
+    profile: str,
+    repository: Repository,
+    publish: str,
+) -> None:
+    """The rewrite for an egress profile keeps both steps and their wiring."""
+    render = load_script("scripts/ci/bootstrap/render-egress-profile.py")
+    text, _counts = render.REWRITE.rewrite(
+        WORKFLOW.read_text(encoding="utf-8"),
+        render.Profile(profile),
+        render.REWRITE.inline_bodies(),
+    )
+    document = workflow_document(text)
+
+    context = _decide(tmp_path, document, repository, {})
+
+    scorecard = _step(document["jobs"]["scorecards"], "ossf/scorecard-action@")
+    given = _text(evaluate(scorecard["publish_results"], context))
+    assert_that(given).is_equal_to(publish)
+    summary = (tmp_path / "summary").read_text(encoding="utf-8")
+    assert_that("it is private" in summary).is_equal_to(repository == PRIVATE)

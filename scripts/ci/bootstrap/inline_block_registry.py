@@ -50,7 +50,7 @@ BLOCKS: dict[str, Block] = {
     # The "Decide repository visibility" step of the egress-preset job of
     # reusable-scorecards.yml, for any guard that must know "public" (#2173).
     "repository-visibility": Block(
-        script="scripts/ci/lib/repository_visibility.py",
+        script="scripts/ci/bootstrap/repository_visibility.py",
         copies=1,
         reason="its job has no checkout or credential",
     ),

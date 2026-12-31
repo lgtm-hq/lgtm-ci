@@ -50,7 +50,8 @@ For these workflows:
     contradictory in the event, and any repository on another server never
     publish, also with `publish-results: true`. There is no way to turn this off.
   - In such a run the scan job may not contact `api.scorecard.dev` or
-    `api.securityscorecards.dev`, even when `allowed-endpoints` lists them. The
+    `api.securityscorecards.dev`, even when `allowed-endpoints` lists them. A
+    wildcard that covers either host, such as `*.dev:443`, is dropped as a whole. The
     scan and the SARIF upload need neither.
   - The job summary of `Scorecard egress preset` says that nothing was
     published and why. A public repository gets no such summary.

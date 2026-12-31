@@ -8,14 +8,14 @@ from types import ModuleType
 import pytest
 from assertpy import assert_that
 
-LIB = Path(__file__).resolve().parents[2] / "scripts/ci/lib"
+BOOTSTRAP = Path(__file__).resolve().parents[2] / "scripts/ci/bootstrap"
 GITHUB = "https://github.com"
 
 
 @pytest.fixture(name="module")
 def fixture_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    """Import the module from the shared library folder."""
-    monkeypatch.syspath_prepend(str(LIB))
+    """Import the module from the folder of the inline sources."""
+    monkeypatch.syspath_prepend(str(BOOTSTRAP))
     return importlib.import_module("repository_visibility")
 
 

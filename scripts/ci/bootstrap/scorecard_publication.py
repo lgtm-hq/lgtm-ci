@@ -14,6 +14,7 @@ Standard library only: it runs as an inline copy in reusable-scorecards.yml.
 
 import os
 import secrets
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 SERVICE_HOSTS = ("api.scorecard.dev", "api.securityscorecards.dev")
@@ -32,17 +33,26 @@ UNCONFIRMED = (
 def reaches_service(entry: str) -> bool:
     """Return whether one host:port entry allows a host of the Scorecard service.
 
+    The agent harden-runner installs (step-security/agent v0.18.2, dnsproxy.go)
+    ends every name with a dot and compares only the text around the first ``*``,
+    up to a second one, as prefix and suffix. The TLS variant of the agent is
+    closed source, so an entry that matches as an ordinary wildcard counts too.
+
     Args:
-        entry: One allowlist entry, a wildcard such as ``*.scorecard.dev:443``
-            included.
+        entry: One allowlist entry; the host may hold any number of ``*``.
 
     Returns:
         True when the entry covers one of SERVICE_HOSTS on any port.
     """
-    host = entry.lower().partition(":")[0].rstrip(".")
-    if host.startswith("*"):
-        return any(service.endswith(host[1:]) for service in SERVICE_HOSTS)
-    return host in SERVICE_HOSTS
+    host = entry.lower().partition(":")[0].rstrip(".") + "."
+    names = [f"{service}." for service in SERVICE_HOSTS]
+    if "*" not in host:
+        return host in names
+    prefix, suffix = host.split("*")[:2]
+    return any(
+        (name.startswith(prefix) and name.endswith(suffix)) or fnmatchcase(name, host)
+        for name in names
+    )
 
 
 def without_service(endpoints: str) -> str:
