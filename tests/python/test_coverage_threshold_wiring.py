@@ -230,13 +230,6 @@ def test_the_gate_and_the_comment_read_the_same_report(facade: Facade) -> None:
 
 
 
-@pytest.mark.parametrize("workflow", LINE_ONLY_CALLERS)
-def test_a_line_only_caller_forwards_its_line_threshold(workflow: str) -> None:
-    """A lane whose gate checks lines alone forwards that threshold and no other."""
-    with_ = _publish_calls(_load(workflow))[0]["with"]
-    assert_that(with_["coverage-threshold"]).is_equal_to(_ref("coverage-threshold"))
-    for metric in METRICS:
-        assert_that(with_).does_not_contain_key(f"coverage-threshold-{metric}")
 
 
 @pytest.mark.parametrize("workflow", NO_THRESHOLD_CALLERS)

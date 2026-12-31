@@ -20,6 +20,7 @@ FAILED = {
     "node": ("adds wrongly", "Statements", "vitest · Node.js v22.21.0 · npm"),
     "custom": ("adds wrongly</b>", "Statements", "jest · Node.js v22.21.0"),
     "rust": ("adds_wrongly", "cargo-nextest · Rust 1.92.0", "were skipped"),
+    "shell": ("adds wrongly", "tests/mixed.bats:15", "bats"),
 }
 
 
@@ -278,3 +279,30 @@ def test_two_calls_with_one_prefix_keep_their_own_results(tmp_path: Path) -> Non
     done = second.scene.job("aggregate")
     assert_that(done.result if done else "").is_equal_to("failure")
     assert_that(done.page if done else "").contains("no test report")
+
+
+def test_shell_shards_are_one_run(tmp_path: Path) -> None:
+    """Counts are added, kcov's files are merged, and one record is posted."""
+    played = scenes.shards(tmp_path, "passed", "failed", coverage_threshold=60.0)
+    agrees(played, green=False)
+    comment = played.scene.comment
+    assert_that(comment).contains("line coverage 57.14% is below the threshold of 60%")
+    assert_that(comment).contains("4 / 7", "adds wrongly", "| 4 | **1** | 1 | 6 |")
+    assert_that(played.last.outputs).contains_entry(
+        {"tests-total": "6"}, {"coverage-percent": "57.14"}
+    )
+    names = [name for name in played.scene.store if name.startswith("shell-results-")]
+    assert_that(names).is_length(1)
+
+
+def test_green_shards(tmp_path: Path) -> None:
+    """A run of two green shards is green."""
+    played = scenes.shards(tmp_path, "passed", "passed", coverage_threshold=50.0)
+    agrees(played, green=True)
+
+
+def test_shards_that_ran_no_test(tmp_path: Path) -> None:
+    """Nothing ran, so nothing is proved: the check is red as it always was."""
+    played = scenes.shards(tmp_path, "no-tests", "no-tests")
+    assert_that(played.last.result).is_equal_to("failure")
+    assert_that(played.last.outputs["passed"]).is_equal_to("false")

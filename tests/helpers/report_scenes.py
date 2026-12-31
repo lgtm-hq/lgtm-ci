@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -104,6 +104,15 @@ LANGUAGES = {
         stands={"Setup Rust": Stand(outputs={"rustc-version": "1.92.0"})},
         setup="Setup nextest toolchain",
     ),
+    "shell": Language(
+        "reusable-test-shell.yml",
+        "test",
+        "bats",
+        {"results.tap": "bats-report.tap"},
+        "Run BATS tests",
+        inputs={"test_path": "tests"},
+        setup="Install BATS and helpers",
+    ),
 }
 WITH_COVERAGE = ("python", "node", "custom")
 
@@ -141,6 +150,62 @@ def ran(own: Language, case: str) -> Stand:
     if (folder / "coverage.json").is_file() and own.tool == "pytest":
         outputs["coverage-file"] = "coverage.json"
     return Stand("failure" if failed else "success", outputs, lay)
+
+
+def _shard(case: str) -> Stand:
+    """Return the step of a shard: its results, and kcov's file of the green sample."""
+    stand = ran(LANGUAGES["shell"], case)
+
+    def lay(workspace: Path) -> None:
+        """Copy the results and the coverage of one shard."""
+        if stand.does:
+            stand.does(workspace)
+        (workspace / "coverage-report").mkdir()
+        report = RUNNERS / "bats/passed/cobertura.xml"
+        shutil.copy(report, workspace / "coverage-report/cov.xml")
+
+    return Stand(stand.outcome, stand.outputs, lay)
+
+
+def shards(
+    root: Path,
+    *cases: str,
+    stands: Mapping[int, Stand] | None = None,
+    lose: Collection[int] = (),
+    **inputs: Any,
+) -> Play:
+    """Run the shell workflow with one shard for each case.
+
+    kcov wrote its file for the green sample; it stands for every shard. ``stands``
+    takes the place of a shard's run, and the record of a shard in ``lose`` never
+    arrives.
+    """
+    own = LANGUAGES["shell"]
+    inputs |= {"coverage": True, "coverage_shards": float(len(cases)), **own.inputs}
+    scene = Scene(root, own.workflow, **inputs)
+    scene.job("test")
+    numbers = [str(number) for number in range(len(cases))]
+    scene.job(
+        "shard-setup",
+        {
+            "Generate coverage shard matrix": Stand(
+                outputs={"matrix": json.dumps({"shard": numbers})}
+            )
+        },
+    )
+    tests = []
+    for number, case in zip(numbers, cases, strict=True):
+        step = (stands or {}).get(int(number), _shard(case))
+        done = scene.job(
+            "test-sharded", {"Run BATS tests with coverage": step}, shard=number
+        )
+        if done:
+            tests.append(done)
+    for name in [*scene.store]:
+        if "-shard-record-" in name and int(name.rpartition("-")[2]) in lose:
+            del scene.store[name]
+    collected = scene.job("aggregate")
+    return Play(scene, tests, collected, scene.publish())
 
 
 def _prepare(scene: Scene, own: Language, names: list[str]) -> None:

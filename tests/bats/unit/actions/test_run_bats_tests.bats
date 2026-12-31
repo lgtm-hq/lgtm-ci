@@ -601,107 +601,6 @@ EOF
 	grep -qx 'exit-code=0' "$GITHUB_OUTPUT"
 }
 
-@test "aggregate-results: sums ok/not ok across shard TAP files" {
-	local artifacts="$BATS_TEST_TMPDIR/shard-taps"
-	mkdir -p "$artifacts/shell-test-results-shard-0"
-	mkdir -p "$artifacts/shell-test-results-shard-1"
-	cat >"$artifacts/shell-test-results-shard-0/bats-output.tap" <<'EOF'
-1..3
-ok 1 alpha
-ok 2 beta
-not ok 3 gamma
-EOF
-	cat >"$artifacts/shell-test-results-shard-1/bats-output.tap" <<'EOF'
-1..2
-ok 1 delta
-ok 2 epsilon
-EOF
-
-	run run_coverage \
-		STEP=aggregate-results \
-		SHARD_ARTIFACTS_DIR="$artifacts"
-
-	assert_success
-	grep -qx 'tests-total=5' "$GITHUB_OUTPUT"
-	grep -qx 'tests-passed=4' "$GITHUB_OUTPUT"
-	grep -qx 'tests-failed=1' "$GITHUB_OUTPUT"
-	grep -qx 'tests-ran=true' "$GITHUB_OUTPUT"
-}
-
-@test "aggregate-results: EXPECTED_SHARDS fails when a TAP file is missing" {
-	local artifacts="$BATS_TEST_TMPDIR/shard-taps"
-	mkdir -p "$artifacts/shell-test-results-shard-0"
-	cat >"$artifacts/shell-test-results-shard-0/bats-output.tap" <<'EOF'
-1..1
-ok 1 alpha
-EOF
-
-	run run_coverage \
-		STEP=aggregate-results \
-		SHARD_ARTIFACTS_DIR="$artifacts" \
-		EXPECTED_SHARDS=2
-
-	assert_failure
-	assert_output --partial "Expected 2 shard TAP files, found 1"
-}
-
-@test "aggregate-results: empty shards report tests-ran=false" {
-	local artifacts="$BATS_TEST_TMPDIR/shard-taps"
-	mkdir -p "$artifacts/shell-test-results-shard-0"
-	: >"$artifacts/shell-test-results-shard-0/bats-output.tap"
-
-	run run_coverage \
-		STEP=aggregate-results \
-		SHARD_ARTIFACTS_DIR="$artifacts"
-
-	assert_success
-	grep -qx 'tests-total=0' "$GITHUB_OUTPUT"
-	grep -qx 'tests-passed=0' "$GITHUB_OUTPUT"
-	grep -qx 'tests-failed=0' "$GITHUB_OUTPUT"
-	grep -qx 'tests-ran=false' "$GITHUB_OUTPUT"
-}
-
-@test "aggregate-results: a 1..0 shard TAP counts as present with zero tests" {
-	local artifacts="$BATS_TEST_TMPDIR/shard-taps"
-	mkdir -p "$artifacts/shell-test-results-shard-0" "$artifacts/shell-test-results-shard-1"
-	cat >"$artifacts/shell-test-results-shard-0/bats-output.tap" <<'EOT'
-1..2
-ok 1 alpha
-ok 2 beta
-EOT
-	printf '1..0\n# shard 1/2: no test files assigned\n' \
-		>"$artifacts/shell-test-results-shard-1/bats-output.tap"
-
-	run run_coverage \
-		STEP=aggregate-results \
-		SHARD_ARTIFACTS_DIR="$artifacts" \
-		EXPECTED_SHARDS=2
-
-	assert_success
-	refute_output --partial "Expected 2 shard TAP files"
-	grep -qx 'tests-total=2' "$GITHUB_OUTPUT"
-	grep -qx 'tests-ran=true' "$GITHUB_OUTPUT"
-}
-
-@test "aggregate-results: every shard 1..0 reports tests-ran=false" {
-	local artifacts="$BATS_TEST_TMPDIR/shard-taps"
-	local i
-	for i in 0 1; do
-		mkdir -p "$artifacts/shell-test-results-shard-${i}"
-		printf '1..0\n# shard %s/2: no test files assigned\n' "$i" \
-			>"$artifacts/shell-test-results-shard-${i}/bats-output.tap"
-	done
-
-	run run_coverage \
-		STEP=aggregate-results \
-		SHARD_ARTIFACTS_DIR="$artifacts" \
-		EXPECTED_SHARDS=2
-
-	assert_success
-	grep -qx 'tests-total=0' "$GITHUB_OUTPUT"
-	grep -qx 'tests-ran=false' "$GITHUB_OUTPUT"
-}
-
 _merge_fixture() {
 	COV_DIR="$BATS_TEST_TMPDIR/shard-coverage"
 	mkdir -p "$COV_DIR/cov-shard-0" "$COV_DIR/cov-shard-1"
@@ -935,33 +834,6 @@ _shard_artifacts() {
 
 SHARD_REASON_34="incomplete coverage: shard(s) 3, 4 did not finish (cancelled or timed out; no completion manifest)"
 
-@test "aggregate-results: 2 of 8 shards without a manifest mark the document incomplete (#1531)" {
-	SKIP_MANIFESTS="3 4" _shard_artifacts 8
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$TAP_DIR" \
-		EXPECTED_SHARDS=8 SHARD_MANIFEST_DIR="$COV_DIR" EXIT_CODE=1 \
-		RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_success
-	assert_output --partial "::error::${SHARD_REASON_34}"
-	run jq -c '[.status, .incomplete]' "$BATS_TEST_TMPDIR/results.json"
-	assert_output "[\"error\",\"${SHARD_REASON_34}\"]"
-	grep -qx 'status=error' "$GITHUB_OUTPUT"
-}
-
-@test "aggregate-results: every manifest present keeps the document complete (#1531)" {
-	_shard_artifacts 8
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$TAP_DIR" \
-		EXPECTED_SHARDS=8 SHARD_MANIFEST_DIR="$COV_DIR" EXIT_CODE=0 \
-		RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_success
-	refute_output --partial "incomplete"
-	run jq -c '[.status, .counts.total, has("incomplete")]' "$BATS_TEST_TMPDIR/results.json"
-	assert_output '["passed",8,false]'
-}
-
 @test "merge-coverage: 2 of 8 shards without a manifest merge nothing (#1531)" {
 	SKIP_MANIFESTS="3 4" _shard_artifacts 8
 
@@ -1068,84 +940,6 @@ DOWNLOAD_REASON+=" (${DOWNLOAD_DETAIL})"
 	assert_failure
 	assert_output --partial "::error::incomplete coverage: shard(s) 1 did not finish"
 	refute_output --partial "download failed"
-}
-
-@test "aggregate-results: a failed coverage download gives the download reason (#1562)" {
-	_shard_artifacts 4
-	rm -rf "$COV_DIR/c-shard-2"
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$TAP_DIR" \
-		EXPECTED_SHARDS=4 SHARD_MANIFEST_DIR="$COV_DIR" EXIT_CODE=0 \
-		SHARD_ARTIFACTS_DOWNLOAD_OUTCOME=success \
-		SHARD_COVERAGE_DOWNLOAD_OUTCOME=failure SHARD_COVERAGE_PATTERN="$COV_PATTERN" \
-		RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_success
-	assert_output --partial "::error::${DOWNLOAD_REASON}; shard(s) 2 unverified"
-	refute_output --partial "did not finish"
-	run jq -r '.status' "$BATS_TEST_TMPDIR/results.json"
-	assert_output "error"
-}
-
-@test "aggregate-results: a failed TAP download is reported as one, not as a TAP count (#1562)" {
-	_shard_artifacts 4
-	rm -rf "$TAP_DIR/t-shard-2"
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$TAP_DIR" \
-		EXPECTED_SHARDS=4 SHARD_MANIFEST_DIR="$COV_DIR" EXIT_CODE=0 \
-		SHARD_ARTIFACTS_DOWNLOAD_OUTCOME=failure SHARD_ARTIFACTS_PATTERN="p-test-results-m-shard-*" \
-		RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_failure
-	local target="p-test-results-m-shard-*"
-	assert_output --partial "::error::artifact download failed for ${target} (${DOWNLOAD_DETAIL});"
-	assert_output --partial "); found 3 of 4 shard TAP files"
-	refute_output --partial "Expected 4 shard TAP files"
-}
-
-@test "parse-results: a cut-short plan (1..10, two ok, exit 124) keeps its status, with tap_plan and approximate totals (#1531, #1539)" {
-	printf '1..10\nok 1 a\nok 2 b\n' >"$BATS_TEST_TMPDIR/bats-output.tap"
-
-	run run_coverage STEP=parse-results EXIT_CODE=124 RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json" \
-		GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary.md"
-
-	assert_success
-	run jq -c '[.status, .counts.total, has("incomplete"), .tap_plan]' "$BATS_TEST_TMPDIR/results.json"
-	assert_output '["failed",2,false,{"planned":10,"reported":2}]'
-	assert_file_contains_literal "$BATS_TEST_TMPDIR/summary.md" "| Total (approximate) | 2 |"
-	assert_file_contains_literal "$BATS_TEST_TMPDIR/summary.md" \
-		"Totals are approximate: 2 result lines against 10 planned tests."
-	run grep -c 'Incomplete run' "$BATS_TEST_TMPDIR/summary.md"
-	assert_output "0"
-}
-
-@test "aggregate-results: an incomplete sharded run uses the shared partial warning (#1531)" {
-	SKIP_MANIFESTS="1" _shard_artifacts 2
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$TAP_DIR" \
-		EXPECTED_SHARDS=2 SHARD_MANIFEST_DIR="$COV_DIR" EXIT_CODE=1 \
-		RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json" GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary.md"
-
-	assert_success
-	assert_file_contains_literal "$BATS_TEST_TMPDIR/summary.md" \
-		"> Incomplete run, partial counts only (not a full total): incomplete coverage: shard(s) 1 did not finish (cancelled or timed out; no completion manifest)"
-	assert_file_contains_literal "$BATS_TEST_TMPDIR/summary.md" "| Total (partial) | 2 |"
-}
-
-@test "aggregate-results: an incomplete run with no recorded results says so (#1531)" {
-	SKIP_MANIFESTS="0 1" _shard_artifacts 2
-	printf '1..1\n' >"$TAP_DIR/t-shard-0/bats-output.tap"
-	printf '1..1\n' >"$TAP_DIR/t-shard-1/bats-output.tap"
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$TAP_DIR" \
-		EXPECTED_SHARDS=2 SHARD_MANIFEST_DIR="$COV_DIR" EXIT_CODE=1 \
-		RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_success
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" \
-		"No test results were recorded before the run stopped (incomplete coverage: shard(s) 0, 1 did not finish (cancelled or timed out; no completion manifest))"
-	run grep -c 'Total' "$GITHUB_STEP_SUMMARY"
-	assert_output "0"
 }
 
 @test "merge-coverage: no run ID or SHA fails closed as a checker usage error (#1531)" {
@@ -1628,35 +1422,9 @@ EOF
 	done
 }
 
-@test "aggregate-results: a crashing completion checker marks the document incomplete (#1531)" {
-	_shard_artifacts 8
-	_broken_shard_checker 1
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$TAP_DIR" \
-		EXPECTED_SHARDS=8 SHARD_MANIFEST_DIR="$COV_DIR" EXIT_CODE=0 \
-		RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_success
-	run jq -c '[.status, .incomplete]' "$BATS_TEST_TMPDIR/results.json"
-	assert_output '["error","incomplete coverage: shard completion check failed (exit 1)"]'
-}
-
 # =============================================================================
 # Bats' own report file (#1539)
 # =============================================================================
-
-# A console TAP polluted the way kcov's 2>&1 xtrace pollutes it: a traced
-# assertion prints captured mock TAP (a fake "not ok 2"), and trace bytes split
-# the real "ok 3" line. Usage: _polluted_console_tap <file>
-_polluted_console_tap() {
-	{
-		echo "1..3"
-		echo "ok 1 alpha"
-		echo "not ok 2 second == *--allow-empty-suite* ]]"
-		echo "ok 2 beta"
-		echo "ok 3api.github.com:443"
-	} >"$1"
-}
 
 # Mock bats >= 1.14 whose --help advertises --report-formatter. It prints the
 # polluted console TAP and writes a clean report.tap into its --output dir.
@@ -1679,64 +1447,6 @@ if [[ -n "\$out" ]]; then
 fi
 EOF
 	chmod +x "${MOCK_BIN}/bats"
-}
-
-@test "aggregate-results: counts a shard's clean bats-report.tap, not its polluted console TAP (#1539)" {
-	local artifacts="$BATS_TEST_TMPDIR/shard-taps"
-	mkdir -p "$artifacts/shell-test-results-shard-0" "$artifacts/shell-test-results-shard-1"
-	_polluted_console_tap "$artifacts/shell-test-results-shard-0/bats-output.tap"
-	printf '1..3\nok 1 alpha\nok 2 beta\nok 3 gamma\n' >"$artifacts/shell-test-results-shard-0/bats-report.tap"
-	printf '1..0\n# shard 1/2: no test files assigned\n' >"$artifacts/shell-test-results-shard-1/bats-output.tap"
-	printf '1..0\n' >"$artifacts/shell-test-results-shard-1/bats-report.tap"
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$artifacts" \
-		EXPECTED_SHARDS=2 EXIT_CODE=0 RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_success
-	refute_output --partial "Expected 2 shard TAP files"
-	run jq -c '[.status, .counts, has("tap_plan"), [.artifacts[].path | split("/") | last]]' \
-		"$BATS_TEST_TMPDIR/results.json"
-	assert_output '["passed",{"passed":3,"failed":0,"skipped":0,"total":3},false,["bats-report.tap","bats-report.tap"]]'
-	grep -qx 'tests-failed=0' "$GITHUB_OUTPUT"
-	grep -qx 'status=passed' "$GITHUB_OUTPUT"
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Total | 3 |"
-	run grep -c 'approximate' "$GITHUB_STEP_SUMMARY"
-	assert_output "0"
-}
-
-@test "aggregate-results: a shard without bats-report.tap falls back to its console TAP (#1539)" {
-	local artifacts="$BATS_TEST_TMPDIR/shard-taps"
-	mkdir -p "$artifacts/shell-test-results-shard-0" "$artifacts/shell-test-results-shard-1"
-	printf '1..2\nok 1 alpha\nok 2 beta\n' >"$artifacts/shell-test-results-shard-0/bats-output.tap"
-	printf '1..2\nok 1 alpha\nok 2 beta\n' >"$artifacts/shell-test-results-shard-0/bats-report.tap"
-	_polluted_console_tap "$artifacts/shell-test-results-shard-1/bats-output.tap"
-
-	run run_coverage STEP=aggregate-results SHARD_ARTIFACTS_DIR="$artifacts" \
-		EXPECTED_SHARDS=2 EXIT_CODE=0 RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-
-	assert_success
-	assert_output --partial "aggregate-tap file=${artifacts}/shell-test-results-shard-0/bats-report.tap total=2"
-	assert_output --partial "aggregate-tap file=${artifacts}/shell-test-results-shard-1/bats-output.tap total=4"
-	# Console counts as before (one leaked failure), labelled approximate.
-	run jq -c '[.counts.total, .counts.failed, .tap_plan]' "$BATS_TEST_TMPDIR/results.json"
-	assert_output '[6,1,{"planned":5,"reported":6}]'
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Total (approximate) | 6 |"
-}
-
-@test "parse-results: counts bats-report.tap when present, else bats-output.tap (#1539)" {
-	_polluted_console_tap "$BATS_TEST_TMPDIR/bats-output.tap"
-	printf '1..3\nok 1 alpha\nok 2 beta\nok 3 gamma\n' >"$BATS_TEST_TMPDIR/bats-report.tap"
-
-	run run_coverage STEP=parse-results EXIT_CODE=0 RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-	assert_success
-	run jq -c '[.status, .counts.total, .counts.failed, .artifacts[0].path]' "$BATS_TEST_TMPDIR/results.json"
-	assert_output '["passed",3,0,"bats-report.tap"]'
-
-	rm "$BATS_TEST_TMPDIR/bats-report.tap"
-	run run_coverage STEP=parse-results EXIT_CODE=0 RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-	assert_success
-	run jq -c '[.counts.total, .counts.failed, .artifacts[0].path]' "$BATS_TEST_TMPDIR/results.json"
-	assert_output '[4,1,"bats-output.tap"]'
 }
 
 @test "run-tests: writes bats-report.tap from bats' report file when bats supports it (#1539)" {
@@ -1928,11 +1638,10 @@ EOF
 	run grep -cE '^ok [0-9]+ .* # in [0-9]+ ms$' "$BATS_TEST_TMPDIR/bats-report.tap"
 	assert_output "2"
 
-	run run_coverage STEP=parse-results EXIT_CODE=1 RESULTS_OUTPUT="$BATS_TEST_TMPDIR/results.json"
-	assert_success
-	run jq -c '[.counts.total, .counts.passed, .counts.failed, .counts.skipped]' \
-		"$BATS_TEST_TMPDIR/results.json"
-	assert_output '[4,2,1,1]'
+	run grep -cE '^not ok ' "$BATS_TEST_TMPDIR/bats-report.tap"
+	assert_output "1"
+	run grep -cE '^ok .* # skip' "$BATS_TEST_TMPDIR/bats-report.tap"
+	assert_output "1"
 
 	run cat "$BATS_TEST_TMPDIR/bats-version.txt"
 	assert_output --regexp '^[0-9]+\.[0-9]+'

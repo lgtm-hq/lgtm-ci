@@ -78,10 +78,12 @@ def test_aggregate_publishes_durations_on_main_only(workflow: str) -> None:
     merge_at, merge = _by_name(steps, "Merge shard BATS durations")
     upload_at, upload = _by_name(steps, "Upload BATS durations")
     warn_at, warn = _by_name(steps, "Warn on failed BATS durations upload")
-    download_at, _download = _by_name(steps, "Finalize shard TAP download")
+    download_at, download = _by_name(steps, "Download shard TAP artifacts")
     recheck_at, _recheck = _by_name(steps, "Recheck harden-runner agent")
 
-    assert_that(_condition(merge)).contains(MAIN_ONLY)
+    assert_that(_condition(download)).contains(MAIN_ONLY)
+    assert_that(download["continue-on-error"]).is_true()
+    assert_that(_condition(merge)).contains("steps.download-taps.outcome == 'success'")
     assert_that(merge["continue-on-error"]).is_true()
     assert_that(merge["run"]).contains('--run-attempt "$GITHUB_RUN_ATTEMPT"')
     assert_that(merge["run"]).does_not_contain("${{")
@@ -160,8 +162,6 @@ def test_one_default_branch_plan_drives_every_leg(workflow: str) -> None:
     assert_that(run["env"]).does_not_contain_key(
         "SNAPSHOT_SHA", "SNAPSHOT_DIR", "SNAPSHOT_REF", "SHARD_STRATEGY"
     )
-    gate = _by_name(jobs["aggregate"]["steps"], "Fail if a coverage shard failed")[1]
-    assert_that(_condition(gate)).contains("needs.test-sharded.result != 'success'")
 
 
 def test_ci_opts_into_duration_with_twelve_shards() -> None:

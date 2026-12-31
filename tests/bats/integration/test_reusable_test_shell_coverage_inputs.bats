@@ -47,16 +47,16 @@ _input_block() {
 @test "reusable-test-shell twins: run and parse coverage steps forward both inputs" {
 	local workflow
 	for workflow in "${WORKFLOWS[@]}"; do
-		# single-job run + parse, and the sharded run: three steps
+		# the single run and the sharded run
 		run grep -c 'COVERAGE_INCLUDE_PATHS: ${{ inputs.coverage-include-path }}' "$workflow"
-		assert_output "3"
+		assert_output "2"
 		run grep -c 'COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}' "$workflow"
-		# and the preview's record of the single job (#2123)
+		# and the record of the single job, the report of the shards and their merge
 		assert_output "5"
 	done
 }
 
-@test "reusable-test-shell twins: every run-coverage and parse-coverage step carries both env vars" {
+@test "reusable-test-shell twins: every run-coverage step carries both env vars" {
 	local workflow
 	for workflow in "${WORKFLOWS[@]}"; do
 		run awk '
@@ -64,7 +64,7 @@ _input_block() {
 				if (step == 1 && !(inc && empty)) bad = 1
 			}
 			/^      - name:/ { check(); step = 0; inc = 0; empty = 0 }
-			/^          STEP: (run|parse)-coverage$/ { step = 1 }
+			/^          STEP: run-coverage$/ { step = 1 }
 			/COVERAGE_INCLUDE_PATHS: \$\{\{ inputs.coverage-include-path \}\}/ { inc = 1 }
 			/COVERAGE_ON_EMPTY: \$\{\{ inputs.coverage-on-empty \}\}/ { empty = 1 }
 			END { check(); exit bad }

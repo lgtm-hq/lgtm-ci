@@ -89,6 +89,13 @@ on:
         required: false
         type: boolean
         default: false
+      flaky-tests:
+        description: >-
+          What a test that failed and passed on a retry means for the result: pass (default: the
+          run stays green and the report names each one) or fail (the run is red)
+        required: false
+        type: string
+        default: pass
       test-filter:
         description: "Filter tests by name pattern"
         required: false
@@ -150,7 +157,7 @@ on:
         default: "shell-test-results"
       artifact-prefix:
         description: >-
-          Namespace for this call's artifacts (<prefix>-results,
+          Namespace for this call's artifacts (<prefix>-results-<id>-tests,
           <prefix>-test-results, <prefix>-coverage, and the sharded
           <prefix>-test-results-<comment-marker>-shard-N /
           <prefix>-coverage-<comment-marker>-shard-N, plus
@@ -336,17 +343,17 @@ jobs:
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
-      tests-passed: ${{ steps.results.outputs.tests-passed }}
-      tests-failed: ${{ steps.results.outputs.tests-failed }}
-      tests-total: ${{ steps.results.outputs.tests-total }}
-      tests-xfailed: ${{ steps.results.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.results.outputs.tests-xpassed }}
-      coverage-percent: ${{ steps.coverage.outputs.coverage-percent }}
+      call-id: ${{ job.check_run_id }}
+      tests-passed: ${{ steps.test-record.outputs.tests-passed }}
+      tests-failed: ${{ steps.test-record.outputs.tests-failed }}
+      tests-total: ${{ steps.test-record.outputs.tests-total }}
+      tests-xfailed: ${{ steps.test-record.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.test-record.outputs.tests-xpassed }}
+      coverage-percent: ${{ steps.test-record.outputs.coverage-percent }}
       # yamllint disable-line rule:line-length
       passed: >-
-        ${{ (steps.test.outcome == 'success' || steps.coverage-run.outcome == 'success')
-        && steps.results.outputs.tests-ran == 'true' }}
+        ${{ steps.test-record.outputs.passed == 'true'
+        && steps.test-record.outputs.tests-total != '0' }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -937,10 +944,8 @@ jobs:
           path: ${{ steps.kcov-cache-key.outputs.stage-dir }}
           key: ${{ steps.kcov-cache-key.outputs.cache-key }}
       - name: Note when the tests begin
-        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        # A file from before this moment is left over and never read (#2123).
         id: tests-start
-        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
-        continue-on-error: true
         timeout-minutes: 1
         shell: bash
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
@@ -973,73 +978,8 @@ jobs:
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
           BATS_DURATIONS_FILE: .github/${{ inputs.artifact-prefix }}-bats-durations.json
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh"
-      # TAP -> results/bats/default/results.json (results.v1, #1080); every
-      # tests-* output is read back from it.
-      - name: Parse test results
-        id: results
-        if: always() && steps.server-stop.outcome != 'failure'
-        shell: bash
-        working-directory: ${{ inputs.working-directory }}
-        env:
-          STEP: parse-results
-          EXIT_CODE: ${{ steps.test.outputs.exit-code || steps.coverage-run.outputs.exit-code }}
-          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
-        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh"
-      - name: Parse coverage results
-        id: coverage
-        if: inputs.coverage && always() && steps.server-stop.outcome != 'failure'
-        shell: bash
-        working-directory: ${{ inputs.working-directory }}
-        env:
-          STEP: parse-coverage
-          COVERAGE_DIR: coverage-report
-          COVERAGE_INCLUDE_PATHS: ${{ inputs.coverage-include-path }}
-          COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
-        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh"
-      # kcov is parsed after the TAP, so the coverage joins the document here;
-      # a non-numeric percent (N/A) leaves the document without coverage.
-      - name: Attach coverage to results
-        if: inputs.coverage && always() && steps.results.outcome == 'success'
-        shell: bash
-        working-directory: ${{ inputs.working-directory }}
-        env:
-          RESULTS_FILE: ${{ steps.results.outputs.results-json }}
-          COVERAGE_LINES: ${{ steps.coverage.outputs.coverage-percent }}
-        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/results-update.sh"
-      - name: Check coverage threshold
-        id: coverage-gate
-        if: inputs.coverage && inputs.coverage-threshold > 0
-        shell: bash
-        env:
-          STEP: check-threshold
-          COVERAGE_PERCENT: ${{ steps.coverage.outputs.coverage-percent }}
-          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh
-      # A failed threshold must reach the document before it is uploaded, or
-      # the artifact would carry a false "passed".
-      - name: Record gate verdict in results
-        if: always() && steps.coverage-gate.outcome == 'failure'
-        shell: bash
-        working-directory: ${{ inputs.working-directory }}
-        env:
-          RESULTS_FILE: ${{ steps.results.outputs.results-json }}
-          STATUS: failed
-        run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/results-update.sh"
-      # The results.v1 document the summary comment and required-check
-      # verdicts read (#1080); same name on the sharded path, where the
-      # aggregate job uploads it instead (the two paths never run in one call).
-      - name: Upload results
-        if: always() && steps.artifact-prefix.outcome == 'success' && steps.results.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.artifact-prefix }}-results
-          path: ${{ inputs.working-directory }}/results/bats/default/results.json
-          retention-days: 7
-          if-no-files-found: error
-          overwrite: true
-      # Debug convenience only: nothing downloads the TAP output (the summary
-      # comment reads results.json), and the bats run plus the coverage
-      # threshold step above own the job verdict.
+      # Debug convenience only: nothing downloads the TAP output. The test record
+      # below has the results and the verdict of this job (#2123).
       - name: Upload test results
         id: upload-results
         if: always() && steps.artifact-prefix.outcome == 'success'
@@ -1091,20 +1031,17 @@ jobs:
         run: |
           echo "::warning::Coverage report upload failed; the test result is unaffected."
       - name: Write test record
-        # Preview of the new report (#2123): nothing below reads it, and a mistake
-        # in it never changes the result of this job.
+        # The record (results.v2, #2123) is what the outputs, the gate, the page of
+        # the run and the comment are made of.
         id: test-record
-        if: >-
-          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
-          && steps.egress.outcome == 'success'
-        continue-on-error: true
+        if: always() && steps.egress.outcome == 'success'
         timeout-minutes: 5
         shell: bash
         env:
           REPORT_CALL: ${{ inputs.artifact-prefix }}
           REPORT_CALL_ID: ${{ job.check_run_id }}
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          COMMENT_TITLE: ${{ inputs.job-name }}
           RESULTS_RUNNER: run-bats-tests
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
           TOOL: bats
@@ -1114,6 +1051,7 @@ jobs:
           TESTS_FILES: >-
             ${{ inputs.working-directory }}/bats-report.tap
             || ${{ inputs.working-directory }}/bats-output.tap
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
           EXIT_CODE: ${{ steps.test.outputs.exit-code || steps.coverage-run.outputs.exit-code }}
           # As for the completion manifest (#1531): kcov did not come to its end.
           INTERRUPTED: >-
@@ -1130,14 +1068,10 @@ jobs:
             tests | Run BATS tests | ${{ steps.test.outcome }}
             tests | Run BATS tests with coverage | ${{ steps.coverage-run.outcome }}
           COVERAGE: ${{ inputs.coverage }}
-          # kcov's report of the whole run, else the one of its only part.
+          # kcov's report of the whole run. One of a part never stands for it (#1720).
           COVERAGE_FILES: >-
             ${{ inputs.working-directory }}/coverage-report/cov.xml
-            || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cov.xml
             || ${{ inputs.working-directory }}/coverage-report/cobertura.xml
-            || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cobertura.xml
-            || ${{ inputs.working-directory }}/coverage-report/*/cov.xml
-            || ${{ inputs.working-directory }}/coverage-report/*/cobertura.xml
           COVERAGE_TOOL: kcov
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
@@ -1146,21 +1080,27 @@ jobs:
             | ${{ steps.upload-coverage-report.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
-        if: >-
-          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
-          && steps.test-record.outcome == 'success'
-        continue-on-error: true
+        if: always() && steps.test-record.outcome == 'success'
         timeout-minutes: 5
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # The id of the call keeps two calls apart that share a prefix.
-          name: ${{ inputs.artifact-prefix }}-report-${{ job.check_run_id }}-tests
+          name: ${{ inputs.artifact-prefix }}-results-${{ job.check_run_id }}-tests
           path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           retention-days: 7
           if-no-files-found: error
           # A rerun of this job replaces its own record.
           overwrite: true
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PASSED: ${{ steps.test-record.outputs.passed }}
+          RESULT: ${{ steps.test-record.outputs.result }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -1275,7 +1215,7 @@ jobs:
     outputs:
       server-stop: ${{ steps.server-stop.outputs.stopped }}
       # Tells the records of this call from those of another (#2123).
-      call-id: ${{ vars.LGTM_CI_REPORT_SHADOW == 'true' && job.check_run_id || '' }}
+      call-id: ${{ job.check_run_id }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       plan: ${{ steps.assignment.outputs.plan }}
     env:
@@ -2487,10 +2427,8 @@ jobs:
           path: ${{ steps.kcov-cache-key.outputs.stage-dir }}
           key: ${{ steps.kcov-cache-key.outputs.cache-key }}
       - name: Note when the tests begin
-        # Preview of the new report (#2123), see docs/contract/report-preview.md.
+        # A file from before this moment is left over and never read (#2123).
         id: tests-start
-        if: vars.LGTM_CI_REPORT_SHADOW == 'true'
-        continue-on-error: true
         timeout-minutes: 1
         shell: bash
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
@@ -2618,13 +2556,11 @@ jobs:
         run: |
           echo "::warning::Shard coverage upload failed; aggregate merge may miss this shard."
       - name: Write test record
-        # Preview of the new report (#2123): nothing below reads it, and a mistake
-        # in it never changes the result of this job.
+        # The record (results.v2, #2123) is what the outputs, the gate, the page of
+        # the run and the comment are made of.
+        # A shard is a part: the aggregate job adds them up and judges the whole.
         id: test-record
-        if: >-
-          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
-          && steps.egress.outcome == 'success'
-        continue-on-error: true
+        if: always() && steps.egress.outcome == 'success'
         timeout-minutes: 5
         shell: bash
         env:
@@ -2635,7 +2571,7 @@ jobs:
           MATRIX_JSON: ${{ needs.shard-setup.outputs.matrix }}
           MATRIX_VALUE: ${{ matrix.shard }}
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
-          SUMMARY_OUTPUT: ${{ runner.temp }}/lgtm-ci-record-summary.md
+          COMMENT_TITLE: ${{ inputs.job-name }}
           RESULTS_RUNNER: run-bats-tests
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
           TOOL: bats
@@ -2645,6 +2581,7 @@ jobs:
           TESTS_FILES: >-
             ${{ inputs.working-directory }}/bats-report.tap
             || ${{ inputs.working-directory }}/bats-output.tap
+          FLAKY_TESTS: ${{ inputs.flaky-tests }}
           EXIT_CODE: ${{ steps.coverage-run.outputs.exit-code }}
           # As for the completion manifest (#1531): kcov did not come to its end.
           INTERRUPTED: >-
@@ -2660,14 +2597,11 @@ jobs:
             before-tests | Install kcov for coverage | ${{ steps.install-kcov.outcome }}
             tests | Run BATS tests with coverage | ${{ steps.coverage-run.outcome }}
           COVERAGE: ${{ inputs.coverage }}
-          # kcov's report of the whole run, else the one of its only part.
+          # kcov's report of the whole shard, as the merge below looks for it.
           COVERAGE_FILES: >-
             ${{ inputs.working-directory }}/coverage-report/cov.xml
             || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cov.xml
             || ${{ inputs.working-directory }}/coverage-report/cobertura.xml
-            || ${{ inputs.working-directory }}/coverage-report/kcov-merged/cobertura.xml
-            || ${{ inputs.working-directory }}/coverage-report/*/cov.xml
-            || ${{ inputs.working-directory }}/coverage-report/*/cobertura.xml
           COVERAGE_TOOL: kcov
           # The thresholds are for all shards together: the report judges them.
           ARTIFACTS: >-
@@ -2675,22 +2609,28 @@ jobs:
             | ${{ steps.upload-coverage-report.outputs.artifact-url }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
       - name: Upload test record
-        if: >-
-          always() && vars.LGTM_CI_REPORT_SHADOW == 'true'
-          && steps.test-record.outcome == 'success'
-        continue-on-error: true
+        if: always() && steps.test-record.outcome == 'success'
         timeout-minutes: 5
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # The id of the call keeps two calls apart that share a prefix. A shard's
           # record travels with its coverage file, which the report merges.
-          name: ${{ inputs.artifact-prefix }}-report-${{ needs.shard-setup.outputs.call-id }}-${{ matrix.shard }}
+          name: ${{ inputs.artifact-prefix }}-shard-record-${{ needs.shard-setup.outputs.call-id }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/lgtm-ci-record
           retention-days: 7
           if-no-files-found: error
           # A rerun of this job replaces its own record.
           overwrite: true
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && steps.egress.outcome == 'success'
+        timeout-minutes: 1
+        shell: bash
+        env:
+          PASSED: ${{ steps.test-record.outputs.passed }}
+          RESULT: ${{ steps.test-record.outputs.result }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Dump resource monitor
         if: always()
         continue-on-error: true
@@ -2830,16 +2770,16 @@ jobs:
       actions: read
       contents: read
     outputs:
-      tests-passed: ${{ steps.results.outputs.tests-passed }}
-      tests-failed: ${{ steps.results.outputs.tests-failed }}
-      tests-total: ${{ steps.results.outputs.tests-total }}
-      tests-xfailed: ${{ steps.results.outputs.tests-xfailed }}
-      tests-xpassed: ${{ steps.results.outputs.tests-xpassed }}
-      coverage-percent: ${{ steps.merge.outputs.coverage-percent }}
+      tests-passed: ${{ steps.report.outputs.tests-passed }}
+      tests-failed: ${{ steps.report.outputs.tests-failed }}
+      tests-total: ${{ steps.report.outputs.tests-total }}
+      tests-xfailed: ${{ steps.report.outputs.tests-xfailed }}
+      tests-xpassed: ${{ steps.report.outputs.tests-xpassed }}
+      coverage-percent: ${{ steps.report.outputs.coverage-percent }}
       passed: >-
         ${{ needs.test-sharded.result == 'success'
-        && steps.results.outputs.tests-ran == 'true'
-        && steps.results.outputs.tests-failed == '0' }}
+        && steps.report.outputs.passed == 'true'
+        && steps.report.outputs.tests-total != '0' }}
     env:
       # lgtm-ci-inline:begin tooling-app-flags
       # Generated from scripts/ci/bootstrap/tooling-app-flags.yml by
@@ -3340,27 +3280,6 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      # Bounded availability wait (#803): the listing is eventually consistent,
-      # so a one-shot download can miss a shard whose upload already
-      # succeeded. Listing only — the downloads below stay the fetch path.
-      # Best effort like them: the strict TAP count in run-bats-tests.sh is
-      # still the verdict, so a permanent under-count fails there by shard.
-      - name: Wait for shard TAP artifacts
-        if: always() && steps.server-stop.outcome != 'failure'
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXPECTED_COUNT: ${{ inputs.coverage-shards }}
-          ARTIFACT_PREFIX: ${{ inputs.artifact-prefix }}
-          COMMENT_MARKER: ${{ inputs.comment-marker }}
-          # Listing only. Both waits together get at most 180s of retries
-          # in this ten-minute job, or 20s if a shard failed.
-          DOWNLOAD_DIR: ""
-          WAIT_BUDGET_SECONDS: ${{ needs.test-sharded.result == 'success' && '90' || '10' }}
-        run: >-
-          bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
-          "$EXPECTED_COUNT" "${ARTIFACT_PREFIX}-test-results-${COMMENT_MARKER}-shard-*"
       # Bounded retry (#1562): a transient download error (ECONNRESET on
       # GetSignedArtifactURL, a 5xx) fails one attempt; up to two more run
       # after a short back-off that also empties the download directory, so
@@ -3369,7 +3288,12 @@ jobs:
       # as shards that did not finish.
       - name: Download shard TAP artifacts
         id: download-taps
-        if: always() && steps.server-stop.outcome != 'failure'
+        # Only for the durations of the tests; the results are in the records.
+        if: >-
+          ${{ always() && steps.server-stop.outcome != 'failure'
+          && github.event_name == 'push'
+          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          && !github.event.repository.fork }}
         continue-on-error: true
         # Pinned to SHA for supply chain security
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -3377,57 +3301,6 @@ jobs:
           pattern: ${{ inputs.artifact-prefix }}-test-results-${{ inputs.comment-marker }}-shard-*
           path: ${{ runner.temp }}/shard-taps
           merge-multiple: false
-      - name: Back off before retrying shard TAP download
-        if: always() && steps.download-taps.outcome == 'failure'
-        shell: bash
-        env:
-          DOWNLOAD_DIR: ${{ runner.temp }}/shard-taps
-        run: >-
-          bash .lgtm-ci-tooling/scripts/ci/actions/shard-download.sh
-          reset "$DOWNLOAD_DIR" 15
-      - name: Download shard TAP artifacts (retry 1)
-        id: download-taps-retry-1
-        if: always() && steps.download-taps.outcome == 'failure'
-        continue-on-error: true
-        # Pinned to SHA for supply chain security
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ${{ inputs.artifact-prefix }}-test-results-${{ inputs.comment-marker }}-shard-*
-          path: ${{ runner.temp }}/shard-taps
-          merge-multiple: false
-      - name: Back off before retrying shard TAP download again
-        if: always() && steps.download-taps-retry-1.outcome == 'failure'
-        shell: bash
-        env:
-          DOWNLOAD_DIR: ${{ runner.temp }}/shard-taps
-        run: >-
-          bash .lgtm-ci-tooling/scripts/ci/actions/shard-download.sh
-          reset "$DOWNLOAD_DIR" 45
-      - name: Download shard TAP artifacts (retry 2)
-        id: download-taps-retry-2
-        if: always() && steps.download-taps-retry-1.outcome == 'failure'
-        continue-on-error: true
-        # Pinned to SHA for supply chain security
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ${{ inputs.artifact-prefix }}-test-results-${{ inputs.comment-marker }}-shard-*
-          path: ${{ runner.temp }}/shard-taps
-          merge-multiple: false
-      # One outcome for the three attempts, read by every consumer; a lone
-      # artifact extracted at the root (found by its shard-complete.json,
-      # not by name) moves into its own directory (#1562).
-      - name: Finalize shard TAP download
-        id: download-taps-final
-        if: always() && steps.server-stop.outcome != 'failure'
-        shell: bash
-        env:
-          DOWNLOAD_DIR: ${{ runner.temp }}/shard-taps
-          DOWNLOAD_OUTCOME: ${{ steps.download-taps.outcome }}
-          DOWNLOAD_RETRY_1_OUTCOME: ${{ steps.download-taps-retry-1.outcome }}
-          DOWNLOAD_RETRY_2_OUTCOME: ${{ steps.download-taps-retry-2.outcome }}
-        run: >-
-          bash .lgtm-ci-tooling/scripts/ci/actions/shard-download.sh
-          finalize "$DOWNLOAD_DIR"
       # The coverage artifacts upload after the TAP ones, so a complete TAP
       # listing says nothing about them; wait for them separately so the
       # Cobertura merge and the threshold check see every shard (#803).
@@ -3509,28 +3382,55 @@ jobs:
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/shard-download.sh
           finalize "$DOWNLOAD_DIR"
-      # Shard TAPs -> results/bats/default/results.json (results.v1, #1080);
-      # every tests-* output is read back from it.
-      - name: Aggregate shard TAP results
-        id: results
+      - name: Wait for and download shard records
+        # A record that does not arrive is no reason to stop here: the report names its
+        # shard, and the gate below fails.
+        id: wait
         if: always() && steps.server-stop.outcome != 'failure'
+        continue-on-error: true
         shell: bash
         env:
-          STEP: aggregate-results
-          SHARD_ARTIFACTS_DIR: ${{ runner.temp }}/shard-taps
-          EXPECTED_SHARDS: ${{ inputs.coverage-shards }}
-          # A shard with no shard-complete.json here did not finish, so the
-          # document is marked incomplete instead of a full total (#1531).
-          SHARD_MANIFEST_DIR: ${{ runner.temp }}/shard-coverage
-          # Final download outcomes after the retries (#1562): a failed
-          # download is reported as one, not as shards that did not finish.
-          SHARD_ARTIFACTS_DOWNLOAD_OUTCOME: ${{ steps.download-taps-final.outputs.outcome || 'failure' }}
-          SHARD_ARTIFACTS_PATTERN: ${{ inputs.artifact-prefix }}-test-results-${{ inputs.comment-marker }}-shard-*
-          SHARD_COVERAGE_DOWNLOAD_OUTCOME: ${{ steps.download-coverage-final.outputs.outcome || 'failure' }}
-          SHARD_COVERAGE_PATTERN: ${{ inputs.artifact-prefix }}-coverage-${{ inputs.comment-marker }}-shard-*
-          EXIT_CODE: ${{ needs.test-sharded.result == 'success' && '0' || '1' }}
-          RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_COUNT: ${{ inputs.coverage-shards }}
+          RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-shard-record-${{ needs.shard-setup.outputs.call-id }}-*
+          DOWNLOAD_DIR: ${{ runner.temp }}/shard-records
+          # Only a listed download returning 404 can use the full 300s.
+          # Listings and 5xx stop at 90s, and a failed producer gets 10s.
+          WAIT_BUDGET_SECONDS: ${{ needs.test-sharded.result == 'success' && '300' || '10' }}
+        run: >-
+          bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
+          "$EXPECTED_COUNT" "$RESULTS_PATTERN"
+      - name: Download shard records again
+        if: always() && steps.wait.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-prefix }}-shard-record-${{ needs.shard-setup.outputs.call-id }}-*
+          path: ${{ runner.temp }}/shard-records
+      - name: Add up and report the shards
+        # One record of all shards (#2123): their counts are added, their coverage files
+        # merged, and the whole is judged. The comment is made from it.
+        id: report
+        if: always() && steps.server-stop.outcome != 'failure' && steps.egress.outcome == 'success'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          REPORT_CALL: ${{ inputs.artifact-prefix }}
+          REPORT_CALL_ID: ${{ needs.shard-setup.outputs.call-id }}
+          TOOL: bats
+          SHARDS: "true"
+          MATRIX_KEY: shard
+          MATRIX_JSON: ${{ needs.shard-setup.outputs.matrix }}
+          JOB_RESULT: ${{ needs.test-sharded.result }}
+          RESULTS_DIR: ${{ runner.temp }}/shard-records
+          RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
+          COVERAGE: ${{ inputs.coverage }}
+          COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+          COMMENT_TITLE: ${{ inputs.job-name }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       - name: Merge shard Cobertura reports
         id: merge
         if: always() && steps.server-stop.outcome != 'failure'
@@ -3545,41 +3445,18 @@ jobs:
           MERGED_COVERAGE_FILE: ${{ runner.temp }}/merged-cobertura.xml
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh
-      - name: Attach coverage to results
-        if: always() && steps.results.outcome == 'success' && steps.merge.outcome == 'success'
-        shell: bash
-        env:
-          RESULTS_FILE: ${{ steps.results.outputs.results-json }}
-          COVERAGE_LINES: ${{ steps.merge.outputs.coverage-percent }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/results-update.sh
-      - name: Check coverage threshold
-        id: coverage-gate
-        if: always() && inputs.coverage-threshold > 0 && steps.merge.outcome == 'success'
-        shell: bash
-        env:
-          STEP: check-threshold
-          COVERAGE_PERCENT: ${{ steps.merge.outputs.coverage-percent }}
-          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh
-      # A failed threshold must reach the document before it is uploaded, or
-      # the artifact would carry a false "passed".
-      - name: Record gate verdict in results
-        if: always() && steps.coverage-gate.outcome == 'failure'
-        shell: bash
-        env:
-          RESULTS_FILE: ${{ steps.results.outputs.results-json }}
-          STATUS: failed
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/results-update.sh
-      - name: Upload results
-        if: always() && steps.results.outcome == 'success'
+      - name: Upload test record
+        if: always() && steps.report.outcome == 'success'
+        timeout-minutes: 5
+        # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # Same name the single-job path uploads (#1080); the two paths
-          # never run in one call.
-          name: ${{ inputs.artifact-prefix }}-results
-          path: results/bats/default/results.json
+          # The id of the call keeps two calls apart that share a prefix.
+          name: ${{ inputs.artifact-prefix }}-results-${{ needs.shard-setup.outputs.call-id }}-tests
+          path: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           retention-days: 7
           if-no-files-found: error
+          # A rerun of this job replaces its own record.
           overwrite: true
       - name: Upload merged coverage report
         id: upload-merged-coverage
@@ -3607,11 +3484,7 @@ jobs:
       # script warns and exits 0, and none of these steps can fail the job.
       - name: Merge shard BATS durations
         id: durations
-        if: >-
-          ${{ always() && steps.server-stop.outcome != 'failure'
-          && github.event_name == 'push'
-          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-          && !github.event.repository.fork }}
+        if: always() && steps.download-taps.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
@@ -3651,18 +3524,21 @@ jobs:
         shell: bash
         run: |
           echo "::warning::BATS durations upload failed; the test result is unaffected."
-      - name: Fail if TAP aggregation found no tests
-        if: always() && steps.results.outputs.tests-ran != 'true' && steps.server-stop.outcome != 'failure'
+      - name: Fail if no shard ran a test
+        if: always() && steps.report.outputs.tests-total == '0' && steps.server-stop.outcome != 'failure'
         shell: bash
         run: |
-          echo "::error::Coverage shard TAP aggregation found no tests (lost artifacts or empty shards)."
+          echo "::error::No coverage shard ran a test (lost artifacts or empty shards)."
           exit 1
-      - name: Fail if a coverage shard failed
-        if: always() && needs.test-sharded.result != 'success' && steps.server-stop.outcome != 'failure'
+      - name: Fail on a red test run
+        # The one gate of this job (#2123): it judges the record the report is made of.
+        if: always() && steps.server-stop.outcome != 'failure' && steps.egress.outcome == 'success'
+        timeout-minutes: 1
         shell: bash
-        run: |
-          echo "::error::One or more coverage shards failed; the required check fails instead of skipping."
-          exit 1
+        env:
+          PASSED: ${{ steps.report.outputs.passed }}
+          RESULT: ${{ steps.report.outputs.result }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -3792,44 +3668,24 @@ jobs:
       comment-history: ${{ inputs.comment-history }}
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
-      # The comment is rendered from this call's results.v1 artifact (#1080),
-      # uploaded by whichever path ran.
-      results-artifact-pattern: ${{ format('{0}-results', inputs.artifact-prefix) }}
-      results-expected-count: "1"
-      coverage-enabled: ${{ inputs.coverage }}
-      coverage-threshold: ${{ inputs.coverage-threshold }}
-      # Preview of the new report (#2123); read only with the variable set.
-      # Without an id no job of this call began, so there is nothing to report.
+      # The comment is made from the one record of this call (#2123), written by
+      # whichever path ran. Without an id no job of this call began.
+      results-artifact-pattern: >-
+        ${{ inputs.artifact-prefix }}-results-${{ needs.test.outputs.call-id
+        || needs.shard-setup.outputs.call-id }}-*
       report-call: >-
         ${{ (needs.test.outputs.call-id || needs.shard-setup.outputs.call-id) != ''
         && inputs.artifact-prefix || '' }}
       report-call-id: ${{ needs.test.outputs.call-id || needs.shard-setup.outputs.call-id }}
       report-tool: bats
-      report-shards: ${{ needs.shard-setup.result != 'skipped' }}
-      report-matrix-key: ${{ needs.shard-setup.result != 'skipped' && 'shard' || '' }}
-      report-matrix: ${{ needs.shard-setup.outputs.matrix }}
-      report-coverage-on-empty: ${{ inputs.coverage-on-empty }}
-      report-job-result: >-
-        ${{ needs.shard-setup.result == 'skipped' && needs.test.result
-        || needs.shard-setup.result != 'success' && needs.shard-setup.result
-        || needs.test-sharded.result }}
-      # The producer's own result (#1787). Without shards (shard-setup
-      # skipped) the test job's result. With shards, in order: a failed or
-      # cancelled shard-setup; a failed shard, ahead of a cancelled or skipped
-      # aggregate; a cancelled or never-started shard job, ahead of the
-      # aggregate failure its missing results cause; then the aggregate's
-      # result.
+      # The producer's own result (#1787). Without shards (shard-setup skipped) the
+      # test job's; with them the first of set-up, shards and aggregate that did not
+      # succeed.
       job-result: >-
         ${{ needs.shard-setup.result == 'skipped' && needs.test.result
-        || (needs.shard-setup.result == 'failure' || needs.shard-setup.result == 'cancelled')
-        && needs.shard-setup.result
-        || needs.test-sharded.result == 'failure' && 'failure'
-        || (needs.test-sharded.result == 'cancelled' || needs.test-sharded.result == 'skipped')
-        && needs.test-sharded.result
-        || needs.aggregate.result == 'success' && 'success'
-        || (needs.aggregate.result == 'cancelled' || needs.aggregate.result == 'skipped')
-        && needs.aggregate.result
-        || 'failure' }}
+        || needs.shard-setup.result != 'success' && needs.shard-setup.result
+        || needs.test-sharded.result != 'success' && needs.test-sharded.result
+        || needs.aggregate.result }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
 # lgtm-ci-readonly:omit:end

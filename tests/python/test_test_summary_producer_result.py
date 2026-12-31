@@ -15,7 +15,6 @@ publisher's own steps run in ``test_test_summary_publisher_runs.py``.
 from __future__ import annotations
 
 import re
-from typing import Any
 
 import pytest
 from assertpy import assert_that
@@ -331,16 +330,3 @@ def test_comment_job_depends_on_every_job_it_reads(facade: str) -> None:
     assert_that(listed).described_as(facade).contains(*sorted(read))
 
 
-@pytest.mark.parametrize(
-    ("facade", "test_job"),
-    [
-        ("reusable-test-shell.yml", "test-sharded"),
-    ],
-)
-def test_comment_job_reads_the_test_job_directly(facade: str, test_job: str) -> None:
-    """The test job's result comes from needs:, never through an aggregate output."""
-    job = publisher_job(facade)
-    assert_that(job["needs"]).contains(test_job)
-    job_result: Any = job["with"]["job-result"]
-    assert_that(job_result).contains(f"needs.{test_job}.result == 'failure'")
-    assert_that(job_result).does_not_contain("outputs.test-result")

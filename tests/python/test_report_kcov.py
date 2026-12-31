@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: MIT
+"""What the shell workflow makes of the files kcov leaves (#2123).
+
+The step that runs kcov is a stand-in that leaves files; the steps after it are the
+workflow's own. What each case guards against happened: a report of one part that
+stood for the whole run (#1720), a comment that was read as the report, and numbers
+that are none (#1692).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+
+import publisher_run as base
+import pytest
+import report_scenes as scenes
+from assertpy import assert_that
+from workflow_run import Done, Scene, Stand
+
+REAL = (scenes.RUNNERS / "bats/passed/cobertura.xml").read_text("utf-8")
+SHARD = base.FIXTURES / "coverage/kcov-shards/merged-1-4.xml"
+PAGE = '<td class="covered">99%</td>\n'
+
+
+def _root(covered: int, total: int, rate: str = "") -> str:
+    """Return a kcov report of one file with this many covered lines."""
+    lines = "".join(
+        f'<line number="{number}" hits="{int(number <= covered)}"/>'
+        for number in range(1, total + 1)
+    )
+    rate = rate or f"{covered / total if total else 0:.3f}"
+    return (
+        f'<?xml version="1.0" ?>\n<coverage line-rate="{rate}" branch-rate="1.0" '
+        f'lines-covered="{covered}" lines-valid="{total}" branches-covered="0" '
+        'branches-valid="0" version="1.9"><packages><package name="s"><classes>'
+        f'<class name="a_sh" filename="a.sh" line-rate="{rate}"><lines>{lines}</lines>'
+        "</class></classes></package></packages></coverage>\n"
+    )
+
+
+EMPTY, FULL, LITTLE = _root(0, 0), _root(5, 5), _root(15, 105)
+QUOTED = '<!-- <coverage line-rate="1" lines-covered="0" lines-valid="0"/> -->'
+COMMENT = _root(1, 10).replace("<coverage ", f"{QUOTED}\n<coverage ", 1)
+
+
+def _judge(root: Path, files: Mapping[str, str], **inputs: object) -> Done:
+    """Run the job of the tests, whose kcov left these files."""
+
+    def lay(workspace: Path) -> None:
+        """Leave the results of BATS and the files of kcov."""
+        stand = scenes.ran(scenes.LANGUAGES["shell"], "passed")
+        if stand.does:
+            stand.does(workspace)
+        for name, text in files.items():
+            path = workspace / "coverage-report" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    given = {"test_path": "tests", "coverage": True, "coverage_threshold": 84.0}
+    scene = Scene(root, "reusable-test-shell.yml", **{**given, **inputs})
+    step = Stand(outputs={"exit-code": "0"}, does=lay)
+    done = scene.job("test", {"Run BATS tests with coverage": step})
+    if done is None:
+        raise AssertionError("the workflow skipped its test job")
+    return done
+
+
+@pytest.mark.parametrize(
+    ("text", "percent", "green"),
+    [
+        (REAL, "57.14", False),
+        (_root(84, 100), "84", True),
+        (_root(8399, 10000), "83.99", False),
+        (SHARD.read_text("utf-8"), None, None),
+        (COMMENT, "10", False),
+    ],
+    ids=["real", "met", "almost", "merged shards", "a rate in a comment"],
+)
+def test_the_threshold_judges_the_exact_figure(
+    tmp_path: Path, text: str, percent: str | None, green: bool | None
+) -> None:
+    """83.99% is not 84%, and only the report's own root is read."""
+    done = _judge(tmp_path, {"cov.xml": text})
+    figure = done.outputs["coverage-percent"]
+    if percent is None:
+        assert_that(float(figure)).is_between(0, 100)
+        green = float(figure) >= 84
+    else:
+        assert_that(figure).is_equal_to(percent)
+    assert_that(done.result).is_equal_to("success" if green else "failure")
+
+
+def test_an_old_page_never_overrules_the_report(tmp_path: Path) -> None:
+    """kcov's page is not read at all, so 99% on it changes nothing (#2151)."""
+    done = _judge(tmp_path, {"cov.xml": _root(1, 10), "index.html": PAGE})
+    assert_that(done.outputs["coverage-percent"]).is_equal_to("10")
+    assert_that(done.result).is_equal_to("failure")
+
+
+@pytest.mark.parametrize("policy", ["fail", "not-applicable"])
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"bats.111/cov.xml": FULL, "kcov-merged/cov.xml": LITTLE},
+        {"bats.111/cov.xml": FULL},
+        {"kcov-merged/cobertura.xml": FULL},
+        {"bats.111/cov.xml": FULL, "index.html": PAGE},
+        {},
+    ],
+    ids=["two parts", "one part", "merged part", "a page", "nothing"],
+)
+def test_a_report_of_a_part_never_stands_for_the_run(
+    tmp_path: Path, files: dict[str, str], policy: str
+) -> None:
+    """There is no figure then, and the threshold is not met."""
+    done = _judge(tmp_path, files, coverage_on_empty=policy)
+    assert_that(done.outputs["coverage-percent"]).is_empty()
+    assert_that(done.result).is_equal_to("failure")
+    assert_that(done.page).does_not_contain("100.00%").does_not_contain("99%")
+
+
+@pytest.mark.parametrize(
+    ("policy", "green"), [("fail", False), ("not-applicable", True)]
+)
+def test_no_line_to_measure_follows_the_callers_choice(
+    tmp_path: Path, policy: str, green: bool
+) -> None:
+    """It is no percentage, and never 0% or 100%."""
+    done = _judge(tmp_path, {"cov.xml": EMPTY}, coverage_on_empty=policy)
+    assert_that(done.outputs["coverage-percent"]).is_empty()
+    assert_that(done.result).is_equal_to("success" if green else "failure")
+    assert_that(done.page).does_not_contain("| 0% ").does_not_contain("100%")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _root(1, 1, rate="1..0"),
+        _root(1, 1, rate="nan"),
+        _root(1, 1).replace("</coverage>", ""),
+        _root(1, 10, rate="1"),
+        _root(1, 1).replace('branch-rate="1.0"', 'branch-rate="nan"'),
+        f"<report>{FULL.partition('?>')[2]}</report>",
+        '<coverage line-rate="0" branch-rate="0" lines-valid="0"/>',
+        # The lines of the classes say otherwise (#2151).
+        _root(0, 1).replace('lines-valid="1"', 'lines-valid="0"'),
+        _root(0, 1)
+        .replace('line-rate="0.000" branch', 'line-rate="1" branch')
+        .replace('lines-covered="0"', 'lines-covered="1"'),
+    ],
+    ids=[
+        "rate",
+        "nan",
+        "cut off",
+        "contradiction",
+        "branches",
+        "inside",
+        "half",
+        "hidden lines",
+        "inflated",
+    ],
+)
+def test_a_report_nobody_can_trust_is_red(tmp_path: Path, text: str) -> None:
+    """Whatever a page beside it says, and also without a threshold."""
+    files = {"cov.xml": text, "index.html": PAGE}
+    for number, least in enumerate((84.0, 0.0)):
+        given = {"coverage_threshold": least, "coverage_on_empty": "not-applicable"}
+        done = _judge(tmp_path / str(number), files, **given)
+        assert_that(done.outputs["coverage-percent"]).is_empty()
+        assert_that(done.result).is_equal_to("failure")
+        assert_that(done.page).contains("could not be read")
