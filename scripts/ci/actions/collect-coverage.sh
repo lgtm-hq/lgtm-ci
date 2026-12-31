@@ -235,10 +235,7 @@ merge)
 		existing_files+=("${whole[@]}" "${listed[@]}")
 	done
 
-	if [[ ${#existing_files[@]} -eq 0 ]]; then
-		log_error "No valid coverage files found"
-		exit 1
-	fi
+	[[ ${#existing_files[@]} -gt 0 ]] || die "No valid coverage files found"
 
 	log_info "Merging ${#existing_files[@]} coverage files..."
 
@@ -463,10 +460,7 @@ convert)
 	: "${OUTPUT_FORMAT:=lcov}"
 	: "${OUTPUT_FILE:=}"
 
-	if [[ -z "$INPUT_FILE" ]] || [[ ! -f "$INPUT_FILE" ]]; then
-		log_error "Input file not found: $INPUT_FILE"
-		exit 1
-	fi
+	[[ -f "$INPUT_FILE" ]] || die "Input file not found: $INPUT_FILE"
 
 	# Determine output file if not specified
 	if [[ -z "$OUTPUT_FILE" ]]; then
