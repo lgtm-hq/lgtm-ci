@@ -9,7 +9,6 @@
 ## Guides and examples
 
 - [All checks gate (`reusable-all-checks-gate.yml`)](../guides/all-checks.md)
-- [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
 - [Org ruleset check names](../contract/rulesets.md)
 - [Org ruleset gate (`reusable-required-check.yml`)](../guides/ruleset-gate.md)

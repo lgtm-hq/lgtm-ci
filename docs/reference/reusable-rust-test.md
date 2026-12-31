@@ -16,10 +16,8 @@
 - [Org ruleset check names](../contract/rulesets.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Read-only variants](../guides/read-only.md)
-- [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
 - [Runner pinning](../guides/runners.md)
 - [Rust](../guides/rust.md)
-- [Test summary without results (#1787)](../guides/test-summary.md)
 - [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs

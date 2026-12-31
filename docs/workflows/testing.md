@@ -87,7 +87,7 @@ With `coverage: false` (the default), the PR summary is totals-only — no
 Coverage / Code Coverage sections and no “Unable to retrieve coverage…”
 warning. With `coverage: true`, rich or totals-with-percent comments stay as
 today; a missing report still warns. See workflow-contract.md
-[Comment body selection](../workflow-contract.md#comment-body-selection).
+[What the comment says](../workflow-contract.md#what-the-comment-says).
 
 ### reusable-test-python.yml
 
@@ -114,7 +114,7 @@ default 'json'), `coverage-threshold` (default 0) and the per-metric
 `coverage-threshold-lines`, `-branches`, `-functions` and `-statements`
 (default empty; see [Coverage thresholds](#coverage-thresholds)), `upload-coverage`
 (default false), `artifact-prefix` (default 'python'; artifacts upload as
-`<artifact-prefix>-coverage` and `<artifact-prefix>-results-<version>`, so a
+`<artifact-prefix>-coverage` and `<artifact-prefix>-results-<id>-<version>`, so a
 caller running this workflow twice in one run gives each call its own prefix —
 see [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
 `extras` (uv and poetry), `package-manager` (default 'uv'), `cache-mode` (default
@@ -265,11 +265,10 @@ executed — never inferred from lockfiles, see the
 per-metric `coverage-threshold-lines`, `-branches`, `-functions` and
 `-statements` (default empty; see [Coverage thresholds](#coverage-thresholds)),
 `upload-coverage` (default false), `pre-test-command` (after install, before
-tests), `post-test-command` (right after vitest, before parsing; non-zero
+tests), `post-test-command` (right after vitest; non-zero
 fails the job — the fixture uses it for a clean-tree assertion),
 `artifact-prefix` (default 'node'; every artifact this call uploads is
-`<artifact-prefix>-…`, and `coverage-artifact-name` defaults to
-`<artifact-prefix>-coverage` — see
+`<artifact-prefix>-…` — see
 [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091)),
 plus the Pages coverage HTML inputs (see
 [reusable-workflows.md](../reusable-workflows.md#pages-coverage-html-inputs-reusable-test-node)).
@@ -296,8 +295,9 @@ coverage.
 `job-name` (default `Node.js Tests`), `node-version`, `node-versions`,
 `package-manager`, [`cache-mode`](../workflow-contract.md#node-test-cache-mode),
 `pre-test-command`, `artifact-prefix` (default
-'node_custom', so its `<artifact-prefix>-coverage` payload never collides with
-the Vitest workflow's `node-coverage`), and the same Pages coverage HTML
+'node_custom', so its artifacts never collide with those of the Vitest
+workflow), `test-report-path`, `test-report-format` and `test-tool` (the result file your
+command writes; without it the report has no counts), and the same Pages coverage HTML
 inputs as the Vitest workflow.
 
 **Outputs:** `passed`, `pages-coverage-artifact-name`,
@@ -1122,8 +1122,8 @@ single instrumented `llvm-cov nextest` run). `reusable-test-rust-build.yml`
 is a low-noise build-only alternative safe to run without PR context. See
 [rust-testing.md](../rust-testing.md) and
 [reusable-workflows.md](../reusable-workflows.md#rust). `reusable-rust-test.yml`
-takes `artifact-prefix` (default `rust`; `<artifact-prefix>-coverage-lcov`,
-`<artifact-prefix>-results-<toolchain>`) like the other language test
+takes `artifact-prefix` (default `rust`;
+`<artifact-prefix>-results-<id>-<toolchain>`) like the other language test
 reusables — see
 [Calling a language test reusable twice in one run](../reusable-workflows.md#calling-a-language-test-reusable-twice-in-one-run-1091).
 
@@ -1231,13 +1231,24 @@ report keeps the input format), `threshold` (default 0) and the per-metric
 `threshold-statements` (default empty; see
 [Coverage thresholds](#coverage-thresholds)), `generate-badge` (default true).
 
+The workflow downloads every artifact of the run named `*-coverage` into the folder
+`coverage-artifacts`. It never adds up a part (#2123): an entry of `coverage-files` that finds no file
+is red, and so are two artifacts with different files of one name, because one would replace the other.
+Without `coverage-files` it looks in that folder alone, and it cannot know which artifacts there
+should be, so name them where one can be missing.
+
+Two packages with a `src/index.js` each are two files only when their reports name them from the
+workspace. LCOV and coverage.py's JSON hold a name and no folder, so call this workflow once for each
+package, or let the tool write its names from the workspace. The shards of one call share their
+folder and need nothing.
+
 Since #1078 the merged report is never converted unless `output-format`
 asks for it, so an LCOV producer stays LCOV through merge, threshold and the
 PR comment. Asking for a format no converter implements (for example LCOV to
 JSON) fails the job with `unsupported coverage conversion: <src> -> <dst>`
 (exit 2) instead of producing an empty report. Line-only LCOV (no `BRF`/`FNF`
-records) is a first-class input: branch and function coverage render as `n/a`
-rather than `0%`, and their thresholds in the PR comment are skipped. The
+records) is a first-class input: branch and function coverage are not measured,
+never `0%`, and a threshold on them is not met. The
 merged file is `merged-coverage.json`, `.lcov` or `.xml` by format; the
 `coverage-report` artifact name is unchanged.
 

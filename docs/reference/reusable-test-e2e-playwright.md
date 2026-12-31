@@ -16,8 +16,6 @@
 - [Playwright E2E (`reusable-test-e2e-playwright`)](../contract/playwright.md)
 - [Playwright package mirrors and update records](../contract/apt.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
-- [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
-- [Test summary without results (#1787)](../guides/test-summary.md)
 - [Tests](../guides/testing.md)
 - [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 

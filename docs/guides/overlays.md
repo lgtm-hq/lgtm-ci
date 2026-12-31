@@ -46,7 +46,7 @@ The custom variant keeps its own API: the required `test-command` input,
 `node-coverage-report`, the `passed`, `pages-coverage-artifact-name` and
 `pages-coverage-uploaded` outputs, the `contents: read` +
 `pull-requests: write` union (no `actions: read`: its aggregate reads the
-matrix result, not results.v1 artifacts) and the check names listed in the
+matrix result and downloads the test records) and the check names listed in the
 catalog. Its jobs stay inline rather than calling the facade, which would
 add a check-name segment and the `actions: read` scope its callers do not
 grant.

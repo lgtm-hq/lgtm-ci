@@ -10,7 +10,6 @@
 
 - [Artifact names](../guides/artifacts.md)
 - [Calling a reusable workflow](../guides/callers.md)
-- [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
 - [External verification](../contract/external-verification.md)
 - [Merge queue (`merge_group`)](../contract/merge-queue.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
@@ -18,8 +17,6 @@
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Publishing split (#770)](../guides/publishing.md)
 - [Push (publish to registry)](../guides/docker.md)
-- [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
-- [Test summary without results (#1787)](../guides/test-summary.md)
 - [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs

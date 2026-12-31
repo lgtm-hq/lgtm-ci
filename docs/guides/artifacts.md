@@ -25,8 +25,6 @@ disambiguate further:
 | ---------------------------------- | --------------------------- | ---------------------------- |
 | `reusable-link-check.yml`          | `link-report-artifact-name` | `lychee-report`              |
 | `reusable-site-quality.yml`        | `link-report-artifact-name` | `site-lychee-report`         |
-| `reusable-test-node.yml`           | `coverage-artifact-name`    | `<artifact-prefix>-coverage` |
-| `reusable-test-node-custom.yml`    | `coverage-artifact-name`    | `<artifact-prefix>-coverage` |
 | `reusable-test-e2e-playwright.yml` | `report-artifact-name`      | `playwright-report-<run_id>` |
 | `reusable-test-e2e.yml`            | `report-artifact-name`      | `e2e-report-<run_id>`        |
 | `reusable-coverage.yml`            | `coverage-artifact-name`    | `coverage-report`            |
@@ -55,13 +53,13 @@ from #803 and the summary-comment handoff are built from it:
 
 <!-- markdownlint-disable MD013 -->
 
-| Workflow                        | Default prefix | Artifacts (`<p>` = prefix)                                                                          |
-| ------------------------------- | -------------- | --------------------------------------------------------------------------------------------------- |
-| `reusable-test-python.yml`      | `python`       | `<p>-coverage`, `<p>-results-<version>`                                                             |
-| `reusable-test-node.yml`        | `node`         | `<p>-coverage`, `<p>-coverage-<version>`, `<p>-results-<version>`, `<p>-build-<version>`            |
-| `reusable-test-node-custom.yml` | `node_custom`  | `<p>-coverage`                                                                                      |
-| `reusable-rust-test.yml`        | `rust`         | `<p>-coverage-lcov`, `<p>-results-<toolchain>`                                                      |
-| `reusable-test-shell.yml`       | `shell`        | `<p>-test-results`, `<p>-coverage`; sharded: `<p>-{test-results,coverage}-<comment-marker>-shard-N` |
+| Workflow                        | Default prefix | Artifacts (`<p>` = prefix)                                                                                                    |
+| ------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `reusable-test-python.yml`      | `python`       | `<p>-coverage`, `<p>-results-<id>-<version>`                                                                                  |
+| `reusable-test-node.yml`        | `node`         | `<p>-coverage-<version>`, `<p>-results-<id>-<version>`, `<p>-build-<version>`                                                 |
+| `reusable-test-node-custom.yml` | `node_custom`  | `<p>-results-<id>-<version>`                                                                                                  |
+| `reusable-rust-test.yml`        | `rust`         | `<p>-results-<id>-<toolchain>`                                                                                                |
+| `reusable-test-shell.yml`       | `shell`        | `<p>-results-<id>-tests`, `<p>-test-results`, `<p>-coverage`; sharded: `<p>-{test-results,coverage}-<comment-marker>-shard-N` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -97,13 +95,11 @@ jobs:
       working-directory: worker
       coverage: true
       upload-coverage: true
-      artifact-prefix: worker # worker-coverage, worker-results-3.12
+      artifact-prefix: worker # worker-coverage, worker-results-<id>-3.12
 ```
 
-The Node variants keep `coverage-artifact-name` as an escape hatch for a name
-outside the scheme; empty (the default) resolves to `<artifact-prefix>-coverage`
-at both the upload and the summary publisher, so an explicitly empty value no
-longer suppresses the rich coverage comment (use `coverage: false` for that).
+`<id>` is a number GitHub gives to one job of the call, so the test records of two calls never replace
+each other ([where they are](../contract/results-v2.md#where-it-is)).
 Two calls that both keep the default prefix
 still share names: isolation is only as good as the prefixes the caller
 passes. `pages-coverage-artifact-name`

@@ -17,7 +17,7 @@ their toolchain actions directly and take a required `package-manager`
 `install-playwright-browsers` sets up nothing: it installs Playwright's
 browsers through the launcher you pass, for example `pipenv run playwright`.
 `pytest-results` sets up nothing either: it turns the pytest JSON report your
-own job wrote into a results.v1 document.
+own job wrote into a test record.
 
 ## detect-changes
 
@@ -169,12 +169,11 @@ own is read instead. The one case it cannot see is a plugin of yours that adds
 
 ## pytest-results
 
-Turn a pytest JSON report that your own job wrote into a validated
-[results.v1](../../schemas/results.v1.json) document, for a project that
+Turn a pytest JSON report that your own job wrote into
+[a test record](../contract/results-v2.md), for a project that
 cannot use `run-pytest` or `reusable-test-python.yml`, such as one with
 services that must start before pytest (#1834). It sets up no Python,
-installs nothing and runs no test; the document is written by the same parse
-step as `run-pytest`'s.
+installs nothing and runs no test. The report also goes on the page of the run.
 
 ```yaml
 - name: Run pytest
@@ -204,10 +203,10 @@ Leave `continue-on-error` off the pytest step, and have your test script exit
 with pytest's own exit code after it writes the `exit-code` output (as
 [`scripts/examples/pytest-pipenv.sh`](../../scripts/examples/pytest-pipenv.sh)
 does). Failing tests then fail the job, the steps above still write and
-upload the document, and the publisher's `job-result` is the real result.
+upload the record, and the publisher's `job-result` is the real result.
 
-**Outputs:** `results-json` (workspace-relative path of the document,
-`results/pytest/<matrix-value or default>/results.json`), `status`,
+**Outputs:** `results-json` (workspace-relative path of the record,
+`results/pytest/<matrix-value or default>/results.v2.json`), `status`,
 `tests-passed`, `tests-failed`, `tests-skipped`, `tests-total`,
 `tests-xfailed`, `tests-xpassed`, `coverage-percent`.
 
@@ -216,14 +215,11 @@ upload the document, and the publisher's `job-result` is the real result.
 - a missing report, or one that is not exactly one pytest-json-report
   document: no `summary` object, no summary `total`, counts that are not
   whole numbers, or a `total` that is not the sum of the outcome counts
-  (or of the `tests` listed). A run of no tests (`{"total": 0, ...}`) and
-  deselected tests are fine. An outcome a plugin adds, such as
-  pytest-rerunfailures' `rerun`, fails, because the document has no count
-  for it;
+  (or of the `tests` listed). A run of no tests (`{"total": 0, ...}`),
+  deselected tests and retries of pytest-rerunfailures are fine;
 - a `junit` file that is missing or that the JUnit reader cannot read whole,
   checked on every run, not only when expected failures need its reasons;
-- a `coverage` file that is missing, is not coverage.py JSON, Cobertura XML
-  or LCOV, or holds a metric that is not a percentage;
+- a `coverage` file that is missing or cannot be read;
 - a `report`, `junit` or `coverage` path with a line break in it;
 - an `exit-code` outside 0 to 255 or with leading zeros (`00`), or an unsafe
   `matrix-value`;
@@ -237,23 +233,14 @@ upload the document, and the publisher's `job-result` is the real result.
 **Exit code and collection errors.** pytest reports a collection error with
 exit code 2 (1 with `--continue-on-collection-errors`), a collector whose
 outcome is `failed`, and counts that hold no failure: zero tests, or only the
-tests that did run. So the status cannot come from the counts alone. When
-`exit-code` is given, it is recorded except for 5, which leaves an empty
-run as `no-tests`. When it is empty, the report's own
-`exitcode` is recorded unless it is 0 or 5, and any other value records the
-run as `failed`. `exitcode` 5 (pytest collected no test) leaves a run of no
-tests as `no-tests`; a report without `exitcode`, such as a hand-written
-summary, keeps its status from the counts. No count is added for a
-collection error: the document of a run that collected nothing reads
-`failed` with zero tests. After the parse step the action also fails if a
-report that records a failed collector or a failing `exitcode` was written
-with any status other than `failed`.
+tests that did run. So the status cannot come from the counts alone. `exit-code`
+is recorded, or without it the report's own `exitcode`. Exit code 5 (pytest collected
+no test) leaves a run of no tests as `no-tests`. A collection error is listed as an
+error outside a test, and no count is added for it.
 
-A valid report of a failing run does not fail the action: the document records status `failed` and
+A valid report of a failing run does not fail the action: the record has status `failed` and
 the action succeeds, so the job can still publish it; the failed pytest step
-fails the job. `run-pytest` and the Python reusable
-keep their behavior: their parse step warns about a missing report and
-records the run as `error`.
+fails the job.
 
 **Publishing.** The action uploads nothing. Upload `results-json` and call
 `reusable-publish-test-summary.yml` from a job that needs the test job, with
@@ -273,29 +260,26 @@ test-summary:
   with:
     test-suite-name: Python Tests
     results-artifact-pattern: pytest-results
-    results-expected-count: "1"
     job-result: ${{ needs.test.result }}
 ```
 
 With the conditions above, the comment shows:
 
-| The test job                                 | Artifact | Comment                                  |
-| -------------------------------------------- | -------- | ---------------------------------------- |
-| passed                                       | uploaded | `PASSED` with the counts                 |
-| failed tests with a valid report             | uploaded | `FAILED` with the counts                 |
-| failed before pytest ran (install, services) | none     | `FAILED`, results unavailable, no counts |
-| wrote no report, or one the action refuses   | none     | `FAILED`, results unavailable, no counts |
+| The test job                                 | Artifact | Comment                                 |
+| -------------------------------------------- | -------- | --------------------------------------- |
+| passed                                       | uploaded | green, with the counts                  |
+| failed tests with a valid report             | uploaded | red, with the counts and what failed    |
+| failed before pytest ran (install, services) | none     | the job failed, there is no test report |
+| wrote no report, or one the action refuses   | none     | the job failed, there is no test report |
 
-A job that succeeded without uploading the document fails the publisher,
-naming the artifact pattern. A whole job:
+A job that succeeded without uploading the record fails the publisher. A whole job:
 [examples/pytest-pipenv.yml](../../examples/pytest-pipenv.yml).
 
 Like `prepare-pypi-upload`, it copies `.github/actions`, `scripts` and
 `schemas` of its own repository into `.lgtm-ci-tooling` in the workspace,
 replacing a directory already there
 ([the workflow contract](../workflow-contract.md#composite-actions-calling-sibling-lgtm-ci-actions)).
-It reads the report with `bash` and `jq`; a `junit` file or Cobertura XML
-coverage is read with the runner's `python3`.
+It reads every file with the runner's `python3` (3.10 or newer).
 
 ## run-vitest
 
@@ -521,15 +505,13 @@ own subdirectory of `input-dir`: every shard writes the same
 
 With `expected-matrix`, the merge fails with an `::error::` unless every
 `<artifact-prefix>-<suite>-<browser>-<shard>` directory holds exactly one
-results file, that file is a Playwright JSON report (a `suites` array, and
-`stats.expected`, `unexpected`, `skipped` and `flaky` as non-negative integers
-whose sum equals the tests in `suites`; an empty, truncated or inconsistent
-file fails, a consistent zero-test report passes), and no results file sits
+results file, that file is a Playwright JSON report, and no results file sits
 elsewhere (`playwright-report/` directories and a previous
 `merged-results.json` are ignored). The check runs before the
 merge path is chosen, and the merge is then the JSON merge of exactly those
 reports: blob zips are ignored with a `::warning::`. Without `expected-matrix`
-the check is skipped with a `::warning::`, so existing callers keep working.
+the check is skipped with a `::warning::`. Either way a report that is truncated or contradicts its
+own statistics fails the action, and the page of the run names it.
 
 Pass the shard job's result as `test-result` when the merge runs under
 `if: always()`. When it is not `success`, a leg that died before Playwright
@@ -543,4 +525,4 @@ invalid `expected-matrix` and a totals mismatch stay `::error::` either way.
 `total-skipped`, `total-xfailed`, `shard-counts` (JSON array of per-report
 `passed`, `failed`, `skipped` and `xfailed`; empty after a blob merge). A
 `test.fail()` test that failed as declared is counted in `total-xfailed`, not
-`total-passed` (#1702), as in `run-playwright` and the results document.
+`total-passed` (#1702). A test that passed on a retry is counted in `total-passed`.

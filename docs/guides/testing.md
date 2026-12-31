@@ -104,103 +104,24 @@ error names the file (#1720). The checks:
   a file counted once;
 - no namespace prefix on any element or attribute.
 
-`reusable-publish-test-summary.yml` is the shared internal workflow used by
-language test reusables to publish test summaries (rich coverage table when
-coverage was collected, otherwise test pass/fail totals). Artifact-based comments
-use `reusable-publish-artifact-report.yml`.
+`reusable-publish-test-summary.yml` posts the one comment of a test or coverage workflow.
+Artifact-based comments use `reusable-publish-artifact-report.yml`.
 
-The totals table comes from the `results.v1` documents named by
-`results-artifact-pattern`, from the JUnit XML reports named by
-`junit-artifact` (#1686: the workflow counts every test case itself, see
-[junit-artifact.md](../junit-artifact.md); setting both inputs fails the job),
-or, for a direct caller without either, from the count inputs `tests-passed`, `tests-failed`, `tests-total`,
-`tests-skipped`, `tests-xfailed` and `tests-xpassed` (the last three strings,
-default empty, read as 0).
+The comment is made from [the test records](../contract/results-v2.md) that
+`results-artifact-pattern` names. A caller with tests that ran elsewhere gives JUnit XML with
+`junit-artifact` ([junit-artifact.md](../junit-artifact.md)), or the numbers `tests-passed`,
+`tests-failed` and so on. What it says, and what it says when results are missing:
+[What the comment says](../contract/test-summaries.md#what-the-comment-says) and
+[Test summary without results](test-summary.md).
 
-The layout is verdict first (#1831; every caller's comment changed with it,
-there is no switch back). The results heading states the verdict over the
-tests that ran, `passed + failed`: `85 of 85 run passed (100%)` (the
-percentage rounded down), `3 of 88 run failed`, or `No tests ran` when that
-is 0. Without counts it says why instead: `Test results unavailable`,
-`Test counts unreadable`, `Test results incomplete` or
-`Test counts unavailable`, and no table follows.
-
-The table lists the outcomes first, without emoji, and ends with **Total**,
-the sum of the rows above it (#1684, #1685, #1831):
-
-- **Passed**, **Failed** and **Skipped** always show: `tests-passed`,
-  `tests-failed` and `tests-skipped`, or the document's counts.
-- **Expected failures** appears when `tests-xfailed` (or `counts.xfailed`)
-  is above 0: tests marked to fail that failed.
-- **Unexpected passes** follows when `tests-xpassed` (or `counts.xpassed`) is
-  above 0, with one ⚠️ line under the table: `If it passes consistently,
-remove its marker` (`If one passes consistently, ...` for several). When
-  the document names them (`unexpected_passes`, written by the pytest
-  parser from v0.124.0, #1831), the test ids follow as a list, sanitised,
-  at most 50 and at most 10,000 bytes, the rest as `- and N more`. A test
-  that passed on several matrix legs is listed once, and a leg whose report
-  only counts them names none; a line under the list gives how many are
-  counted but not listed.
-  Without the list (simple inputs, JUnit, other parsers) the line gives the
-  count only. A strict unexpected pass is reported by pytest as failed and
-  stays under Failed.
-- **Other** appears next only when the total is larger than
-  `passed + failed + skipped + xfailed + xpassed`, and shows the difference:
-  tests the report counts in its total in none of those rows, for example
-  skipped tests of a direct caller that passes no `tests-skipped`, or
-  pytest's expected failures from a document written before #1685. There is
-  no row when the difference is 0 or negative. pytest errors are not in it:
-  the pytest parser counts them as failed, as the JUnit parser does for
-  `<error>`.
-- **Total** is the caller's total (`tests-total` or `counts.total`) when the
-  rows fit in it, which they do for every parser. A total smaller than the
-  rows, such as `passed + failed` with `tests-total-excludes-skipped: true`,
-  is not shown: Total is then the sum of the rows, skipped included.
-
-The status line and the verdict do not change with expected failures or
-unexpected passes: a run with `failed = 0` stays ✅ PASSED.
-
-When the document has an `expected_failures` list (pytest and JUnit fill
-it), a collapsed block follows the table. Its summary line gives the totals,
-for example `Expected failures: 38 tests, 3 reasons` (`in the 50 listed`
-when the document left some out). The tests are grouped by exact reason,
-the largest group first (ties in report order) with its size, `- **known
-bug** (12)`, or `*No reason given*`; under each reason, one line per file
-(the id up to its first `::`, in report order) lists the test names. The
-directory prefix every file shares is dropped (`tests/unit/`), and so is a
-parametrize id (`[py3.12]`) that two or more listed tests all end with. An
-id without `::` is listed under its reason as is. File, test name and reason
-all go through the comment sanitiser
-([comment-sanitize.md](../comment-sanitize.md)), names as code and reasons as
-text, so a reason cannot mention anyone, link, or inject markup. The comment
-shows at most 50 tests and at most 200 characters of each file, name and
-reason (the document keeps 500). Sanitising expands text (`<` becomes
-`&lt;`), and the comment must stay well within GitHub's limit (262,144
-bytes; an oversized comment is replaced by a notice and fails the step), so
-tests stop once the block would pass 20,000 bytes, measured after
-sanitising (#1702). A last line says `and N more` for every entry not shown.
-The table, status and footer are never cut: with the largest list and a
-2,000-character suite name the whole comment stays near 40,000 bytes. A
-matrix aggregate lists the same test (same id and reason) from several legs
-once; when that leaves fewer entries than the Expected failures count, a line
-says so. The direct-caller inputs carry counts only, no list; a
-`RESULTS_EXPECTED_FAILURES_FILE` in the environment is ignored on that path.
-
-The run-history totals line follows the table, for example
-`229 passed, 0 failed, 13 skipped, 13 expected failures`; unexpected passes
-add `, N unexpected passes` and anything left `, N other`.
-
-`tests-skipped`, `tests-xfailed` and `tests-xpassed` accept digits only. Any
-other value (a sign, decimal point, space, exponent or hex prefix) is ignored
-with a warning that names the input but not the value, and the tests it would
-have covered show under Other. When `tests-xfailed` and `tests-xpassed` add up
-to more than `tests-total` leaves after passed, failed and skipped, both are
-ignored with one warning naming the two inputs (#1702): rows that cannot add
-up to the total are not shown, and the rest of the total shows as Other.
-Leading zeros in any count are dropped (`08` reads as 8). The other counts
-must be plain whole numbers of at most nine digits; anything else is
-unreadable (#1676): the comment names the field, shows no totals, and its
-status is `NO COUNTS`, never a pass.
+- The total is the sum of all outcomes, skipped tests included. A total that is larger than the other
+  numbers of a caller shows the rest as another outcome; a smaller one fails the job.
+- An expected failure and an unexpected pass have a column of their own and are neither passed nor
+  failed. A strict unexpected pass is a failure, as pytest reports it.
+- A test that passed on a retry has passed, and the report names it. `flaky-tests: fail` makes the run
+  red for it.
+- Every text of the tested project passes through the [sanitiser](../comment-sanitize.md), so no test
+  name can link, mention anyone or add markup.
 
 Quality lint-only checks use `reusable-quality-lint.yml`; PR lint summaries use
 `reusable-publish-quality-summary.yml` (called directly by the caller workflow).

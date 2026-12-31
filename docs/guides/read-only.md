@@ -33,10 +33,9 @@ To move a call to the variant, change the `uses:` file name, remove
 `pull-requests: write`, and remove every input in the table's Dropped column:
 `comment-marker` for Node and Rust, `publish-test-summary` for shell, where
 `comment-marker` stays because it names the shard artifacts. In the Node and
-Rust variants, `publish-test-summary` only stages the coverage payload the
-comment would use, and a version matrix no longer requires it to be `false`.
+Rust variants a version matrix no longer requires `publish-test-summary: false`.
 To keep the comment, call `reusable-publish-test-summary.yml` from a separate
-job. That job reads the same results.v1 artifacts (#1080), so the write scope
+job. That job reads the same test records (#2123), so the write scope
 stays in a job that runs no project code. For Node:
 
 ```yaml
@@ -78,44 +77,14 @@ jobs:
         || 'failure' }}
 ```
 
-This posts the plain results table. When `results-artifact-pattern` matches no
-artifact, `job-result` decides what happens. With `failure`, `cancelled` or
-`skipped`, the comment keeps that status and says the results are unavailable,
-with no counts and no coverage percentage. With `success`, or any other value,
-the job fails and names the pattern, the run and the commit, because a test
-job that did not fail must have uploaded its results. A miscounted or malformed
-document fails the job whatever the result. The publisher downloads into a new
-directory under the runner's temporary directory, so a `results.json` committed
-in the caller's checkout is never read. Pass the producer's own
-`needs.<job>.result` to keep a cancelled or skipped status. The publisher only
-runs when its job's `if:` admits it: after the whole workflow run is cancelled,
-a job guarded by `!cancelled()` does not run, so that run posts no comment.
-What each facade passes, and when its comment job runs:
+This posts the same report as the facade, with the coverage and its thresholds: the records
+have all of it. For Rust, use `results-artifact-pattern: <artifact-prefix>-results-*`, and for shell
+the same with its prefix. When nothing arrives, `job-result` decides: with `failure`, `cancelled` or
+`skipped` the comment says so and shows no counts, and with `success` the job fails, because a test
+job that did not fail must have left a record. Pass the producer's own `needs.<job>.result` to keep
+a cancelled or skipped status. After the whole workflow run is cancelled, a job guarded by
+`!cancelled()` does not run, so that run posts no comment. More:
 [Test summary without results](test-summary.md#test-summary-without-results-1787).
-
-For the facade's rich coverage comment
-(`coverage: true`, single Node version), also pass what the facade's own
-comment job passes: `coverage-enabled: true`, `rich-coverage-comment: true`,
-`coverage-threshold` and any `coverage-threshold-<metric>` input the test
-call sets (so the comment states the thresholds the gate enforced, #1775),
-`coverage-artifact-name: node-coverage`
-(`<artifact-prefix>-coverage`), `coverage-file` (`coverage-summary-file`
-under `working-directory`) and `coverage-format: istanbul`. Set
-`results-expected-count` to the number of Node versions so a missing leg
-fails the comment job. A variant caller with no comment job can set
-`publish-test-summary: false` to skip uploading the staged coverage payload.
-
-For Rust, use `results-artifact-pattern: <artifact-prefix>-results-*` and
-`tests-total-excludes-skipped: true`, which the Rust facade always sets
-(the job's `tests-total` output excludes skipped tests; the comment's Total
-row is the sum of its rows, #1831). Set `results-expected-count`
-to the number of toolchains. For the rich coverage comment (`coverage: true`,
-single toolchain) add `coverage-enabled: true`, `rich-coverage-comment: true`,
-`coverage-threshold` and any `coverage-threshold-<metric>` input the test
-call sets, `coverage-artifact-name: <artifact-prefix>-coverage-lcov`,
-`coverage-file: rust-coverage.lcov` and `coverage-format: lcov`. For shell,
-use `results-artifact-pattern: <artifact-prefix>-results` and
-`results-expected-count: "1"`.
 
 Docker multi-platform takes the other route (no required check depends on
 its nested names): `reusable-docker-multiplatform.yml` became a facade that
