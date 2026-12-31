@@ -749,7 +749,7 @@ EOF
 	assert_output --partial "api -X GET repos/lgtm-hq/py-lintro/actions/artifacts/2/zip"
 }
 
-@test "wait-for-artifacts: downloaded layout aggregates with aggregate-results.sh" {
+@test "wait-for-artifacts: each artifact gets a folder of its own" {
 	_require_zip_tools
 	_mock_gh
 	_list_sequence "$(_listing 1:python-results-3.11 2:python-results-3.14)"
@@ -759,13 +759,9 @@ EOF
 
 	run_wait 2 'python-results-*'
 	assert_success
-	# The download tree must be exactly what aggregate-results.sh globs: one
-	# results.json per leg, two legs for a two-entry matrix.
-	run env RESULTS_DIR="$DOWNLOAD_DIR" \
-		MATRIX_JSON='{"include":[{"python-version":"3.11"},{"python-version":"3.14"}]}' \
-		bash "${PROJECT_ROOT}/scripts/ci/actions/aggregate-results.sh"
-	assert_success
-	assert_file_contains "$GITHUB_OUTPUT" '^passed=true$'
+	# One folder for each artifact: the report names a job by it (#2123).
+	assert_file_exists "${DOWNLOAD_DIR}/python-results-3.11/results.json"
+	assert_file_exists "${DOWNLOAD_DIR}/python-results-3.14/results.json"
 }
 
 @test "wait-for-artifacts: 404 then 200 on download retries that artifact and succeeds" {

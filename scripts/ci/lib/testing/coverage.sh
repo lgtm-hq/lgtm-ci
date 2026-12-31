@@ -13,11 +13,5 @@ readonly _LGTM_CI_TESTING_COVERAGE_LOADED=1
 _LGTM_CI_TESTING_COV_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 
 # Source all coverage sub-modules in dependency order
-# shellcheck source=./coverage/extract.sh
-source "$_LGTM_CI_TESTING_COV_DIR/coverage/extract.sh"
-
 # shellcheck source=./coverage/merge.sh
 source "$_LGTM_CI_TESTING_COV_DIR/coverage/merge.sh"
-
-# shellcheck source=./coverage/threshold.sh
-source "$_LGTM_CI_TESTING_COV_DIR/coverage/threshold.sh"

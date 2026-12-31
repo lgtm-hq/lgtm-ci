@@ -4,10 +4,9 @@
 # well-formed fixtures for golden comparison (#1692)
 #
 # The rows of the #1692 main-against-head differential check that no other
-# golden covers: the collect-coverage convert, merge-to-LCOV and summary
-# steps, the badge on JSON reports, the pytest, vitest, Rust and Playwright
-# parse steps (their GITHUB_OUTPUT and results.v1 document), and the security
-# comment formatter. Each case prints its exit status, its GITHUB_OUTPUT
+# golden covers: the collect-coverage convert and merge-to-LCOV steps, and the
+# security comment formatter. What the reader of every report makes of these
+# files is in tests/python/test_report_actions.py (#2123). Each case prints its exit status, its GITHUB_OUTPUT
 # lines, its job summary and the files it wrote, with the work directory,
 # random delimiters and timestamps normalised. The converters run with lcov,
 # nyc, pycobertura, lcov_cobertura and the coverage CLI off PATH, so the
@@ -16,11 +15,6 @@
 # variables, with its stderr discarded.
 # tests/fixtures/entrypoint-golden/well-formed.main.txt holds what main's
 # scripts printed; well-formed reports must render byte for byte the same.
-# The collect-coverage summary rows are a reviewed exception (#1776): a JSON
-# summary shows its real percentages where main showed 0, an empty coverage
-# map shows n/a, and LCOV shows n/a for statements where main copied lines.
-# The coverage.py summaries and pytest results also show measured branch
-# percentages where main gave 0 or omitted them (#1719).
 #
 # Usage: load "../../../helpers/entrypoint_golden"
 #        entrypoint_golden_render WORK_DIR   (prints the rendering)
@@ -150,88 +144,19 @@ entrypoint_golden_render() {
 	_entrypoint_golden_case merge-declared-istanbul-summary-no-extension "$work" \
 		vitest/coverage-summary-standard.json:coverage-summary -- STEP=merge \
 		COVERAGE_FILES=coverage-summary INPUT_FORMAT=istanbul "${collect[@]}"
-	_entrypoint_golden_case comment-declared-istanbul "$work" \
-		vitest/coverage-summary-standard.json:coverage.info -- COVERAGE_FILE=coverage.info FORMAT=istanbul \
-		THRESHOLD_LINES=80 THRESHOLD_BRANCHES=70 THRESHOLD_FUNCTIONS=80 \
-		bash "${actions}/generate-coverage-comment.sh"
-	_entrypoint_golden_case comment-empty-map "$work" \
-		vitest/coverage-summary-empty-map.json:coverage-summary.json -- COVERAGE_FILE=coverage-summary.json \
-		THRESHOLD_LINES=0 THRESHOLD_BRANCHES=0 THRESHOLD_FUNCTIONS=0 \
-		bash "${actions}/generate-coverage-comment.sh"
-
-	# collect-coverage summary. The JSON summaries read their real values
-	# (#1776; their detail rows read 0 on main), an empty coverage map is not
-	# measured, and LCOV has no statements row value.
-	for fixture in coverage/lcov-full.info coverage/lcov-line-only.info coverage/sample_cobertura.xml \
-		coverage/coverage.json vitest/coverage-summary-standard.json \
-		vitest/coverage-summary-distinct-statements.json vitest/coverage-summary-0.json \
-		vitest/coverage-summary-empty-map.json pytest/coverage-standard.json; do
-		name="${fixture##*/}"
-		_entrypoint_golden_case "summary-${name}" "$work" "${fixture}:${name}" -- \
-			STEP=summary COVERAGE_FILE="$name" "${collect[@]}"
-	done
-	# The merge of a summary, then the summary step reading the merged file as
-	# the merged-format the merge reported, under a name that says otherwise.
+	# The merge of a summary, under a name that says otherwise.
 	_entrypoint_golden_case combine-summary-distinct-statements "$work" \
 		vitest/coverage-summary-distinct-statements.json:coverage-summary.json -- STEP=merge \
 		COVERAGE_FILES=coverage-summary.json OUTPUT_FILE=merged.info "${collect[@]}"
-	_entrypoint_golden_case summary-declared-istanbul "$work" \
-		vitest/coverage-summary-distinct-statements.json:report.info -- STEP=summary \
-		COVERAGE_FILE=report.info COVERAGE_FORMAT=istanbul "${collect[@]}"
-	_entrypoint_golden_case summary-declared-json-coverage-py "$work" \
-		pytest/coverage-standard.json:report.out -- STEP=summary \
-		COVERAGE_FILE=report.out COVERAGE_FORMAT=json "${collect[@]}"
 	# A summary whose "total" is empty is refused under a declared istanbul
-	# label, never read from the file rows beside it (85.5); a per-file report
-	# with only lines totals is read; and a detected coverage.py JSON report
-	# converts to json as a copy (#1776).
+	# label, never read from the file rows beside it (85.5); and a detected
+	# coverage.py JSON report converts to json as a copy (#1776).
 	_entrypoint_golden_case merge-declared-istanbul-empty-total "$work" \
 		vitest/coverage-summary-empty-total.json:coverage-summary.json -- STEP=merge \
 		COVERAGE_FILES=coverage-summary.json INPUT_FORMAT=istanbul "${collect[@]}"
-	_entrypoint_golden_case merge-lines-only-map "$work" \
-		coverage/istanbul-lines-only.json:coverage.json -- STEP=merge \
-		COVERAGE_FILES=coverage.json "${collect[@]}"
 	_entrypoint_golden_case convert-detected-coverage-py-json "$work" \
 		pytest/coverage-standard.json:coverage.json -- STEP=convert INPUT_FILE=coverage.json \
 		OUTPUT_FORMAT=json OUTPUT_FILE=out.json "${collect[@]}"
-
-	# The badge on the JSON and Rust reports the coverage gate goldens leave out.
-	for fixture in vitest/coverage-summary-0.json vitest/coverage-summary-100.json \
-		vitest/coverage-summary-standard.json pytest/coverage-0.json pytest/coverage-100.json \
-		pytest/coverage-standard.json pytest/coverage-no-branches.json rust/coverage-full.lcov \
-		rust/coverage-partial.lcov; do
-		name="${fixture##*/}"
-		_entrypoint_golden_case "badge-${fixture%%/*}-${name}" "$work" "${fixture}:${name}" -- \
-			STEP=calculate COVERAGE_FILE="$name" bash "${actions}/generate-coverage-badge.sh"
-	done
-
-	# Parse steps: GITHUB_OUTPUT and the results.v1 document.
-	_entrypoint_golden_case vitest-parse-summary "$work" vitest/all-passing.json:vitest-results.json \
-		vitest/coverage-summary-standard.json:coverage/coverage-summary.json -- STEP=parse \
-		COVERAGE_FILE=coverage/coverage-summary.json RESULTS_OUTPUT=results.json bash "${actions}/run-vitest.sh"
-	_entrypoint_golden_case vitest-parse-empty-map "$work" vitest/all-passing.json:vitest-results.json \
-		vitest/coverage-summary-empty-map.json:coverage/coverage-summary.json -- STEP=parse \
-		COVERAGE_FILE=coverage/coverage-summary.json RESULTS_OUTPUT=results.json bash "${actions}/run-vitest.sh"
-	for fixture in pytest/coverage-standard.json pytest/coverage-no-branches.json pytest/coverage-100.json \
-		coverage/sample_cobertura.xml coverage/lcov-full.info; do
-		name="${fixture##*/}"
-		_entrypoint_golden_case "pytest-parse-${name}" "$work" pytest/all-passing.json:pytest-results.json \
-			"${fixture}:${name}" -- STEP=parse COVERAGE_FILE="$name" RESULTS_OUTPUT=results.json \
-			bash "${actions}/run-pytest.sh"
-	done
-	for fixture in rust/coverage-full.lcov rust/coverage-partial.lcov coverage/lcov-full.info; do
-		name="${fixture##*/}"
-		_entrypoint_golden_case "rust-parse-${name}" "$work" rust/junit-two-tests.xml:junit.xml \
-			"${fixture}:${name}" -- JUNIT_FILE=junit.xml LCOV_FILE="$name" COVERAGE_ENABLED=true \
-			RESULTS_OUTPUT=results.json bash "${PROJECT_ROOT}/scripts/ci/testing/rust/parse-rust-test-results.sh"
-	done
-	for fixture in "${PROJECT_ROOT}"/tests/fixtures/playwright/reports/json-*.json; do
-		name="${fixture##*/}"
-		_entrypoint_golden_case "playwright-parse-${name}" "$work" \
-			"playwright/reports/${name}:playwright-results.json" -- STEP=parse \
-			REPORT_PATH=playwright-results.json RESULTS_OUTPUT=results.json EXIT_CODE=0 \
-			bash "${actions}/run-playwright-tests.sh"
-	done
 
 	# The security comment formatter, alone and with each scanner config.
 	for fixture in "${PROJECT_ROOT}"/tests/fixtures/security/osv-results-*.json; do

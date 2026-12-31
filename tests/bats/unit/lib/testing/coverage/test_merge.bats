@@ -643,6 +643,35 @@ JSON
 	assert_output "2"
 }
 
+@test "convert_coverage: cobertura without pycobertura writes closed records the strict reader accepts (#1692)" {
+	convert_and_read "${FIXTURES_DIR}/coverage/sample_cobertura.xml" cobertura
+	assert_line "LF:100"
+	assert_line "LH:85"
+	assert_line "readable=0"
+
+	# A self-closing class and a class the file never closes still end as
+	# complete records.
+	local input="${BATS_TEST_TMPDIR}/odd.xml"
+	cat >"$input" <<'XML'
+<?xml version="1.0" ?>
+<coverage line-rate="0.5">
+<packages><package name="p"><classes>
+<class name="a" filename="a.sh" line-rate="1"/>
+<class name="b" filename="b.sh" line-rate="0.5">
+<lines>
+<line number="1" hits="1"/>
+<line number="2" hits="0"/>
+</lines>
+</classes></package></packages>
+</coverage>
+XML
+	convert_and_read "$input" cobertura
+	assert_line "percent=50"
+	assert_line "readable=0"
+	run grep -c "^end_of_record$" "${BATS_TEST_TMPDIR}/converted.lcov"
+	assert_output "2"
+}
+
 @test "merge_lcov_files: the fallback merge writes records the strict reader accepts (#1692)" {
 	run bash -c '
 		command() { case "$*" in *"-v lcov"*) return 1 ;; *) builtin command "$@" ;; esac; }

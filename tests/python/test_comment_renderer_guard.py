@@ -95,28 +95,6 @@ SCRIPTS = PROJECT_ROOT / "scripts" / "ci"
 
 #: Bash renderers and the variables holding untrusted text in each.
 RENDERERS: dict[str, tuple[str, ...]] = {
-    "actions/generate-test-summary.sh": (
-        "TEST_SUITE_NAME",
-        "RESULTS_INCOMPLETE",
-        "RESULTS_EXPECTED_FAILURES_FILE",
-        "TESTS_XFAILED",
-        "TESTS_XPASSED",
-        "COVERAGE_THRESHOLD",
-        "COVERAGE_THRESHOLD_LINES",
-        "COVERAGE_THRESHOLD_BRANCHES",
-        "COVERAGE_THRESHOLD_FUNCTIONS",
-        "COVERAGE_THRESHOLD_STATEMENTS",
-    ),
-    "actions/generate-coverage-comment.sh": (
-        "TEST_SUITE_NAME",
-        "REPORT_URL",
-        "THRESHOLD_LINES",
-        "THRESHOLD_BRANCHES",
-        "THRESHOLD_FUNCTIONS",
-        "THRESHOLD_STATEMENTS",
-        "THRESHOLD",
-    ),
-    "actions/generate-playwright-comment.sh": ("REPORT_URL", "FAILED_TESTS"),
     "actions/generate-lighthouse-comment.sh": ("REPORT_URL",),
     "actions/generate-lintro-comment.sh": ("SUMMARY",),
     # File and category names are also checked in jq by a test of their own.

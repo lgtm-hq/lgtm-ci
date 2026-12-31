@@ -143,6 +143,9 @@ uv run python scripts/ci/lib/report/generate.py --check
   that tests ran and the workflow names no report of theirs. `coverage.state` is
   `measured`, `not-requested`, `nothing-to-measure`, `missing` or `unreadable`.
   Partial, missing and unreadable need a `reason`.
+- **A metric can be left out of a measured coverage.** `coverage.left_out` names each
+  metric that the files hold and that several files could not join, such as `branches`.
+  It has no figure, `reason` says why, and a threshold on it is not measured and blocks.
 - **The caller's choices are part of it.** `flaky_tests` holds the input
   `flaky-tests` (`pass` or `fail`), and `on_empty` holds `coverage-on-empty`. Each
   has its verdict, so a report can say which choice applied. The caller's own

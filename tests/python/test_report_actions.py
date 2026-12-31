@@ -435,6 +435,52 @@ def test_the_badge_of_a_report_that_measured_nothing(scene: Scene) -> None:
     assert_that(badge).contains("coverage: unknown")
 
 
+#: What the reader finds in the files of ``tests/fixtures``: the main figure, then
+#: lines, branches, functions and statements.
+FIGURES: dict[str, tuple[str, ...]] = {
+    "coverage/lcov-line-only.info": ("50", "50", "n/a", "n/a", "n/a"),
+    "coverage/lcov-full.info": ("62.5", "62.5", "33.33", "66.66", "n/a"),
+    "coverage/lcov-empty.info": ("", "n/a", "n/a", "n/a", "n/a"),
+    "coverage/sample_cobertura.xml": ("85", "85", "80", "n/a", "n/a"),
+    "coverage/coverage.json": ("85.71", "80", "100", "n/a", "n/a"),
+    "coverage/coverage-py-pretty.json": ("75", "75", "n/a", "n/a", "n/a"),
+    # The parts differ from one version of coverage.py to the next.
+    **{
+        f"coverage/coverage-py-branches-{version}.json": (
+            *("71.42", "80", "50", "n/a", "n/a"),
+        )
+        for version in ("7.4.0", "7.10.0", "7.11.0", "7.18", "7.18.1")
+    },
+    **{
+        f"coverage/coverage-py-no-branches-in-code-{version}.json": (
+            *("100", "100", "n/a", "n/a", "n/a"),
+        )
+        for version in ("7.4.0", "7.18.1")
+    },
+    "coverage/istanbul-final-statements.json": ("50", "50", "n/a", "n/a", "50"),
+    "vitest/coverage-summary-standard.json": ("85.5", "85.5", "72.3", "90", "85.5"),
+    "vitest/coverage-summary-distinct-statements.json": (
+        *("85.5", "85.5", "72.28", "90", "82.27"),
+    ),
+    "vitest/coverage-summary-0.json": ("0", "0", "0", "0", "0"),
+    "vitest/coverage-summary-empty-map.json": ("", "n/a", "n/a", "n/a", "n/a"),
+    "pytest/coverage-0.json": ("0", "0", "0", "n/a", "n/a"),
+    "pytest/coverage-no-branches.json": ("75", "75", "n/a", "n/a", "n/a"),
+}
+
+
+@pytest.mark.parametrize("name", FIGURES)
+def test_the_figures_of_a_coverage_file(scene: Scene, name: str) -> None:
+    """A metric nobody measured has no number, and a real 0% is one."""
+    path = base.FIXTURES / name
+    done = covered(scene, "check-coverage-threshold", path, coverage_file="cov.json")
+    assert_that(done.result).described_as(done.log).is_equal_to("success")
+    names = ("lines", "branches", "functions", "statements")
+    keys = ("coverage-percent", *(f"{metric}-coverage" for metric in names))
+    told = tuple(done.context.get(f"steps.check.outputs.{key}", "") for key in keys)
+    assert_that(told).is_equal_to(FIGURES[name])
+
+
 @pytest.mark.parametrize(
     "name", ["istanbul-summary-malformed.json", "not-coverage.json", "clover", "empty"]
 )

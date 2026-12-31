@@ -13,6 +13,15 @@ teardown() {
 	teardown_temp_dir
 }
 
+@test "generate-coverage-badge: outputs for readable reports are unchanged (#1692)" {
+	local name
+	for name in "${COVERAGE_GATE_CASES[@]}"; do
+		[[ "$name" == badge-* ]] || continue
+		run golden_matches "${PROJECT_ROOT}/tests/fixtures/coverage-gate-golden/${name}.txt" coverage_gate_render "$name" "${BATS_TEST_TMPDIR}/${name}"
+		assert_success
+	done
+}
+
 @test "generate-coverage-badge: a percentage that is not a number draws an unknown grey badge (#1692)" {
 	local outputs="${BATS_TEST_TMPDIR}/github-output" format
 	for format in svg json; do

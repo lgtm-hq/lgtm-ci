@@ -2,7 +2,6 @@ exit=0
 --- outputs
 merged-coverage-file=merged.info
 merged-format=lcov
-coverage-percent=62.50
 --- merged.info
 TN:
 SF:src/add.js

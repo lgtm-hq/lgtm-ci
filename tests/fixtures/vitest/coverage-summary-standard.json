@@ -1,8 +1,28 @@
 {
   "total": {
-    "lines": {"pct": 85.5},
-    "branches": {"pct": 72.3},
-    "functions": {"pct": 90.0},
-    "statements": {"pct": 85.5}
+    "lines": {
+      "total": 200,
+      "covered": 171,
+      "skipped": 0,
+      "pct": 85.5
+    },
+    "statements": {
+      "total": 200,
+      "covered": 171,
+      "skipped": 0,
+      "pct": 85.5
+    },
+    "functions": {
+      "total": 40,
+      "covered": 36,
+      "skipped": 0,
+      "pct": 90
+    },
+    "branches": {
+      "total": 1000,
+      "covered": 723,
+      "skipped": 0,
+      "pct": 72.3
+    }
   }
 }

@@ -261,7 +261,6 @@ HOOK_FREE: dict[str, str] = {
     "path come from argv, and its manual names no environment variable; the "
     "CYGWIN/MSYS runtime settings it shares with every Cygwin program (the bash "
     "running the script included) change no path it prints",
-    "bc": "BC_ENV_ARGS adds bc files and options; bc code cannot run a command",
     "lsof": "reads no options from the environment",
     "nc": "reads no options from the environment",
     "ss": "iproute2: reads no options from the environment",

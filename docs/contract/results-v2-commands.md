@@ -115,8 +115,12 @@ fell has nothing to measure.
 - `FLAKY_TESTS`: `pass` (default) or `fail`.
 - `RUNTIME` and `INSTALLER`: the language and the package manager. `RUNTIME_VERSION`,
   `INSTALLER_VERSION` and `TOOL_VERSION` go with them.
-
-- `ONLY_MEASURED`: `true` for a job whose only result is its coverage.
+- `ONLY_MEASURED`: `true` for a job that gets a threshold for every metric and whose tool has
+  only some. A threshold on a metric that the format never holds is dropped then. One whose
+  figure was left out, because several files could not join it, stays and blocks, and so does
+  every threshold when no file was read. The table of
+  [what a threshold gives](results-v2-readers.md#what-is-shown-and-what-a-threshold-gives) has
+  every case.
 - `EACH_FILE`: a folder. Every test file in it is then a row of its own, as for the reports that
   the action `merge-playwright-reports` puts together.
 - `STRICT`: `true` for the action `pytest-results`, which refuses a report that contradicts
