@@ -273,7 +273,7 @@ def test_a_reader_that_hangs_leaves_a_red_record(
     workflow.write_case(run.samples.RUNNERS / "pytest" / "passed")
     record = codec.loads(next(tmp_path.rglob("results.v2.json")).read_bytes())
     assert_that(record.tests.state).is_equal_to(declare.TestsState.UNREADABLE)
-    assert_that(record.tests.reason).contains("stopped with TimeoutError")
+    assert_that(record.tests.reason or "").contains("stopped with TimeoutError")
     assert_that(workflow.outputs()["passed"]).is_equal_to("false")
 
 

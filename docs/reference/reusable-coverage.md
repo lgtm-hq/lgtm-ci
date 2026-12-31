@@ -20,7 +20,6 @@
 - [Push (publish to registry)](../guides/docker.md)
 - [Results contract (`schemas/results.v1.json`, #1080)](../contract/results.md)
 - [Test summary without results (#1787)](../guides/test-summary.md)
-- [The preview of the new test report (#2123)](../contract/report-preview.md)
 - [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs

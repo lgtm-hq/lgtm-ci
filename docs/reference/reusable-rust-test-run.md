@@ -9,7 +9,6 @@
 ## Guides and examples
 
 - [Read-only variants](../guides/read-only.md)
-- [The preview of the new test report (#2123)](../contract/report-preview.md)
 
 ## Inputs
 

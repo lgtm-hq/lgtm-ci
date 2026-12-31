@@ -11,7 +11,6 @@
 - [Read-only variants](../guides/read-only.md)
 - [Runner selection](../contract/runners.md)
 - [Tests](../guides/testing.md)
-- [The preview of the new test report (#2123)](../contract/report-preview.md)
 
 ## Inputs
 

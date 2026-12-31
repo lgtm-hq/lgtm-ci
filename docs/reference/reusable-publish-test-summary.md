@@ -18,7 +18,6 @@
 - [Runner pinning](../guides/runners.md)
 - [Tests](../guides/testing.md)
 - [The commands that write a record and a report (#2123)](../contract/results-v2-commands.md)
-- [The preview of the new test report (#2123)](../contract/report-preview.md)
 
 ## Inputs
 

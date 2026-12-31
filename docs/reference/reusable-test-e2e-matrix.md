@@ -17,7 +17,6 @@
 - [Playwright E2E (`reusable-test-e2e-playwright.yml`)](../guides/playwright.md)
 - [Publishing split (#770)](../guides/publishing.md)
 - [Tests](../guides/testing.md)
-- [The preview of the new test report (#2123)](../contract/report-preview.md)
 - [The record of a test run (`schemas/results.v2.json`, #2123)](../contract/results-v2.md)
 
 ## Inputs

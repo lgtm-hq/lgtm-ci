@@ -10,7 +10,6 @@
 
 - [Node package-manager contract (#1077)](../contract/node.md)
 - [Read-only variants](../guides/read-only.md)
-- [The preview of the new test report (#2123)](../contract/report-preview.md)
 
 ## Inputs
 

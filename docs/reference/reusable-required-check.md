@@ -8,7 +8,6 @@
 
 ## Guides and examples
 
-- [`results.v1` from the record of a test run (#2123)](../contract/results-v2-v1.md)
 - [All checks gate (`reusable-all-checks-gate.yml`)](../guides/all-checks.md)
 - [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
