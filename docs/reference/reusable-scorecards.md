@@ -20,7 +20,7 @@
 ## Inputs
 
 - `results-format` (string, optional, default `"sarif"`) — Scorecard output format (default sarif). When overriding to a non-sarif format, also set results-file to a matching path (e.g. results.json).
-- `publish-results` (boolean, optional, default `true`) — Publish scorecard results
+- `publish-results` (boolean, optional, default `true`) — Publish the results of a public repository. This makes public, for anyone and for good: the score and every finding with its file paths, the repository name, branch and commit (Scorecard API), and the identity of the workflow that signed them (Sigstore transparency log). A repository not known to be public on github.com (private, internal, unclear visibility, another server) never publishes, whatever this is set to; the job summary says so. The scan and the SARIF upload do not depend on it.
 - `upload-sarif` (boolean, optional, default `true`) — Upload SARIF to GitHub Security tab
 - `results-file` (string, optional, default `"results.sarif"`) — Scorecard results output path. Defaults to "results.sarif"; callers using a non-sarif results-format should override this to match their chosen format (e.g. "results.json").
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)

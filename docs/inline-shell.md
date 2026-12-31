@@ -320,7 +320,8 @@ A generated copy sits between `# lgtm-ci-inline:begin <id>` and
   # runs after harden-runner, before any checkout.
   ```
 
-- The source of every block is a script file with tests (table below).
+- The source of every block is a script file with tests (table below). A `.py`
+  source is copied into a quoted here-document that `python3 -I -` runs.
 - `uv run python scripts/ci/bootstrap/sync_inline_blocks.py --check` stays a
   required check: it fails when a copy, its header or its number of copies
   differs from the source.
@@ -355,6 +356,8 @@ A generated copy sits between `# lgtm-ci-inline:begin <id>` and
 | `recheck-harden-runner-agent`     | `scripts/ci/bootstrap/recheck-harden-runner-agent.sh`                 | not every job checks the tooling out, and job steps can change it                     | `tests/bats/unit/security/test_recheck_harden_runner_agent.bats`, `tests/python/test_harden_runner_verify_contract.py`                   |
 | `fail-unknown-egress-preset`      | `scripts/ci/bootstrap/fail-unknown-egress-preset.sh`                  | it runs after harden-runner, before any checkout                                      | `tests/bats/unit/security/test_fail_unknown_egress_preset.bats`, `tests/python/test_tooling_app_premint.py`                              |
 | `stop-on-enterprise-server`       | `scripts/ci/bootstrap/stop-on-enterprise-server.sh`                   | it is the first step, before any checkout                                             | `tests/python/catalog/test_server_stop.py`                                                                                               |
+| `repository-visibility`           | `scripts/ci/bootstrap/repository_visibility.py`                       | its job has no checkout or credential                                                 | `tests/python/test_repository_visibility.py`, `tests/python/test_scorecard_publication.py`                                               |
+| `scorecard-publication`           | `scripts/ci/bootstrap/scorecard_publication.py`                       | its job has no checkout or credential                                                 | `tests/python/test_scorecard_publication.py`                                                                                             |
 | `prepare-trivyignore`             | `scripts/ci/bootstrap/prepare-trivyignore.sh`                         | caller-selected tooling must not choose the policy checkout directory                 | `tests/bats/contract/test_docker_trivyignore.bats`                                                                                       |
 | `resolve-trivyignore`             | `scripts/ci/bootstrap/resolve-trivyignore.sh`                         | caller-selected tooling must not decide which suppressions reach Trivy                | `tests/bats/contract/test_docker_trivyignore.bats`                                                                                       |
 | `install-verified-trivy`          | `scripts/ci/bootstrap/install-verified-trivy.sh`                      | on GHES the caller selects the tooling tree, which must not control Trivy's checksums | `tests/bats/contract/test_trivy_acquisition.bats`                                                                                        |

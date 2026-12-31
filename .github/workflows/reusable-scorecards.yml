@@ -12,7 +12,15 @@ on:
         type: string
         default: "sarif"
       publish-results:
-        description: "Publish scorecard results"
+        description: >-
+          Publish the results of a public repository. This makes public, for
+          anyone and for good: the score and every finding with its file paths,
+          the repository name, branch and commit (Scorecard API), and the
+          identity of the workflow that signed them (Sigstore transparency
+          log). A repository not known to be public on github.com (private,
+          internal, unclear visibility, another server) never publishes,
+          whatever this is set to; the job summary says so. The scan and the
+          SARIF upload do not depend on it.
         required: false
         type: boolean
         default: true
@@ -96,12 +104,9 @@ jobs:
         api.securityscorecards.dev:443"}
       # lgtm-ci-egress-presets:end
     outputs:
-      allowed-endpoints: >-
-        ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
-        && inputs.allowed-endpoints
-        || format('{0} {1}',
-        fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'scorecard'],
-        inputs.allowed-endpoints) }}
+      # Composed by the Decide Scorecard publication step (#2173).
+      allowed-endpoints: ${{ steps.scorecard-publication.outputs.allowed-endpoints }}
+      publish-results: ${{ steps.scorecard-publication.outputs.publish-results }}
     steps:
       - name: Harden runner
         if: runner.os == 'Linux' || runner.environment == 'self-hosted'
@@ -481,6 +486,227 @@ jobs:
           echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
           exit 1
           # lgtm-ci-inline:end fail-unknown-egress-preset
+      - name: Decide repository visibility
+        id: repository-visibility
+        shell: bash
+        env:
+          REPOSITORY_VISIBILITY: ${{ github.event.repository.visibility }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          # lgtm-ci-inline:begin repository-visibility
+          # Generated from scripts/ci/bootstrap/repository_visibility.py by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because its
+          # job has no checkout or credential.
+          python3 -I - <<'PY'
+          """Decide whether a repository is known to be public on the internet (#2173).
+
+          A guard that keeps data of a repository out of a public service asks
+          ``is_public``. Anything but a clear yes is a no.
+
+          As a step it reads REPOSITORY_VISIBILITY and REPOSITORY_PRIVATE (from
+          github.event.repository) and SERVER_URL (github.server_url), and writes the
+          outputs ``visibility`` (public, private, internal or unknown) and ``public``
+          (true or false). Standard library only: also copied inline into workflows.
+          """
+
+          import os
+          from pathlib import Path
+
+          PUBLIC_SERVER = "https://github.com"
+          UNKNOWN = "unknown"
+          PRIVATE_FLAG = {"public": "false", "private": "true", "internal": "true"}
+
+
+          def known_visibility(*, visibility: str, private: str) -> str:
+              """Return the visibility both payload fields agree on.
+
+              Args:
+                  visibility: ``github.event.repository.visibility``, empty when missing.
+                  private: ``github.event.repository.private`` as text, empty when missing.
+
+              Returns:
+                  public, private or internal; unknown when a field is missing, has
+                  another value or contradicts the other one.
+              """
+              return visibility if PRIVATE_FLAG.get(visibility) == private else UNKNOWN
+
+
+          def is_public(*, visibility: str, private: str, server_url: str) -> bool:
+              """Return whether anyone on the internet can already read the repository.
+
+              Args:
+                  visibility: ``github.event.repository.visibility``, empty when missing.
+                  private: ``github.event.repository.private`` as text, empty when missing.
+                  server_url: ``github.server_url``. On any other server than github.com,
+                      public means visible to the users of that server only.
+
+              Returns:
+                  True only for a confirmed public repository on github.com.
+              """
+              known = known_visibility(visibility=visibility, private=private)
+              return known == "public" and server_url == PUBLIC_SERVER
+
+
+          def main() -> None:
+              """Write the outputs ``visibility`` and ``public`` of the running step."""
+              visibility = os.environ.get("REPOSITORY_VISIBILITY", "")
+              private = os.environ.get("REPOSITORY_PRIVATE", "")
+              known = known_visibility(visibility=visibility, private=private)
+              public = is_public(
+                  visibility=visibility,
+                  private=private,
+                  server_url=os.environ.get("SERVER_URL", ""),
+              )
+              lines = f"visibility={known}\npublic={str(public).lower()}\n"
+              with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                  output.write(lines)
+              print(lines, end="")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          # lgtm-ci-inline:end repository-visibility
+      - name: Decide Scorecard publication
+        # Here and not in the scorecards job, which may hold no run: step
+        # (#1173). A repository not known to be public never publishes (#2173).
+        id: scorecard-publication
+        shell: bash
+        env:
+          PUBLIC: ${{ steps.repository-visibility.outputs.public }}
+          VISIBILITY: ${{ steps.repository-visibility.outputs.visibility }}
+          PUBLISH_RESULTS: ${{ inputs.publish-results }}
+          ALLOWED_ENDPOINTS: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'scorecard'],
+            inputs.allowed-endpoints) }}
+        run: |
+          # lgtm-ci-inline:begin scorecard-publication
+          # Generated from scripts/ci/bootstrap/scorecard_publication.py by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because its
+          # job has no checkout or credential.
+          python3 -I - <<'PY'
+          """Keep Scorecard results of a repository that is not public unpublished (#2173).
+
+          Reads PUBLIC and VISIBILITY (outputs of repository_visibility.py), and the
+          caller's PUBLISH_RESULTS and composed ALLOWED_ENDPOINTS. Writes the outputs
+          ``publish-results`` and ``allowed-endpoints``. For a public repository both are
+          the caller's values, unchanged. For any other one publish-results is false, the
+          hosts of the Scorecard service leave the list and the job summary says why.
+          Standard library only: it runs as an inline copy in reusable-scorecards.yml.
+          """
+
+          import os
+          import secrets
+          from fnmatch import fnmatchcase
+          from pathlib import Path
+
+          SERVICE_HOSTS = ("api.scorecard.dev", "api.securityscorecards.dev")
+          REASONS = {
+              "public": "it is on a server other than github.com, where public does not"
+              " mean public on the internet",
+              "private": "it is private",
+              "internal": "it is internal",
+          }
+          UNCONFIRMED = (
+              "GitHub did not confirm that it is public (its visibility is missing or"
+              " contradictory in the event)"
+          )
+
+
+          def reaches_service(entry: str) -> bool:
+              """Return whether one host:port entry allows a host of the Scorecard service.
+
+              The agent harden-runner installs (step-security/agent v0.18.2, dnsproxy.go)
+              ends every name with a dot and compares only the text around the first ``*``,
+              up to a second one, as prefix and suffix. The TLS variant of the agent is
+              closed source, so an entry that matches as an ordinary wildcard counts too.
+
+              Args:
+                  entry: One allowlist entry; the host may hold any number of ``*``.
+
+              Returns:
+                  True when the entry covers one of SERVICE_HOSTS on any port.
+              """
+              host = entry.lower().partition(":")[0].rstrip(".") + "."
+              names = [f"{service}." for service in SERVICE_HOSTS]
+              if "*" not in host:
+                  return host in names
+              prefix, suffix = host.split("*")[:2]
+              return any(
+                  (name.startswith(prefix) and name.endswith(suffix)) or fnmatchcase(name, host)
+                  for name in names
+              )
+
+
+          def without_service(endpoints: str) -> str:
+              """Return the allowlist without the hosts of the Scorecard service.
+
+              Args:
+                  endpoints: Whitespace-separated host:port entries.
+
+              Returns:
+                  The remaining entries in their order, separated by one space.
+              """
+              return " ".join(entry for entry in endpoints.split() if not reaches_service(entry))
+
+
+          def summary(*, visibility: str, requested: bool) -> str:
+              """Return the job summary of a repository that is not known to be public.
+
+              Args:
+                  visibility: public, private, internal or unknown.
+                  requested: Whether publish-results was true.
+
+              Returns:
+                  Markdown that ends with a line break.
+              """
+              setting = "`publish-results` is `false` as well."
+              if requested:
+                  setting = (
+                      "`publish-results` is `true` (the default, or set by the caller) and"
+                      " was not used: it would send the findings, the repository name and"
+                      " the commit to public services."
+                  )
+              hosts = " or ".join(f"`{host}`" for host in SERVICE_HOSTS)
+              return (
+                  "### OpenSSF Scorecard results are not published\n\n"
+                  "This repository does not publish its results, because"
+                  f" {REASONS.get(visibility, UNCONFIRMED)}. {setting}\n\n"
+                  "The scan and the upload to code scanning do not change. The network list"
+                  f" of the scan job does not hold {hosts}.\n"
+              )
+
+
+          def main() -> None:
+              """Write the step outputs and, when not public, the job summary."""
+              requested = os.environ.get("PUBLISH_RESULTS") == "true"
+              endpoints = os.environ.get("ALLOWED_ENDPOINTS", "")
+              public = os.environ.get("PUBLIC") == "true"
+              if not public:
+                  endpoints = without_service(endpoints)
+                  text = summary(
+                      visibility=os.environ.get("VISIBILITY", ""),
+                      requested=requested,
+                  )
+                  with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as out:
+                      out.write(text)
+              publish = str(public and requested).lower()
+              # The caller's list may span lines, and must not be able to end the value.
+              end = f"end-{secrets.token_hex(16)}"
+              with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+                  out.write(f"publish-results={publish}\n")
+                  out.write(f"allowed-endpoints<<{end}\n{endpoints}\n{end}\n")
+              print(f"publish-results={publish}")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          # lgtm-ci-inline:end scorecard-publication
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -610,7 +836,8 @@ jobs:
           repo_token: ${{ github.token }}
           results_format: ${{ inputs.results-format }}
           results_file: ${{ inputs.results-file }}
-          publish_results: ${{ inputs.publish-results }}
+          # The caller's choice, for a public repository only (#2173).
+          publish_results: ${{ needs.egress-preset.outputs.publish-results }}
       - name: Upload SARIF
         if: inputs.upload-sarif && inputs.results-format == 'sarif'
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
