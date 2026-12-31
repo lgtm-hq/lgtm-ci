@@ -77,7 +77,8 @@ run)
 
 	# Add JSON reporter for parsing results
 	VITEST_ARGS+=("--reporter=json")
-	VITEST_ARGS+=("--outputFile=vitest-results.json")
+	# A relative name would start in the root that vitest's config names
+	VITEST_ARGS+=("--outputFile=${PWD}/vitest-results.json")
 
 	# Add coverage options
 	if [[ "$COVERAGE" == "true" ]]; then

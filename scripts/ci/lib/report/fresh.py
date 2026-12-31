@@ -18,6 +18,8 @@ HEAD = 65_536
 _SECONDS = re.compile(r"([0-9]{1,11})(?:\.([0-9]{1,9}))?")
 _CREATED = re.compile(rb'"created":\s*([0-9]{9,11}(?:\.[0-9]{1,9})?)')
 _STAMP = re.compile(rb'<testsuite\b[^>]*?\stimestamp="([^"]{10,40})"')
+_MEASURED = re.compile(rb'\s*\{\s*"meta":\s*\{[^{}]*?"timestamp":\s*"([^"]{10,40})"')
+_COBERTURA = re.compile(rb'<coverage\b[^>]*?\stimestamp="([0-9]{12,13})"')
 
 
 def moment_of(given: Given) -> int | None:
@@ -48,10 +50,17 @@ def tick(folder: Path) -> str:
 
 
 def job_began(given: Given) -> int | None:
-    """Return when the job began: the runner writes the event's file before any step."""
+    """Return when the job began: when the runner made the folder of the event's file.
+
+    It does so before the first step, in a temporary folder that it cleared for the job.
+    The file itself is no clock: the runner writes it again before every step (runner
+    v2.339.1, ``ExecutionContext.WriteWebhookPayload``). That leaves the folder's time.
+    It holds unless somebody writes into that folder, which belongs to the runner, or
+    a runner of one's own could not clear it: it says so in its log and goes on.
+    """
     path = Path(given.text("GITHUB_EVENT_PATH"))  # not set, it would be this folder
     try:
-        return path.stat().st_mtime_ns if path.is_file() else None
+        return path.parent.stat().st_mtime_ns if path.is_file() else None
     except OSError:
         return None
 
@@ -78,16 +87,23 @@ def _made(path: Path) -> tuple[int | None, bool]:
     """Return when a report says that it was made, and whether it names a fraction.
 
     A file that came with the checkout is new on the disk, whatever run it is from.
-    pytest's JSON says ``created``, and a JUnit suite has a ``timestamp``. One without
-    a zone may be local or UTC; the later one counts, so that no file of this run is
-    refused for it.
+    pytest's JSON says ``created``; a JUnit suite, the JSON of coverage.py and Cobertura
+    have a ``timestamp``. A date without a zone may be local or UTC, as from tests in a
+    container; the later one counts, so that no file of this run is refused for it. The
+    runners of GitHub run in UTC, so there it is exact. Of Cobertura only milliseconds
+    count, as coverage.py writes them: seconds can be a date that the build was given.
     """
     with path.open("rb") as stream:
         head = stream.read(HEAD)
     if head.lstrip().startswith(b"{"):
-        match = _CREATED.search(head)
-        return _nanoseconds(match[1].decode()) if match else (None, True)
-    match = _STAMP.search(head)
+        match = _MEASURED.match(head)
+        created = None if match else _CREATED.search(head)
+        if match is None:
+            return _nanoseconds(created[1].decode()) if created else (None, True)
+    elif cobertura := _COBERTURA.search(head):
+        return int(cobertura[1]) * SECOND // 1000, True
+    else:
+        match = _STAMP.search(head)
     try:
         text = match[1].decode("ascii").replace("Z", "+00:00") if match else ""
         found = datetime.fromisoformat(text)

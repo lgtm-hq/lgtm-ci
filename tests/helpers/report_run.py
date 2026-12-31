@@ -70,7 +70,8 @@ class Workflow:
 
     def __init__(self, root: Path, **env: str) -> None:
         self.root = root
-        event = root / "event.json"
+        event = root / "_github_workflow" / "event.json"  # as the runner has it
+        event.parent.mkdir(exist_ok=True)
         event.write_text(json.dumps({"pull_request": {"head": {"sha": HEAD}}}))
         self.env = {
             "GITHUB_WORKSPACE": str(root),

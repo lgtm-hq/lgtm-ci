@@ -81,8 +81,9 @@ def test_without_the_time_of_the_start_no_file_is_trusted(
 def test_the_start_of_the_job_can_stand_for_the_start_of_the_tests(
     workflow: run.Workflow,
 ) -> None:
-    """The runner writes the event's file before any step; older files are not read."""
-    report, event = workflow.root / "report.json", workflow.root / "event.json"
+    """The runner makes the event's folder before any step; older files are not read."""
+    report = workflow.root / "report.json"
+    event = workflow.root / "_github_workflow"
     shutil.copy(PYTEST / "passed" / "pytest-report.json", report)
     os.utime(event, (2000, 2000))
     for written, state in ((3000, "counted"), (1000, "missing")):
@@ -92,6 +93,15 @@ def test_the_start_of_the_job_can_stand_for_the_start_of_the_tests(
         record = workflow.write(**READ, STARTED_AT="job")
         assert_that(str(record.tests.state)).is_equal_to(state)
         assert_that(record.timing.started).is_none()
+    # The runner writes the file itself again before every step, this one included.
+    _changed(report, lambda data: data.pop("created", None))
+    os.utime(report, (3000, 3000))
+    (event / "event.json").write_text(
+        (event / "event.json").read_text("utf-8"), encoding="utf-8"
+    )
+    assert_that(event.stat().st_mtime).is_equal_to(2000)
+    again = workflow.write(**READ, STARTED_AT="job")
+    assert_that(str(again.tests.state)).is_equal_to("counted")
     for path in ("gone", "", "."):
         gone = workflow.write(**READ, STARTED_AT="job", GITHUB_EVENT_PATH=path)
         assert_that(gone.tests.reason).contains("started is not known")

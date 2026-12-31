@@ -149,6 +149,96 @@ def test_two_files_of_one_name_never_swap_their_lines(
     assert_that(found).is_equal_to({"a/x.test.js": line, "b/x.test.js": None})
 
 
+@pytest.mark.parametrize("path", ["src/a.test.ts", "../src/a.test.ts"])
+@pytest.mark.parametrize(("total", "read"), [(4, True), (3, False)])
+def test_vitest_names_the_file_of_a_type_test_as_its_first_group(
+    total: int, read: bool, path: str
+) -> None:
+    """With ``typecheck`` a file runs twice, and is no group of itself."""
+    ran = {"ancestorTitles": ["catalog"], "title": "fits", "status": "passed"}
+    checked = ran | {"ancestorTitles": [path, "catalog"]}
+    alone = ran | {"ancestorTitles": [path], "title": "alone"}
+    files = [
+        {"name": "/work/src/a.test.ts", "assertionResults": tests}
+        for tests in ([ran], [checked, alone])
+    ]
+    data = {"numTotalTests": 3, "numPassedTests": 3, "numFailedTests": 0}
+    data |= {"numTotalTestSuites": total, "numFailedTestSuites": 0}
+    found = samples.text("jest-json", data | {"testResults": files}, "/work")
+    counts = found.tests.counts
+    assert_that(counts.passed if counts else None).is_equal_to(3 if read else None)
+
+
+@pytest.mark.parametrize(
+    ("beside", "total", "passed", "waiting", "read"),
+    [
+        (True, 2, 2, 0, True),
+        (True, 1, 1, 0, False),  # a test without a group: the file was run
+        (False, 1, 2, 0, False),  # more groups passed than there are
+        (False, 1, 1, 1, False),
+        (False, 2, 1, 1, True),
+    ],
+)
+def test_a_group_with_the_name_of_its_file_is_a_group(
+    beside: bool, total: int, passed: int, waiting: int, read: bool
+) -> None:
+    """Only when every test of a file has it, it is Vitest's name of a type test."""
+    test = {"ancestorTitles": ["a.test.ts"], "title": "fits", "status": "passed"}
+    tests = [test, test | {"ancestorTitles": []}] if beside else [test]
+    data = {"numTotalTests": len(tests), "numPassedTests": len(tests)}
+    data |= {"numTotalTestSuites": total, "numPassedTestSuites": passed}
+    data |= {"numFailedTests": 0, "numFailedTestSuites": 0}
+    data |= {"numPendingTestSuites": waiting}
+    files = [{"name": "/work/src/a.test.ts", "assertionResults": tests}]
+    found = samples.text("jest-json", data | {"testResults": files}, "/work")
+    counts = found.tests.counts
+    assert_that(counts.passed if counts else None).is_equal_to(
+        len(tests) if read else None
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "statuses", "given", "read"),
+    [
+        (1, ("passed", "passed"), {}, True),
+        (1, ("skipped", "passed"), {}, True),
+        (1, ("pending", "passed"), {}, True),
+        (1, ("todo", "passed"), {"numTodoTests": 1}, True),
+        (1, ("failed", "passed"), {"numPassedTests": 1, "numFailedTests": 1}, True),
+        (1, ("failed", "passed"), {}, False),
+        (1, ("passed", "passed"), {"numPassedTests": 1}, False),
+        (2, ("pending", "passed"), {"numPassedTests": 1}, True),
+        (2, ("skipped", "passed"), {"numPassedTests": 1}, False),
+        (2, ("passed", "pending"), {"numPassedTests": 2}, False),
+        # A group that the project gave no name, with Vitest 2 or later.
+        (3, ("passed", "skipped"), {"numPassedTests": 1, "numPendingTests": 1}, True),
+        (3, ("passed", "skipped"), {}, False),
+    ],
+)
+def test_the_older_ways_of_vitest_to_count(
+    version: int, statuses: tuple[str, ...], given: dict[str, int], read: bool
+) -> None:
+    """As Vitest 1.6.1 and 2.1.9 write them; what contradicts itself is refused."""
+    groups: dict[int, list[list[str]]]
+    groups = {1: [["", "g"], [""]], 2: [["g"], []], 3: [[""], [""]]}
+    tests = [
+        {"ancestorTitles": titles, "title": "t", "status": status}
+        for titles, status in zip(groups[version], statuses, strict=True)
+    ]
+    data = {"numTotalTests": 2, "numPassedTests": 2, "numFailedTests": 0}
+    data |= {"numPendingTests": 0, "numTodoTests": 0, "numTotalTestSuites": 2}
+    data |= {"numFailedTestSuites": 0, "numPassedTestSuites": 2} | given
+    later = {"snapshot": {"added": 0}} if version == 3 else {}
+    status = "failed" if "failed" in statuses else "passed"
+    file = {"name": "/work/a.test.ts", "status": status, "assertionResults": tests}
+    found = samples.text(
+        "jest-json", data | later | {"testResults": [file]}, "/work"
+    ).tests
+    counts = found.counts and (found.counts.passed, found.counts.failed)
+    right = (statuses.count("passed"), statuses.count("failed"))
+    assert_that(counts).is_equal_to(right if read else None)
+
+
 def test_jest_retries_a_test_declared_to_fail() -> None:
     """Jest 30 writes both fields when test.failing succeeds on a retry."""
     case = {"status": "passed", "failing": True, "invocations": 2, "title": "twice"}
