@@ -24,6 +24,8 @@ GUARDS = {
     ("checkout-and-harden", "Pin apt mirrors to allowed hosts"): (
         "APT_MIRROR_FILE",
         "APT_PIN_TEST_MODE",
+        "LGTM_CI_APT_EGRESS_CONFIG",
+        "LGTM_CI_APT_MACHINE",
     ),
 }
 

@@ -164,6 +164,8 @@ runs:
         # Not from a variable of the caller's job (#2207).
         APT_MIRROR_FILE: ""
         APT_PIN_TEST_MODE: ""
+        LGTM_CI_APT_EGRESS_CONFIG: ""
+        LGTM_CI_APT_MACHINE: ""
       run: bash .lgtm-ci-tooling/scripts/ci/actions/pin-apt-mirrors.sh
 
     - name: Resolve scripts directory
