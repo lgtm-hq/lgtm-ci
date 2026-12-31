@@ -56,6 +56,7 @@ GUARD_NAME = "Fail on unknown egress-preset"
 HARDEN_USES = "step-security/harden-runner@"
 SELECTOR = re.compile(r"fromJSON\(env\.LGTM_CI_EGRESS_PRESETS\)\[([^\]]+)\]")
 SIGSTORE = "env.LGTM_CI_SBOM_SIGSTORE_EGRESS"
+PUBLICATION_OUTPUT = "${{ steps.scorecard-publication.outputs.allowed-endpoints }}"
 
 # ---------------------------------------------------------------------------
 # A small evaluator for the expression subset the selectors use: literals,
@@ -404,8 +405,15 @@ def _sites(name: str, document: dict[str, Any]) -> Iterator[Site]:
         named = [step for step in steps if step.get("name") == GUARD_NAME]
         guards = tuple(str(step["if"]) for step in named)
         output = (job.get("outputs") or {}).get("allowed-endpoints")
-        if isinstance(output, str) and SELECTOR.search(output):
-            yield Site(name, job_id, "outputs.allowed-endpoints", output, env, guards)
+        if output is not None:
+            # A step writes the scorecard job's list; what it takes in is the
+            # caller's composed list, which a public repository gets unchanged
+            # (#2173, tests/python/test_scorecard_publication.py).
+            assert_that(output).is_equal_to(PUBLICATION_OUTPUT)
+            taken = [s for s in steps if s.get("id") == "scorecard-publication"]
+            composed = str(taken[0]["env"]["ALLOWED_ENDPOINTS"])
+            assert_that(SELECTOR.search(composed)).is_not_none()
+            yield Site(name, job_id, "outputs.allowed-endpoints", composed, env, guards)
         for step in steps:
             if not str(step.get("uses", "")).startswith(HARDEN_USES):
                 continue

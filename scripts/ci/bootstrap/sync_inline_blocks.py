@@ -102,7 +102,8 @@ def source_body(block_id: str, root: Path = ROOT) -> list[str]:
         root: Repository root the script path is relative to.
 
     Returns:
-        The body lines without their line endings.
+        The body lines without their line endings. A ``.py`` source is wrapped
+        in the shell line that runs it, isolated, from a quoted here-document.
 
     Raises:
         MarkerError: When the source lacks exactly one marker pair for the id.
@@ -117,7 +118,8 @@ def source_body(block_id: str, root: Path = ROOT) -> list[str]:
         raise MarkerError(
             f"{path}: needs exactly one begin/end marker pair for {block_id}",
         )
-    return lines[begins[0] + 1 : ends[0]]
+    body = lines[begins[0] + 1 : ends[0]]
+    return ["python3 -I - <<'PY'", *body, "PY"] if path.suffix == ".py" else body
 
 
 def header_lines(block_id: str) -> list[str]:
