@@ -19,6 +19,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.135.0] - 2026-12-31
+
+### Added
+
+- **reports**: add the coverage readers and the commands (#2198) (2775ed3)
+- **reports**: add the readers of test tools and the report (#2195) (dab5e44)
+- **catalog**: `upload-test-record` added as `preview`
+
+### Changed
+
+- **reports**: make every report, output and gate from one record (#2199) (a6d1b6a)
+- **reports**: describe the switched reports and play them in tests (#2201) (9551e13)
+- **reports**: remove the parsers and renderers nobody calls (#2202) (d7851be)
+
+### Removed
+
+- **catalog**: input `coverage-artifact-name` removed from
+  `reusable-test-node`, `reusable-test-node-custom`,
+  `reusable-test-node-run`; not deprecated first
+- **catalog**: input `coverage-enabled` removed from
+  `reusable-publish-test-summary`; not deprecated first
+- **catalog**: input `coverage-format` removed from
+  `check-coverage-threshold`, `reusable-publish-test-summary`; not
+  deprecated first
+- **catalog**: input `format` removed from `generate-coverage-comment`;
+  not deprecated first
+- **catalog**: input `max-files` removed from
+  `generate-coverage-comment`; not deprecated first
+- **catalog**: input `rich-coverage-comment` removed from
+  `reusable-publish-test-summary`; not deprecated first
+- **catalog**: input `show-file-coverage` removed from
+  `generate-coverage-comment`; not deprecated first
+- **catalog**: input `test-counts-unavailable` removed from
+  `reusable-publish-test-summary`; not deprecated first
+- **catalog**: input `tests-total-excludes-skipped` removed from
+  `reusable-publish-test-summary`; not deprecated first
+
+### Fixed
+
+- **gate**: count only the latest attempt when matrix jobs share a name (#2193)
+  (b49d0c9)
+- **deps**: update dependency lintro to 0.195.5 (patch) (#2189) (30acee8)
+- **deps**: update ghcr.io/lgtm-hq/py-lintro:latest docker digest to eee9a61 (#2184)
+  (c1cb219)
+
 ## [0.134.0] - 2026-12-31
 
 ### Added
@@ -4444,7 +4489,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.0...HEAD
+[0.135.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...v0.135.0
 [0.134.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.133.0...v0.134.0
 [0.133.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...v0.133.0
 [0.132.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...v0.132.0
