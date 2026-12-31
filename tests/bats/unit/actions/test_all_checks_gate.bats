@@ -308,11 +308,14 @@ late_run() {
 
 @test "all-checks-gate: a re-run or superseded run of the same workflow replaces the old result" {
 	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml completed cancelled)" \
-		"$(run_ 2 CI .github/workflows/ci.yml completed success)"
+		"$(run_ 2 CI .github/workflows/ci.yml completed success pull_request 2)"
 	poll 1 checks "$(check 11 'test / Tests' completed cancelled github-actions 1)" \
 		"$(check 19 'test / Tests' completed success github-actions 2)" \
 		"$(check 12 'lint' completed failure github-actions 2)" \
 		"$(check 18 'lint' completed success github-actions 2)"
+	poll 1 jobs "$(jq -cn --argjson tests "$(job_ 19 'test / Tests' 2 success)" \
+		--argjson old "$(job_ 12 lint 1 failure)" --argjson new "$(job_ 18 lint 2 success)" \
+		'{total_count: 3, jobs: ([$tests, $old, $new] | map(.run_id = 2))}')"
 
 	run bash "$SCRIPT"
 	assert_success
@@ -392,12 +395,23 @@ matrix_rerun() {
 	assert_output --partial "check Matrix: cancelled"
 }
 
-@test "all-checks-gate: a full matrix re-run never retires an older failed leg" {
-	matrix_rerun failure cancelled cancelled cancelled -- success success success success
+@test "all-checks-gate: only the latest attempt counts when legs share a name (#2182)" {
+	matrix_rerun failure success success success success -- success success success success success
+
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "All 5 other check(s) passed"
+}
+
+@test "all-checks-gate: legs that share a name in a first attempt are all judged" {
+	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml completed success)"
+	poll 1 checks "$(check 11 Matrix completed failure github-actions 1)" \
+		"$(check 12 Matrix completed success github-actions 1)"
 
 	run bash "$SCRIPT"
 	assert_failure
 	assert_output --partial "check Matrix: failure"
+	assert_output --partial "check Matrix: success"
 }
 
 @test "all-checks-gate: a matrix re-run with fewer legs keeps the cancelled legs" {
