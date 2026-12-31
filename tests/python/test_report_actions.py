@@ -17,6 +17,8 @@ import publisher_run as base
 import pytest
 import report_scenes as scenes
 from assertpy import assert_that
+from report import search
+from report.given import Given
 from workflow_run import STAMPED, Done, Scene, Stand
 
 PYTEST = scenes.RUNNERS / "pytest"
@@ -398,6 +400,83 @@ def test_the_output_never_names_an_older_report(
     wanted = f"{OLD[name]}/{page}" if OLD[name] else ""
     assert_that(done.outputs["coverage-file"]).is_equal_to(wanted)
     assert_that(done.outputs["passed"]).is_equal_to(str(bool(wanted)).lower())
+
+
+#: Where the tests run, the folder of the new report, and that of an older one.
+PLACES = {
+    "two blanks in a row": ("app", "reports/my  coverage", "app/reports/my coverage"),
+    "outside the workspace": ("../sibling app", "coverage", "coverage"),
+}
+
+
+@pytest.mark.parametrize("name", PLACES)
+@pytest.mark.parametrize("action", ["run-vitest", "run-tests"])
+def test_the_output_is_the_path_as_it_is(scene: Scene, action: str, name: str) -> None:
+    """A path that is changed for the display can name the report of others."""
+    step, _, inputs = RUNS[action]
+    where, folder, other = PLACES[name]
+    sample = scenes.RUNNERS / "vitest/passed"
+    kept = "coverage-summary.json"
+
+    def lay(workspace: Path) -> None:
+        """Leave the new report, and another one where a changed path would lead."""
+        app = workspace / where
+        for place in (app / folder, workspace / other):
+            place.mkdir(parents=True)
+            shutil.copy(sample / "coverage" / kept, place / kept)
+        os.utime(workspace / other / kept, (1, 1))
+        shutil.copy(sample / "vitest-report.json", app / "vitest-results.json")
+
+    ran = Stand(outputs={"exit-code": "0", "runner": "vitest"}, does=lay)
+    given = {**inputs, "coverage": "true", "working_directory": where}
+    done = scene.action(action, {step: ran}, **given)
+    assert_that(done.outputs["passed"]).described_as(done.page).is_equal_to("true")
+    assert_that(done.outputs["coverage-file"]).is_equal_to(f"{folder}/{kept}")
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_a_format_that_was_not_written_is_never_replaced(
+    scene: Scene, written: bool
+) -> None:
+    """Vitest writes XML only when the project asks for it."""
+    step, _, inputs = RUNS["run-tests"]
+    sample = scenes.RUNNERS / "vitest/passed"
+
+    def lay(workspace: Path) -> None:
+        """Leave the figures, and the XML file when the project has that reporter."""
+        shutil.copytree(sample / "coverage", workspace / "coverage")
+        for file in (workspace / "coverage").iterdir():
+            os.utime(file)
+        shutil.copy(sample / "vitest-report.json", workspace / "vitest-results.json")
+        if written:
+            (workspace / "coverage/cobertura-coverage.xml").write_text("<x/>", "utf-8")
+
+    ran = Stand(outputs={"exit-code": "0", "runner": "vitest"}, does=lay)
+    given = {**inputs, "coverage": "true", "coverage_format": "xml"}
+    done = scene.action("run-tests", {step: ran}, **given)
+    assert_that(done.outputs["passed"]).described_as(done.page).is_equal_to("true")
+    wanted = "coverage/cobertura-coverage.xml" if written else ""
+    assert_that(done.outputs["coverage-file"]).is_equal_to(wanted)
+
+
+def test_the_file_is_chosen_once(tmp_path: Path) -> None:
+    """Another process can write a report after the figures were read."""
+    sample = scenes.RUNNERS / "vitest/passed/coverage/coverage-summary.json"
+    own, other = tmp_path / "reports", tmp_path / "coverage"
+    env = {
+        "GITHUB_WORKSPACE": str(tmp_path),
+        "COVERAGE": "true",
+        "COVERAGE_FROM": ".",
+        "COVERAGE_NAME": sample.name,
+        "STARTED_AT": "1",
+    }
+    given = Given(env)
+    own.mkdir()
+    shutil.copy(sample, own)
+    found = search.find(given)
+    other.mkdir()
+    shutil.copy(sample, other)
+    assert_that(search.output(given, found)).is_equal_to(f"reports/{sample.name}")
 
 
 @pytest.mark.parametrize("action", ["run-pytest", "run-tests"])

@@ -50,7 +50,8 @@ METRICS = {
 class Found:
     """The files of this run, why there are none, and why one cannot be read.
 
-    ``old`` names stale files under unused alternatives on the same line.
+    ``old`` names stale files under unused alternatives on the same line. ``paths``
+    are the places of ``files``, which only this job may see.
     """
 
     files: tuple[tuple[str, bytes], ...] = ()
@@ -58,6 +59,7 @@ class Found:
     old: tuple[str, ...] = ()
     broken: str = ""
     written: float | None = None
+    paths: tuple[Path, ...] = ()
 
 
 def steps(given: Given) -> list[tuple[Phase, str, str]]:
@@ -108,7 +110,7 @@ def find(given: Given, name: str, since: int = 0, unknown: str = "") -> Found:
     lines = given.options(name)
     if unknown:
         return _unread(given, lines, unknown)
-    files: dict[Path, tuple[str, bytes, float]] = {}
+    files: dict[Path, tuple[str, bytes, float, Path]] = {}
     lost: list[str] = []
     stale: list[str] = []
     old: list[str] = []
@@ -127,10 +129,11 @@ def find(given: Given, name: str, since: int = 0, unknown: str = "") -> Found:
     if files and lost:
         return Found(broken="; ".join(lost[:MOST_LOST]))
     return Found(
-        tuple((shown, raw) for shown, raw, _ in files.values()),
+        tuple((shown, raw) for shown, raw, *_ in files.values()),
         tuple([*stale, *lost][:MOST_LOST]),
         tuple(old),
-        written=max((written for *_, written in files.values()), default=None),
+        written=max((written for *_, written, _ in files.values()), default=None),
+        paths=tuple(path for *_, path in files.values()),
     )
 
 
@@ -143,7 +146,7 @@ def _unread(given: Given, lines: list[list[str]], why: str) -> Found:
     return Found(lost=(why,))
 
 
-def _mixed(stale: list[str], files: dict[Path, tuple[str, bytes, float]]) -> str:
+def _mixed(stale: list[str], files: dict[Path, tuple[str, bytes, float, Path]]) -> str:
     """Name both sets and keep the remedy visible even for long lists."""
     current = ", ".join(shown for shown, *_ in files.values())
     advice = "Clean the folder before the run"
@@ -152,13 +155,13 @@ def _mixed(stale: list[str], files: dict[Path, tuple[str, bytes, float]]) -> str
 
 def _of_line(
     given: Given, options: list[str], since: int, skipped: list[str]
-) -> tuple[dict[Path, tuple[str, bytes, float]], list[str]]:
+) -> tuple[dict[Path, tuple[str, bytes, float, Path]], list[str]]:
     """Use the first option with current files, including its stale matches.
 
     Only stale files of other options are warnings. With no current file,
     the stale files explain why this required line supplied no result.
     """
-    found: dict[Path, tuple[str, bytes, float]] = {}
+    found: dict[Path, tuple[str, bytes, float, Path]] = {}
     stale: list[str] = []
     old: list[str] = []
     for option in options:
@@ -174,7 +177,8 @@ def _of_line(
                     if about.st_size > MAX_JSON_BYTES:
                         raise Unreadable(f"{shown}: larger than {MAX_JSON_BYTES} bytes")
                     found.setdefault(
-                        path.resolve(), (shown, path.read_bytes(), about.st_mtime)
+                        path.resolve(),
+                        (shown, path.read_bytes(), about.st_mtime, path),
                     )
             except OSError as error:
                 if not chosen:

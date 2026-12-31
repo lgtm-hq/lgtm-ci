@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from textwrap import dedent
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
@@ -336,6 +337,26 @@ def test_playwright_with_the_project_in_every_name(name: str) -> None:
         'Expected: "granted"\nReceived: "denied"'.replace("\n\n", "\n")
     )
     assert_that(soft.cut).is_empty()
+
+
+def test_a_title_can_begin_like_the_project(tmp_path: Path) -> None:
+    """Without ``includeProjectInTestName`` the brackets are a part of the title."""
+    name = "[desktop chrome] an unknown visitor"
+    place = f'name={quoteattr(name)} classname="a.spec.js" time="1"'
+    path = tmp_path / "junit.xml"
+    path.write_text(
+        '<testsuites tests="1" failures="1" skipped="0" errors="0" time="1">'
+        '<testsuite name="a.spec.js" tests="1" failures="1" skipped="0" errors="0">'
+        f'<testcase {place}><failure message="not equal" type="Error">'
+        f"<![CDATA[  [desktop chrome] › a.spec.js:3:1 › {name} ────\n\n"
+        "    Error: not equal\n\n    Expected: 200\n    Received: 403\n"
+        "]]></failure></testcase></testsuite></testsuites>",
+        "utf-8",
+    )
+    (test,) = samples.read(path).tests.failed.tests
+    assert_that(dedent(test.message)).is_equal_to(
+        "Error: not equal\n\nExpected: 200\nReceived: 403"
+    )
 
 
 @pytest.mark.parametrize("name", ["junit.xml", "vitest-report.json"])

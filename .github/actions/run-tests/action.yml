@@ -30,7 +30,7 @@ inputs:
     required: false
     default: "false"
   coverage-format:
-    description: "Coverage output format (xml, json, lcov)"
+    description: "Coverage output format: xml, json or lcov for pytest; json, lcov or html for Vitest"
     required: false
     default: "json"
   extra-args:
@@ -163,7 +163,9 @@ runs:
           ${{ steps.run.outputs.runner == 'vitest'
           && (inputs.coverage-format == 'lcov' && 'lcov.info' || 'coverage-summary.json') || '' }}
         COVERAGE_PAGE: >-
-          ${{ steps.run.outputs.runner == 'vitest' && inputs.coverage-format == 'html' && 'index.html' || '' }}
+          ${{ steps.run.outputs.runner == 'vitest'
+          && (inputs.coverage-format == 'html' && 'index.html'
+          || inputs.coverage-format == 'xml' && 'cobertura-coverage.xml') || '' }}
         COVERAGE_FILES: >-
           ${{ steps.run.outputs.coverage-file != ''
           && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}

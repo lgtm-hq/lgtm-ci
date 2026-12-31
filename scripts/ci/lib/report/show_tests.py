@@ -322,7 +322,9 @@ def _table(
     names, places = [0], [0]
     for item in found:
         test, place = item.test, places_of(view, item)
-        short = short_name(test)
+        # Two suites can give one id with other names; only the id is equal then.
+        same = {short_name(one) for one in (item.each or (test,))}
+        short = same.pop() if len(same) == 1 else ""
         row = {"test": bold(text(short)) if short else cell_code(test.id)}
         names.append(len(short or test.id))
         places.append(max(len(place_of(one)) for one in (item.each or (test,))))

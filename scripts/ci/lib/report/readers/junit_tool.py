@@ -133,7 +133,7 @@ def untitled(text: str, case: TestCase) -> str | None:
     line = plain(head).rstrip("─ \t\r")
     # With includeProjectInTestName the case has the project before its name as well.
     project = line.partition("] › ")[0] + "] " if line.startswith("[") else ""
-    name = re.escape(case.name.removeprefix(project))
-    names = rf"{re.escape(case.classname)}:\d+:\d+ › {name}"
+    name = "|".join(map(re.escape, (case.name, case.name.removeprefix(project))))
+    names = rf"{re.escape(case.classname)}:\d+:\d+ › (?:{name})"
     known = case.classname and re.search(rf"(?:^|[ /]){names}(?: @\S+)*$", line)
     return rest if known else None

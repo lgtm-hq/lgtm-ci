@@ -51,8 +51,13 @@ UNTOLD = "none"  # as TESTS_FORMAT: tests ran, and nobody named their report
 JOB_STATES = ("success", "failure", "cancelled", "")
 
 
-def record(given: Given) -> Record:
-    """Return the record of this job."""
+def record(given: Given, covered: evidence.Found | None = None) -> Record:
+    """Return the record of this job.
+
+    Args:
+        given: The environment.
+        covered: Its coverage files, when the caller has them already.
+    """
     if given.flag("STRICT"):
         strict.check(given)
     leg, run = place(given), github.run(given)
@@ -82,7 +87,7 @@ def record(given: Given) -> Record:
         elif exit_code == strict.NO_TESTS and got.empty_pytest:
             exit_code = None  # one empty file cannot speak for other invocations
         got = replace(got, tests=_judged(given, got, form, exit_code))
-    covered = raw_files(given)
+    covered = raw_files(given) if covered is None else covered
     coverage = evidence.coverage(given, covered)
     coverage = strict.covered(given, _after_tests(given, coverage, got.tests))
     if (

@@ -110,10 +110,16 @@ def shown(given: Any, path: Path | None, title: str, result: str, draw: Any) -> 
 
 
 def _save_record(given: Any, path: Path) -> Any:
-    """Write the record and the raw coverage beside it; return the record."""
-    record = write.record(given)
-    write.save(path, codec.dumps(details.reduced(given, record)))
+    """Write the record and the raw coverage beside it; return the record.
+
+    The coverage file is chosen once: record, copy and output are of the same one.
+    """
     covered = write.raw_files(given)
+    record = write.record(given, covered)
+    write.save(path, codec.dumps(details.reduced(given, record)))
+    chosen = search.output(given, covered)
+    if chosen is not None:
+        put_text(given, "coverage-file", chosen)
     for why in write.left_out(given, covered)[:MOST_WARNINGS]:
         say("warning", "file not used", why)
     for name, raw in write.raw_coverage(given, covered).items():
@@ -134,7 +140,6 @@ def write_record(given: Any) -> None:
     entry = view.Entry(record, ended, record.leg.leg_id)
     verdict = gate.judge([entry])
     more = {"results-json": place, "result-name": given.text("RESULT_NAME")}
-    more |= search.output(given)
     if given.flag("STRICT") and strict.usable(record.tests, record.coverage):
         # A run that broke off is a red result, and none that cannot be used.
         verdict = replace(verdict, status=verdict.status.replace("error", "failed"))

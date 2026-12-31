@@ -62,25 +62,30 @@ def find(given: Given) -> evidence.Found:
     return evidence.Found(lost=(*stale, lost))
 
 
-def output(given: Given) -> dict[str, str]:
+def output(given: Given, found: evidence.Found) -> str | None:
     """Return the output ``coverage-file``: the file that the record was made of.
 
-    It is relative to ``COVERAGE_FROM``. ``COVERAGE_PAGE`` names the page for people
-    beside the figures, which is the caller's report then. Without a file of this run
-    the output is empty, whatever an earlier run left.
+    It is relative to ``COVERAGE_FROM``; without that there is no such output.
+    ``COVERAGE_PAGE`` names the report the caller asked for when the figures come from
+    another file beside it. Without a file of this run the output is empty, whatever an
+    earlier run left.
+
+    Args:
+        given: The environment.
+        found: The files of the record. They are not looked for again: another process
+            may have written one since.
     """
     base = given.text("COVERAGE_FROM")
     if not base:
-        return {}
-    found = find(given) if given.flag("COVERAGE") else evidence.Found()
-    if not found.files:
-        return {"coverage-file": ""}
-    path = given.root / found.files[0][0]
+        return None
+    if not found.paths:
+        return ""
+    path = found.paths[0]
     if page := given.text("COVERAGE_PAGE"):
         path = path.with_name(page)
         if not _sorted(given, evidence.began(given)[0], [path])[0]:
-            return {"coverage-file": ""}
-    return {"coverage-file": Path(os.path.relpath(path, given.root / base)).as_posix()}
+            return ""
+    return Path(os.path.relpath(path, given.root / base)).as_posix()
 
 
 def _sorted(

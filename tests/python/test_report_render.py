@@ -222,6 +222,19 @@ def test_a_value_of_one_job_is_not_said_of_another(
     )
 
 
+def test_a_row_has_a_name_only_when_all_its_jobs_have_it() -> None:
+    """Suite "account" with "login" and the test "account login" share one id."""
+    jobs = []
+    for job, name in (("east", "login"), ("west", "account login")):
+        test = tested.Test(id="account login", name=name, file="a.js", attempts=2)
+        named = tested.Named(tests=(test,), omitted=0)
+        counted = replace(sample.counted(1, flaky=1), flaky=named)
+        jobs.append(sample.leg(job, ("east", "west"), counted))
+    report = render.render(view.line_up(jobs))
+    assert_that(faults(report)).is_empty()
+    assert_that(report).contains("| `account login` | `a.js` |")
+
+
 def all_tests() -> dict[str, Any]:
     """Return tests in every state, named and unnamed."""
     return {
