@@ -130,3 +130,46 @@ def test_a_report_from_before_the_job_in_the_same_second(
     )
     assert_that(code).is_equal_to(0)
     assert_that(flow.outputs()["passed"]).is_equal_to(str(green).lower())
+
+
+@pytest.mark.parametrize(
+    ("form", "made", "green"),
+    [
+        ("json", "2025-12-28T09:00:00.5", False),
+        ("json", "2025-12-30T09:00:00.5", True),
+        ("xml", "1766900000123", False),  # coverage.py: milliseconds
+        ("xml", "1767100000123", True),
+        ("xml", "1766900000", False),  # gcovr and others: seconds
+        ("xml", "1767100000", True),
+        ("xml", "0", True),  # says nothing
+    ],
+)
+def test_coverage_that_came_with_the_checkout_is_not_of_this_run(
+    tmp_path: Path, form: str, made: str, green: bool
+) -> None:
+    """The file is new on the disk; its own time says that it is from before."""
+    flow = run.Workflow(tmp_path)
+    os.utime(tmp_path / "_github_workflow", (1767000000, 1767000000))
+    if form == "json":
+        source = run.samples.RUNNERS / "pytest/passed/coverage.json"
+        data = json.loads(source.read_text("utf-8"))
+        data["meta"]["timestamp"] = made
+        text = json.dumps(data)
+    else:
+        text = (
+            f'<coverage version="7" timestamp="{made}" lines-valid="1" '
+            'lines-covered="1" line-rate="1"><packages><package name="a"><classes>'
+            '<class name="a" filename="a.py"><lines><line number="1" hits="1"/></lines>'
+            "</class></classes></package></packages></coverage>"
+        )
+    (tmp_path / "cov").write_text(text, encoding="utf-8")
+    tests = run.samples.RUNNERS / "pytest/passed/pytest-report.json"
+    (tmp_path / "r.json").write_bytes(tests.read_bytes())
+    given = {"TESTS_FORMAT": "pytest-json", "TESTS_FILES": "r.json", "TOOL": "pytest"}
+    given |= {"COVERAGE": "true", "COVERAGE_FILES": "cov"}
+    record = flow.write(**given, STARTED_AT="job")
+    assert_that(str(record.coverage.state)).is_equal_to(
+        "measured" if green else "missing"
+    )
+    if not green:
+        assert_that(record.coverage.reason).contains("cov is older than this run")

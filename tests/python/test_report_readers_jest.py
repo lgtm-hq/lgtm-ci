@@ -149,14 +149,15 @@ def test_two_files_of_one_name_never_swap_their_lines(
     assert_that(found).is_equal_to({"a/x.test.js": line, "b/x.test.js": None})
 
 
+@pytest.mark.parametrize("path", ["src/a.test.ts", "../src/a.test.ts"])
 @pytest.mark.parametrize(("total", "read"), [(4, True), (3, False)])
 def test_vitest_names_the_file_of_a_type_test_as_its_first_group(
-    total: int, read: bool
+    total: int, read: bool, path: str
 ) -> None:
     """With ``typecheck`` a file runs twice, and is no group of itself."""
     ran = {"ancestorTitles": ["catalog"], "title": "fits", "status": "passed"}
-    checked = ran | {"ancestorTitles": ["src/a.test.ts", "catalog"]}
-    alone = ran | {"ancestorTitles": ["src/a.test.ts"], "title": "alone"}
+    checked = ran | {"ancestorTitles": [path, "catalog"]}
+    alone = ran | {"ancestorTitles": [path], "title": "alone"}
     files = [
         {"name": "/work/src/a.test.ts", "assertionResults": tests}
         for tests in ([ran], [checked, alone])
@@ -166,6 +167,31 @@ def test_vitest_names_the_file_of_a_type_test_as_its_first_group(
     found = samples.text("jest-json", data | {"testResults": files}, "/work")
     counts = found.tests.counts
     assert_that(counts.passed if counts else None).is_equal_to(3 if read else None)
+
+
+@pytest.mark.parametrize(
+    ("beside", "total", "passed", "read"),
+    [
+        (True, 2, 2, True),
+        (True, 1, 1, False),  # a test without a group: the file was run
+        (False, 1, 2, False),  # more groups passed than there are
+    ],
+)
+def test_a_group_with_the_name_of_its_file_is_a_group(
+    beside: bool, total: int, passed: int, read: bool
+) -> None:
+    """Only when every test of a file has it, it is Vitest's name of a type test."""
+    test = {"ancestorTitles": ["a.test.ts"], "title": "fits", "status": "passed"}
+    tests = [test, test | {"ancestorTitles": []}] if beside else [test]
+    data = {"numTotalTests": len(tests), "numPassedTests": len(tests)}
+    data |= {"numTotalTestSuites": total, "numPassedTestSuites": passed}
+    data |= {"numFailedTests": 0, "numFailedTestSuites": 0}
+    files = [{"name": "/work/src/a.test.ts", "assertionResults": tests}]
+    found = samples.text("jest-json", data | {"testResults": files}, "/work")
+    counts = found.tests.counts
+    assert_that(counts.passed if counts else None).is_equal_to(
+        len(tests) if read else None
+    )
 
 
 def test_jest_retries_a_test_declared_to_fail() -> None:

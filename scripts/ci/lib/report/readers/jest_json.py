@@ -107,16 +107,10 @@ def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> 
             agree("numRuntimeErrorTestSuites", errors, named)
         found.unnamed_errors = errors - named
         return
-    groups, grouped = set(), False
-    for index, file in enumerate(files):
-        for test in objects(file, "assertionResults"):
-            titles = tuple(map(str, may(test, "ancestorTitles", list) or []))
-            if len(titles) > xml.MAX_DEPTH:
-                raise Unreadable(f"groups nested deeper than {xml.MAX_DEPTH}")
-            grouped = grouped or bool(titles)
-            # Of a type test the first group is the file, which is counted already.
-            least = int(bool(titles) and f"/{file['name']}".endswith(f"/{titles[0]}"))
-            groups |= {(index, *titles[: end + 1]) for end in range(least, len(titles))}
+    passed = count(data, "numPassedTestSuites") or 0
+    if total is not None and passed + (broken or 0) > total:
+        agree("numTotalTestSuites", total, passed + (broken or 0))
+    groups, grouped = _groups(files)
     # Two groups with one name look like one, so with groups there may be more.
     if total is not None and (total < len(files) + len(groups) or not grouped):
         agree("numTotalTestSuites", total, len(files) + len(groups))
@@ -124,6 +118,36 @@ def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> 
         agree("numFailedTestSuites", broken, failed)
     if broken:
         found.must_fail(f"{broken} suite(s) failed and none of them is in the file")
+
+
+def _groups(files: list[dict[str, Any]]) -> tuple[set[tuple[int | str, ...]], bool]:
+    """Return the groups of all files, and whether any test is in one."""
+    groups: set[tuple[int | str, ...]] = set()
+    grouped = False
+    for index, file in enumerate(files):
+        tests = [
+            tuple(map(str, may(test, "ancestorTitles", list) or []))
+            for test in objects(file, "assertionResults")
+        ]
+        if any(len(titles) > xml.MAX_DEPTH for titles in tests):
+            raise Unreadable(f"groups nested deeper than {xml.MAX_DEPTH}")
+        grouped = grouped or any(tests)
+        least = int(_of_types(str(file["name"]), tests))
+        for titles in tests:
+            groups |= {(index, *titles[: end + 1]) for end in range(least, len(titles))}
+    return groups, grouped
+
+
+def _of_types(path: str, tests: list[tuple[str, ...]]) -> bool:
+    """Tell whether Vitest checked the types of a file and did not run it.
+
+    The first group of every test is then the file itself, as its path from Vitest's
+    root, which can lie beside the file: ``../src/a.test.ts``. It is counted already.
+    """
+    first = {titles[:1] for titles in tests}
+    if len(first) != 1 or not (title := "".join(*first)):
+        return False
+    return f"/{path}".endswith(f"/{re.sub(r'^(?:[.][.]?/)+', '', title)}")
 
 
 def _file(

@@ -147,7 +147,7 @@ EOF
 @test "run-vitest run npm: executes npx --no-install vitest and records outputs" {
 	run env STEP=run PACKAGE_MANAGER=npm WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_success
-	assert_equal "$(_calls npx)" "--no-install vitest run --reporter=json --outputFile=vitest-results.json"
+	assert_equal "$(_calls npx)" "--no-install vitest run --reporter=json --outputFile=$(cd "$WORK_DIR" && pwd)/vitest-results.json"
 	assert_equal "$(_calls bun)" ""
 	assert_equal "$(_github_output_value exit-code)" "0"
 }
@@ -165,14 +165,14 @@ EOF
 @test "run-vitest run bun: executes bun x --no-install vitest" {
 	run env STEP=run PACKAGE_MANAGER=bun WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_success
-	assert_equal "$(_calls bun)" "x --no-install vitest run --reporter=json --outputFile=vitest-results.json"
+	assert_equal "$(_calls bun)" "x --no-install vitest run --reporter=json --outputFile=$(cd "$WORK_DIR" && pwd)/vitest-results.json"
 	assert_equal "$(_calls npx)" ""
 }
 
 @test "run-vitest run pnpm: executes pnpm exec vitest" {
 	run env STEP=run PACKAGE_MANAGER=pnpm TEST_PATH=tests WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_success
-	assert_equal "$(_calls pnpm)" "exec vitest run tests --reporter=json --outputFile=vitest-results.json"
+	assert_equal "$(_calls pnpm)" "exec vitest run tests --reporter=json --outputFile=$(cd "$WORK_DIR" && pwd)/vitest-results.json"
 }
 
 @test "run-vitest run: empty PACKAGE_MANAGER fails before running anything" {
