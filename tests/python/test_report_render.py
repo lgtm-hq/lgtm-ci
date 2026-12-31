@@ -44,6 +44,8 @@ def lines(report: str) -> list[str]:
 
 FAILURES = report_approved.FAILURES
 FIRST, SECOND = (f"{file}::{name}" for file, name, _ in FAILURES)
+#: The five jobs failed; the message is that of the first one.
+FROM = "Message from Python 3.11"
 FOLD = ["<details>", "<summary>⏭️ Skipped tests (413)</summary>"]
 SHORT = (
     "assertpy.AssertionFailure: Expected <{'cb1e7283…'}> to be equal to "
@@ -75,7 +77,7 @@ DIFFERENCES: dict[int, tuple[list[str], list[str]]] = {
     ),
     2: ([], []),
     # The place stands below the name: side by side they are wider than the page.
-    # Ids, messages and the commit are added.
+    # Ids, messages, the job each is from and the commit are added.
     3: (
         [
             "| Test | Where |",
@@ -91,10 +93,12 @@ DIFFERENCES: dict[int, tuple[list[str], list[str]]] = {
             "```text",
             report_approved.MESSAGE,
             "```",
+            FROM,
             f"**2.** `{SECOND}`",
             "```text",
             report_approved.MESSAGE,
             "```",
+            FROM,
             "</details>",
             "### 📋 Run details",
             "| | |",
@@ -142,6 +146,30 @@ def test_the_rules_hold_for_the_approved_examples(number: int) -> None:
     assert_that(faults(report)).is_empty()
     own = strange_numbers(report.replace("**Build** | 1648", ""), records, len(entries))
     assert_that(own).is_empty()
+
+
+def test_a_message_of_several_jobs_names_the_one_it_is_from() -> None:
+    """The rule finds a report that claims a message for all of them."""
+    entries, options, overall = report_approved.approved()[3]
+    report = render.render(entries, options, overall, repository=HOME)
+    assert_that(report.count(FROM)).is_equal_to(2)
+    assert_that(faults(report.replace(FROM, "The message"))).is_length(2)
+
+
+def test_a_table_names_the_job_of_an_error_too() -> None:
+    """A test that passed on a retry in two of three jobs, and one in a single job."""
+    test = tested.Test(id="t", message="boom 0x1", attempts=2)
+    alone = tested.Test(id="u", message="bang", attempts=2)
+    jobs = []
+    for name, tests in (("3.12", [test]), ("3.13", [test, alone]), ("3.14", [])):
+        named = tested.Named(tests=tuple(tests), omitted=0) if tests else None
+        counted = replace(sample.counted(3, flaky=len(tests)), flaky=named)
+        jobs.append(sample.leg(name, ("3.12", "3.13", "3.14"), counted))
+    report = render.render(view.line_up(jobs))
+    assert_that(faults(report)).is_empty()
+    assert_that(report).contains("`boom 0x1`<br>Message from ", "| `bang` |")
+    broken = re.sub(r"<br>Message from [^|]*", " ", report)
+    assert_that(faults(broken)).is_length(1)
 
 
 def all_tests() -> dict[str, Any]:

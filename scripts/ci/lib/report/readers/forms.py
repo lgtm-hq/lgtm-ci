@@ -8,7 +8,7 @@ text whose tool is not known, or that has no form of its tool, stays as it is:
 - the lines of a stack, which name a file and a line in it. What follows them stays,
   such as the error that caused this one;
 - the excerpt of the source that JavaScript tools print around the failing line;
-- the title of the test that Jest and Playwright repeat above the message;
+- the title that Jest repeats above the message;
 - the files that Playwright names below it, and a retry that says the same again.
 """
 
@@ -26,8 +26,8 @@ _AT = (
     r":\d+:\d+"
 )
 _FRAME = (
-    rf"[ \t]*at (?:(?:async )?\S*{_AT}"
-    # Only in brackets can a path have a space: they say where it ends.
+    # A path with a space is known by its start, or by the brackets around it.
+    rf"[ \t]*at (?:(?:async )?(?:\S*|(?:/|file:///|[A-Za-z]:[/\\]).*){_AT}"
     rf"|[^()\n]*\(.*{_AT}\)"
     r"|async Promise\.\w+ \(index \d+\))(?: \{)?[ \t]*"
 )
@@ -104,11 +104,7 @@ JAVASCRIPT = Forms(stack=_stack(_JAVASCRIPT), excerpt=True)
 NODE = replace(JAVASCRIPT, field=True)
 VITEST = replace(JAVASCRIPT, stack=_stack(f"{_JAVASCRIPT}|{_VITEST}"))
 JEST = replace(JAVASCRIPT, title=re.compile(r"\s*● .*\n[ \t]*\n"))
-PLAYWRIGHT = replace(
-    JAVASCRIPT,
-    title=re.compile(r"\s*(?:\[[^\n]*\] › )?\S+:\d+:\d+ › .*─{3}[ \t]*\n"),
-    footers=True,
-)
+PLAYWRIGHT = replace(JAVASCRIPT, footers=True)
 
 
 def without_stack(text: str, forms: Forms) -> str:

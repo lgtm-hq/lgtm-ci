@@ -614,6 +614,8 @@ Skipped: only on Windows (1)
 AssertionError: assert 90 == 89
 ```
 
+Message from Python 3.12
+
 </details>
 
 ### 📋 Run details

@@ -29,6 +29,7 @@ from .markup import (
     unchanged,
 )
 from .model import Record
+from .names import NAME_LIMIT, place_of, short_name
 from .readers.messages import in_one_line
 from .table import STRENGTH, Box
 from .tested import Entry as Named
@@ -56,7 +57,6 @@ FOLDS = {
     "expected_failures": "☑️ Expected failures",
     "unexpected_passes": "❗ Tests expected to fail that passed",
 }
-NAME_LIMIT = 200
 REASON_LIMIT = 500
 MOST_NAMES = 10
 PAGE_WIDTH = 860
@@ -233,15 +233,16 @@ def _failure(index: int, test: Named) -> Safe:
     return fold(joined(parts), body)
 
 
-def _evidence(test: Named, *, named: bool = False) -> Safe:
+def _evidence(test: Named, *, named: bool = False, source: Safe = NOTHING) -> Safe:
     """Return the id, ready to paste, and what the record has of the error, as written.
 
     A name in a line may be changed, by us so that it cannot act or by GitHub; this
     id never is. It is left out only when the line shows it exactly as it is.
+    ``source`` names the job of the message, when it stands for several.
     """
     parts = [] if named and test.message else [code(test.id)]
     if test.message:
-        parts.append(block(test.message))
+        parts += [block(test.message), source]
     if test.cut:
         parts.append(Safe(f"✂️ Not complete here: {text(', '.join(test.cut))}"))
     if test.hidden:
@@ -256,7 +257,7 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
     same = same_everywhere(view, listed)
     kept = listed.found[:most]
     evidence = [
-        Safe(f"**{index}.** {_evidence(item.test)}")
+        Safe(f"**{index}.** {_evidence(item.test, source=_source(view, item))}")
         for index, item in enumerate(kept, 1)
     ]
     ids = Safe("Test ids and what each error says")
@@ -268,6 +269,17 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
     where = f", {_all_of(view)}" if same else ""
     heading = f"{title} ({how_many(view, listed)}{where})"
     return section(heading, joined(parts, "\n\n"))
+
+
+def _source(view: View, item: merge.Joined) -> Safe:
+    """Name the job a message is from, when it is shown for several jobs.
+
+    The messages were compared without what changes from run to run, so nobody can
+    say that they are the same. That the test failed in all these jobs is certain.
+    """
+    if len(item.legs) < 2:
+        return NOTHING
+    return Safe(f"Message from {text(view.label(item.legs[0]), NAME_LIMIT)}")
 
 
 def _few(names: Sequence[Safe], number: int) -> Safe:
@@ -328,7 +340,8 @@ def _table(
         if spread:
             row["on"] = jobs_of(view, item)
         if test.message and errors:
-            row["message"] = cell_code(in_one_line(test.message))
+            line = cell_code(in_one_line(test.message))
+            row["message"] = joined([line, _source(view, item)], "<br>")
         if isinstance(test, Test) and shows(test.reason):
             row["reason"] = text(test.reason or "")
         if isinstance(test, Test) and test.attempts:
@@ -340,12 +353,6 @@ def _table(
         for row in rows:
             row["test"] = joined([row["test"], row.pop("where", NOTHING)], "<br>")
     return tables(columns, rows)
-
-
-def short_name(test: Named) -> str:
-    """Return the name a table shows instead of the id: a short one beside a place."""
-    name = (test.name if isinstance(test, Test) and place_of(test) else None) or ""
-    return name if len(name) <= NAME_LIMIT and unchanged(name) else ""
 
 
 def _fits(name: int, place: int, others: int) -> bool:
@@ -382,10 +389,3 @@ def same_everywhere(view: View, listed: Listed) -> bool:
 def _all_of(view: View) -> str:
     """Say that something is so in every job."""
     return f"{'in' if view.kind == 'job' else 'on'} every {view.kind}"
-
-
-def place_of(test: Named) -> str:
-    """Return file and line, as an editor opens them."""
-    if not test.file:
-        return ""
-    return f"{test.file}:{test.line}" if test.line else test.file

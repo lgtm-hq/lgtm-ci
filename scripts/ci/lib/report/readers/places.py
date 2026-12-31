@@ -31,7 +31,14 @@ _TEST_FILE = re.compile(r"[._-](test|tests|spec)\.\w+$|(^|/)test_[^/]*\.py$")
 _BATS_HEAD = re.compile(
     r"\s*\((?:from function [^\n]*\n\s*)*[^\n]*?test file [^\n]*?, line \d+\)[ \t]*\n?"
 )
-_GO_FRAME = re.compile(r"\s*(=== (RUN|PAUSE|CONT|NAME)|--- (PASS|FAIL|SKIP|BENCH):)")
+_GO_FRAME = re.compile(
+    r"\s*(?:=== (?:RUN|PAUSE|CONT|NAME) +\S+"
+    r"|--- (?:PASS|FAIL|SKIP): \S+ \(\d+\.\d+s\)|--- BENCH: \S+)\s*$"
+)
+#: The output of one test from its first line to its verdict.
+_GO_WHOLE = re.compile(
+    r"\s*=== RUN +\S+[ \t]*\n(?:.*\n)*?[ \t]*--- (?:PASS|FAIL|SKIP): \S+ \(\d+\.\d+s\)"
+)
 _GO_SAID = re.compile(r"\s+([^\s:]+\.go):(\d{1,9}): (.*)")
 _GO_NOISE = re.compile(r"(FAIL|PASS|ok  |\?   |coverage: |exit status |# |=== |--- )")
 _GO_BUILD = re.compile(r"([^\s:]+\.go):(\d{1,9}):(?:\d+:)? (.*)")
@@ -114,6 +121,11 @@ def bats_said(text: str) -> str | None:
     """
     head = _BATS_HEAD.match(text[:MAX_HEAD])
     return text[head.end() :].strip("\n") if head else None
+
+
+def is_go(text: str) -> bool:
+    """Tell whether a text is the output of a Go test, from its start to its end."""
+    return _GO_WHOLE.match(plain(text)) is not None
 
 
 def go_said(text: str) -> tuple[Place | None, str] | None:

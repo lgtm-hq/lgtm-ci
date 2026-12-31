@@ -203,6 +203,9 @@ uv run python scripts/ci/lib/report/generate.py --check
   the number of Rust's thread, a number after `pid`, the address in Python's `<… object at 0x…>` and
   a path in a temporary folder. Any other number is a value. What is shown is the text of the first
   job, and it is marked as cut when that of any of the jobs was.
+- **A message is never claimed for a job it is not from.** Something was taken out of the messages
+  before they were compared, so only one thing is certain: the test failed in all these jobs. Where
+  a message is shown for several jobs, the report names its job, such as "Message from Python 3.11".
 - `reason` is why a test was skipped or was expected to fail, as a whole.
 - `Coverage.judged` gives the verdicts on the thresholds. No other code judges.
 

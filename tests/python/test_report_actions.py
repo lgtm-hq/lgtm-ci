@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -275,6 +276,15 @@ COVERED = [
     ("run-tests", "node", "html", "coverage/index.html"),
     ("run-tests", "node", "xml", ""),
 ]
+#: Where a run leaves its reports below ``packages/my app``, and what the page says.
+FOLDERS: dict[str, tuple[list[str], str]] = {
+    "its own folder": (["reports/coverage"], ""),
+    "a hidden folder": ([".out"], ""),
+    "the usual one of several": (["coverage", "examples/out"], ""),
+    "two folders": (["a/coverage", "b/coverage"], "This run wrote 2 files called"),
+    "only a dependency": (["node_modules/x/coverage"], "this run wrote no"),
+    "beside the tests": (["../other/coverage"], "this run wrote no"),
+}
 
 
 def _covered(language: str, file: str) -> Stand:
@@ -313,6 +323,61 @@ def test_coverage_that_was_asked_for_is_there_or_the_run_is_red(
     silent = scene.action(action, stand, **given)
     assert_that(silent.outputs["passed"]).is_equal_to("true")
     assert_that(silent.page.lower()).does_not_contain("coverage")
+
+
+@pytest.mark.parametrize("name", FOLDERS)
+@pytest.mark.parametrize("form", ["json", "html", "lcov"])
+@pytest.mark.parametrize("action", ["run-vitest", "run-tests"])
+def test_the_report_is_found_where_the_project_puts_it(
+    scene: Scene, action: str, form: str, name: str
+) -> None:
+    """``reportsDirectory`` of the project stays as it is."""
+    folders, words = FOLDERS[name]
+    step, _, inputs = RUNS[action]
+    kept = "lcov.info" if form == "lcov" else "coverage-summary.json"
+    sample = scenes.RUNNERS / "vitest/passed"
+
+    def lay(workspace: Path) -> None:
+        """Leave the results of the tests and the report in each folder."""
+        app = workspace / "packages/my app"
+        app.mkdir(parents=True)
+        shutil.copy(sample / "vitest-report.json", app / "vitest-results.json")
+        for folder in folders:
+            (app / folder).mkdir(parents=True)
+            shutil.copy(sample / "coverage" / kept, app / folder / kept)
+
+    outputs = {"exit-code": "0", "runner": "vitest", "coverage-file": ""}
+    given = {**inputs, "coverage_format": form, "coverage": "true"}
+    done = scene.action(
+        action,
+        {step: Stand(outputs=outputs, does=lay)},
+        **given,
+        working_directory="packages/my app",
+    )
+    assert_that(done.outputs["passed"]).is_equal_to(str(not words).lower())
+    if words:
+        assert_that(done.page).contains(words, "coverage.reportsDirectory=coverage")
+    else:
+        assert_that(done.page).contains("### 📈 Coverage")
+
+
+def test_a_report_from_before_the_run_is_not_found(scene: Scene) -> None:
+    """A runner that keeps its workspace still has the report of another run."""
+    sample = scenes.RUNNERS / "vitest/passed"
+
+    def lay(workspace: Path) -> None:
+        """Leave an old report beside new results."""
+        shutil.copy(sample / "vitest-report.json", workspace / "vitest-results.json")
+        report_file = workspace / "out/coverage-summary.json"
+        report_file.parent.mkdir()
+        shutil.copy(sample / "coverage/coverage-summary.json", report_file)
+        os.utime(report_file, (1, 1))
+
+    ran = Stand(outputs={"exit-code": "0", "coverage-file": ""}, does=lay)
+    given = {"package_manager": "npm", "coverage": "true"}
+    done = scene.action("run-vitest", {"Run vitest": ran}, **given)
+    assert_that(done.outputs["passed"]).is_equal_to("false")
+    assert_that(done.page).contains("coverage-summary.json is older than this run")
 
 
 REPORTS = base.FIXTURES / "playwright/reports"

@@ -5,6 +5,7 @@
   "cases": {
     "flaky": "npx playwright test tests/flaky.spec.js",
     "failed": "npx playwright test tests/mixed.spec.js",
-    "no-tests": "npx playwright test tests/none"
+    "no-tests": "npx playwright test tests/none",
+    "messages": "npx playwright test \"account tests/messages\""
   }
 }

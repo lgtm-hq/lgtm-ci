@@ -1,0 +1,16 @@
+{
+  "terminal": ["3 failed", "tests/messages.spec.js:3:1 › loads the settings", "[cause]: Error: missing key"],
+  "exit_code": 1,
+  "tests": { "passed": 0, "failed": 3, "total": 3 },
+  "failed": [
+    { "id": "loads the settings", "file": "tests/account tests/messages.spec.js", "line": 5 },
+    { "id": "closed accounts › are refused", "file": "tests/account tests/messages.spec.js", "line": 11 },
+    {
+      "id": "closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have",
+      "file": "tests/account tests/messages.spec.js",
+      "line": 16
+    }
+  ],
+  "duration": true,
+  "note": "Every test failed twice, in its first attempt and in its retry. The folder has a space in its name, and the last title leaves no room for the line that Playwright draws behind a title."
+}

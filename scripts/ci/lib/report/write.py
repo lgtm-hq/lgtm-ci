@@ -15,7 +15,7 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
-from . import evidence, fresh, github, limits, strict
+from . import evidence, fresh, github, limits, search, strict
 from .codec import RecordError, dumps
 from .declare import (
     SHORT,
@@ -215,7 +215,10 @@ def raw_files(given: Given) -> evidence.Found:
     """
     if not given.flag("COVERAGE"):
         return evidence.Found()
-    found = evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
+    if given.text("COVERAGE_BELOW"):
+        found = search.find(given)
+    else:
+        found = evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
     here = Folders(given).workspaces()
     files = tuple((name, relocated(raw, here)) for name, raw in found.files)
     return replace(found, files=files)

@@ -179,13 +179,10 @@ runs:
         TESTS_FILES: ${{ inputs.working-directory }}/vitest-results.json
         STEPS: tests | Run vitest | ${{ steps.run.outcome }}
         COVERAGE: ${{ inputs.coverage == 'true' }}
-        # The HTML report is for people; the figures are in the summary that every run
-        # with coverage asks for.
-        COVERAGE_FILES: >-
-          ${{ inputs.coverage == 'true' && inputs.coverage-format == 'html'
-          && format('{0}/coverage/coverage-summary.json', inputs.working-directory)
-          || steps.run.outputs.coverage-file != ''
-          && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}
+        # The project's configuration chooses the folder. The HTML report is for people;
+        # the figures are in the summary that every run with coverage asks for.
+        COVERAGE_BELOW: ${{ inputs.working-directory }}
+        COVERAGE_NAME: ${{ inputs.coverage-format == 'lcov' && 'lcov.info' || 'coverage-summary.json' }}
       run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
 
     - name: Check test result

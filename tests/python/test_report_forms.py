@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from textwrap import dedent
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
 
@@ -100,7 +101,7 @@ READERS: dict[str, tuple[Any, tuple[str, ...]]] = {
     ),
     "Bun": (lambda t: _junit(t, _suites(name="bun test")), ("javascript",)),
     "Playwright": (
-        lambda t: _junit(f"\n  a.spec.js:7:1 › adds ─────────\n\n{t}", _suites(id="")),
+        lambda t: _junit(f"\n  c:7:1 › t ─────────\n\n{t}", _suites(id="")),
         ("javascript", "playwright"),
     ),
     "nextest": (lambda t: _junit(t, _suites(name="nextest-run")), ("rust",)),
@@ -171,7 +172,7 @@ def test_only_php_and_ruby_end_with_the_place_alone() -> None:
 def test_a_retry_is_shown_when_it_says_something_else(second: str) -> None:
     """Playwright writes all attempts of a failed test into one text."""
     text = (
-        f"\n  a.spec.js:7:1 › adds ─────\n\n    Error: boom 1\n\n{EXCERPT}"
+        f"    Error: boom 1\n\n{EXCERPT}"
         f"        at /a.spec.js:8:3\n\n    Retry #1 ─────\n\n    Error: {second}\n\n"
         f"{EXCERPT}        at /a.spec.js:8:3\n"
     )
@@ -251,40 +252,115 @@ def test_the_callers_name_of_a_tool_counts_when_the_file_has_none() -> None:
     assert_that(junit_tool.forms_of_file(named, "Jest")).is_equal_to(forms.RUST)
 
 
-def test_every_recorded_file_is_known_by_its_own_mark() -> None:
+def _kinds(name: str) -> set[int]:
+    """Return which forms the failures of a recorded file get, by their identity."""
+    tree = junit_tree.parse((samples.FIXTURES / name).read_bytes())
+    found = set()
+
+    def look(suite: Any, around: forms.Forms) -> None:
+        """Go through a suite as the reader does."""
+        for case in suite.cases:
+            for result in case.of("failure", "error"):
+                found.add(id(junit_tool.forms_of(result, around, case)))
+        for inner in suite.suites:
+            look(inner, junit_tool.forms_of_suite(inner, around))
+
+    look(tree, junit_tool.forms_of_file(tree))
+    return found
+
+
+MARKED = {
+    "report-readers/samples/dotnet.xml": forms.DOTNET,
+    "report-readers/samples/gotestsum.xml": forms.GO,
+    "report-readers/samples/gradle-retry.xml": forms.JAVA,
+    "report-readers/samples/mocha.xml": forms.JAVASCRIPT,
+    "report-readers/samples/node-nested.xml": forms.NODE,
+    "report-readers/samples/node.xml": forms.NODE,
+    "report-readers/samples/phpunit.xml": forms.PLACES,
+    "report-readers/samples/rspec.xml": forms.PLACES,
+    "runners/bats/failed/report.xml": forms.BATS,
+    "runners/bun-test/failed/junit.xml": forms.JAVASCRIPT,
+    "runners/go/failed/junit.xml": forms.GO,
+    "runners/jest/failed/junit.xml": forms.JEST,
+    "runners/junit-maven/failed/TEST-sample.MixedTest.xml": forms.JAVA,
+    "runners/nextest/failed/junit.xml": forms.RUST,
+    "runners/node-test/failed/junit.xml": forms.NODE,
+    "runners/node-test/message/junit.xml": forms.NODE,
+    "runners/playwright/failed/junit.xml": forms.PLAYWRIGHT,
+    "runners/playwright/messages/junit.xml": forms.PLAYWRIGHT,
+    "runners/pytest/failed/junit.xml": forms.PYTHON,
+    "runners/swift-testing/failed/junit-swift-testing.xml": forms.UNKNOWN,
+    "runners/vitest/failed/junit.xml": forms.VITEST,
+}
+
+
+@pytest.mark.parametrize("name", MARKED)
+def test_a_recorded_file_is_known_by_its_own_mark(name: str) -> None:
     """No caller has to name the tool of a file that names it."""
-    known = {
-        "runners/bun-test/failed/junit.xml": forms.JAVASCRIPT,
-        "runners/go/failed/junit.xml": forms.GO,
-        "runners/jest/failed/junit.xml": forms.JEST,
-        "runners/junit-maven/failed/TEST-sample.MixedTest.xml": forms.JAVA,
-        "runners/nextest/failed/junit.xml": forms.RUST,
-        "runners/node-test/failed/junit.xml": forms.NODE,
-        "runners/pytest/failed/junit.xml": forms.PYTHON,
-        "runners/vitest/failed/junit.xml": forms.VITEST,
-        "report-readers/samples/dotnet.xml": forms.DOTNET,
-        "report-readers/samples/node-nested.xml": forms.NODE,
-        "report-readers/samples/phpunit.xml": forms.PLACES,
-        "report-readers/samples/rspec.xml": forms.PLACES,
-    }
-    for name, wanted in known.items():
-        tree = junit_tree.parse((samples.FIXTURES / name).read_bytes())
-        found = junit_tool.forms_of_file(tree)
-        assert_that(found).described_as(name).is_equal_to(wanted)
-    marked = {
-        "report-readers/samples/gradle-retry.xml": forms.JAVA,
-        "runners/bats/failed/report.xml": forms.BATS,
-        "runners/playwright/failed/junit.xml": forms.PLAYWRIGHT,
-    }
-    for name, wanted in marked.items():
-        tree = junit_tree.parse((samples.FIXTURES / name).read_bytes())
-        file = junit_tool.forms_of_file(tree)
-        assert_that(file).described_as(name).is_equal_to(forms.UNKNOWN)
-        failures = [
-            result
-            for suite in tree.walk()
-            for case in suite.cases
-            for result in case.of("failure")
+    assert_that(_kinds(name)).is_equal_to({id(MARKED[name])})
+
+
+@pytest.mark.parametrize("name", ["junit.xml", "playwright-report.json"])
+def test_playwright_keeps_causes_and_values(name: str) -> None:
+    """Its title has a space in the path, and one is too long for the rule behind it."""
+    path = samples.RUNNERS / "playwright/messages" / name
+    causes, *values = samples.read(path).tests.failed.tests
+    assert_that(dedent(causes.message)).is_equal_to(
+        "Error: could not load\n\n"
+        "[cause]: Error: missing key\n[cause]: Error: empty file"
+    )
+    assert_that([dedent(test.message) for test in values]).is_equal_to(
+        [
+            "Error: expect(received).toBe(expected) // Object.is equality\n\n"
+            f"Expected: 200\nReceived: {status}"
+            for status in (403, 404)
         ]
-        for result in failures:
-            assert_that(junit_tool.forms_of(result, file)).is_equal_to(wanted)
+    )
+
+
+@pytest.mark.parametrize("root", ["bun test", "my tests"])
+def test_a_line_that_begins_like_go_stays(root: str) -> None:
+    """Only a file that says it is Go, or a whole output of a Go test, is read so."""
+    text = "check failed\n=== RUNNING GET ===\n--- FAIL: upload\ninvalid response"
+    (test,) = _junit(text, _suites(name=root)).tests.failed.tests
+    assert_that(test.message).is_equal_to(text)
+    skipped = (
+        '<testsuite name="s" tests="1" skipped="1"><testcase classname="c" name="t">'
+        '<skipped message="=== RUN of the day&#10;    a.go:3: later"/></testcase>'
+        "</testsuite>"
+    )
+    (one,) = samples.text("junit", skipped).tests.skipped.tests
+    assert_that(one.reason).is_equal_to("=== RUN of the day\n    a.go:3: later")
+
+
+def test_what_a_go_test_logs_stays_too() -> None:
+    """In Go's own output only the lines of the tool go."""
+    text = "=== RUNNING GET ===\n--- FAIL: upload\nno answer"
+    (test,) = _go(text).tests.failed.tests
+    assert_that(test.message).is_equal_to(text)
+    whole = f"=== RUN   T\n{text}\n--- FAIL: T (0.00s)\n"
+    (test,) = _junit(whole, _suites(name="my tests")).tests.failed.tests
+    assert_that(test.message).is_equal_to(text)
+
+
+@pytest.mark.parametrize("turned", [False, True], ids=["Ruby first", "Ruby last"])
+def test_the_mark_of_a_suite_is_for_that_suite(turned: bool) -> None:
+    """A file joined from several tools has a suite of each."""
+    ruby, other = (
+        f'<testsuite name="{name}" tests="1" failures="1"><testcase classname="{name}" '
+        f'name="t"><failure>{text}</failure></testcase></testsuite>'
+        for name, text in (
+            ("rspec", "expected: 5\n\n./a_spec.rb:3"),
+            ("config", "invalid configuration at\n/etc/service.conf:22"),
+        )
+    )
+    suites = [other, ruby] if turned else [ruby, other]
+    file = f"<testsuites>{''.join(suites)}</testsuites>"
+    tests = samples.text("junit", file).tests.failed.tests
+    said = {test.suite: test.message for test in tests}
+    assert_that(said).is_equal_to(
+        {
+            "rspec": "expected: 5",
+            "config": "invalid configuration at\n/etc/service.conf:22",
+        }
+    )

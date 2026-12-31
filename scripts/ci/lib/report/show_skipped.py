@@ -24,13 +24,13 @@ from .markup import (
     text,
 )
 from .merge import Joined
+from .names import place_of
 from .show_tests import (
     REASON_LIMIT,
     everywhere,
     how_many,
     jobs_of,
     left_out,
-    place_of,
 )
 from .view import SKIPPED, Room, View
 

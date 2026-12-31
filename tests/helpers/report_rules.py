@@ -40,6 +40,14 @@ GAPS = {
     "load-errors": ("", "💥 Errors outside a test"),
     "uncaught-errors": ("", "💥 Errors outside a test"),
 }
+#: The columns of a list of tests; any other one names the jobs.
+ABOUT = {"Test", "Test and place", "Where", "Reason", "Error", "Attempts"}
+#: Where a list of tests begins.
+LISTS = re.compile(r"^(?=### |<summary>(?:🔁|☑️|❗))", re.MULTILINE)
+#: What a list says about one of its tests.
+SAID = re.compile(
+    r"^\*\*(\d+)\.\*\* (.*?)(?=^\*\*\d+\.\*\*|\Z)", re.MULTILINE | re.DOTALL
+)
 EMPTY = {"", "-", "–", "—", "n/a", "N/A", "None", "null"}
 
 
@@ -72,9 +80,34 @@ def faults(report: str, limit: int = 60_000) -> list[str]:
             for head, rows in tables(report)
             for fault in _table(head, rows, partial=partial)
         ),
+        *_sources(report),
         *_inert(text),
         *(f"a folder of the runner: {found}" for found in folders(report)),
     ]
+
+
+def _sources(report: str) -> list[str]:
+    """Check that a message shown for several jobs names the job it is from.
+
+    What was compared is not the whole message, so it is nobody else's for certain.
+    """
+    whole = FENCE.sub("CODE", report)
+    jobs = next((rows for head, rows in tables(whole) if head[1:2] == ["Result"]), [])
+    found = []
+    for section in LISTS.split(whole):
+        head, rows = next(tables(section), ([], []))
+        if len(jobs) < 2 or not head or not head[0].startswith("Test"):
+            continue
+        said = dict(SAID.findall(section))
+        for number, row in enumerate(rows, 1):
+            cells = dict(zip(head, row, strict=True))
+            on = next((cells[name] for name in head if name not in ABOUT), "every")
+            message = said.get(str(number), "") if said else cells.get("Error", "")
+            shared = "every" in on or ", " in on
+            shows = "CODE" in message or ("Error" in cells and "`" in message)
+            if shared and shows and "Message from " not in message:
+                found.append(f"nobody says which job this message is from: {row}")
+    return found
 
 
 def folders(text: str) -> list[str]:

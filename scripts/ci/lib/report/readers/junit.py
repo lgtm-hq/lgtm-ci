@@ -31,9 +31,9 @@ from typing import Any
 from ..declare import LONG
 from ..model import Timing
 from ..tested import Test
-from .forms import PYTHON, Forms, without_stack
+from .forms import GO, PLAYWRIGHT, PYTHON, Forms, without_stack
 from .gather import About, Case, Found, Outcome, entry, settle, tool
-from .junit_tool import forms_of, forms_of_file
+from .junit_tool import forms_of, forms_of_file, forms_of_suite, untitled
 from .junit_totals import (
     Checked,
     check,
@@ -142,7 +142,8 @@ class _Suite:
                 self.found.outside(id=name, message=result.message)
         for item in self.checked.suite.items:
             if isinstance(item, Suite):
-                _Suite(self.found, next(inner), self.root, self.forms).add()
+                forms = forms_of_suite(item, self.forms)
+                _Suite(self.found, next(inner), self.root, forms).add()
             elif id(item) in tests:
                 self._add(tests[id(item)])
 
@@ -221,11 +222,13 @@ class _Suite:
         """Return one test case with its outcome and its texts."""
         suite = self.checked.suite
         kind, results = _outcome(case)
-        place, texts, short = None, _reasons(case, kind), False
+        place, texts, short = None, _reasons(case, kind, self.forms), False
         if failed(case) or (results and "reason" not in texts):
-            message, short = unshortened(results[0].message, results[0].text)
-            forms = forms_of(results[0], self.forms)
-            place, texts["message"] = _failure(results[0], message, forms, case, suite)
+            result, forms = results[0], forms_of(results[0], self.forms, case)
+            if forms is PLAYWRIGHT and (below := untitled(result.text, case)):
+                result = Result(result.kind, result.attrs, [below])
+            message, short = unshortened(result.message, result.text)
+            place, texts["message"] = _failure(result, message, forms, case, suite)
         named = _file(case, suite)
         if place is None and named and "line" in case.attrs:
             place = (named, int(number(case.attrs["line"]) or 0))
@@ -246,13 +249,13 @@ class _Suite:
         return Case(outcome=kind, test=test)
 
 
-def _reasons(case: TestCase, kind: Outcome) -> dict[str, Any]:
+def _reasons(case: TestCase, kind: Outcome, suite: Forms) -> dict[str, Any]:
     """Return why a test was skipped or was expected to fail, when it says so."""
     if kind is Outcome.SKIPPED:
-        return {"reason": _reason(case.of(SKIPPED)[0])}
+        return {"reason": _reason(case.of(SKIPPED)[0], suite, case)}
     marks = [r for r in case.of(SKIPPED) if r.attrs.get("type") in REASONED]
     if kind is Outcome.EXPECTED_FAILURE and marks:
-        return {"reason": _reason(marks[0])}
+        return {"reason": _reason(marks[0], suite, case)}
     return {}
 
 
@@ -290,8 +293,8 @@ def _failure(
     result: Result, message: str, forms: Forms, case: TestCase, suite: Suite
 ) -> tuple[tuple[str, int] | None, str]:
     """Return where a test failed and what it said, from its whole ``message``."""
-    said = go_broken(result.text) if is_package(case) else go_said(result.text)
-    if said is not None:
+    go = go_broken if is_package(case) else go_said
+    if forms is GO and (said := go(result.text)):
         return said[0], without_stack(said[1], forms)
     names = [suite.attrs.get("name", "")]
     if not _repeats(case):
@@ -319,9 +322,10 @@ def _file(case: TestCase, suite: Suite) -> str:
     return "" if installed(file) else file
 
 
-def _reason(result: Result) -> str:
+def _reason(result: Result, suite: Forms, case: TestCase) -> str:
     """Return why a test was skipped or declared to fail, as a whole."""
-    logged = go_log(result.message) if go_said(result.message) else []
+    go = forms_of(result, suite, case) is GO and go_said(result.message)
+    logged = go_log(result.message) if go else []
     if logged:
         return logged[-1][1]
     marked = result.attrs.get("type") == "todo" and result.message == "true"

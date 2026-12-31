@@ -9,8 +9,8 @@ from typing import Any
 from .declare import MAX_LISTED, bounded
 from .given import Given, Misuse
 from .model import Record
+from .names import place_of, short_name
 from .readers.messages import in_one_line
-from .show_tests import place_of, short_name
 from .tested import NAMED, Test
 
 WITHHELD = (

@@ -193,11 +193,13 @@ def _line(
 def _message(result: dict[str, Any]) -> str:
     """Return the first error of an attempt.
 
-    ``error`` has the message alone; in ``errors`` excerpt and place follow it.
+    ``error`` has the message alone; in ``errors`` excerpt and place follow it, and
+    the error that caused it.
     """
-    alone = _said(may(result, "error", dict) or {})
+    error = may(result, "error", dict) or {}
+    alone = _said(error)
     first = _said(next(iter(objects(result, "errors")), {}))
-    if alone and (not first or first.startswith(alone)):
+    if alone and (not first or (first.startswith(alone) and not error.get("cause"))):
         return as_given(alone)
     return without_stack(first, PLAYWRIGHT)
 

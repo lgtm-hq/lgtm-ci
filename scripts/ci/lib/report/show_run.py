@@ -31,8 +31,9 @@ from .markup import (
 )
 from .measured import Tool
 from .model import Record
+from .names import NAME_LIMIT
 from .results import Result
-from .show_tests import DURATIONS, NAME_LIMIT, counted, reasons, step_of, stopped_at
+from .show_tests import DURATIONS, counted, reasons, step_of, stopped_at
 from .view import EXTRAS, MOST_LINKS, Entry, Room, View
 
 HEADLESS = {"label": ("", LEFT), "value": ("", LEFT)}
