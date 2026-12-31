@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.135.2] - 2026-12-31
+
+### Fixed
+
+- **node**: write Vitest's coverage where the workflow reads it (#2215) (ca33b58)
+- **coverage**: count only the coverage.py files that are named (#2210) (5ad9d9a)
+
 ## [0.135.1] - 2026-12-31
 
 ### Fixed
@@ -4498,7 +4505,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...HEAD
+[0.135.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.1...v0.135.2
 [0.135.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.0...v0.135.1
 [0.135.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...v0.135.0
 [0.134.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.133.0...v0.134.0
