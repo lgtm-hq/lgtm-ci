@@ -107,17 +107,20 @@ def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> 
             agree("numRuntimeErrorTestSuites", errors, named)
         found.unnamed_errors = errors - named
         return
-    groups = set()
+    groups, grouped = set(), False
     for index, file in enumerate(files):
         for test in objects(file, "assertionResults"):
             titles = tuple(map(str, may(test, "ancestorTitles", list) or []))
             if len(titles) > xml.MAX_DEPTH:
                 raise Unreadable(f"groups nested deeper than {xml.MAX_DEPTH}")
-            groups |= {(index, *titles[: depth + 1]) for depth in range(len(titles))}
+            grouped = grouped or bool(titles)
+            # Of a type test the first group is the file, which is counted already.
+            least = int(bool(titles) and f"/{file['name']}".endswith(f"/{titles[0]}"))
+            groups |= {(index, *titles[: end + 1]) for end in range(least, len(titles))}
     # Two groups with one name look like one, so with groups there may be more.
-    if total is not None and (total < len(files) + len(groups) or not groups):
+    if total is not None and (total < len(files) + len(groups) or not grouped):
         agree("numTotalTestSuites", total, len(files) + len(groups))
-    if broken is not None and (broken < failed or not groups):
+    if broken is not None and (broken < failed or not grouped):
         agree("numFailedTestSuites", broken, failed)
     if broken:
         found.must_fail(f"{broken} suite(s) failed and none of them is in the file")

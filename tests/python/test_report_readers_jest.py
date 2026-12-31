@@ -149,6 +149,25 @@ def test_two_files_of_one_name_never_swap_their_lines(
     assert_that(found).is_equal_to({"a/x.test.js": line, "b/x.test.js": None})
 
 
+@pytest.mark.parametrize(("total", "read"), [(4, True), (3, False)])
+def test_vitest_names_the_file_of_a_type_test_as_its_first_group(
+    total: int, read: bool
+) -> None:
+    """With ``typecheck`` a file runs twice, and is no group of itself."""
+    ran = {"ancestorTitles": ["catalog"], "title": "fits", "status": "passed"}
+    checked = ran | {"ancestorTitles": ["src/a.test.ts", "catalog"]}
+    alone = ran | {"ancestorTitles": ["src/a.test.ts"], "title": "alone"}
+    files = [
+        {"name": "/work/src/a.test.ts", "assertionResults": tests}
+        for tests in ([ran], [checked, alone])
+    ]
+    data = {"numTotalTests": 3, "numPassedTests": 3, "numFailedTests": 0}
+    data |= {"numTotalTestSuites": total, "numFailedTestSuites": 0}
+    found = samples.text("jest-json", data | {"testResults": files}, "/work")
+    counts = found.tests.counts
+    assert_that(counts.passed if counts else None).is_equal_to(3 if read else None)
+
+
 def test_jest_retries_a_test_declared_to_fail() -> None:
     """Jest 30 writes both fields when test.failing succeeds on a retry."""
     case = {"status": "passed", "failing": True, "invocations": 2, "title": "twice"}
