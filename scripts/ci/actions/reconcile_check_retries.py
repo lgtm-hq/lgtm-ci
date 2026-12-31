@@ -79,12 +79,22 @@ def jobs_for_run(run: dict[str, Any], work: Path) -> list[dict[str, Any]]:
     total = pages[0]["total_count"]
     jobs = [j for page in pages for j in page["jobs"]]
     if (
-        not jobs
-        or len(jobs) != total
+        len(jobs) != total
         or any(p["total_count"] != total for p in pages)
         or len({j["id"] for j in jobs}) != total
     ):
         raise ValueError("incomplete or inconsistent job pagination")
+    # Strict mode rejects a jobless cancellation with a specific rerun hint.
+    # Keep every other empty retry closed, including the default policy (#2148).
+    if not jobs and not (
+        os.environ.get("CANCELLED_WITHOUT_JOBS") == "fail"
+        and run["status"] == "completed"
+        and run["conclusion"] == "cancelled"
+        and run["run_attempt"] > 1
+        and len(pages) == 1
+        and pages[0]["jobs"] == []
+    ):
+        raise ValueError("no retry jobs")
     for job in jobs:
         if (
             job["run_id"] != run["id"]
@@ -263,6 +273,11 @@ def bind_jobs(
     server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
     url_prefix = f"{api_url}/repos/{repo}/check-runs/"
     job_url_prefix = f"{server_url}/{repo}/actions/runs/{run['id']}/job/"
+    if not jobs and any(
+        c["suite"] == run["check_suite_id"] or f"/actions/runs/{run['id']}/" in c["url"]
+        for c in checks
+    ):
+        raise ValueError("check on an empty retry")
     by_check = {c["id"]: c for c in checks}
     bound: set[int] = set()
     for job in jobs:

@@ -399,3 +399,75 @@ def test_catalog_after_earlier_example() -> None:
     cleaned = scan.redact_historical_body(example + body, {VISIBLE.repository}, "")
     assert_that(cleaned).does_not_contain(CATALOG.reference)
     assert_that(cleaned).contains(example, VISIBLE.source)
+
+
+@pytest.mark.parametrize(
+    "fence", ["```yaml", "~~~yaml", "    ```", "```unfinished", "```longer"]
+)
+def test_edited_example_preserves_notes(fence: str) -> None:
+    """Remove only unverified source, even with an unclosed fence."""
+    title, body = model.render(
+        ([replace(HIDDEN, private=False), VISIBLE], [], 1.0), 0.8
+    )
+    note = "Public example of a fix:\n```sh\necho keep\n```\n"
+    body = body.replace("Public example from", note + "Public example from")
+    body = body.replace("\n```\necho hidden", f"\n{fence}\necho hidden")
+    if fence.endswith("unfinished"):
+        body = body.rstrip().removesuffix("```")
+    else:
+        body = body.rstrip().removesuffix("```") + fence.lstrip()[:3]
+        body += "``\nAfter" if fence.endswith("longer") else "\nAfter"
+    api = FakeGitHub([{"title": title, "body": body, "state": "closed", "number": 1}])
+    scan.historical_issues(
+        api, [], public_repositories={VISIBLE.repository}, dry_run=False
+    )
+    cleaned = api.issues[0]["body"]
+    assert_that(cleaned).contains(note, VISIBLE.repository, COUNT)
+    assert_that(json.dumps(api.issues + api.writes)).does_not_contain("hidden-")
+    if not fence.endswith("unfinished"):
+        assert_that(cleaned).contains("After")
+
+
+@pytest.mark.parametrize("gap", ["\n", "\n \n", "\n\n\n", "  \n\n", "\r\n\r\n"])
+def test_blank_lines_do_not_keep_an_unverified_example(gap: str) -> None:
+    """Markdown shows the example with any number of blank lines before it."""
+    _, body = model.render(([replace(HIDDEN, private=False), VISIBLE], [], 1.0), 0.8)
+    head = f"Public example from `{HIDDEN.repository}`:"
+    assert_that(body).contains(f"{head}\n\n")
+    body = body.replace(f"{head}\n\n", head + gap)
+    cleaned = scan.redact_historical_body(body, {VISIBLE.repository}, "")
+    assert_that(cleaned).does_not_contain("echo hidden")
+    assert_that(cleaned).does_not_contain(HIDDEN.repository)
+
+
+def test_longer_fence_inside_an_example_does_not_end_it() -> None:
+    """Code after a longer fence line still belongs to the unverified example."""
+    _, body = model.render(([replace(HIDDEN, private=False), VISIBLE], [], 1.0), 0.8)
+    body = body.replace("echo hidden", "````\necho hidden")
+    cleaned = scan.redact_historical_body(body, {VISIBLE.repository}, "")
+    assert_that(cleaned).does_not_contain("echo hidden")
+
+
+def test_keep_triage_notes() -> None:
+    """A person's notes, including fenced code, never become a private count."""
+    _, body = model.render(([VISIBLE, workflow("other", False)], [], 1.0), 0.8)
+    body = body.replace("Members:", "Members:\n- [ ] migrate first\n(a note)")
+    body += "\nSee the example from `docs/README.md`.\n~~~\ncode\n~~~\n"
+    public = {VISIBLE.repository, "org/other-repo"}
+    assert_that(scan.privacy_changes({"body": body}, public, {})).is_empty()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "org/hidden-repo",
+        "org/hidden-repo/.github/workflows/hidden-path.yml",
+        "https://github.com/org/hidden-repo",
+        "x/org/hidden-repo",
+        "ghcr.io/org/hidden-repo:latest",
+    ],
+)
+def test_mixed_member_line(name: str) -> None:
+    """A public row must not publish a second, private repository."""
+    line = f"- `org/visible-repo`: `a.yml` copied from {name}"
+    assert_that(scan.redact_members(line, {VISIBLE.repository})).is_equal_to(COUNT)

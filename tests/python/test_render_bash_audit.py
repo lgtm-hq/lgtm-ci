@@ -274,10 +274,15 @@ def test_space_at_the_end_of_a_row_loses_nothing(tree: Tree) -> None:
     assert_that(tree.page).is_equal_to(before)
 
 
-def test_broken_row_stops_the_write(tree: Tree) -> None:
-    """A row without its last ``|`` is named, and the page stays as it is."""
+@pytest.mark.parametrize("leading", [False, True])
+def test_broken_row_stops_the_write(tree: Tree, leading: bool) -> None:
+    """A row without its first or last ``|`` is named, and the page stays as it is."""
     lines = [
-        line.rstrip("|") if f"/{BETA})" in line else line
+        (
+            (line.lstrip("| ") if leading else line.rstrip("|"))
+            if f"/{BETA})" in line
+            else line
+        )
         for line in tree.page.splitlines()
     ]
     tree.write(PAGE, "\n".join(lines) + "\n")

@@ -197,11 +197,12 @@ refute_gh_called_with() {
 }
 
 @test "create-github-release: fails when gh release create fails" {
-	export MOCK_CREATE_ERROR="boom"
+	export MOCK_CREATE_ERROR="boom https://cdn.invalid/file?sig=hidden"
 
 	TAG="v1.0.0" BODY="notes" run bash "${PROJECT_ROOT}/${SCRIPT}"
 	assert_failure
 	assert_output --partial "Failed to create release"
+	refute_output --partial "sig=hidden"
 }
 
 @test "create-github-release: writes GitHub Actions outputs" {
@@ -287,11 +288,12 @@ refute_gh_called_with() {
 	local asset="${BATS_TEST_TMPDIR}/artifact.tar.gz"
 	echo "data" >"$asset"
 	export MOCK_EXISTING_TAG="v1.0.0"
-	export MOCK_UPLOAD_ERROR="HTTP 502: Bad gateway"
+	export MOCK_UPLOAD_ERROR="HTTP 502: Bad gateway https://cdn.invalid/file?sig=hidden"
 
 	TAG="v1.0.0" BODY="notes" FILES="$asset" run bash "${PROJECT_ROOT}/${SCRIPT}"
 	assert_failure
 	assert_output --partial "Failed to upload assets to existing release v1.0.0"
+	refute_output --partial "sig=hidden"
 }
 
 # The empty-match guard is a hard error about the caller's own build output, so
@@ -459,4 +461,69 @@ _sha256() {
 	assert_failure
 	assert_output --partial "my package.tar.gz (published sha256:0000"
 	refute_gh_called_with "release upload"
+}
+
+@test "create-github-release: depth one without tags keeps the heading and gives one notice" {
+	setup_mock_git_repo
+	git -C "$MOCK_GIT_REPO" tag v1.0.0
+	add_commit "feat: unrelated"
+	git clone -q --depth 1 --no-tags "file://$MOCK_GIT_REPO" "$BATS_TEST_TMPDIR/shallow"
+	cd "$BATS_TEST_TMPDIR/shallow"
+	TAG=v1.0.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_success
+	assert_equal "$(grep -c '^::notice::' <<<"$output")" 1
+	assert_output --partial "not in the checkout"
+	assert_gh_called_with "--notes ## [1.0.0] - "
+	refute_gh_called_with "unrelated"
+}
+
+@test "create-github-release: a tag in another repository needs no local history" {
+	setup_mock_git_repo
+	cd "$MOCK_GIT_REPO"
+	git branch v1.0.0
+	TAG=v1.0.0 REPO=other/repo run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_success
+	assert_output --partial "not in the checkout"
+	assert_gh_called_with "release create v1.0.0 --repo other/repo"
+	assert_gh_called_with "--notes ## [1.0.0] - "
+}
+
+@test "create-github-release: a local tag must resolve to a readable commit" {
+	setup_mock_git_repo
+	cd "$MOCK_GIT_REPO"
+	git tag v1.0.0 HEAD^{tree}
+	TAG=v1.0.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "v1.0.0"
+	refute_gh_called_with "release create"
+}
+
+@test "create-github-release: a failed look at a tag stops the release with a reason" {
+	setup_mock_git_repo
+	cd "$MOCK_GIT_REPO"
+	git tag v1.0.0
+	add_commit "feat: change"
+	git tag v1.1.0
+	export REAL_GIT
+	REAL_GIT="$(command -v git)"
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	printf '%s\n' '#!/usr/bin/env bash' '[[ "$1" != "$BROKEN" ]] || exit 128' 'exec "$REAL_GIT" "$@"' >"$BATS_TEST_TMPDIR/bin/git"
+	chmod +x "$BATS_TEST_TMPDIR/bin/git"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+	BROKEN=show-ref TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
+	# Git refuses a checkout of another user: that is not a missing checkout.
+	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEST_ASSUME_DIFFERENT_OWNER=1 TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
+	mv .git/HEAD .git/HEAD.lost
+	TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	mv .git/HEAD.lost .git/HEAD
+	assert_failure
+	assert_output --partial "Could not look up refs/tags/v1.1.0 in the checkout"
+	BROKEN=tag TAG=v1.1.0 run bash "$PROJECT_ROOT/$SCRIPT"
+	assert_failure
+	assert_output --partial "Could not read the commits with git tag"
+	refute_gh_called_with "release create"
 }

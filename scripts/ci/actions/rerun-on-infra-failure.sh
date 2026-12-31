@@ -308,7 +308,7 @@ gh_bounded() {
 # The log of the attempt under judgement, not of the latest one: a duplicate
 # delivery must reach the live-state check, not read a newer attempt (#1618).
 fetch_failed_logs() {
-	gh_bounded run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
+	with_request_errors gh_bounded run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" \
 		--attempt "$RUN_ATTEMPT" --log-failed
 }
 
@@ -453,17 +453,9 @@ seconds_since() {
 	printf '%s\n' "$((now - epoch))"
 }
 
-# First line of a probe `gh` call's stderr, squeezed onto one line and cut to
-# 120 characters. Enough to tell an egress block ("dial tcp … i/o timeout")
-# from a genuine 404/BlobNotFound, which is the difference between "the raw
-# endpoint has nothing" and "this runner could not reach the raw endpoint" —
-# and therefore between valid and invalid evidence for #794.
+# The summary is a table. Keep the final reason in a single cell.
 probe_stderr_tail() {
-	local file="$1" line=""
-	[[ -s "$file" ]] || return 0
-	IFS= read -r line <"$file" || true
-	line="${line//[[:cntrl:]]/ }"
-	printf '%s' "${line:0:120}"
+	request_detail <"$1" | tr '\r\n|' '   '
 }
 
 # Outputs of probe_one_job_log. Globals rather than a printed result because
@@ -482,15 +474,12 @@ probe_one_job_log() {
 	PROBE_JOB_STATE=""
 	PROBE_JOB_BYTES=0
 	PROBE_JOB_DETAIL=""
-	: >"$err_file"
 	body="$(gh_probe_bounded api "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/logs" 2>"$err_file")" || status=$?
 	probe_bill_since "$started"
 	if ((status == TIMEOUT_EXIT_STATUS)); then
 		PROBE_JOB_STATE="timed out"
-		PROBE_JOB_DETAIL="$(probe_stderr_tail "$err_file")"
 	elif ((status != 0)); then
 		PROBE_JOB_STATE="unavailable (gh exit ${status})"
-		PROBE_JOB_DETAIL="$(probe_stderr_tail "$err_file")"
 	elif payload_has_content "$body"; then
 		PROBE_JOB_STATE="available"
 		# Bytes, not characters: ${#body} counts characters in the ambient
@@ -503,6 +492,7 @@ probe_one_job_log() {
 	else
 		PROBE_JOB_STATE="empty"
 	fi
+	((status == 0)) || PROBE_JOB_DETAIL="$(probe_stderr_tail "$err_file")"
 }
 
 # Record, for one empty `--log-failed` attempt, what the raw per-job log
@@ -549,7 +539,6 @@ probe_raw_job_logs() {
 	else
 		PROBE_CALLS=$((PROBE_CALLS + 1))
 		started=$SECONDS
-		: >"$err_file"
 		listing="$(gh_probe_bounded api \
 			"repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs" \
 			--paginate \
@@ -975,7 +964,7 @@ check_harden_runner_agent() {
 		fi
 		cause="$(infra_harden_runner_cause "$after" "$matrix" <<<"$messages")" || continue
 		status=0
-		log="$(gh_bounded api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs")" || status=$?
+		log="$(with_request_errors gh_bounded api "repos/${GITHUB_REPOSITORY}/actions/jobs/${id}/logs")" || status=$?
 		if ((status != 0)); then
 			log_warn "Reading the log of job ${id} (${name}) exited ${status}"
 			continue
@@ -1275,7 +1264,7 @@ perform_rerun() {
 	check_live_state "$matched" || return 0
 	log_phase "Re-running the failed jobs of run ${RUN_ID}"
 	gh_bounded run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed 2>"$err_file" || rerun_status=$?
-	cat "$err_file" >&2
+	[[ ! -s "$err_file" ]] || log_warn "$(probe_stderr_tail "$err_file")"
 	if ((rerun_status != 0)); then
 		if ((rerun_status != TIMEOUT_EXIT_STATUS)) && grep -qi 'already running' "$err_file"; then
 			skip_rerun "$matched" "is now running" "\`gh run rerun\` answered that it is already running"

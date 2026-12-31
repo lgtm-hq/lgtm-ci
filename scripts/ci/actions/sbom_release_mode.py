@@ -36,6 +36,7 @@ from sbom_release_files import attach_bundle, digests  # noqa: E402
 from sbom_release_inputs import (  # noqa: E402
     CheckError,
     fail,
+    network_detail,
     notice,
     shown,
     tag_problem,
@@ -192,7 +193,7 @@ def run_gh(args: list[str]) -> bytes:
         ["gh", *args], capture_output=True, check=False, timeout=300
     )
     if result.returncode != 0:
-        detail = shown(result.stderr.decode("utf-8", "replace").strip()[-300:])
+        detail = shown(network_detail(result.stderr.decode("utf-8", "replace")))
         fail(f"gh {' '.join(args[:2])} failed (exit {result.returncode}): {detail}")
         raise CheckError
     return result.stdout

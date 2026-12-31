@@ -21,6 +21,8 @@
 
 [[ -n "${_LGTM_CI_BUNDLE_WORKFLOW_ARTIFACTS_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_BUNDLE_WORKFLOW_ARTIFACTS_LOADED=1
+# shellcheck source=../annotation.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
 readonly BUNDLE_WORKFLOW_RUNS_PER_PAGE=100
 readonly BUNDLE_WORKFLOWS_PER_PAGE=100
 
@@ -222,8 +224,9 @@ bundle_download_artifact() {
 		return 1
 	fi
 
-	temp_zip="$(mktemp "${TMPDIR:-/tmp}/bundle-artifact.XXXXXX.zip")"
-	if ! gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" >"$temp_zip"; then
+	# No suffix: mktemp on macOS fills only an X at the end of the name.
+	temp_zip="$(mktemp "${TMPDIR:-/tmp}/bundle-artifact.XXXXXX")"
+	if ! with_request_errors gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" >"$temp_zip"; then
 		log_error "Failed to download artifact ${artifact_id}"
 		rm -f "$temp_zip"
 		return 1

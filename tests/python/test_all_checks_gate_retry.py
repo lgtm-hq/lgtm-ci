@@ -737,3 +737,52 @@ def test_rerun_with_more_legs_retires_cancelled_matrix_legs(
     result = gate(tmp_path=tmp_path, responses=responses)
     assert_that(result.returncode).described_as(result.stdout + result.stderr).is_zero()
     assert_that(result.stdout).does_not_contain("cancelled")
+
+
+@pytest.mark.parametrize("policy", ["fail", "supersede"])
+def test_cancelled_twice_before_any_job(
+    tmp_path: Path,
+    policy: str,
+    responses: dict[str, Any],
+) -> None:
+    """A verified empty retry must stay red, with a rerun hint in strict mode."""
+    responses["run"].update(conclusion="cancelled", run_attempt=2)
+    responses["jobs"] = []
+    responses["env"] = {"CANCELLED_WITHOUT_JOBS": policy}
+    result = gate(tmp_path, responses)
+
+    assert_that(result.returncode).is_equal_to(1)
+    if policy == "fail":
+        assert_that(result.stdout).contains("gh run rerun 1")
+    else:
+        assert_that(result.stdout).contains("API poll failed")
+
+
+@pytest.mark.parametrize(
+    "case", ["success", "skipped", "same-suite", "same-url", "two-pages"]
+)
+def test_strict_gate_rejects_unproven_jobless_retry(
+    tmp_path: Path,
+    responses: dict[str, Any],
+    case: str,
+) -> None:
+    """Only one consistent, empty listing of a cancelled retry earns a hint."""
+    conclusion = case if case in ("success", "skipped") else "cancelled"
+    responses["run"].update(conclusion=conclusion)
+    responses["jobs"] = []
+    responses["env"] = {"CANCELLED_WITHOUT_JOBS": "fail"}
+    check = job(31, "Other", 1, "success") | {"run_id": 2, "suite": 51}
+    if case == "same-suite":
+        check["suite"] = 50
+    elif case == "same-url":
+        check["run_id"] = 1
+    elif case == "two-pages":
+        url = f"repos/{REPO}/actions/runs/1/jobs?filter=all&per_page=100"
+        responses["overrides"][url] = [{"total_count": 0, "jobs": []}] * 2
+    responses["checks"] = [check]
+    result = gate(tmp_path=tmp_path, responses=responses)
+
+    assert_that(result.returncode).is_equal_to(1)
+    assert_that(result.stdout).contains(
+        "consecutive API polls failed"
+    ).does_not_contain("gh run rerun")

@@ -227,3 +227,23 @@ teardown() {
 	assert_success
 	assert_output "1.0.1"
 }
+
+@test "release.sh: unknown refs retain public return codes under errexit" {
+	cd "$MOCK_GIT_REPO"
+	git tag v1.0.0
+	run bash -ec 'source "$LIB_DIR/release.sh"
+		latest_stable_tag "v1.0.0^"
+		echo "root ok"
+		should_release unknown || echo "should=$?"
+		has_releasable_commits HEAD unknown || echo "has=$?"
+		git init -q unborn && cd unborn
+		get_latest_reachable_tag
+		determine_next_version || echo "next=$?"
+		get_release_summary'
+	assert_success
+	assert_line "root ok"
+	assert_line "should=1"
+	assert_line "has=1"
+	assert_line "next=1"
+	assert_line "Bump type: none"
+}

@@ -142,7 +142,7 @@ archive_url="${SYFT_DOWNLOAD_BASE_URL}/v${version}/${archive_name}"
 workdir="$(mktemp -d "${TMPDIR:-/tmp}/lgtm-syft.XXXXXXXXXX")"
 trap 'rm -rf "$workdir"' EXIT
 
-log_info "Downloading ${archive_url}"
+log_info "Downloading $(download_display_url "$archive_url")"
 if ! download_with_retries "$archive_url" "${workdir}/${archive_name}" \
 	"$SYFT_DOWNLOAD_ATTEMPTS"; then
 	# download_with_retries has already logged the HTTP status, curl exit code

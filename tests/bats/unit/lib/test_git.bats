@@ -490,3 +490,20 @@ teardown() {
 	assert_success
 	assert_output "v1.2.1"
 }
+
+@test "latest_stable_tag: works in a child shell of the library" {
+	cd "$MOCK_GIT_REPO"
+	git tag v1.2.1
+	run bash -c 'source "$LIB_DIR/git.sh" && bash -c "latest_stable_tag HEAD v && get_latest_reachable_tag"'
+	assert_success
+	assert_output "$(printf 'v1.2.1\nv1.2.1')"
+}
+
+@test "latest_stable_tag: names the cause, not a warning before it" {
+	cd "$MOCK_GIT_REPO"
+	mock_command_multi "git" '"tag "*) printf "warning: refname is ambiguous\nfatal: bad object abc\n" >&2; exit 128 ;;'
+	run bash -c 'source "$LIB_DIR/git.sh" && latest_stable_tag'
+	assert_failure
+	assert_output --partial "(HEAD). fatal: bad object abc"
+	refute_output --partial "ambiguous"
+}

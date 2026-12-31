@@ -9,6 +9,38 @@ _github_annotation_data() {
 	printf '%s' "${text//$'\n'/%0A}"
 }
 
+# Match workflow_command.py. Redact before cutting, even in long URLs. A usage
+# error names its cause first, a failed request names it last: keep both ends.
+request_detail() {
+	local text
+	# env: setting LC_ALL inside Bash itself can crash its child on macOS.
+	text=$(env LC_ALL=C sed -E \
+		-e 's,([A-Za-z][A-Za-z0-9+.-]*://)([^[:space:]"/?#<>]*@)?(\[[0-9A-Fa-f:.]*(%[A-Za-z0-9]*)?\]?|([A-Za-z0-9._-]|[^ -~[:cntrl:]])+)([^[:space:]"<>]*[^][:space:]"<>:)'"'"'])?,\1\3/…,g' \
+		-e 's%((gh[a-z]_|github_pat_)[A-Za-z0-9_]+|([Bb]earer|[Bb]asic)[[:blank:]]+[^[:space:],]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)%***%g' 2>/dev/null) || text=""
+	if ((${#text} > 300)); then text="${text:0:100} … ${text: -200}"; fi
+	printf '%s' "$text"
+}
+
+request_failure() {
+	local detail
+	detail=$(request_detail) || detail=""
+	printf 'exit %s%s\n' "$1" "${detail:+: $detail}" || true
+}
+
+# Pass stdout (including binary artifacts) straight through on the original fd.
+# Only stderr is captured. Wait for the command and return its own status.
+with_request_errors() {
+	local detail status=0
+	# A closed stdout fails here: the command did not run.
+	{ detail=$("$@" 2>&1 >&3); } 3>&1 || status=$?
+	if [[ -n "$detail" || "$status" != 0 ]]; then
+		detail=$(request_failure "$status" <<<"$detail")
+		printf '%s\n' "${detail//$'\n'/ }" >&2
+	fi
+	return "$status"
+}
+export -f request_detail request_failure with_request_errors
+
 # Property values must also escape the command and property separators.
 github_annotation_property() {
 	local value

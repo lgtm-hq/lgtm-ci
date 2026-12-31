@@ -26,9 +26,13 @@
 #   KCOV_INSTALL_PREFIX - kcov install prefix (install-kcov; default /usr/local)
 #   TEST_PATH - Path to test files (for run-tests/run-coverage steps)
 #   TEST_FILTER - Filter tests by name pattern (optional)
-#   PARALLEL - Number of parallel jobs (optional, must be a positive integer).
-#              Under run-coverage, PARALLEL > 1 is ignored (kcov + parallel BATS
-#              is deadlock-prone); non-coverage runs still honor it.
+#   PARALLEL - Test files run at the same time (optional; 0 is automatic).
+#              run-coverage starts that many kcov processes (default 1), 0 one per
+#              usable core (bats_coverage.py, #1431); run-tests passes it to
+#              bats --jobs, 0 is one job.
+#   BATS_DURATIONS_FILE - Seconds per file, relative to the checkout, that spread
+#              the files over the processes (run-coverage, optional). A name of
+#              its own: the tests inherit the step's environment.
 #   SHARD_PLAN - Setup's hash sentinel (default) or immutable duration plan.
 #   WORKING_DIRECTORY - Repo-relative path prefix used by the duration plan.
 #   SHARD_INDEX - Coverage shard index (run-coverage, default 0). Must satisfy
@@ -257,23 +261,6 @@ begin_bats_output_guard() {
 
 end_bats_output_guard() {
 	printf '::%s::\n' "$bats_stop_token"
-}
-
-# #856 Part 4: kcov's bash engine finds `kcov@` anywhere in a line. A nested
-# shell traces the unexpanded `PS4='kcov@${BASH_SOURCE}@${LINENO}@'`
-# assignment, and the parser then errors on the literal `${LINENO}`. Cosmetic
-# only — coverage output is unaffected. Drop that one message; keep others.
-filter_kcov_console() {
-	# grep -v exits 1 when every line matches; `set +e` callers tolerate it.
-	# The ${LINENO} is kcov's literal error text, not a shell expansion (#856).
-	# -x keeps other kcov errors that merely contain this diagnostic.
-	local filter_status=0
-	# shellcheck disable=SC2016
-	grep -vFx 'kcov: error: ${LINENO} is not an integer' || filter_status=$?
-	if [[ "$filter_status" -eq 0 || "$filter_status" -eq 1 ]]; then
-		return 0
-	fi
-	return "$filter_status"
 }
 
 # Read `bats --help` once per run into BATS_HELP_TEXT; the feature probes
@@ -613,8 +600,10 @@ if [[ "$STEP" == "run-tests" ]]; then
 	FILTER="${TEST_FILTER:-}"
 	PARALLEL="${PARALLEL:-1}"
 
-	# Validate PARALLEL is a positive integer
-	if ! [[ "$PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
+	# Validate PARALLEL is a positive integer; 0 (automatic) is one job here.
+	if [[ "$PARALLEL" == 0 ]]; then
+		PARALLEL=1
+	elif ! [[ "$PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
 		github_annotation "::warning::PARALLEL='$PARALLEL' is not a valid positive integer, defaulting to 1"
 		PARALLEL=1
 	fi
@@ -688,8 +677,8 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	# job/step cancellation. See #556.
 	SUITE_TIMEOUT_MINUTES="${KCOV_SUITE_TIMEOUT_MINUTES:-40}"
 
-	# Validate PARALLEL is a positive integer
-	if ! [[ "$PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
+	# Validate PARALLEL; 0 is one kcov process per usable core (#1431).
+	if ! [[ "$PARALLEL" =~ ^(0|[1-9][0-9]*)$ ]]; then
 		github_annotation "::warning::PARALLEL='$PARALLEL' is not a valid positive integer, defaulting to 1"
 		PARALLEL=1
 	fi
@@ -710,13 +699,6 @@ if [[ "$STEP" == "run-coverage" ]]; then
 		SUITE_TIMEOUT_MINUTES=40
 	fi
 
-	# kcov instruments via PS4/DEBUG trap; parallel BATS under kcov is a known
-	# deadlock-prone combination. Always serialize coverage runs.
-	if [[ "$PARALLEL" -gt 1 ]]; then
-		github_annotation "::notice::Serializing BATS under kcov (PARALLEL=$PARALLEL ignored; kcov+parallel is deadlock-prone)"
-		PARALLEL=1
-	fi
-
 	if ! command -v timeout >/dev/null 2>&1; then
 		echo "::error::timeout(1) is required for run-coverage (install coreutils)"
 		exit 1
@@ -728,9 +710,6 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	# noise fails refute_output / exact-output assertions).
 	COVERAGE_DIR="$(cd "$COVERAGE_DIR" && pwd)"
 
-	# Resolve .bats files for diagnostics. Coverage itself must be a single
-	# kcov→bats process: per-file kcov invocations do not merge bash coverage
-	# with kcov v43 (empty cov.xml / 0% line-rate).
 	TEST_FILES=()
 	if [[ -f "$TEST_PATH" ]]; then
 		TEST_FILES=("$TEST_PATH")
@@ -801,10 +780,13 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	for test_file in "${TEST_FILES[@]}"; do
 		echo "coverage-plan shard=${SHARD_INDEX}/${SHARD_TOTAL} file=${test_file}"
 	done
-	# Same order as the bats argv below: bats numbers tests in this order.
+	# bats_coverage.py rewrites the list to the order of the test numbers.
 	printf '%s\n' "${TEST_FILES[@]}" >"$BATS_FILES_LIST"
 	record_bats_version
 
+	# Only for the report directory: bats_coverage.py adds the arguments
+	# themselves, with a directory of its own for every process.
+	add_bats_report_args
 	BATS_ARGS=(--tap)
 	if [[ -n "$FILTER" ]]; then
 		BATS_ARGS+=(--filter "$FILTER")
@@ -812,12 +794,11 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	if bats_supports_allow_empty_suite; then
 		BATS_ARGS+=(--allow-empty-suite)
 	fi
-	# kcov stops reading its own options at the command, so these reach bats.
-	add_bats_report_args
 	if bats_supports_timing; then
 		BATS_ARGS+=(--timing)
 	fi
-	# Never pass --jobs under kcov (serialized above).
+	# Never pass --jobs: parallel bats inside one kcov process hangs. The files
+	# run in several kcov processes instead (bats_coverage.py, #1431).
 
 	REPO_ROOT="$(pwd)"
 
@@ -878,36 +859,25 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	# itself cannot hang waiting on an uninterruptible child (#556 / Greptile).
 	begin_bats_output_guard
 	timeout --signal=TERM --kill-after=30s "${SUITE_TIMEOUT_MINUTES}m" \
-		kcov \
-		--cobertura \
-		"${KCOV_PATH_ARGS[@]}" \
-		--exclude-pattern="/tests/,/tmp/,/bats-" \
-		"$COVERAGE_DIR" \
-		bats "${BATS_ARGS[@]}" "${TEST_FILES[@]}" 2>&1 |
-		filter_kcov_console |
-		tee bats-output.tap
-	PIPE_STATUS=("${PIPESTATUS[@]}")
-	KCOV_EXIT=${PIPE_STATUS[0]:-0}
-	FILTER_EXIT=${PIPE_STATUS[1]:-0}
-	TEE_EXIT=${PIPE_STATUS[2]:-0}
+		python3 -I "$SCRIPT_DIR/bats_coverage.py" \
+		--files "$BATS_FILES_LIST" --coverage-dir "$COVERAGE_DIR" \
+		--tap-file bats-output.tap --report-dir "$BATS_REPORT_DIR" \
+		--processes "$PARALLEL" --durations "${BATS_DURATIONS_FILE:-}" \
+		--kcov-arg=--cobertura "${KCOV_PATH_ARGS[@]/#/--kcov-arg=}" \
+		--kcov-arg="--exclude-pattern=/tests/,/tmp/,/bats-" \
+		"${BATS_ARGS[@]/#/--bats-arg=}" 2>&1
+	EXIT_CODE=$?
 	end_bats_output_guard
 
 	end_ts="$(date +%s)"
 	elapsed=$((end_ts - start_ts))
-	echo "coverage-finish suite elapsed=${elapsed}s exit=${KCOV_EXIT}"
+	echo "coverage-finish suite elapsed=${elapsed}s exit=${EXIT_CODE}"
 	write_bats_duration "$start_ts" "$end_ts"
 	save_bats_report
 
 	# GNU timeout exits 124 when the command times out.
-	if [[ "$KCOV_EXIT" -eq 124 ]]; then
+	if [[ "$EXIT_CODE" -eq 124 ]]; then
 		github_annotation "::error::kcov/BATS timed out after ${SUITE_TIMEOUT_MINUTES}m (see last TAP lines / coverage-plan order for the hanging file)"
-		EXIT_CODE=124
-	elif [[ "$KCOV_EXIT" -ne 0 ]]; then
-		EXIT_CODE="$KCOV_EXIT"
-	elif [[ "$FILTER_EXIT" -ne 0 ]]; then
-		EXIT_CODE="$FILTER_EXIT"
-	else
-		EXIT_CODE="$TEE_EXIT"
 	fi
 
 	# #1373: nothing instrumented. "fail" keeps the 0% result for the gate.
@@ -987,8 +957,7 @@ if [[ "$STEP" == "parse-coverage" ]]; then
 		line_rate=""
 	fi
 
-	# A legacy page can supply the displayed percentage, but cannot hide an
-	# unreadable report or decide whether any lines were instrumented.
+	# A legacy page can supply a percentage only without a top-level XML.
 	if [[ "$line_rate" == invalid ]]; then
 		COVERAGE_PERCENT="invalid"
 	elif [[ "$lines_valid" == "0" ]]; then
@@ -996,7 +965,7 @@ if [[ "$STEP" == "parse-coverage" ]]; then
 		if [[ "${COVERAGE_ON_EMPTY:-fail}" == "not-applicable" ]]; then
 			COVERAGE_PERCENT="n/a"
 		fi
-	elif [[ -f "$COVERAGE_DIR/index.html" ]]; then
+	elif [[ -z "$line_rate" && -f "$COVERAGE_DIR/index.html" ]]; then
 		COVERAGE_PERCENT=$(sed -n 's/.*covered">\([0-9.]*\).*/\1/p' \
 			"$COVERAGE_DIR/index.html" 2>/dev/null | head -n1)
 		# What the page shows must be a percentage (#1692).

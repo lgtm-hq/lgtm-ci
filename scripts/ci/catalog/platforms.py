@@ -87,7 +87,10 @@ PIN = re.compile(
 )
 TAG_MAJOR = re.compile(r"v?(?P<major>\d+)(?:\.|$)")
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
-JOB_WORKFLOW = re.compile(r"\bjob\.workflow_\w+")
+JOB_WORKFLOW = re.compile(
+    r"\bjob\s*(?:\.\s*workflow_\w+|\[\s*'workflow_\w+'\s*\])",
+    re.IGNORECASE,
+)
 LOCAL_CALL = re.compile(
     r"(?:\./(?:\.lgtm-ci-tooling/)?|\$/)\.github/"
     r"(?:workflows/(?P<workflow>[\w.-]+)\.yml|actions/(?P<action>[\w.-]+)/?)",

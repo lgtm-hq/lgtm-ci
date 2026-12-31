@@ -15,7 +15,9 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-escape_command_data = importlib.import_module("workflow_command").escape_command_data
+commands = importlib.import_module("workflow_command")
+escape_command_data = commands.escape_command_data
+network_detail = commands.network_detail
 
 # Names sbom_release_filename() in generate-sbom-release-assets writes, plus the
 # .bundle sign-sbom-release-assets writes beside each (release-assets mode).

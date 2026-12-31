@@ -430,3 +430,9 @@ _direct_fixture() {
 		! grep -q '^syft-path=' "$GITHUB_OUTPUT"
 	done
 }
+
+@test "prime-syft-tool-cache: a base URL query stays out of logs" {
+	_run_script SYFT_DOWNLOAD_BASE_URL="https://example.invalid/base?sig=hidden"
+	assert_failure
+	refute_output --partial "sig=hidden"
+}

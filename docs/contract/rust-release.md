@@ -42,6 +42,14 @@ triple; export it to override). `cargo-xwin` itself is pinned in
 `scripts/ci/versions.env` and installed from a release archive whose sha256 is
 committed there (`scripts/ci/release/install-cargo-xwin.sh`).
 
+The first download of the SDK takes 7 to 17 minutes, a restored cache seconds.
+A build reads the caches of its own branch or tag and of the default branch, and
+a pull request also those of its base branch. A build on a tag cannot read what
+a build on another tag or branch saved. So let the
+calling workflow also run on the default branch, on `push` or on a `schedule`.
+That run saves the SDK, and every tag and branch build restores it. A new
+`cargo-xwin` pin needs one new run there.
+
 `reusable-build-rust-binaries.yml` is strict-only: its tier is baked in and
 `validate-runner-policy` hard-fails on a GitHub-hosted Windows runner, so it
 cannot run a native Windows leg at all. The native tier is a deliberate,

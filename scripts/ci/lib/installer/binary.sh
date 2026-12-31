@@ -159,8 +159,6 @@ installer_download_binary() {
 
 		ensure_directory "${BIN_DIR:-$HOME/.local/bin}"
 
-		log_verbose "Downloading from: $url"
-
 		local archive_file="$tmpdir/archive"
 		if ! download_with_retries "$url" "$archive_file" 3; then
 			exit 1
@@ -188,7 +186,7 @@ installer_download_binary() {
 					if [[ "${ALLOW_UNVERIFIED:-0}" == "1" ]]; then
 						log_warn "Could not parse checksum, skipping verification (ALLOW_UNVERIFIED=1)"
 					else
-						log_error "Could not parse checksum from $checksum_url"
+						log_error "Could not parse checksum from $(download_display_url "$checksum_url")"
 						exit 1
 					fi
 				fi
@@ -196,7 +194,7 @@ installer_download_binary() {
 				if [[ "${ALLOW_UNVERIFIED:-0}" == "1" ]]; then
 					log_warn "Could not download checksum, skipping verification (ALLOW_UNVERIFIED=1)"
 				else
-					log_error "Could not download checksum from $checksum_url"
+					log_error "Could not download checksum from $(download_display_url "$checksum_url")"
 					exit 1
 				fi
 			fi

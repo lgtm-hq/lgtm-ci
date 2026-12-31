@@ -393,14 +393,24 @@ def test_the_list_names_only_entries_of_the_catalog(platforms: ModuleType) -> No
         assert_that(named).described_as(row["id"]).does_not_contain_duplicates()
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "job.workflow_sha",
+        "job['workflow_sha']",
+        "job[ 'workflow_ref' ]",
+        "JOB.WORKFLOW_SHA",
+    ],
+)
 def test_job_workflow_in_an_action_output_is_a_gap(
+    expression: str,
     platforms: ModuleType,
     tmp_path: Path,
 ) -> None:
     """A composite action's ``outputs:`` can read the context too."""
     action = (
         f"{ACTION_HEAD}  steps: []\noutputs:\n  pin:\n"
-        "    description: Made up\n    value: ${{ job.workflow_sha }}\n"
+        f"    description: Made up\n    value: ${{{{ {expression} }}}}\n"
     )
     build(tmp_path, {"made-up": action})
     errors = errors_for(platforms, tmp_path, [entry("made-up", "yes")])

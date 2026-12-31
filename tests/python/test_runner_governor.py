@@ -26,6 +26,7 @@ PERIOD = {
     "resets_at": "2027-01-01T00:00:00+00:00",
 }
 WINDOW = ("2026-12-01T00:00:00Z", "2026-12-29T10:17:03Z")
+REACHED = [{"blocked": True, "spent_usd": 0}]
 
 
 def limits(**changes: Any) -> dict[str, Any]:
@@ -274,6 +275,9 @@ def test_possible_cost_leaves_blacksmith_even_without_usage(
         ("limits", limits(usage=[])),
         ("limits", limits(usage=None)),
         ("limits", limits(usage=5)),
+        ("limits", limits(usage=[{"spent_usd": 10**400, "blocked": False}])),
+        ("limits", {"limits": [None, *limits()["limits"]]}),
+        ("limits", {"limits": limits()["limits"] + limits(group="")["limits"]}),
         ("limits", limits(period=None)),
         ("limits", limits(period={**PERIOD, "window": "day"})),
         ("limits", limits(period={**PERIOD, "start": "soon"})),
@@ -298,6 +302,10 @@ def test_possible_cost_leaves_blacksmith_even_without_usage(
         # What the CLI prints when its backend leaves the fields out.
         ("usage", usage(0, 0, start="", end="")),
         ("usage", usage(0, jobs=3)),
+        ("usage", usage(200, jobs=-5)),
+        ("usage", usage(200, jobs=1.5)),
+        ("usage", usage(200, jobs=True)),
+        ("usage", usage(200, jobs=None)),
         ("usage", usage(10, start="2026-11-01T00:00:00Z")),
         ("usage", usage(10, start="2026-12-01T23:59:59Z")),
         ("usage", usage(10, end="2026-12-02T00:00:00Z")),
@@ -642,3 +650,35 @@ def test_installer_platform_guard(tmp_path: Path, platform: str) -> None:
     assert_that(result.returncode).is_equal_to(1)
     assert_that(result.stderr).contains("requires Linux x64")
     assert_that(result.stderr).does_not_contain("download must not run")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        two_limits(
+            period={**PERIOD, "start": "2026-12-02T00:00:00Z"},
+            usage=[{"blocked": True, "spent_usd": 0}],
+        ),
+        {"limits": limits(usage=[])["limits"] + limits(limit_usd=5)["limits"]},
+        two_limits(period=None, enforced=False),
+        {"limits": [None, *limits(limit_usd=5)["limits"]]},
+        {"limits": ["x", *limits(set=False)["limits"]]},
+        {"limits": limits(usage=[])["limits"] + limits(usage=REACHED)["limits"]},
+        {"limits": limits(usage=None)["limits"] + limits(usage=REACHED)["limits"]},
+        limits(usage=[{"blocked": "x", "spent_usd": 0}, *REACHED]),
+        limits(usage=[{"blocked": False, "spent_usd": -1}, *REACHED]),
+        # The entry could cover our runners although it does not say so.
+        {"limits": limits()["limits"] + limits(group=None, limit_usd=50)["limits"]},
+    ],
+)
+def test_an_unreadable_value_does_not_hide_a_possible_cost(
+    governor: ModuleType,
+    world: World,
+    answer: dict[str, Any],
+) -> None:
+    """A clear sign of cost moves the jobs to GitHub, whatever else is odd (#2148)."""
+    world.variable["value"] = BLACKSMITH
+    world.limits = answer
+
+    assert_that(governor.main(["--dry-run", "false"])).is_equal_to(0)
+    assert_that(world.writes).is_equal_to([("PATCH", {"value": GITHUB})])

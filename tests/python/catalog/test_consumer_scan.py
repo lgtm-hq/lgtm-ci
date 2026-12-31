@@ -703,3 +703,41 @@ def test_review_auth_uncertain_selection(
         assert_that("\n".join(errors)).does_not_contain("selected review slot")
     else:
         assert_that(notes).is_empty()
+
+
+@pytest.mark.parametrize(
+    ("value", "told"),
+    [
+        ("example/hidden-demo: typo", ("mapping values are not", "line 2, column 36")),
+        ("!example/hidden-demo", ("could not determine", "line 2, column 17")),
+        ("!!int example/hidden-demo", ("consumers.yml", "does not fit its YAML tag")),
+        ("!!bool example/hidden-demo", ("consumers.yml", "does not fit its YAML tag")),
+        ("!!timestamp hidden-demo", ("consumers.yml", "does not fit its YAML tag")),
+        ("*hidden-demo", ("undefined alias", "line 2, column 17")),
+    ],
+)
+def test_malformed_registry_never_echoes_a_row(
+    deprecations: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    value: str,
+    told: tuple[str, str],
+) -> None:
+    """Even a parser error precedes the visibility check."""
+    registry = tmp_path / "catalog/consumers.yml"
+    registry.parent.mkdir()
+    registry.write_text(f"consumers:\n  - repository: {value}\n")
+    code = deprecations.main(["scan", "--write", "--repo-root", str(tmp_path)])
+    assert_that(code).is_equal_to(1)
+    assert_that(capsys.readouterr().err).contains(*told).does_not_contain("hidden-demo")
+
+
+def test_broken_workflow_does_not_quote_source(consumer_scan: ModuleType) -> None:
+    """Retain the problem and its location without the consumer's YAML."""
+    with pytest.raises(RuntimeError) as caught:
+        consumer_scan.scan_file(
+            usage=consumer_scan.Usage(), path="ci.yml", text="name: hidden: typo"
+        )
+    assert_that(str(caught.value)).contains(
+        "mapping values are not allowed here", "line 1, column 13"
+    ).does_not_contain("hidden")

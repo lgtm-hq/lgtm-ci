@@ -88,3 +88,15 @@ replay_bytes() {
 	run cat "$BATS_TEST_TMPDIR/replay.out"
 	assert_output "[WARN] untrusted output withheld: no random token for stop-commands"
 }
+
+@test "request_failure keeps the exit status even if sed fails" {
+	env() { return 1; }
+	run request_failure 7 <<<"do not print"
+	assert_success
+	assert_output "exit 7"
+}
+
+@test "with_request_errors does not report success when stdout is closed" {
+	run bash -c 'source "$1"; with_request_errors true >&-' _ "$LIB_DIR/annotation.sh"
+	assert_failure
+}

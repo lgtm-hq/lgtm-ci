@@ -23,6 +23,7 @@ Environment variables:
     EVENT_ACTION           github.event.action (pull_request)
     HEAD_SHA               pull request head of the event
     PR_NUMBER              pull request number
+    PR_UPDATED_AT          when the event's pull request was last updated
     CANARY_FORCE_LABEL     label forcing a full run (default needs-external-canary)
     CANARY_RELEVANT_PATHS  space-separated path prefixes that need the canary
     GITHUB_OUTPUT          receives mode=full|skip
@@ -39,6 +40,7 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "release")]
@@ -58,22 +60,82 @@ MAX_FILE_PAGES = 30
 # Five minutes for older runs to decide; the job's timeout leaves room for it.
 POLLS = 20
 POLL_SECONDS = 15.0
+# Two minutes for a newer run to start deciding, instead of a needless full run.
+NEWER_POLLS = 9
+# GitHub can answer with a state from before the event, such as "closed" (#2148).
+STALE_POLLS = 4
 
 Api = Callable[[str], Any]
 
 
-def relevant_file(api: Api, pull: str, prefixes: tuple[str, ...]) -> str | None:
+def verified_removals(
+    api: Api, pull: str, found: dict[str, Any], removed: dict[str, str]
+) -> bool:
+    """A deleted file links to the merge base, shared by many possible heads.
+
+    Only the comparison of these exact commits can confirm the deletions.
+    GitHub limits the comparison to 300 files. An unlisted removal needs a run.
+    """
+    base = found.get("base", {}).get("sha")
+    if not base:
+        return False
+    repo = pull.rsplit("/pulls/", 1)[0]
+    diff = api(f"{repo}/compare/{base}...{found['head']['sha']}?per_page=1")
+    ancestor = diff["merge_base_commit"]["sha"]
+    deleted = {row["filename"] for row in diff["files"] if row["status"] == "removed"}
+    return deleted == removed.keys() and set(removed.values()) == {f"ref={ancestor}"}
+
+
+def file_reason(
+    item: dict[str, Any], prefixes: tuple[str, ...], head: str, removed: dict[str, str]
+) -> str | None:
+    """Check both names and record deletions to verify once after the last page."""
+    for name in (item["filename"], item.get("previous_filename") or ""):
+        if name.startswith(prefixes):
+            return f"pull request touches {name!r}"
+    if item.get("status") in ("renamed", "copied") and not item.get(
+        "previous_filename"
+    ):
+        return "GitHub did not say where a renamed file came from"
+    # Pages can come from different heads even with the right count (#2148).
+    url = item.get("contents_url")
+    if not isinstance(url, str) or not url:
+        return "GitHub did not identify a changed file's commit"
+    query = urlsplit(url).query
+    if item.get("status") == "removed":
+        removed[item["filename"]] = query
+    elif query != f"ref={head}":
+        return "GitHub listed a changed file from another commit"
+    return None
+
+
+def relevant_file(
+    api: Api, pull: str, prefixes: tuple[str, ...], found: dict[str, Any]
+) -> str | None:
     """Return why the changed files need the canary, or None when none does."""
+    seen: set[str] = set()
+    removed: dict[str, str] = {}
+    expected = found.get("changed_files")
     for page in range(1, MAX_FILE_PAGES + 1):
         files = api(f"{pull}/files?per_page={PAGE}&page={page}")
         if not isinstance(files, list):
             raise TypeError("the changed files are not a list")
         for item in files:
-            # A file moved out of a watched folder counts under its old name.
-            for name in (item["filename"], item.get("previous_filename") or ""):
-                if name.startswith(prefixes):
-                    return f"pull request touches {name!r}"
+            if item["filename"] in seen:
+                return "GitHub repeated a changed file"
+            seen.add(item["filename"])
+            problem = file_reason(item, prefixes, found["head"]["sha"], removed)
+            if problem:
+                return problem
         if len(files) < PAGE:
+            if (
+                not isinstance(expected, int)
+                or isinstance(expected, bool)
+                or len(seen) != expected
+            ):
+                return "GitHub returned an inconsistent changed file count"
+            if removed and not verified_removals(api, pull, found, removed):
+                return "GitHub could not confirm the removed files for this commit"
             return None
     return "pull request changes more files than GitHub lists"
 
@@ -90,7 +152,12 @@ def work(
     if force in [label["name"] for label in found["labels"]]:
         return f"label {force} forces a full run"
     paths = env.get("CANARY_RELEVANT_PATHS") or RELEVANT_PATHS
-    return relevant_file(api, pull, tuple(paths.split()))
+    return relevant_file(
+        api=api,
+        pull=pull,
+        prefixes=tuple(paths.split()),
+        found=found,
+    )
 
 
 def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
@@ -132,6 +199,57 @@ def run_at_work(api: Api, env: Mapping[str, str]) -> int | None:
     return None
 
 
+def takes_over(api: Api, repo: str, run: dict[str, Any], number: str) -> bool | None:
+    """Whether a newer run decides for this pull request; None while it is queued.
+
+    A branch can have several PRs and an ignored label skips the whole run.
+    """
+    pulls = run.get("pull_requests")
+    if run.get("conclusion") == "skipped" or (
+        pulls and not any(pr["number"] == int(number) for pr in pulls)
+    ):
+        return False
+    jobs = verdict.jobs_of(api, repo, run["id"])
+    decision = jobs.get(DECIDE_JOB.format(number))
+    if not decision:
+        # GitHub lists a new run before its jobs.
+        return False if jobs or run.get("status") == "completed" else None
+    if decision.get("status") in ("queued", "waiting", "pending", "requested"):
+        return None
+    return (decision.get("status"), decision.get("conclusion")) in {
+        ("in_progress", None),
+        ("completed", "success"),
+    }
+
+
+def current_pull(api: Api, pull: str, env: Mapping[str, str]) -> dict[str, Any]:
+    """Return the pull request, never older than the event that started the run."""
+    for poll in range(STALE_POLLS):
+        if poll:
+            time.sleep(POLL_SECONDS)
+        found: dict[str, Any] = api(pull)
+        # Both are UTC in one format, so their text sorts by time.
+        if found["updated_at"] >= env["PR_UPDATED_AT"]:
+            return found
+    raise ValueError("GitHub keeps answering with an older pull request")
+
+
+def replaced(api: Api, env: Mapping[str, str], head: str) -> bool:
+    """Whether a newer run took over; its decision normally waits for a runner."""
+    repo, own = env["GITHUB_REPOSITORY"], int(env["GITHUB_RUN_ID"])
+    for poll in range(NEWER_POLLS):
+        if poll:
+            time.sleep(POLL_SECONDS)
+        answers = {
+            takes_over(api=api, repo=repo, run=run, number=env["PR_NUMBER"])
+            for run in verdict.runs_on(api, repo, head)
+            if run["id"] > own
+        }
+        if True in answers or None not in answers:
+            return True in answers
+    return False
+
+
 def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     """Return the mode, ``full`` or ``skip``, and the reason."""
     if env["EVENT_NAME"] != "pull_request":
@@ -143,18 +261,15 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
     if int(env["GITHUB_RUN_ATTEMPT"]) == 1 and env["EVENT_ACTION"] in SAME_COMMIT:
         at_work = run_at_work(api, env)
     pull = f"repos/{repo}/pulls/{number}"
-    found = api(pull)
+    found = current_pull(api, pull, env)
     if found["state"] not in ("open", "closed"):
         raise ValueError(f"unknown state of pull request #{number}")
     skip = None
     head = found["head"]["sha"]
     if found["state"] == "closed":
         skip = f"pull request #{number} is closed or merged"
-    # A newer run proves that the pull request moved on.
-    elif head != env["HEAD_SHA"] and any(
-        run["id"] > int(env["GITHUB_RUN_ID"])
-        for run in verdict.runs_on(api, repo, head)
-    ):
+    # A different PR can use the same commit, including a fork (#2148).
+    elif head != env["HEAD_SHA"] and replaced(api, env, head):
         skip = "a newer commit replaced this one"
     if skip:
         return "skip", skip
@@ -162,7 +277,7 @@ def decide(api: Api, env: Mapping[str, str]) -> tuple[str, str]:
         reason = work(api, pull, found, env)
     else:
         # The answer may be out of date, and so may its labels and files.
-        reason = "GitHub names another commit that has no newer run"
+        reason = "GitHub names another commit without a newer run for this pull request"
     if reason is None:
         return "skip", "no adoption-relevant changes"
     if at_work is not None:
@@ -174,9 +289,17 @@ def main(api: Api = gh_api) -> int:
     """Write the decision; fail when it cannot be made."""
     try:
         mode, reason = decide(api, os.environ)
-    except (KeyError, TypeError, ValueError, subprocess.SubprocessError) as err:
-        detail = repr(getattr(err, "stderr", None) or err)
-        print(f"::error title=external canary::cannot decide the run mode: {detail}")
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        subprocess.SubprocessError,
+        OSError,
+    ) as err:
+        print(
+            "::error title=external canary::cannot decide the run mode "
+            f"from gh api ({type(err).__name__})"
+        )
         return 1
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
         print(f"mode={mode}", file=handle)

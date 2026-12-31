@@ -37,7 +37,7 @@
 - `shard-strategy` (string, optional, default `"hash"`) — Coverage shard assignment, hash (default) or duration. Duration uses a reviewed default-branch snapshot of per-file BATS times, fetched at the pushed commit on a default-branch push, else at the default branch's current tip. A missing or unusable snapshot or a failed fetch selects hash for the entire matrix with a warning; a checkout at the wrong commit fails the setup job.
 - `upload-coverage` (boolean, optional, default `false`) — Upload coverage report as artifact
 - `test-filter` (string, optional, default `""`) — Filter tests by name pattern
-- `parallel` (number, optional, default `1`) — Number of parallel test jobs
+- `parallel` (number, optional, default `1`) — Test files run at the same time. 1 (default) runs one file after another. 0 is automatic: with coverage one kcov process per processor core of the machine, without coverage one job
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
 - `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request for this workflow run (test pass/fail totals; rich coverage not yet supported for kcov)
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run

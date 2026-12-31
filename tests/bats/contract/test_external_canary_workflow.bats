@@ -184,6 +184,9 @@ _header_list() {
 	assert_success
 	run grep -F "EVENT_ACTION: \${{ github.event.action }}" "$WORKFLOW"
 	assert_success
+	# The decision and the canary itself both refuse an older state (#2148).
+	run grep -cF "PR_UPDATED_AT: \${{ github.event.pull_request.updated_at }}" "$WORKFLOW"
+	assert_output 2
 	# The event's labels can be out of date (#1339).
 	run grep -F "pull_request.labels" "$WORKFLOW"
 	assert_failure

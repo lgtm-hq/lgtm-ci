@@ -319,3 +319,17 @@ def test_lychee_report_passes_unchanged(sanitize: ModuleType) -> None:
     broken_github = f"<{ZWSP}https{ZWSP}://github.com/o/r/pull/{ZWSP}1>"
     assert_that(hostile).is_equal_to(f"{broken_http} {broken_github}")
     assert_that(html.unescape(out)).does_not_contain("@")
+
+
+def test_inline_report_text(sanitize: ModuleType) -> None:
+    """Escaped caller text survives the publisher without showing dollar spans."""
+    render = sanitize.MODES["report-text"]
+    once = render("docs/$HOME")
+    assert_that(once.replace(ZWSP, "")).is_equal_to("docs/$HOME")
+    assert_that(sanitize.report(once)).is_equal_to(once)
+    value = render("<span>$</span> @octocat #12 ![a](https://e.example)")
+    assert_that(value).does_not_contain("<span>")
+    # Render only the generated zero-width entity, whose digits resemble a ref.
+    visible = value.replace("&#8203;", ZWSP)
+    assert_that(_rebuilt_syntax(sanitize, visible)).is_empty()
+    assert_that(sanitize.report(value)).is_equal_to(value)

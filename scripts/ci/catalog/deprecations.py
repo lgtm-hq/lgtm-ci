@@ -561,7 +561,7 @@ def main(
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     except catalog_lib.yaml.YAMLError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"ERROR: {consumer_scan.yaml_problem(exc)}", file=sys.stderr)
         return 1
     for notice in verdict.notices:
         print(f"NOTICE: {notice}")

@@ -347,7 +347,7 @@ rs_release_baseline() {
 # stable tag named vX.Y.Z or bare X.Y.Z among the tags merged into <ref>, in
 # git's descending version order of the names. Kept in step with that
 # function by tests/bats/unit/release/test_record_release_baseline.bats. Fails
-# on a read error, where the calculation itself reads an error as "no tag".
+# on a read error, as does the calculation.
 # Usage: tag="$(rs_calculation_tag <ref>)" || exit 1
 rs_calculation_tag() {
 	local ref="$1" tags tag

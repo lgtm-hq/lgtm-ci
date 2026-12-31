@@ -9,15 +9,13 @@ valid_manifest_digest() {
 	[[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]]
 }
 
-# Both steps must select the same first nonblank tag.
+# Keep the original order and inspect each tag once. Validate the whole
+# list before the first push so an invalid later tag cannot strand an image.
 push_tags() {
-	local tag
-	while IFS= read -r tag; do
-		tag="${tag#"${tag%%[![:space:]]*}"}"
-		tag="${tag%"${tag##*[![:space:]]}"}"
-		[[ -n "$tag" ]] || continue
-		printf '%s\n' "$tag"
-	done < <(printf '%s\n' "$1" | tr ',' '\n')
+	printf '%s\n' "$1" | tr ',' '\n' | awk '
+		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+		/^[-]|[@?]/ { exit 1 }
+		length && !seen[$0]++' || die "Invalid image tag"
 }
 
 # The tag and the repository of an image reference. A colon before the last
@@ -121,14 +119,22 @@ registry_log() {
 }
 
 # The mutable tag is for identification only. Recovery must use the original.
-publication_error() {
+report_publication() {
 	local tag="$1" reason="$2" digest="${3:-}" recovery
 	recovery="Recover and verify the original image from this run"
 	if valid_manifest_digest "$digest"; then
 		recovery+=" ($(image_repository "$tag")@$digest)"
 	fi
-	github_annotation "::error::Published $tag without verified signature or attestations. $reason" \
+	local message="Published $tag without verified signature or attestations. $reason"
+	if [[ ${4:-} == moved ]]; then
+		message="$tag moved, probably by a newer run. $reason"
+	fi
+	github_annotation "::error::$message" \
 		"$recovery before completing missing evidence. Do not rebuild or move tags." \
 		"If recovery or verification fails, apply tier 3. Record the incident, leave this release incomplete and cut a new patch version."
+}
+
+publication_error() {
+	report_publication "$@"
 	exit 1
 }

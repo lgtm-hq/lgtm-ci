@@ -374,6 +374,7 @@ _gh_api_case() {
 $(_gh_hang_snippet)
 		fi
 		cat "\$job_file"
+		[[ ! -f "\${job_file}.err" ]] || cat "\${job_file}.err" >&2
 		exit "\$job_status"
 		;;
 EOF

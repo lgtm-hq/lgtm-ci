@@ -59,7 +59,7 @@ MALFORMED = {
     ),
     "nested-class": (LINES, f"{LINES}{CLASS}", "inside another <class>"),
     "no-hits": (' hits="0"', "", "no whole-number number/hits"),
-    "line-left-out": (UNCOVERED, "", "root counts 1 of 2 lines, the classes 1 of 1"),
+    "line-left-out": (UNCOVERED, "", "root counts 1 of 2 lines but the classes 1 of 1"),
     "line-in-comment": (UNCOVERED, f"<!--{UNCOVERED}-->", "the classes 1 of 1"),
     "no-classes": (CLASS, "", "the classes 0 of 0"),
     "zero-root": (ROOT, EMPTY_ROOT, "root counts 0 of 0 lines"),

@@ -199,7 +199,9 @@ case "$args" in
 	;;
 *"repos/lgtm-hq/lgtm-ci/pulls/"*" --jq "*)
 	if [[ "${MOCK_PR_STATE_FAIL:-}" == 1 ]] || [[ -f "$MOCK_RUNS_DIR/.count" && "${MOCK_PR_FINAL_FAIL:-}" == 1 ]]; then exit 1; fi
-	if [[ -f "$MOCK_RUNS_DIR/.count" && -n "${MOCK_PR_FINAL_STATE:-}" ]]; then
+	if [[ -n "${MOCK_PR_JSON:-}" ]]; then
+		jq -r "${@: -1}" <<<"$MOCK_PR_JSON"
+	elif [[ -f "$MOCK_RUNS_DIR/.count" && -n "${MOCK_PR_FINAL_STATE:-}" ]]; then
 		printf '%s\t%s\n' "$MOCK_PR_FINAL_STATE" "${MOCK_PR_LABELS-${PR_LABELS:-}}"
 	else
 		printf '%s\t%s\n' "${MOCK_PR_STATE:-open}" "${MOCK_PR_LABELS-${PR_LABELS:-}}"
@@ -1950,6 +1952,47 @@ _two_sweep_refs() {
 	assert_output 1
 }
 
+@test "external-canary: sends unrecorded workflows first, then the longest recorded one" {
+	# rust-release-build has a longer record than python; the other three have none.
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/rust-release-build.yml"
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/zz-new.yml"
+	# A name jq must not take for an option.
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/-odd.yml"
+	{
+		run_row python.yml completed success 11
+		run_row rust-release-build.yml completed success 12
+		run_row verify-negative.yml completed failure 13
+		run_row zz-new.yml completed success 14
+		run_row -odd.yml completed success 15
+	} >"$MOCK_RUNS_DIR/runs.1"
+	run bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	run grep -oE '[a-z-]+\.yml/dispatches' "$MOCK_CALLS"
+	assert_line --index 0 -- '-odd.yml/dispatches'
+	assert_line --index 1 'verify-negative.yml/dispatches'
+	assert_line --index 2 'zz-new.yml/dispatches'
+	assert_line --index 3 'rust-release-build.yml/dispatches'
+	assert_line --index 4 'python.yml/dispatches'
+	assert_equal "${#lines[@]}" 5
+}
+
+@test "external-canary: a broken order step stops the canary before it sends anything" {
+	{
+		run_row python.yml completed success 11
+		run_row verify-negative.yml completed failure 13
+	} >"$MOCK_RUNS_DIR/runs.1"
+	# A jq that fails for the order alone; the script needs it elsewhere too.
+	mkdir -p "$BATS_TEST_TMPDIR/no-order"
+	printf '#!/usr/bin/env bash\n[[ "$*" != *durations.json* ]] || exit 5\nexec %q "$@"\n' "$(command -v jq)" \
+		>"$BATS_TEST_TMPDIR/no-order/jq"
+	chmod +x "$BATS_TEST_TMPDIR/no-order/jq"
+	run env PATH="$BATS_TEST_TMPDIR/no-order:$PATH" bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'cannot order the fixture workflows'
+	run grep -c '/dispatches' "$MOCK_CALLS"
+	assert_output 0
+}
+
 @test "external-canary: rejects an invalid in-flight limit before creating a ref" {
 	run env CANARY_MAX_IN_FLIGHT=0 bash "$SCRIPT" "$CANDIDATE"
 	assert_failure
@@ -2192,6 +2235,19 @@ observed_run() {
 	run cat "$GITHUB_OUTPUT"
 	assert_line 'mode=skipped'
 	assert_line 'gate-failures=0'
+}
+
+@test "external-canary: a closed state from before the event fails, a later one skips" {
+	local event=2026-01-01T10:01:00Z json='{"state":"closed","merged":false,"labels":[],"updated_at":"%s"}'
+	run env EVENT_NAME=pull_request PR_NUMBER=1222 PR_UPDATED_AT="$event" \
+		MOCK_PR_JSON="$(printf "$json" 2026-01-01T10:00:00Z)" bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial 'cannot read candidate pull request state; refusing to skip'
+	refute_output --partial '::notice::'
+	run env EVENT_NAME=pull_request PR_NUMBER=1222 PR_UPDATED_AT="$event" \
+		MOCK_PR_JSON="$(printf "$json" 2026-01-01T10:02:00Z)" bash "$SCRIPT" "$CANDIDATE"
+	assert_success
+	assert_output --partial '::notice::candidate pull request #1222 is closed or merged'
 }
 
 @test "external-canary: merged candidate PR exits with a notice" {

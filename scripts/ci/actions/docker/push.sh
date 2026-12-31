@@ -20,8 +20,16 @@ source "$SCRIPT_DIR/push-lib.sh"
 push_log=$(mktemp -d)
 trap 'rm -rf "$push_log"' EXIT
 push_digest=""
+published=()
+report_previous_pushes() {
+	local previous
+	for previous in ${published[@]+"${published[@]}"}; do # Bash before 4.4 calls an empty array unbound
+		report_publication "$previous" "$1" "$push_digest"
+	done
+}
+tags=$(push_tags "${TAGS:-}")
 while IFS= read -r tag; do
-	[[ "$tag" != *"@"* && "$tag" != *"?"* && "$tag" != -* ]] || die "Invalid push tag"
+	[[ -n "$tag" ]] || continue
 	log_info "Pushing: $tag"
 	# Progress stays visible, but a line cannot act as a workflow command.
 	# stderr is shown only through the filter below.
@@ -36,17 +44,22 @@ while IFS= read -r tag; do
 	else
 		rc=$?
 		registry_log "$push_log/err" >&2
-		github_annotation "::error::Docker push failed for $tag (exit $rc). $(registry_reason "$push_log/err")"
+		reason="Docker push failed for $tag (exit $rc). $(registry_reason "$push_log/err")"
+		report_previous_pushes "$reason"
+		if ((${#published[@]} == 0)); then github_annotation "::error::$reason"; fi
 		exit "$rc"
 	fi
 	if ! valid_manifest_digest "$receipt"; then
+		report_previous_pushes "No reliable digest for $tag."
 		publication_error "$tag" "Docker did not report a unique valid push digest."
 	fi
 	if [[ -n "$push_digest" && "$push_digest" != "$receipt" ]]; then
+		report_previous_pushes "Pushed tags have different digests."
 		publication_error "$tag" "Pushed tags have different digests." "$receipt"
 	fi
+	published+=("$tag")
 	push_digest="$receipt"
-done < <(push_tags "${TAGS:-}")
+done <<<"$tags"
 
 if [[ -n "$push_digest" ]]; then
 	set_github_output push-digest "$push_digest"

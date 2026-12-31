@@ -211,18 +211,64 @@ status_() { # context state
 	assert_output "4"
 }
 
-@test "all-checks-gate: backs off while the same runs stay pending, up to 4x the interval" {
+# late_finish <clock>: the first poll after the fake clock reaches <clock>
+# answers from the fixtures of `poll late ...`, so that a check ends at a time
+# instead of at a poll number.
+late_finish() {
+	export LATE_AT="$1" TIMEOUT_SECONDS=3000
+	cat >"${BATS_TEST_TMPDIR}/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+clock=$(($(cat "$CLOCK_FILE") + $1))
+echo "$clock" >"$CLOCK_FILE"
+if ((clock >= LATE_AT)) && [[ -d "$FIXTURES/late" ]]; then
+	mv "$FIXTURES/late" "$FIXTURES/$(($(cat "$POLL_FILE") + 1))"
+fi
+EOF
+}
+
+# late_run: the only workflow run ends 365s after the start, between two polls.
+late_run() {
 	poll 1 runs "$(run_ 1 CI .github/workflows/ci.yml in_progress null)"
-	poll 7 runs "$(run_ 1 CI .github/workflows/ci.yml completed success)"
-	poll 7 checks "$(check 11 'lint' completed success github-actions 1)"
-	export TIMEOUT_SECONDS=3000
+	poll late runs "$(run_ 1 CI .github/workflows/ci.yml completed success)"
+	poll late checks "$(check 11 'lint' completed success github-actions 1)"
+	late_finish 1365
+}
+
+@test "all-checks-gate: a late workflow run is seen within one poll interval" {
+	late_run
 
 	run bash "$SCRIPT"
 	assert_success
-	# polls 1-6 pending: sleeps 30, 45, 67, 100, 120 (capped), 120
+	# #2140: polls every 30s, so the one at 390s sees the end 25s after it.
+	assert_output --partial "[390s] nothing pending; settling for 60s"
 	run cat "$CLOCK_FILE"
-	# 1000 + 30 + 45 + 67 + 100 + 120 + 120, then settle: 30 + 30
-	assert_output "1542"
+	assert_output "1450"
+	# 14 looks from 0s to 390s, none left out, and two in the quiet period
+	run cat "$POLL_FILE"
+	assert_output "16"
+}
+
+@test "all-checks-gate: the caller's poll interval is kept while a run stays pending" {
+	export POLL_INTERVAL=50
+	late_run
+
+	run bash "$SCRIPT"
+	assert_success
+	assert_output --partial "[400s] nothing pending; settling for 60s"
+	# 9 looks from 0s to 400s, and two in the quiet period
+	run cat "$POLL_FILE"
+	assert_output "11"
+}
+
+@test "all-checks-gate: a late status is seen within two poll intervals" {
+	poll 1 statuses "$(status_ CodeRabbit pending)"
+	poll late statuses "$(status_ CodeRabbit success)"
+	late_finish 1365
+
+	run bash "$SCRIPT"
+	assert_success
+	# polls at 0, 30, 75 and then every 60s: the one at 375s sees the end
+	assert_output --partial "[375s] nothing pending; settling for 60s"
 }
 
 @test "all-checks-gate: waits for a workflow run whose jobs have no check run yet" {
@@ -744,15 +790,15 @@ assert_cancellation_policy() {
 	assert_output --partial "workflow run CI: cancelled (may be superseded)"
 }
 
-@test "all-checks-gate: backs off while only a status stays pending" {
+@test "all-checks-gate: backs off while only a status stays pending, up to 2x the interval" {
 	poll 1 statuses "$(status_ CodeRabbit pending)"
-	poll 4 statuses "$(status_ CodeRabbit success)"
+	poll 5 statuses "$(status_ CodeRabbit success)"
 
 	run bash "$SCRIPT"
 	assert_success
-	# pending sleeps 30, 45, 67; then settle 30 + 30
+	# pending sleeps 30, 45, 60 (capped), 60; then settle 30 + 30
 	run cat "$CLOCK_FILE"
-	assert_output "1202"
+	assert_output "1255"
 }
 
 @test "all-checks-gate: polls once more at the deadline instead of giving up a long sleep early" {

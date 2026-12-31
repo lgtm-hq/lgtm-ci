@@ -95,7 +95,10 @@ on:
         type: string
         default: ""
       parallel:
-        description: "Number of parallel test jobs"
+        description: >-
+          Test files run at the same time. 1 (default) runs one file after
+          another. 0 is automatic: with coverage one kcov process per processor
+          core of the machine, without coverage one job
         required: false
         type: number
         default: 1
@@ -968,6 +971,7 @@ jobs:
           COVERAGE_DIR: coverage-report
           COVERAGE_INCLUDE_PATHS: ${{ inputs.coverage-include-path }}
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
+          BATS_DURATIONS_FILE: .github/${{ inputs.artifact-prefix }}-bats-durations.json
         run: bash "${GITHUB_WORKSPACE}/.lgtm-ci-tooling/scripts/ci/actions/run-bats-tests.sh"
       # TAP -> results/bats/default/results.json (results.v1, #1080); every
       # tests-* output is read back from it.
@@ -2504,6 +2508,7 @@ jobs:
           COVERAGE_INCLUDE_PATHS: ${{ inputs.coverage-include-path }}
           COVERAGE_ON_EMPTY: ${{ inputs.coverage-on-empty }}
           SHARD_PLAN: ${{ needs.shard-setup.outputs.plan || 'invalid' }}
+          BATS_DURATIONS_FILE: .github/${{ inputs.artifact-prefix }}-bats-durations.json
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_TOTAL: ${{ inputs.coverage-shards }}

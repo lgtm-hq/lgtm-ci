@@ -37,7 +37,7 @@
 - `lintro-tool-options` (string, optional, default `""`) — Comma-separated lintro --tool-options passed to the quality check (e.g. pydoclint:timeout=120,osv\_scanner:check\_suppressions=false)
 - `semgrep-enable-version-check` (string, optional, default `"1"`) — Value for SEMGREP\_ENABLE\_VERSION\_CHECK inside the lintro container. Semgrep's update check turns `semgrep --version` into a network round trip that can hang past lintro's version-check timeout; set "0" to disable the check, which skips that request entirely.
 - `mypy-cache` (boolean, optional, default `true`) — Reuse mypy's incremental cache. Only successful pushes to the default branch save it. Pull requests restore only. Set false to disable caching.
-- `lintro-image` (string, optional, default `"ghcr.io/lgtm-hq/py-lintro@sha256:013193827d5882aadaf29b4622acef26bbe70ecdaec35bb165606e0115997f18"`) — Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)
+- `lintro-image` (string, optional, default `"ghcr.io/lgtm-hq/py-lintro@sha256:3a781824fc6c35c26d82dc864e681ec211ad5cac982e36290740e305e97da5a2"`) — Pinned ghcr.io/lgtm-hq/py-lintro image (digest strongly recommended)
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `timeout-minutes` (number, optional, default `45`) — Job timeout in minutes for Docker lintro quality checks
 

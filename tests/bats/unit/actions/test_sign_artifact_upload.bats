@@ -104,3 +104,13 @@ EOF
 	assert_line "arg=--repo"
 	assert_line "arg=owner/repo"
 }
+
+@test "sign-artifact upload: a failed upload keeps its exit code and hides the signed link" {
+	printf '%s\n' '#!/usr/bin/env bash' \
+		"echo 'Post \"https://uploads.invalid/a?sig=FAKE_VALUE\": timeout' >&2" 'exit 3' >"${BATS_TEST_TMPDIR}/bin/gh"
+	run env SIGN_REPOSITORY="my-org/my-repo" bash "$SCRIPT"
+	assert_failure 3
+	assert_output --partial 'Post "https://uploads.invalid/…": timeout'
+	refute_output --partial "FAKE_VALUE"
+	refute_output --partial "Signatures uploaded"
+}

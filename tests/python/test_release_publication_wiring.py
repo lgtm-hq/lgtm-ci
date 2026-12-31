@@ -718,3 +718,16 @@ def test_a_red_prepare_starts_the_hold_job_for_an_auto_merge_caller() -> None:
     assert_that(bool(gha_expr.evaluate(condition, context))).is_true()
     without = context | {"inputs.auto-merge": False}
     assert_that(bool(gha_expr.evaluate(condition, without))).is_false()
+
+
+def test_tag_recovery_covers_skipping_existing_tags() -> None:
+    """The documented retry must let the release and alias steps run (#2148)."""
+    policy = DOCS.parents[1] / "release-tag-protection.md"
+    recovery = policy.read_text(encoding="utf-8").split("## Recovery", 1)[1]
+
+    assert_that(recovery).contains(
+        "skip-if-unchanged: true", "skip-if-unchanged: false"
+    )
+    assert_that(recovery).contains("caller workflow").does_not_contain(
+        "Re-run the failed job"
+    )

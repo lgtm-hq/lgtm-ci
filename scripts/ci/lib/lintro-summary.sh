@@ -110,25 +110,26 @@ lintro_summary_image() {
 	_lintro_outputs "$version" "$source"
 }
 
-# Docker diagnostics can repeat a caller-supplied reference or registry URL.
-# Preserve the pull verdict without copying its output into the job log.
+# A registry can be busy for a moment: try three times. Docker diagnostics can
+# repeat a caller-supplied reference, so only the default image shows the reason.
 lintro_pull_image() {
-	local status source="caller override"
+	local status wait reason source="caller override"
 	if [[ ! "$1" =~ [^[:space:]] ]]; then
 		log_error "lintro-image must not be blank"
 		lintro_summary_append "Lintro not run (blank image rejected)"
 		return 1
 	fi
 	# Actions passes the same value for omission and an explicit identical pin.
-	if [[ "$1" == "$2" ]]; then
-		source="workflow default"
-	fi
-	if docker pull -- "$1" >/dev/null 2>&1; then
-		lintro_summary_image "$1" "$source"
-	else
+	[[ "$1" != "$2" ]] || source="workflow default"
+	for wait in 5 15 0; do
+		reason=$(docker pull -- "$1" 2>&1 >/dev/null) && {
+			lintro_summary_image "$1" "$source"; return
+		}
 		status=$?
-		log_error "Failed to pull Lintro image (exit $status)"
-		lintro_summary_append "Lintro not run (image pull failed)"
-		return "$status"
-	fi
+		sleep "$wait"
+	done
+	reason=$([[ "$source" != "workflow default" ]] || request_detail <<<"${reason//$'\n'/ }")
+	log_error "Failed to pull Lintro image (exit $status)${reason:+: $reason}"
+	lintro_summary_append "Lintro not run (image pull failed)"
+	return "$status"
 }

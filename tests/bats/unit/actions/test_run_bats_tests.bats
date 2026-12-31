@@ -158,24 +158,28 @@ run_coverage() {
 	grep -q -- '--signal=TERM' "$TIMEOUT_CALLS"
 }
 
-@test "run-coverage: serializes under kcov when PARALLEL > 1" {
+@test "run-coverage: PARALLEL starts that many kcov processes, never bats --jobs (#1431)" {
 	run run_coverage \
 		STEP=run-coverage \
 		TEST_PATH=tests \
 		COVERAGE_DIR=coverage-report \
-		PARALLEL=4
+		PARALLEL=2
 
 	assert_success
-	assert_output --partial "Serializing BATS under kcov (PARALLEL=4 ignored"
+	assert_output --partial "coverage-processes 2 files=[1, 1]"
 	# bats must not receive --jobs
 	if grep -q -- '--jobs' "$BATS_CALLS"; then
 		echo "unexpected --jobs in bats calls:" >&2
 		cat "$BATS_CALLS" >&2
 		return 1
 	fi
-	# both files still invoked in one bats call
-	grep -q 'alpha.bats' "$BATS_CALLS"
-	grep -q 'beta.bats' "$BATS_CALLS"
+	# One bats call per file, neither with both.
+	run grep -c 'tests/alpha.bats$' "$BATS_CALLS"
+	assert_output "1"
+	run grep -c 'tests/beta.bats$' "$BATS_CALLS"
+	assert_output "1"
+	run grep -c 'alpha.bats.*beta.bats' "$BATS_CALLS"
+	assert_output "0"
 }
 
 @test "run-coverage: uses absolute COVERAGE_DIR for kcov outdir" {
@@ -1751,7 +1755,7 @@ EOF
 @test "run-coverage: passes the report arguments to bats under kcov and saves bats-report.tap (#1539)" {
 	_mock_bats_with_report
 
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report
+	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report PARALLEL=1
 
 	assert_success
 	run grep -- '--report-formatter tap --output ' "$BATS_CALLS"
@@ -1830,7 +1834,7 @@ EOF
 @test "run-coverage: passes --timing when bats supports it, run-tests does not (#1422)" {
 	_mock_bats_with_timing
 
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report
+	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report PARALLEL=1
 	assert_success
 	run grep -c -- '--tap --timing tests/alpha.bats tests/beta.bats$' "$BATS_CALLS"
 	assert_output "1"
@@ -1952,7 +1956,7 @@ EOF
 
 @test "run-coverage: a test filter leaves the marker that stops durations (#1422)" {
 	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		TEST_FILTER=alpha
+		TEST_FILTER=alpha PARALLEL=1
 
 	assert_success
 	run cat "$BATS_TEST_TMPDIR/bats-filter-used.txt"

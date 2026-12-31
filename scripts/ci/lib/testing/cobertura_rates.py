@@ -21,9 +21,9 @@ invalid`` and a reason on stderr. The exit status is 0 whenever a line was
 printed, 2 on a usage error. With ``--kcov`` the shell gate gets
 ``LINE BRANCH LINES_VALID LINES_COVERED`` with both rates as written, or
 ``invalid`` if any required field is missing or the report is inconsistent.
-The shard scripts import ``read_kcov`` (#1720): the same rules, and the lines
-the classes list must add up to the root's two line counts, as they do in every
-kcov report. An element or attribute with a namespace prefix is refused.
+The shell gate accepts a legacy root alone. When there are elements below it,
+the lines the classes list must add up to both counts. Shards always require
+that reconciliation. A namespace prefix is refused in either kcov reader.
 
 Safety: the text checks of ``junit_cases.py`` (strict UTF-8, no NUL byte, no
 other declared encoding) and its expat setup (parameter entities never read,
@@ -171,10 +171,13 @@ class _LineHits(_Root):  # pylint: disable=too-few-public-methods
         super().__init__()
         self.hits: dict[str, dict[int, int]] = {}
         self.filename: str | None = None
+        self.has_children = False
 
     def start(self, name: str, attrs: dict[str, str]) -> None:
         """Handle an element start."""
         super().start(name, attrs)
+        if self.depth > 1:
+            self.has_children = True
         if ":" in name or any(":" in key for key in attrs):
             raise Unreadable("an element or attribute has a prefixed name")
         if name == "class":
@@ -313,18 +316,27 @@ def read_kcov(path: Path) -> KcovReport:
     """Read a whole kcov or merged report; raise Unreadable if any part is bad."""
     root = _LineHits()
     valid, covered = _kcov_counts(_read(path, root))
+    _check_hits(root, valid, covered)
+    return KcovReport(lines_valid=valid, lines_covered=covered, hits=root.hits)
+
+
+def _check_hits(root: _LineHits, valid: int, covered: int) -> None:
+    """Reject inconsistent class totals before either gate can skip or pass."""
     listed = sum(len(lines) for lines in root.hits.values())
     hit = sum(count > 0 for lines in root.hits.values() for count in lines.values())
     if (listed, hit) != (valid, covered):
         raise Unreadable(
-            f"root counts {covered} of {valid} lines, the classes {hit} of {listed}",
+            f"root counts {covered} of {valid} lines but the classes {hit} of {listed}",
         )
-    return KcovReport(lines_valid=valid, lines_covered=covered, hits=root.hits)
 
 
-def kcov_fields(attrs: dict[str, str]) -> str:
-    """Return the shell gate's line; even an empty report must be valid."""
+def kcov_fields(path: Path) -> str:
+    """Read the gate's fields, retaining support for a bare legacy root."""
+    root = _LineHits()
+    attrs = _read(path, root)
     valid, covered = _kcov_counts(attrs)
+    if root.has_children:
+        _check_hits(root, valid, covered)
     return f"{attrs['line-rate']} {attrs['branch-rate']} {valid} {covered}"
 
 
@@ -337,10 +349,11 @@ def main(argv: list[str]) -> int:
         print("usage: cobertura_rates.py [--kcov] <coverage.xml>", file=sys.stderr)
         return 2
     try:
-        rates = read_rates(Path(argv[1]))
+        path = Path(argv[1])
         if kcov:
-            print(kcov_fields(rates))
+            print(kcov_fields(path))
         else:
+            rates = read_rates(path)
             print(" ".join(percent(rates.get(key)) for key in _ATTRIBUTES))
     except (Unreadable, OSError) as error:
         reason = "cannot be read"

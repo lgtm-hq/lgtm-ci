@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """When the external consumer canary has work to do (#1339)."""
 
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +14,8 @@ from assertpy import assert_that
 
 REPO = "example/repo"
 HEAD, NEWER = "a" * 40, "b" * 40
+BASE, MERGE_BASE = "c" * 40, "d" * 40
+CONTENTS = f"https://api.example/repos/{REPO}/contents/"
 FORCE, WAIVE = "needs-external-canary", "canary-informational"
 CANARY, DECIDE = "🐤 External Consumer Canary", "Decide canary run (42)"
 OLD, OWN = 77, 900
@@ -49,21 +52,36 @@ class GitHub:
         path = parts.path.removeprefix(f"repos/{REPO}/")
         if path == "pulls/42/files" and isinstance(self.files, list):
             end = int(query["page"]) * 100
-            return self.files[end - 100 : end]
+            return [
+                {
+                    "status": "modified",
+                    "contents_url": f"{CONTENTS}{item['filename']}?ref={self.head}",
+                }
+                | item
+                for item in self.files[end - 100 : end]
+            ]
         if path.endswith("/jobs"):
             return {"jobs": self.jobs[int(path.split("/")[-2])]}
         if path.endswith("/runs"):
             runs = self.runs.get(query["head_sha"], {})
             return {
                 "workflow_runs": [
-                    {"id": run, "status": status, "updated_at": AFTER}
+                    {
+                        "id": run,
+                        "status": status,
+                        "updated_at": AFTER,
+                        "pull_requests": [{"number": 42}],
+                    }
                     for run, status in sorted(runs.items(), reverse=True)
                 ]
             }
         return {
             "pulls/42": {
                 "state": self.state,
+                "updated_at": CREATED,
+                "changed_files": len(self.files or []),
                 "head": {"sha": self.head, "ref": self.ref},
+                "base": {"sha": BASE},
                 "labels": [{"name": name} for name in self.labels],
             },
             "pulls/42/files": self.files,
@@ -113,10 +131,12 @@ def env(**changes: str) -> dict[str, str]:
         "EVENT_ACTION": "synchronize",
         "HEAD_SHA": HEAD,
         "PR_NUMBER": "42",
+        "PR_UPDATED_AT": CREATED,
     } | changes
 
 
-LABELED = {"EVENT_ACTION": "labeled", "EVENT_LABEL": FORCE, "PR_LABELS": FORCE}
+LABELED = {"EVENT_ACTION": "labeled"}
+WATCHED = [{"filename": ".github/workflows/ci.yml"}]
 
 
 def test_dispatch_runs_in_full_without_api_calls(mode: ModuleType) -> None:
@@ -145,14 +165,14 @@ def test_changed_files_decide(
 ) -> None:
     """A relevant file counts on any page, also when it was moved away."""
     moved = {"filename": "docs/moved.md"} | {key: path}
-    github = GitHub(files=[{"filename": "README.md"}] * 101 + [moved])
+    github = GitHub(files=[{"filename": f"docs/{i}"} for i in range(101)] + [moved])
 
     assert_that(mode.decide(github, env())[0]).is_equal_to(expected)
 
 
 def test_more_files_than_github_lists_run_in_full(mode: ModuleType) -> None:
     """A cut listing cannot prove that no relevant file changed."""
-    github = GitHub(files=[{"filename": "README.md"}] * 3000)
+    github = GitHub(files=[{"filename": f"docs/{i}"} for i in range(3000)])
 
     assert_that(mode.decide(github, env())[0]).is_equal_to("full")
 
@@ -167,7 +187,7 @@ def test_current_branch_and_labels_decide(
     mode: ModuleType, github: GitHub, action: str
 ) -> None:
     """A release branch of any author, or a label the event did not know yet."""
-    found = mode.decide(github, env(EVENT_ACTION=action, PR_LABELS=""))
+    found = mode.decide(github, env(EVENT_ACTION=action))
 
     assert_that(found[0]).is_equal_to("full")
 
@@ -202,7 +222,12 @@ def test_replaced_commit_leaves_the_new_one_alone(
 
     The labels and files of that answer ask for no canary, and do not count.
     """
-    github = GitHub(files=[{"filename": "README.md"}], head=NEWER, runs={NEWER: runs})
+    github = GitHub(
+        files=[{"filename": "README.md"}],
+        head=NEWER,
+        runs={NEWER: runs},
+        jobs={OWN + 1: DECIDING},
+    )
 
     found = mode.decide(github, env(GITHUB_RUN_ATTEMPT=attempt))
 
@@ -343,6 +368,7 @@ def test_the_pull_request_is_read_after_the_wait(
         else:
             github.head = NEWER
             github.runs[NEWER] = {OWN + 1: "in_progress"}
+            github.jobs[OWN + 1] = DECIDING
 
     monkeypatch.setattr("time.sleep", sleep)
 
@@ -429,3 +455,258 @@ def test_main_writes_the_mode_and_the_reason_for_a_skip(
     assert_that(summary.read_text(encoding="utf-8")).contains(
         "Skipped: no adoption-relevant changes"
     )
+
+
+def replacement(
+    associated: tuple[int, ...], jobs: list[dict[str, Any]]
+) -> Callable[[str], Any]:
+    """Return a newer run for the commit in a possibly stale PR response."""
+    github = GitHub(
+        head=NEWER, runs={NEWER: {OWN + 1: "completed"}}, jobs={OWN + 1: jobs}
+    )
+
+    def api(url: str) -> Any:
+        """Override only the links on the newer run."""
+        response = github(url)
+        if "workflow_runs" in response:
+            response["workflow_runs"][0]["pull_requests"] = [
+                {"number": n} for n in associated
+            ]
+        return response
+
+    return api
+
+
+@pytest.mark.parametrize("associated", [(), (43,), (42, 43)])
+def test_wrong_or_ambiguous_pull_request_runs_in_full(
+    mode: ModuleType,
+    associated: tuple[int, ...],
+) -> None:
+    """A newer run of the same commit need not belong to this PR (#2148)."""
+    github = replacement(associated=associated, jobs=[])
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize(
+    ("reported", "listed"), [(2, 1), (0, 1), (2, 2), (1, 2), (None, 1)]
+)
+def test_inconsistent_file_list_runs_in_full(
+    mode: ModuleType,
+    reported: int | None,
+    listed: int,
+) -> None:
+    """A short, long or duplicate page cannot rule out a relevant path."""
+
+    def github(url: str) -> Any:
+        """Let the PR and its file list disagree."""
+        response = GitHub(files=[{"filename": "README.md"}] * listed)(url)
+        if isinstance(response, dict):
+            if reported is None:
+                del response["changed_files"]
+            else:
+                response["changed_files"] = reported
+        return response
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("associated", [(), (43, 42)])
+def test_numbered_decision_identifies_the_replacement(
+    mode: ModuleType,
+    associated: tuple[int, ...],
+) -> None:
+    """GitHub can omit the PR or list every PR from one branch (#2148)."""
+    github = replacement(associated=associated, jobs=RUNNING)
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("skip")
+
+
+@pytest.mark.parametrize("associated", [(), (42,), (42, 43)])
+@pytest.mark.parametrize(
+    "decision",
+    [
+        {"name": DECIDE, "status": "completed", "conclusion": "skipped"},
+        {
+            "name": "Decide canary run (43)",
+            "status": "completed",
+            "conclusion": "success",
+        },
+        {"name": DECIDE, "status": "completed", "conclusion": "cancelled"},
+        {"name": DECIDE, "status": "completed", "conclusion": "failure"},
+        {"name": DECIDE, "status": "queued", "conclusion": None},
+    ],
+    ids=["skipped", "other-pr", "cancelled", "failed", "queued"],
+)
+def test_decision_must_run_for_this_pull_request(
+    mode: ModuleType,
+    associated: tuple[int, ...],
+    decision: dict[str, str | None],
+) -> None:
+    """A fork or another PR cannot excuse a run on a possibly stale head."""
+    github = replacement(associated=associated, jobs=[decision])
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("starts_after", [1, 8, 9])
+def test_queued_decision_gets_a_bounded_wait(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    starts_after: int,
+) -> None:
+    """The newer decision normally still waits for a runner; two minutes suffice."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+
+    def api(url: str) -> Any:
+        """Start the newer decision after some waits."""
+        started = len(waits) >= starts_after
+        queued = [{"name": DECIDE, "status": "queued", "conclusion": None}]
+        return replacement((42,), RUNNING if started else queued)(url)
+
+    expected = "skip" if starts_after < mode.NEWER_POLLS else "full"
+    assert_that(mode.decide(api, env())[0]).is_equal_to(expected)
+    assert_that(sum(waits)).is_less_than_or_equal_to(120)
+
+
+def test_failed_read_names_command_without_response(
+    mode: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Name the failing command without copying API responses into annotations."""
+
+    def broken(url: str) -> None:
+        """Simulate a failed API request."""
+        raise subprocess.CalledProcessError(
+            1, ["gh", "api", url], stderr=b"private response"
+        )
+
+    for key, value in env().items():
+        monkeypatch.setenv(key, value)
+    assert_that(mode.main(broken)).is_equal_to(1)
+    assert_that(capsys.readouterr().out).contains("gh api").does_not_contain(
+        "private response"
+    )
+
+
+@pytest.mark.parametrize("status", ["renamed", "copied"])
+@pytest.mark.parametrize("previous", [{}, {"previous_filename": None}])
+def test_a_rename_without_its_old_name_runs_in_full(
+    mode: ModuleType, status: str, previous: dict[str, None]
+) -> None:
+    """The old name can be a watched path, so its absence proves nothing."""
+    moved = {
+        "filename": "docs/moved.md",
+        "status": status,
+        "contents_url": f"{CONTENTS}docs%2Fmoved.md?ref={HEAD}",
+        **previous,
+    }
+
+    assert_that(mode.decide(GitHub(files=[moved]), env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("fresh_after", [1, 3, 4])
+def test_a_state_from_before_the_event_decides_nothing(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch, fresh_after: int
+) -> None:
+    """A reopened pull request that still reads as closed must not skip (#2148)."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+
+    def api(url: str) -> Any:
+        """Answer with the state before the reopening for a while."""
+        response = GitHub(files=WATCHED)(url)
+        if len(waits) < fresh_after and "state" in response:
+            response |= {"state": "closed", "updated_at": BEFORE}
+        return response
+
+    if fresh_after < mode.STALE_POLLS:
+        assert_that(mode.decide(api, env(EVENT_ACTION="reopened"))[0]).is_equal_to(
+            "full"
+        )
+    else:
+        with pytest.raises(ValueError, match="older pull request"):
+            mode.decide(api, env(EVENT_ACTION="reopened"))
+
+
+def test_a_new_run_without_jobs_gets_the_wait(
+    mode: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub lists a run before it lists the run's jobs."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+
+    def api(url: str) -> Any:
+        """Show the jobs of the queued newer run after one wait."""
+        response = replacement((42,), RUNNING if waits else [])(url)
+        if "workflow_runs" in response:
+            response["workflow_runs"][0]["status"] = "queued"
+        return response
+
+    assert_that(mode.decide(api, env())[0]).is_equal_to("skip")
+
+
+def test_ignored_label_cannot_replace_the_run(mode: ModuleType) -> None:
+    """A newer run linked to the right PR can be skipped entirely (#2148)."""
+
+    def api(url: str) -> Any:
+        """GitHub may still list the PR on an ignored label event."""
+        response = replacement((42,), [])(url)
+        if "workflow_runs" in response:
+            response["workflow_runs"][0]["conclusion"] = "skipped"
+        return response
+
+    assert_that(mode.decide(api, env())[0]).is_equal_to("full")
+
+
+@pytest.mark.parametrize("status", ["modified", "added", "renamed"])
+@pytest.mark.parametrize("ref", [NEWER, HEAD, "", None])
+def test_each_file_must_belong_to_the_head(
+    mode: ModuleType, status: str, ref: str | None
+) -> None:
+    """Even a complete second page can belong to a different commit."""
+    files = [{"filename": f"docs/{i}"} for i in range(100)]
+    last = {
+        "filename": "docs/final",
+        "previous_filename": "docs/first" if status == "renamed" else None,
+        "status": status,
+        "contents_url": f"{CONTENTS}docs%2Ffinal?ref={ref}" if ref else ref,
+    }
+    github = GitHub(files=[*files, last])
+
+    assert_that(mode.decide(github, env())[0]).is_equal_to(
+        "skip" if ref == HEAD else "full"
+    )
+
+
+@pytest.mark.parametrize(
+    ("ref", "deleted", "expected"),
+    [
+        (MERGE_BASE, "guide", "skip"),
+        (HEAD, "guide", "full"),
+        (MERGE_BASE, "other", "full"),
+    ],
+)
+def test_deletion_must_belong_to_this_comparison(
+    mode: ModuleType, ref: str, deleted: str, expected: str
+) -> None:
+    """Two revisions can remove different files from the same merge base."""
+    removed = {
+        "filename": "guide",
+        "status": "removed",
+        "contents_url": f"{CONTENTS}guide?ref={ref}",
+    }
+    github = GitHub(files=[removed])
+
+    def api(url: str) -> Any:
+        """A removal links to the common ancestor, which can predate the base tip."""
+        if url == f"repos/{REPO}/compare/{BASE}...{HEAD}?per_page=1":
+            return {
+                "merge_base_commit": {"sha": MERGE_BASE},
+                "files": [{"filename": deleted, "status": "removed"}],
+            }
+        return github(url)
+
+    assert_that(mode.decide(api, env())[0]).is_equal_to(expected)

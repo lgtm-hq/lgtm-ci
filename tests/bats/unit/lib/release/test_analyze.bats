@@ -281,3 +281,34 @@ BREAKING CHANGE: old API removed")
 	assert_success
 	assert_output "1"
 }
+
+@test "release analysis: a failed commit body read cannot hide a breaking change" {
+	add_commit "fix: change" "BREAKING CHANGE: new interface"
+	export REAL_GIT
+	REAL_GIT="$(command -v git)"
+	mkdir -p "$BATS_TEST_TMPDIR/bin"
+	cat >"$BATS_TEST_TMPDIR/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1 $2" == "log -1" ]]; then exit 7; fi
+exec "$REAL_GIT" "$@"
+EOF
+	chmod +x "$BATS_TEST_TMPDIR/bin/git"
+	export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+	local action
+	for action in analyze_commits_for_bump get_commits_by_type count_commits_by_type; do
+		run bash -c 'cd "$MOCK_GIT_REPO" && source "$LIB_DIR/release/analyze.sh" && "$1"' _ "$action"
+		assert_failure
+		assert_output --partial "git log"
+	done
+}
+
+@test "analyze_commits_for_bump: the display settings of the machine change nothing" {
+	tag_mock_repo "v1.0.0"
+	add_commit "fix: correct a bug"
+	git -C "$MOCK_GIT_REPO" config color.ui always
+	git -C "$MOCK_GIT_REPO" config log.decorate true
+
+	run bash -c 'cd "$1" && source "$2/release/analyze.sh" && analyze_commits_for_bump v1.0.0 HEAD' _ "$MOCK_GIT_REPO" "$LIB_DIR"
+	assert_success
+	assert_output "patch"
+}

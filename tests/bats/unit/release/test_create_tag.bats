@@ -322,3 +322,12 @@ commit_cargo_version() {
 	head_sha=$(git -C "$MOCK_GIT_REPO" rev-parse HEAD)
 	assert_output --partial "commit-sha=${head_sha}"
 }
+
+@test "create-tag: an unknown start ref cannot produce a tag" {
+	VERSION=1.0.0 FROM_REF=missing run run_create_tag
+	assert_failure
+	assert_output --partial "missing..HEAD"
+	run git -C "$MOCK_GIT_REPO" tag -l
+	assert_success
+	assert_output ""
+}

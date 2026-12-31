@@ -31,12 +31,15 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 LIB_DIR="$SCRIPT_DIR/../lib"
 
+# shellcheck source=../lib/annotation.sh
+source "$LIB_DIR/annotation.sh"
 # shellcheck source=../lib/log.sh
 source "$LIB_DIR/log.sh"
 # shellcheck source=../lib/github.sh
 source "$LIB_DIR/github.sh"
 # shellcheck source=../lib/release.sh
 source "$LIB_DIR/release.sh"
+require_release_history
 # shellcheck source=../lib/release/assets.sh
 source "$LIB_DIR/release/assets.sh"
 
@@ -171,9 +174,20 @@ if [[ "$RELEASE_EXISTS" != "true" ]]; then
 		# Generate body from changelog, ranging from the latest STABLE tag
 		# below this one; a checkpoint prerelease between them is skipped
 		# (#1012).
-		FROM_REF=$(latest_stable_tag "${TAG}^" "$TAG_PREFIX") || true
-		FROM_REF="${FROM_REF:-}"
-		CHANGELOG=$(generate_release_notes "$FROM_REF" "$TAG" "${TAG#v}")
+		tag_ref="refs/tags/$TAG"
+		if git show-ref --verify --quiet "$tag_ref"; then
+			# A root commit has no previous tag. A failed read is different.
+			parents=$(_release_git "" "$tag_ref" log -1 --no-show-signature --format=%P "$tag_ref^{commit}" --)
+			FROM_REF=""
+			[[ -z "$parents" ]] || FROM_REF=$(latest_stable_tag "${parents%% *}" "$TAG_PREFIX")
+			CHANGELOG=$(generate_release_notes "$FROM_REF" "$tag_ref" "${TAG#v}")
+		elif [[ $? == 1 || (! -e .git && "$(LC_ALL=C git rev-parse --git-dir 2>&1)" == *"not a git repository"*) ]]; then
+			echo "::notice::The release tag is not in the checkout. The commit list has been left out."
+			CHANGELOG="## [${TAG#v}] - $(date +%Y-%m-%d)"
+		else
+			log_error "Could not look up $tag_ref in the checkout"
+			exit 1
+		fi
 		GH_ARGS+=("--notes" "$CHANGELOG")
 	fi
 
@@ -184,20 +198,10 @@ if [[ "$RELEASE_EXISTS" != "true" ]]; then
 
 	# Create release
 	log_info "Running: gh ${GH_ARGS[*]}"
-	GH_STDERR=$(mktemp)
-	trap 'rm -f "$GH_STDERR"' EXIT
-
-	if RELEASE_URL=$(gh "${GH_ARGS[@]}" 2>"$GH_STDERR"); then
+	if RELEASE_URL=$(with_request_errors gh "${GH_ARGS[@]}"); then
 		log_success "Created release: $RELEASE_URL"
-		# Log any warnings from stderr
-		if [[ -s "$GH_STDERR" ]]; then
-			log_warn "gh stderr: $(cat "$GH_STDERR")"
-		fi
 	else
 		log_error "Failed to create release"
-		if [[ -s "$GH_STDERR" ]]; then
-			log_error "$(cat "$GH_STDERR")"
-		fi
 		exit 1
 	fi
 elif ((${#ASSET_FILES[@]} > 0)); then
@@ -256,7 +260,7 @@ elif ((${#ASSET_FILES[@]} > 0)); then
 		# --clobber keeps a non-immutable rerun converging on an asset that
 		# landed mid-attempt; with immutable assets the list holds only assets
 		# that are not published, so it never overwrites.
-		if ! gh release upload "$TAG" --repo "$REPO" --clobber "${UPLOAD_FILES[@]}"; then
+		if ! with_request_errors gh release upload "$TAG" --repo "$REPO" --clobber "${UPLOAD_FILES[@]}"; then
 			log_error "Failed to upload assets to existing release $TAG"
 			exit 1
 		fi

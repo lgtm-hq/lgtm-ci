@@ -22,6 +22,7 @@ source "$LIB_DIR/log.sh"
 source "$LIB_DIR/github.sh"
 # shellcheck source=../lib/release.sh
 source "$LIB_DIR/release.sh"
+require_release_history
 
 : "${MAX_BUMP:=major}"
 : "${FROM_REF:=}"
@@ -32,28 +33,16 @@ if [[ -z "$FROM_REF" ]]; then
 	# Latest STABLE semver tag reachable from HEAD: floating tags (v0, v1)
 	# and prerelease/checkpoint tags (v1.2.3a1, v1.2.3rc1) are skipped, so a
 	# checkpoint never becomes the version the next release bumps from.
-	FROM_REF=$(latest_stable_tag HEAD) || true
-	FROM_REF="${FROM_REF:-}"
+	FROM_REF=$(latest_stable_tag HEAD)
 fi
 
 log_info "Analyzing commits from '${FROM_REF:-beginning}' to '$TO_REF'"
 
-# Get current version
-CURRENT_VERSION=""
-if [[ -n "$FROM_REF" ]]; then
-	CURRENT_VERSION="${FROM_REF#v}"
-else
-	CURRENT_VERSION="0.0.0"
-fi
+# No tags means the first release starts from 0.0.0.
+CURRENT_VERSION="${FROM_REF#v}"
+: "${CURRENT_VERSION:=0.0.0}"
 
 log_info "Current version: $CURRENT_VERSION"
-
-# The analysis reads a range it cannot list as "none" (#2064).
-if ! git rev-list --count "${FROM_REF:+${FROM_REF}..}${TO_REF}" >/dev/null; then
-	log_error "Could not read the commits from '${FROM_REF:-beginning}' to '$TO_REF'; no version was calculated." \
-		"Check that the checkout has the full history (fetch-depth: 0), then re-run all jobs"
-	exit 1
-fi
 
 # Analyze commits
 BUMP_TYPE=$(analyze_commits_for_bump "$FROM_REF" "$TO_REF")
