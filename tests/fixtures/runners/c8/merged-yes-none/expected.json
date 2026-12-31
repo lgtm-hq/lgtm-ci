@@ -1,0 +1,33 @@
+{
+  "terminal": [
+    "ok yes",
+    "ok none",
+    "Branches     : 66.66% ( 2/3 )",
+    "Lines        : 100% ( 3/3 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      3,
+      3
+    ],
+    "branches": [
+      2,
+      3
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "statements": [
+      3,
+      3
+    ]
+  },
+  "note": "c8's own merge of the raw data of two runs, one that calls pick(true) and one that never loads the file. The run that loaded it is all that counts: the same figures as that run alone."
+}

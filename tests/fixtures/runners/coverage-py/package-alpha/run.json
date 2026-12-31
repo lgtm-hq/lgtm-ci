@@ -1,0 +1,9 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "package alpha",
+  "exit_code": 0,
+  "files": {
+    "coverage.xml": "3b581986eaccd43e5ab4be2db1bfecdbe78a013d6f5bcbec8e6b5ecb24eee70a",
+    "terminal.txt": "4514826fad4ad091cd747c29ec73a09e8c127ef25ab46986ec30e4ff98da2d46"
+  }
+}

@@ -1,0 +1,11 @@
+ok arm one
+ok arm two
+Combined 2 files
+Wrote JSON report to /work/out/arms-combined/coverage.json
+Wrote XML report to /work/out/arms-combined/coverage.xml
+Wrote LCOV report to /work/out/arms-combined/coverage.lcov
+Name             Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------
+sample_arms.py       4      0      2      0   100%
+------------------------------------------------------------
+TOTAL                4      0      2      0   100%

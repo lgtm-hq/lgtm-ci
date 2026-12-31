@@ -1,0 +1,9 @@
+{
+  "versions": "v26.14.0\nistanbul-lib-instrument 6.0.3, istanbul-lib-coverage 3.2.2, istanbul-lib-report 3.0.1",
+  "command": "node roots.js a \"$OUT\"",
+  "exit_code": 0,
+  "files": {
+    "cobertura-coverage.xml": "9f7b032e9f30e8966d6b52b3ae456f7d2acbafa4145f2810688c8e89822f5791",
+    "terminal.txt": "3513cf871c69aa1799f82eab4f326b7647ddd7c9ee86b71ec7fec4286e00452f"
+  }
+}

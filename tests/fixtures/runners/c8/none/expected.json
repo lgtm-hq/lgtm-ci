@@ -1,0 +1,32 @@
+{
+  "terminal": [
+    "ok none",
+    "Branches     : 0% ( 0/1 )",
+    "Lines        : 0% ( 0/3 )"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      0,
+      3
+    ],
+    "branches": [
+      0,
+      1
+    ],
+    "functions": [
+      0,
+      1
+    ],
+    "statements": [
+      0,
+      3
+    ]
+  },
+  "note": "The script prints its own result and never loads project/target.cjs. With --all c8 lists the file all the same: its 3 lines as not run, and one function and one branch that stand for the whole file, because V8 never looked into it. The JSON report marks the file with all: true."
+}

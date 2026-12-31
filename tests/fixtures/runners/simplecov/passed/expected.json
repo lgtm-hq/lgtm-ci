@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "2 runs, 2 assertions, 0 failures, 0 errors, 0 skips",
+    "Line Coverage: 77.78% (7 / 9)",
+    "Branch Coverage: 50.0% (1 / 2)"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "lines": [7, 9], "branches": [1, 2] },
+  "note": "Ruby runs a def line when the file is loaded, so the three def lines and the module line count as run; an end line is no line. In project/calc.rb the raise and the body of unused are not run."
+}

@@ -1,0 +1,9 @@
+{
+  "image": "docker.io/library/golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34",
+  "setup": "export GOPATH=$PWD/.gopath GOBIN=$PWD/.bin GOFLAGS=-modcacherw && go install github.com/boumenot/gocover-cobertura@v1.6.0",
+  "versions": "go version && echo gocover-cobertura v1.6.0",
+  "each": "export GOPATH=$PWD/.gopath GOFLAGS=-modcacherw",
+  "cases": {
+    "passed": "go test -v -coverpkg=./... -coverprofile=\"$OUT/cover.out\" ./... && go tool cover -func=\"$OUT/cover.out\" && .bin/gocover-cobertura < \"$OUT/cover.out\" > \"$OUT/cobertura.xml\""
+  }
+}

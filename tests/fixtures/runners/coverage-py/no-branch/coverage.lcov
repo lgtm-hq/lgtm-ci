@@ -1,0 +1,20 @@
+SF:sample_gate.py
+DA:4,1
+DA:6,1
+DA:7,1
+DA:8,1
+DA:9,1
+DA:12,1
+DA:14,0
+LF:7
+LH:6
+FN:5,9,opened
+FNDA:1,opened
+FN:13,14,unused
+FNDA:0,unused
+FNF:2
+FNH:1
+BRDA:7,0,jump to line 8,1
+BRF:2
+BRH:2
+end_of_record

@@ -1,0 +1,13 @@
+{
+  "terminal": [
+    "--- PASS: TestDivide",
+    "--- PASS: TestSum",
+    "coverage: 28.6% of statements in ./...",
+    "(statements)\t57.1%"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 2, "total": 2 },
+  "duration": true,
+  "coverage": { "statements": [4, 7], "lines": [6, 12] },
+  "note": "With -coverpkg=./... the tests of each package measure both packages, so cover.out names each of the 7 blocks twice. Counted in the sources: 5 statements in calc/calc.go and 2 in text/text.go. The tests of calc run 2 of them (28.6 %), those of text 2 others, together 4 of 7, which go tool cover prints as 57.1 %. gocover-cobertura counts lines, not statements: every line a block touches, its closing brace included, which are 12 lines, 6 of them run."
+}

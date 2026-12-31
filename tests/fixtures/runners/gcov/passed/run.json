@@ -1,0 +1,10 @@
+{
+  "versions": "gcc (Debian 14.2.0-19) 14.2.0\nlcov: LCOV version 2.0-1\ngcovr 8.9",
+  "command": "gcc --coverage -O0 -o calc_test calc.c calc_test.c && ./calc_test && .venv/bin/gcovr --root . --exclude calc_test.c --cobertura \"$OUT/cobertura.xml\" --txt - --print-summary && lcov --capture --directory . --branch-coverage --exclude '*/calc_test.c' --output-file \"$OUT/lcov.info\" --quiet && lcov --summary \"$OUT/lcov.info\" --branch-coverage",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "fb18d7e174b72fb6bf51bca6ed48922df6a29c852b7df35a75c89da85c6fda95",
+    "lcov.info": "dd53a41c714811605c1520d8847fcfc65ce74a8b2bbe946f4c450e01c5ff338f",
+    "terminal.txt": "0941eb3df2b4a73492b38993796f50229863464134a8e951fa0883562449fbce"
+  }
+}

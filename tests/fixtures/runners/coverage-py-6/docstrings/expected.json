@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "Ran 1 test in",
+    "sample_cards.py       6      1      2      0    88%   15",
+    "TOTAL                 6      1      2      0    88%"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 1, "total": 1 },
+  "duration": true,
+  "coverage": { "lines": [5, 6], "branches": [2, 2], "lines_and_branches": [7, 8] },
+  "note": "coverage.py 6.2. Counted in project/sample_cards.py: 6 statements, of which the body of unused (line 15) is not run. The report lists 7 lines that ran: the docstring of the module (line 1) and the docstring of the class (line 5) ran and are no statements. The docstrings of the two methods are not listed. The file has no condition; the 2 branches, both taken, are coverage.py's own count for the class and are kept as it gives them."
+}

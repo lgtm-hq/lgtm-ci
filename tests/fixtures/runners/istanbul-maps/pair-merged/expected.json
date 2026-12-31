@@ -1,0 +1,30 @@
+{
+  "terminal": [
+    "both runs: statements 2/3, branches 1/4, functions 1/2, lines 1/1",
+    "Istanbul's own merge of both runs: statements 2/3, branches 1/4, functions 1/2, lines 1/1"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "total": 0
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      1,
+      1
+    ],
+    "branches": [
+      1,
+      4
+    ],
+    "functions": [
+      1,
+      2
+    ],
+    "statements": [
+      2,
+      3
+    ]
+  },
+  "note": "No test tool ran: project/measure.js instruments project/pair.js with istanbul-lib-instrument and runs it. The whole class stands on one line and has two methods, first and last; the run always calls last. Istanbul's own merge of the two runs that each leave one method out: 2 methods, of which last ran, and 1 of 4 branches. This is what the two runs mean together."
+}

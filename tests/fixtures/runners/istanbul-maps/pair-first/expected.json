@@ -1,0 +1,30 @@
+{
+  "terminal": [
+    "first left out: statements 2/2, branches 1/2, functions 1/1, lines 1/1",
+    "Istanbul's own merge of both runs: statements 2/3, branches 1/4, functions 1/2, lines 1/1"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "total": 0
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      1,
+      1
+    ],
+    "branches": [
+      1,
+      2
+    ],
+    "functions": [
+      1,
+      1
+    ],
+    "statements": [
+      2,
+      2
+    ]
+  },
+  "note": "No test tool ran: project/measure.js instruments project/pair.js with istanbul-lib-instrument and runs it. The whole class stands on one line and has two methods, first and last; the run always calls last. The method first is left out and last is called with true: 2 statements, 1 method that ran and 1 of its 2 branches. In LCOV the method is (anonymous_0) on line 1."
+}

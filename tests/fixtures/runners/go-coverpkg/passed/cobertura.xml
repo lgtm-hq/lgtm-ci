@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage line-rate="0.5" branch-rate="0" version="" timestamp="1798628936845" lines-covered="6" lines-valid="12" branches-covered="0" branches-valid="0" complexity="0">
+  <sources>
+    <source>/work</source>
+  </sources>
+  <packages>
+    <package name="example.com/multi/calc" line-rate="0.5" branch-rate="0" complexity="0">
+      <classes>
+        <class name="-" filename="calc/calc.go" line-rate="0.5" branch-rate="0" complexity="0">
+          <methods>
+            <method name="Add" signature="" line-rate="1" branch-rate="0" complexity="0">
+              <lines>
+                <line number="8" hits="1"></line>
+                <line number="9" hits="1"></line>
+              </lines>
+            </method>
+            <method name="Divide" signature="" line-rate="0.5" branch-rate="0" complexity="0">
+              <lines>
+                <line number="13" hits="1"></line>
+                <line number="14" hits="0"></line>
+                <line number="15" hits="0"></line>
+                <line number="16" hits="1"></line>
+              </lines>
+            </method>
+            <method name="Unused" signature="" line-rate="0" branch-rate="0" complexity="0">
+              <lines>
+                <line number="21" hits="0"></line>
+                <line number="22" hits="0"></line>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="8" hits="1"></line>
+            <line number="9" hits="1"></line>
+            <line number="13" hits="1"></line>
+            <line number="14" hits="0"></line>
+            <line number="15" hits="0"></line>
+            <line number="16" hits="1"></line>
+            <line number="21" hits="0"></line>
+            <line number="22" hits="0"></line>
+          </lines>
+        </class>
+      </classes>
+    </package>
+    <package name="example.com/multi/text" line-rate="0.5" branch-rate="0" complexity="0">
+      <classes>
+        <class name="-" filename="text/text.go" line-rate="0.5" branch-rate="0" complexity="0">
+          <methods>
+            <method name="Sum" signature="" line-rate="1" branch-rate="0" complexity="0">
+              <lines>
+                <line number="12" hits="1"></line>
+                <line number="13" hits="1"></line>
+              </lines>
+            </method>
+            <method name="Shout" signature="" line-rate="0" branch-rate="0" complexity="0">
+              <lines>
+                <line number="17" hits="0"></line>
+                <line number="18" hits="0"></line>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="12" hits="1"></line>
+            <line number="13" hits="1"></line>
+            <line number="17" hits="0"></line>
+            <line number="18" hits="0"></line>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

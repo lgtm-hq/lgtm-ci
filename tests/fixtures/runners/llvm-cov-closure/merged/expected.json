@@ -1,0 +1,23 @@
+{
+  "terminal": [
+    "test result: ok. 1 passed; 0 failed",
+    "/work/src/lib.rs"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 2,
+    "total": 2
+  },
+  "duration": true,
+  "coverage": {
+    "lines": [
+      6,
+      6
+    ],
+    "functions": [
+      2,
+      3
+    ]
+  },
+  "note": "project/src/lib.rs holds 6 lines of code: the function inc with a closure on its second line, and the test, which calls inc with an empty slice. All 6 lines ran; the closure itself never ran, so 2 of 3 functions did. cargo-llvm-cov says 6 of 7 lines, in the terminal and as LF and LH in lcov.info, because llvm-cov counts line 2 once for inc and once for the closure; the file names the line once. The tests ran twice, and cargo-llvm-cov merged the raw profiles of both runs itself: two runs mean what one means."
+}

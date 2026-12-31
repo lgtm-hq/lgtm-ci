@@ -1,0 +1,9 @@
+{
+  "versions": "dotnet 10.0.405\ncoverlet.msbuild 10.1.1",
+  "command": "dotnet test Calc.Tests --no-restore /p:CollectCoverage=true /p:CoverletOutputFormat=cobertura /p:CoverletOutput=/tmp/cov/ && cp /tmp/cov/coverage.cobertura.xml \"$OUT/cobertura.xml\"",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "192fa84b09b350e36dd5cd8bcd365b293201b14fb7564f2b30df308d035a4923",
+    "terminal.txt": "04e3b1ea0462776364d6b2594c4a1809de0da8ae4c1517fb526df4b87b695732"
+  }
+}

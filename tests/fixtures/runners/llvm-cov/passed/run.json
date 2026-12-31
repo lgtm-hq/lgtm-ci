@@ -1,0 +1,10 @@
+{
+  "versions": "cargo 1.99.1 (5f94df478 2026-08-27)\ncargo-llvm-cov 0.9.4",
+  "command": "cover --no-report -- --test-threads=1 && cover report && cover report --cobertura --output-path \"$OUT/cobertura.xml\" && cover report --lcov --output-path \"$OUT/lcov.info\"",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "e49363c58260cfa5c48d5aa3c542f4d9c058577f4f6cfe2cc33222439845f4e2",
+    "lcov.info": "5cb820027ed8b946f26ad3d7428d7f1744d3ef4ca774f5a7bb1287ddc410a40f",
+    "terminal.txt": "b6e8570395775fa1341334a2c7a29c6c1d5ed209242940b0c6307772a8a26ccf"
+  }
+}

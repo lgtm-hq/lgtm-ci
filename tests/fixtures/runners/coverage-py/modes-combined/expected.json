@@ -1,0 +1,26 @@
+{
+  "terminal": [
+    "logic.py       5      1      2      1    71%",
+    "TOTAL          6"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "total": 0
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      5,
+      6
+    ],
+    "branches": [
+      1,
+      2
+    ],
+    "lines_and_branches": [
+      6,
+      8
+    ]
+  },
+  "note": "No test tool ran. The case writes flat.py, one statement without a branch, and logic.py, 5 statements with one check that is true, into /tmp/modes. Both files are measured with branch coverage and coverage.py combines the data of both runs: the check in logic.py has 2 branches, of which 1 ran. This is what the run of logic.py without branch coverage could not say."
+}

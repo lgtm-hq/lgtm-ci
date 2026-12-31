@@ -1,0 +1,22 @@
+{
+  "image": "ghcr.io/astral-sh/uv:0.13.13-python3.13-trixie-slim@sha256:9e39bc6371dd6bbbff46f98f7228ad4aa0ba50a4082055908b4344f205c49e00",
+  "setup": "uv venv --quiet --python 3.13 .venv && uv pip install --quiet --python .venv -r requirements.txt",
+  "versions": ".venv/bin/python --version && .venv/bin/python -m pytest --version && .venv/bin/python -m coverage --version | head -1",
+  "each": "export COVERAGE_RCFILE=$PWD/coveragerc; PY=$PWD/.venv/bin/python; cover() { .venv/bin/python -m coverage \"$@\"; }; reports() { cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m; }; package() { (cd \"packages/$1\" && unset COVERAGE_RCFILE && ../../.venv/bin/python -m coverage run --include=\"$PWD/util.py\" \"run_$1.py\" && ../../.venv/bin/python -m coverage xml -q -o \"$OUT/coverage.xml\" && ../../.venv/bin/python -m coverage report); }; aside() { unset COVERAGE_RCFILE && mkdir -p \"$1\" && cd \"$1\" && printf 'def double(value):\\n    return value * 2\\n' > util.py; }; modes() { aside /tmp/modes && printf 'x = 1\\n' > flat.py && printf 'def f(a):\\n    if a:\\n        return 1\\n    return 2\\n\\n\\nf(True)\\n' > logic.py; }",
+  "cases": {
+    "combined": "cover run -m pytest -q test_sample_shapes.py && cover run -m pytest -q test_sample_words.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m",
+    "no-branch": "cover run check_gate.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m",
+    "arm-one": "cover run check_arms.py one && reports",
+    "arm-two": "cover run check_arms.py two && reports",
+    "arms-combined": "cover run check_arms.py one && cover run check_arms.py two && reports",
+    "package-alpha": "package alpha",
+    "package-beta": "package beta",
+    "credit": "cover run check_credit.py && reports",
+    "credit-combined": "cover run check_credit.py && cover run check_credit.py && reports",
+    "outside": "aside /tmp/elsewhere/packages/alpha && printf '\"\"\"Another util.py, outside the workspace.\"\"\"\\n\\n\\ndef triple(value):\\n    \"\"\"Return three times the value.\"\"\"\\n    return value * 3\\n' > util.py && printf 'import util\\n\\nprint(\"ok\", util.__name__)\\n' > run_outside.py && \"$PY\" -m coverage run --include=\"$PWD/util.py\" run_outside.py && \"$PY\" -m coverage xml -q -o \"$OUT/coverage.xml\" && \"$PY\" -m coverage report",
+    "spaced": "aside /tmp/spaced && cp util.py ' util.py' && printf 'import runpy\\n\\nimport util\\n\\nrunpy.run_path(\" util.py\")\\nprint(\"ok\", util.double(2))\\n' > run_spaced.py && \"$PY\" -m coverage run --include=\"$PWD/*util.py\" run_spaced.py && \"$PY\" -m coverage lcov -q -o \"$OUT/coverage.lcov\" && \"$PY\" -m coverage report",
+    "modes-flat": "modes && \"$PY\" -m coverage run --branch --include=\"$PWD/flat.py\" flat.py && \"$PY\" -m coverage json -q -o \"$OUT/coverage.json\" && \"$PY\" -m coverage report",
+    "modes-logic": "modes && \"$PY\" -m coverage run --include=\"$PWD/logic.py\" logic.py && \"$PY\" -m coverage json -q -o \"$OUT/coverage.json\" && \"$PY\" -m coverage report",
+    "modes-combined": "modes && \"$PY\" -m coverage run --branch --data-file=a.data --include=\"$PWD/flat.py\" flat.py && \"$PY\" -m coverage run --branch --data-file=b.data --include=\"$PWD/logic.py\" logic.py && \"$PY\" -m coverage combine -q a.data b.data && \"$PY\" -m coverage json -q -o \"$OUT/coverage.json\" && \"$PY\" -m coverage report"
+  }
+}

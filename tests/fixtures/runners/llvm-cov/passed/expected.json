@@ -1,0 +1,12 @@
+{
+  "terminal": [
+    "running 5 tests",
+    "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+    "/work/src/lib.rs                   38                 5    86.84%           9                 1    88.89%          32                 5    84.38%"
+  ],
+  "exit_code": 0,
+  "tests": { "passed": 5, "total": 5 },
+  "duration": true,
+  "coverage": { "lines": [24, 29], "functions": [8, 9] },
+  "note": "Counted in project/src/lib.rs: 29 lines hold code, and the return for a zero divisor, the three lines of unused and the left arm of larger are not run. There are 9 functions, the two closures in doubled and the one in above being three of them, and unused is the one not called. The terminal and LF/LH in lcov.info say 27 of 32 lines: llvm-cov counts a line once for every function it lies in. Line 32 lies in doubled and in both its closures, and line 38, where the closure of above begins, lies in above too; the lines inside that closure and its last line count once. cargo-llvm-cov's own cobertura.xml says 24 of 29. lcov.info names every function once for each test binary and each type it is used with: 20 names for 9 functions. No file holds the regions."
+}

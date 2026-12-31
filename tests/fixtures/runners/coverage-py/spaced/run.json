@@ -1,0 +1,9 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "aside /tmp/spaced && cp util.py ' util.py' && printf 'import runpy\\n\\nimport util\\n\\nrunpy.run_path(\" util.py\")\\nprint(\"ok\", util.double(2))\\n' > run_spaced.py && \"$PY\" -m coverage run --include=\"$PWD/*util.py\" run_spaced.py && \"$PY\" -m coverage lcov -q -o \"$OUT/coverage.lcov\" && \"$PY\" -m coverage report",
+  "exit_code": 0,
+  "files": {
+    "coverage.lcov": "3031ce990561ea2d1910974e5bbeeb8f43225a12bdf19aa861851d93fde2f975",
+    "terminal.txt": "55550d8bdf0998758cdf1c3141d7d7593a835e974511b3d997945c54fa9776d1"
+  }
+}

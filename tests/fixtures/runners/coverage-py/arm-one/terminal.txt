@@ -1,0 +1,10 @@
+ok arm one
+Combined 1 file
+Wrote JSON report to /work/out/arm-one/coverage.json
+Wrote XML report to /work/out/arm-one/coverage.xml
+Wrote LCOV report to /work/out/arm-one/coverage.lcov
+Name             Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------
+sample_arms.py       4      1      2      1    67%   8
+------------------------------------------------------------
+TOTAL                4      1      2      1    67%

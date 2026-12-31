@@ -1,0 +1,10 @@
+{
+  "versions": "go version go1.27.4 linux/arm64\ngocover-cobertura v1.6.0",
+  "command": "go test -v -coverpkg=./... -coverprofile=\"$OUT/cover.out\" ./... && go tool cover -func=\"$OUT/cover.out\" && .bin/gocover-cobertura < \"$OUT/cover.out\" > \"$OUT/cobertura.xml\"",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "59a6b582b1edb4900ecc5951682c9968ad3ae84fd6e55aad19a84b56d3701121",
+    "cover.out": "16c846caf65a444fb908e55ba6915f0dfde3ff98942fc60d1eb39b8fc9bcc675",
+    "terminal.txt": "34ada41e411ba648c228bafcc03c18729220e419cdab732eb49d3d10f1e3ad77"
+  }
+}

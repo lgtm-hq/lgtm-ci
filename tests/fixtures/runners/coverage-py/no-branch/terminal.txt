@@ -1,0 +1,10 @@
+ok opens
+Combined 1 file
+Wrote JSON report to /work/out/no-branch/coverage.json
+Wrote XML report to /work/out/no-branch/coverage.xml
+Wrote LCOV report to /work/out/no-branch/coverage.lcov
+Name             Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------
+sample_gate.py       7      1      2      0    89%   14
+------------------------------------------------------------
+TOTAL                7      1      2      0    89%

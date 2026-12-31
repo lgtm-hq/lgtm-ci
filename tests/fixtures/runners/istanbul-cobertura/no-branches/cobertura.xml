@@ -1,0 +1,31 @@
+<?xml version="1.0" ?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage lines-valid="2" lines-covered="1" line-rate="0.5" branches-valid="0" branches-covered="0" branch-rate="1" timestamp="1798632868599" complexity="0" version="0.1">
+  <sources>
+    <source>/work</source>
+  </sources>
+  <packages>
+    <package name="main" line-rate="0.5" branch-rate="1">
+      <classes>
+        <class name="plain.js" filename="plain.js" line-rate="0.5" branch-rate="1">
+          <methods>
+            <method name="add" hits="1" signature="()V">
+              <lines>
+                <line number="2" hits="1"/>
+              </lines>
+            </method>
+            <method name="unused" hits="0" signature="()V">
+              <lines>
+                <line number="6" hits="0"/>
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="3" hits="1" branch="false"/>
+            <line number="7" hits="0" branch="false"/>
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

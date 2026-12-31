@@ -1,0 +1,11 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": "cover run -m pytest -q test_sample_shapes.py && cover run -m pytest -q test_sample_words.py && cover combine && cover json -o \"$OUT/coverage.json\" && cover xml -o \"$OUT/coverage.xml\" && cover lcov -o \"$OUT/coverage.lcov\" && cover report -m",
+  "exit_code": 0,
+  "files": {
+    "coverage.json": "9b719a34ca3fb0d19165ff19d6f70d04819dce8b87ca80621382466b972f1f7f",
+    "coverage.lcov": "f7290c378a0365532874df7a98e8ab8d0a875c3e7ec636c0e7871fd5f04df7a7",
+    "coverage.xml": "34a888f1a06f996bbf0e5bf22de07993f119e7ef0fdc2a6dbecdf8332d31af1c",
+    "terminal.txt": "34bdae4eeef8818d6e436396332281636c7d5a21404f02d8c72377750fc0eeef"
+  }
+}

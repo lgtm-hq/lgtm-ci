@@ -1,0 +1,24 @@
+{
+  "terminal": [
+    "ok 4",
+    " util.py       2      1    50%",
+    "util.py        2      0   100%"
+  ],
+  "exit_code": 0,
+  "tests": {
+    "passed": 1,
+    "total": 1
+  },
+  "duration": false,
+  "coverage": {
+    "lines": [
+      3,
+      4
+    ],
+    "functions": [
+      1,
+      2
+    ]
+  },
+  "note": "The script prints its own result. The case writes two files into one folder, util.py and the same content under a name that begins with a space. It calls the function of the first and only loads the second: 3 of 4 statements and 1 of 2 functions. The report has one record for each, and the two names differ only in that space."
+}

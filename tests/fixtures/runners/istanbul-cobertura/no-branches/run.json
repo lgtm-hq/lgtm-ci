@@ -1,0 +1,9 @@
+{
+  "versions": "v26.14.0\nvitest/5.1.2 linux-arm64 node-v26.14.0",
+  "command": "cover plain",
+  "exit_code": 0,
+  "files": {
+    "cobertura.xml": "be57230242bd79dcf8c22cee697fb6564d6922062d00dd4416a26eb1605d04ce",
+    "terminal.txt": "dfbae9939d8ae184e3ccf0e6d577faba352b49bda30a9da9cb80b80c9ed9a93e"
+  }
+}
