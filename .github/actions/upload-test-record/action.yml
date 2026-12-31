@@ -6,8 +6,8 @@ description: >-
   Upload the test record (results.v2) that the job wrote into lgtm-ci-record in
   the runner's temporary folder. The name is the identity of the result: a job
   that runs again replaces its own result of an earlier attempt, and never one
-  of this attempt, which is another call's. For the test workflows of this
-  repository
+  of this attempt, which is another call's. The test workflows of this
+  repository use it.
 author: "lgtm-hq"
 
 inputs:
