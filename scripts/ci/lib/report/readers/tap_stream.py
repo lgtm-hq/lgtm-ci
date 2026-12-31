@@ -175,7 +175,9 @@ class Stream:
                 value = value[1:-1].replace("''", "'")
             point.block[self.key] = [value] if value else []
         elif self.key:
-            point.block[self.key].append(line.strip())
+            # Below its name a text is indented by two more; the rest is its own.
+            own = line[base + 2 :] if indent >= base + 2 else line.strip()
+            point.block[self.key].append(own)
         return True
 
     def _note(self, line: str) -> None:

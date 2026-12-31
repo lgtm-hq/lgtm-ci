@@ -111,6 +111,13 @@ class Scope:
         Say("Files without a true figure; no lines are counted up", items=MAX_FILES),
     ] = ()
 
+    @property
+    def said(self) -> str:
+        """Say how many files are not measured, for beside a percentage."""
+        number = len(self.not_measured)
+        noun = "file" if number == 1 else "files"
+        return f"{number} {noun} not measured" if number else ""
+
 
 @dataclass(frozen=True, kw_only=True)
 class Measurement:

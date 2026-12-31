@@ -121,12 +121,6 @@ def first_words(text: str) -> str:
     return first_line(plain(text))
 
 
-def suite_words(text: str) -> str:
-    """Return the first line of what Jest says about a file, without its title."""
-    lines = [line.strip() for line in plain(text).splitlines()]
-    return next((line for line in lines if line and line[0] != "●"), "")
-
-
 def inside(path: str, root: str | None) -> str:
     """Return a path below the root relative to it; any other stays as written."""
     path = path.replace("\\", "/") if re.match(r"[A-Za-z]:\\", path) else path

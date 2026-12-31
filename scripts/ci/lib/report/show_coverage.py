@@ -22,7 +22,7 @@ from .markup import (
     text,
     unbroken,
 )
-from .measured import Coverage, Metric, Scope, Threshold
+from .measured import Coverage, Metric, Threshold
 from .model import Record
 from .view import Room, View
 
@@ -66,12 +66,6 @@ def coverage(view: View, room: Room) -> Safe:
     return section("📈 Coverage", joined([table, left, *folds], "\n\n"))
 
 
-def _missing(scope: Scope) -> str:
-    """Say how many files are not measured."""
-    number = len(scope.not_measured)
-    return f"{number} {'file' if number == 1 else 'files'} not measured"
-
-
 def _not_measured(view: View, record: Record, room: Room) -> Safe:
     """Name the files the figures say nothing true about, each with the reason."""
     scope = record.coverage.scope
@@ -79,7 +73,7 @@ def _not_measured(view: View, record: Record, room: Room) -> Safe:
         return NOTHING
     shown = scope.not_measured[: min(room.coverage, MOST_NOT_MEASURED)]
     rows = [{"file": cell_code(one.file), "why": Safe(WHY[one.why])} for one in shown]
-    title = Safe(_missing(scope))
+    title = Safe(scope.said)
     if view.several and record.leg:
         title = Safe(f"{text(view.label(record.leg.leg_id))}: {title}")
     left = rest(len(shown), len(scope.not_measured), "file", view.log())

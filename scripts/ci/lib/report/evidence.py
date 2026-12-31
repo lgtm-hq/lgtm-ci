@@ -262,12 +262,16 @@ def coverage(given: Given, found: Found) -> Coverage:
 def _scoped(given: Given, got: Coverage, found: Found) -> Coverage:
     """Return the coverage with the files that the run could not measure.
 
-    A list that is there and cannot be read makes the coverage unreadable: the
-    percentage would stand alone, as if it were about every file.
+    A list that is named and is lost, old or cannot be read makes the coverage
+    unreadable: the percentage would stand alone, as if it were about every file.
     """
     beside = find(given, "COVERAGE_NOT_MEASURED", *began(given))
     if not beside.files:
-        return got
+        if got.state is not CoverageState.MEASURED:
+            return got  # no percentage that could stand alone
+        why = beside.broken or "; ".join(beside.lost)
+        reason = bounded(f"The list of files that were not measured: {why}")[0]
+        return Coverage(state=CoverageState.UNREADABLE, reason=reason)
     name, raw = beside.files[0]
     try:
         return scoped(got, found.files, coverage_read.not_measured(raw))

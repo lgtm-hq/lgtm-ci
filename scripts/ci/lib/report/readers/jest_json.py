@@ -34,7 +34,6 @@ from .values import (
     need,
     objects,
     plain,
-    suite_words,
     timing,
     xml,
 )
@@ -141,7 +140,7 @@ def _file(
             id=inside(path, root),
             file=inside(path, root),
             line=_line(message, *_endings(path, names)),
-            message=suite_words(message),
+            message=message,
         )
     return seen
 

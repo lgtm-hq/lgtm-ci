@@ -27,7 +27,9 @@ def test_pytest_says_why_and_with_which_exit_code() -> None:
     assert_that(tests.skipped.tests[0].reason).is_equal_to(
         "Skipped: not on this platform"
     )
-    assert_that(tests.failed.tests[0].message).is_equal_to("assert 4 == 5")
+    assert_that(tests.failed.tests[0].message).is_equal_to(
+        "assert 4 == 5\n +  where 4 = add(2, 2)"
+    )
     assert_that(tests.errors.tests[0].message).is_equal_to(
         "RuntimeError: the fixture could not be set up"
     )

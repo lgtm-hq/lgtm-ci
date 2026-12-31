@@ -53,7 +53,7 @@ def test_a_file_that_failed_without_a_failed_test_is_an_error() -> None:
     ids = [error.id for error in errors.tests]
     assert_that(ids).is_equal_to(["vitest/broken.test.js", "vitest/hook.test.js"])
     jest = samples.read(samples.FOLDER / "jest.json", "/work/js").tests.errors
-    assert_that(jest.tests[0].message).starts_with("Must use import to load ES Module")
+    assert_that(jest.tests[0].message).starts_with("    Must use import to load ES")
 
 
 @pytest.mark.parametrize(
@@ -99,7 +99,7 @@ def test_the_line_of_an_error_outside_a_test_in_a_real_file() -> None:
     errors = samples.read(samples.FOLDER / "jest-hooks.json").tests.errors
     (error,) = errors.tests
     assert_that(error.file).ends_with("after-ok.test.js")
-    assert_that((error.line, error.message)).is_equal_to((2, "after boom"))
+    assert_that((error.line, error.message)).is_equal_to((2, "    after boom"))
 
 
 def _broken(name: str, trace: str) -> dict[str, Any]:

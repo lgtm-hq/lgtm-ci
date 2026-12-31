@@ -351,6 +351,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      check-run-id: ${{ job.check_run_id }}
       server-stop: ${{ steps.server-stop.outputs.stopped }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       pages-coverage-node-version: ${{ steps.matrix.outputs.pages-coverage-node-version }}

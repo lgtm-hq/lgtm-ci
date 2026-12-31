@@ -81,8 +81,14 @@ def places(value: str, root: Path) -> list[Path]:
                 "coverage-include-path entries must be repo-relative paths without "
                 f"'..' segments, got: {name}"
             )
-        if (root / name).exists():
+        if (root / name).exists() and not _is_link(root, name):
             found.append(root / name)
+        elif (root / name).exists():
+            say(
+                "warning",
+                "coverage-include-path entry is a link or lies behind one, skipped: "
+                f"{name}. Name the file or folder itself",
+            )
         else:
             say(
                 "warning",
@@ -96,6 +102,12 @@ def places(value: str, root: Path) -> list[Path]:
             "coverage-include-path input to your library path (COVERAGE_INCLUDE_PATHS)"
         )
     return found
+
+
+def _is_link(root: Path, name: str) -> bool:
+    """Tell whether a name leads elsewhere, as a link does that a walk leaves out."""
+    direct = os.path.join(os.path.realpath(root), os.path.normpath(name))
+    return os.path.realpath(root / name) != os.path.normpath(direct)
 
 
 def files(place: str) -> Iterator[str]:

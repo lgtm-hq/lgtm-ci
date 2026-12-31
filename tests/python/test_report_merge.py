@@ -332,13 +332,17 @@ def test_a_failure_is_joined_only_when_id_and_message_are_equal() -> None:
     assert_that(merge.joined(parts, "errors")).is_empty()
 
 
-def test_a_cut_message_and_a_repeated_test_are_not_joined() -> None:
-    """What cannot be compared, or happened twice in one job, stays separate."""
-    cut = tested.Test(id="a", message="boo", cut=("message",))
-    named = tested.Named(tests=(cut,), omitted=0)
+@pytest.mark.parametrize(("cut", "entries"), [("id", 2), ("reason", 2), ("message", 1)])
+def test_a_cut_text_and_a_repeated_test(cut: str, entries: int) -> None:
+    """What cannot be compared, or happened twice in one job, stays separate.
+
+    Of a message all that is shown is compared, so equal ones are one entry.
+    """
+    test = tested.Test(id="a", message="boo", reason="r", cut=(cut,))
+    named = tested.Named(tests=(test,), omitted=0)
     tests = replace(sample.counted(1, 1), failed=named)
     parts = [sample.leg(name, THREE, tests) for name in ("1", "2")]
-    assert_that(merge.joined(parts)).is_length(2)
+    assert_that(merge.joined(parts)).is_length(entries)
     twice = [sample.leg("1", THREE, sample.failing("a", "a"))]
     assert_that(merge.joined(twice)).is_length(2)
 

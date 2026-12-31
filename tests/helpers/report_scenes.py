@@ -188,6 +188,8 @@ def _shard(case: str) -> Stand:
         (workspace / "coverage-report").mkdir()
         report = RUNNERS / "bats/passed/cobertura.xml"
         shutil.copy(report, workspace / "coverage-report/cov.xml")
+        missed = workspace / "coverage-report/not-measured.json"
+        missed.write_text('{"not_measured": []}', "utf-8")
 
     return Stand(stand.outcome, stand.outputs, lay)
 

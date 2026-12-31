@@ -649,9 +649,9 @@ single-job path and runs with a `test-filter` record nothing.
   aggregate job's summary gets a "BATS durations" section with one line
   per shard and the reason, next to the warnings.
 
-What `--timing` changes on every run. Under coverage `run-bats-tests.sh`
-passes `--timing` to bats (when bats supports it) on every event, pull
-requests included. With bats' report file (`bats-report.tap`, written
+What `--timing` changes on every run. `run-bats-tests.sh` passes `--timing`
+to bats (when bats supports it) on every event, pull requests included, with
+and without coverage. With bats' report file (`bats-report.tap`, written
 whenever bats supports `--report-formatter`) both the report and the
 console TAP (the job log and `bats-output.tap`) end a timed result line in
 `# in N ms` after a space, for example `ok 3 slow pass # in 208 ms`. A

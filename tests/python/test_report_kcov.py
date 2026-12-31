@@ -9,6 +9,7 @@ that are none (#1692).
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from collections.abc import Mapping
@@ -18,11 +19,14 @@ import publisher_run as base
 import pytest
 import report_scenes as scenes
 from assertpy import assert_that
+from report import codec, render, view
+from report import page as web
 from workflow_run import Done, Scene, Stand
 
 REAL = (scenes.RUNNERS / "bats/passed/cobertura.xml").read_text("utf-8")
 SHARD = base.FIXTURES / "coverage/kcov-shards/merged-1-4.xml"
 STEP = "Run BATS tests with coverage"
+NOTHING_MISSED = '{"not_measured": []}'
 PAGE = '<td class="covered">99%</td>\n'
 
 
@@ -55,7 +59,8 @@ def _judge(root: Path, files: Mapping[str, str], **inputs: object) -> Done:
         stand = scenes.ran(scenes.LANGUAGES["shell"], "passed")
         if stand.does:
             stand.does(workspace)
-        for name, text in files.items():
+        # A real run always leaves the list beside its report (#2178).
+        for name, text in {"not-measured.json": NOTHING_MISSED, **files}.items():
             path = workspace / "coverage-report" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
@@ -259,3 +264,74 @@ def test_a_list_nobody_can_read_leaves_no_percentage(tmp_path: Path, text: str) 
     done = _judge(tmp_path, {"cov.xml": FULL, "not-measured.json": text})
     assert_that(done.outputs["coverage-percent"]).is_empty()
     assert_that(done.result).is_equal_to("failure")
+
+
+@pytest.mark.parametrize(
+    "text", [None, "old", "folder"], ids=["lost", "stale", "no file"]
+)
+def test_a_list_that_did_not_arrive_leaves_no_percentage(
+    tmp_path: Path, text: str | None
+) -> None:
+    """The workflow names it, so its absence is not silence about every file."""
+
+    def lay(workspace: Path) -> None:
+        """Leave kcov's report, and the list in a way nobody can use."""
+        stand = scenes.ran(scenes.LANGUAGES["shell"], "passed")
+        if stand.does:
+            stand.does(workspace)
+        folder = workspace / "coverage-report"
+        folder.mkdir()
+        (folder / "cov.xml").write_text(FULL, encoding="utf-8")
+        listed = folder / "not-measured.json"
+        if text == "folder":
+            listed.mkdir()
+        elif text:
+            listed.write_text(NOTHING_MISSED, encoding="utf-8")
+            os.utime(listed, (1, 1))
+
+    scene = Scene(tmp_path, "reusable-test-shell.yml", coverage=True)
+    done = scene.job("test", {STEP: Stand(outputs={"exit-code": "0"}, does=lay)})
+    assert_that(done.outputs["coverage-percent"] if done else "x").is_empty()
+    page = done.page if done else ""
+    assert_that(page).contains("The list of files that were not measured")
+    assert_that(page).does_not_contain("100.00%")
+
+
+def test_a_coverage_step_that_never_ran_is_missing_as_before(tmp_path: Path) -> None:
+    """Neither file is there, and the reason is the report, not the list."""
+    given = {"coverage": True, "coverage_threshold": 84.0}
+    scene = Scene(tmp_path, "reusable-test-shell.yml", **given)
+    done = scene.job("test", {"Install BATS and helpers": Stand("failure")})
+    page = done.page if done else ""
+    assert_that(page).does_not_contain("list of files")
+    assert_that(done.outputs["coverage-percent"] if done else "x").is_empty()
+
+
+@pytest.mark.parametrize("least", ["60", "80"])
+def test_no_percentage_stands_without_the_files_it_is_not_about(
+    tmp_path: Path, least: str
+) -> None:
+    """The web page and the line of the history say it too (R4.6)."""
+    given = {"coverage": True, "coverage_threshold": float(least)}
+    scene = Scene(tmp_path, "reusable-test-shell.yml", **given)
+    scene.job("test", {STEP: _lay("whole")})
+    for name in ("shard-setup", "test-sharded", "aggregate"):
+        scene.job(name)
+    scene.publish()
+    path = next(iter(scene.store["shell-results-tests"].glob("*.json")))
+    record = codec.loads(path.read_text("utf-8"))
+    entries = view.line_up([record])
+    html = web.html("Shell", entries)
+    assert_that(html).contains(
+        "<td>69.23% · 3 files not measured</td>",
+        "<h2>Files not measured</h2>",
+        "1: No test ran it, and kcov cannot see it",
+        "runs bash &lt;file&gt;",
+    )
+    assert_that(html).does_not_contain("colours.bash")
+    line = render.history_line(entries)
+    for text in (html, line, scene.comment or ""):
+        for found in re.finditer(r"69\.23%(.{0,24})", text):
+            assert_that(found[1]).matches(r"not measured|\*\* \|")
+    if least == "80":
+        assert_that(line).contains("69.23% (3 files not measured) is below")

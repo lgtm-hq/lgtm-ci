@@ -189,16 +189,14 @@ def _line(
 
 
 def _message(result: dict[str, Any]) -> str:
-    """Return the first line of the first error of an attempt."""
+    """Return the first error of an attempt."""
     errors = objects(result, "errors") or [may(result, "error", dict) or {}]
     return _said(errors[0])
 
 
 def _said(error: dict[str, Any]) -> str:
-    """Return the first line of an error, or of a thrown value that is none."""
-    said = may(error, "message", str) or may(error, "value", str) or ""
-    text: str = first_words(said)
-    return text
+    """Return an error, or a thrown value that is none."""
+    return may(error, "message", str) or may(error, "value", str) or ""
 
 
 def _reason(annotations: list[dict[str, Any]]) -> str | None:
@@ -213,14 +211,15 @@ def _reason(annotations: list[dict[str, Any]]) -> str | None:
 def _errors(found: Found, errors: list[dict[str, Any]], places: _Places) -> None:
     """Add what failed outside a test, such as a broken file or global set-up."""
     texts = [_said(error) for error in errors]
-    if not found.cases and len(texts) == 1 and texts[0] in (NO_TESTS, f"{NO_TESTS}."):
-        found.note = found.about.unexplained = texts[0]
+    firsts = [first_words(text) for text in texts]
+    if not found.cases and len(texts) == 1 and firsts[0] in (NO_TESTS, f"{NO_TESTS}."):
+        found.note = found.about.unexplained = firsts[0]
         return
-    for error, text in zip(errors, texts, strict=True):
+    for error, first, text in zip(errors, firsts, texts, strict=True):
         location = may(error, "location", dict) or {}
         file = may(location, "file", str)
         found.outside(
-            id=places.shown(file) if file else text,
+            id=places.shown(file) if file else first,
             file=places.path(file) if file else None,
             line=may(location, "line", int),
             message=text,

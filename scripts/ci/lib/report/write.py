@@ -84,7 +84,7 @@ def record(given: Given) -> Record:
         got = replace(got, tests=_judged(given, got, form, exit_code))
     covered = raw_files(given)
     coverage = evidence.coverage(given, covered)
-    coverage = strict.covered(given, coverage)
+    coverage = strict.covered(given, _after_tests(given, coverage, got.tests))
     if (
         leg.group is Group.SHARDS
         and _empty_shard(form, exit_code, got)
@@ -117,6 +117,20 @@ def record(given: Given) -> Record:
         disagreements=_exit_codes(exit_code, got.exit_code),
     )
     return _writable(whole, Folders(given))
+
+
+def _after_tests(given: Given, coverage: Coverage, tests: Tests) -> Coverage:
+    """Return missing coverage with its true reason, where the tests are the reason.
+
+    ``COVERAGE_AFTER_SUCCESS`` is for a tool that measures only when all tests pass.
+    """
+    failed = tests.errors or (tests.counts and tests.counts.failed)
+    lost = coverage.state is CoverageState.MISSING
+    if not (given.flag("COVERAGE_AFTER_SUCCESS") and lost and failed):
+        return coverage
+    tool = given.name("COVERAGE_TOOL") or "The tool"
+    reason = f"Not measured, because tests failed: {tool} reports only when all pass"
+    return replace(coverage, reason=bounded(reason)[0])
 
 
 def _strictly(

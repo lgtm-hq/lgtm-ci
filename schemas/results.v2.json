@@ -302,7 +302,7 @@
           "maximum": 999999999
         },
         "message": {
-          "description": "First line of the failure as written; of BATS all lines",
+          "description": "What the tool says about the failure, without the stack",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
@@ -729,7 +729,7 @@
           "maximum": 999999999
         },
         "message": {
-          "description": "First line of the failure as written; of BATS all lines",
+          "description": "What the tool says about the failure, without the stack",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000

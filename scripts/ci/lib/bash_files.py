@@ -69,8 +69,9 @@ _OTHER = {
     ".yaml",
     ".yml",
 }
-# Also bash-static, bash-5.2 and ksh93, but not shfmt.
-_SHELL = re.compile(r"\b(bash|dash|ksh|zsh|sh)(?![a-z_])")
+# Also bash-static, bash-5.2, ksh93 and the restricted rbash, but neither shfmt nor
+# rsh, which runs a command on another machine.
+_SHELL = re.compile(r"\b(?:r(?=bash|ksh|zsh))?(bash|dash|ksh|zsh|sh)(?![a-z_])")
 # Programs that take a script of their own: a shell named after one of them is
 # its argument. Everything else (env, sudo, nice, ...) only starts the next one.
 _OTHER_PROGRAM = re.compile(

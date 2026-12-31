@@ -34,7 +34,8 @@ def test_playwright_ids_are_the_ones_it_prints() -> None:
     assert_that((got.tool.name, got.tool.version)).is_equal_to(("Playwright", "1.63.0"))
     real = samples.read(samples.RUNNERS / "playwright/failed/playwright-report.json")
     assert_that(real.tests.failed.tests[0].message).is_equal_to(
-        "Error: expect(received).toBe(expected) // Object.is equality"
+        "Error: expect(received).toBe(expected) // Object.is equality\n\n"
+        "Expected: 5\nReceived: 4"
     )
 
 

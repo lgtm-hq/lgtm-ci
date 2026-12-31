@@ -51,15 +51,15 @@ from .junit_tree import (
     TestCase,
     parse,
 )
+from .messages import fuller, pytest_said
 from .places import (
-    bats_said,
     go_broken,
     go_log,
     go_said,
     spot,
     where,
 )
-from .values import first_words, installed, number, suite_words, timing, utc
+from .values import installed, number, timing, utc
 
 XFAILED = ("pytest.xfail", "XFAIL")
 #: Marks whose message is the author's reason; unittest writes the failure there.
@@ -67,7 +67,7 @@ REASONED = ("pytest.xfail", "todo")
 OUTSIDE_WORDS = ("failed on setup with ", "failed on teardown with ")
 COLLECTION = "collection failure"
 LOADER = "unittest.loader._FailedTest"
-MAX_WORDS, MAX_TEXT = 50, 20_000  # enough for a first line, and always fast
+MAX_WORDS, MAX_TEXT = 400, 20_000  # as many as a message may have, and always fast
 RUNTIMES = {"go.version": "Go", "java.version": "Java"}
 
 
@@ -133,7 +133,7 @@ class _Suite:
         for result in self.checked.suite.loose:
             if result.kind != SKIPPED:
                 name = self.checked.suite.attrs.get("name")
-                self.found.outside(id=name, message=first_words(result.message))
+                self.found.outside(id=name, message=result.message)
         for item in self.checked.suite.items:
             if isinstance(item, Suite):
                 _Suite(self.found, next(inner), self.root).add()
@@ -279,7 +279,7 @@ def _outcome(case: TestCase) -> tuple[Outcome, list[Result]]:
 def _failure(
     result: Result, case: TestCase, suite: Suite
 ) -> tuple[tuple[str, int] | None, str]:
-    """Return where a test failed and what it said: its first line, or all of BATS."""
+    """Return where a test failed and what it said."""
     said = go_broken(result.text) if is_package(case) else go_said(result.text)
     if said is not None:
         return said
@@ -291,29 +291,27 @@ def _failure(
     place = spot(
         f"{result.attrs.get('message', '')}\n{result.text}", _file(case, suite), names
     )
-    message = _lines(result)
-    if bats_said(message) is not None:
-        return place, message
-    if message.lstrip().startswith("●"):
-        message = suite_words(message)
-    lines = message.lstrip().split("\n", 1)
-    if len(lines) == 2 and lines[0].strip() == _id(case):
-        message = lines[1]  # PHPUnit repeats the test's name first
-    return place, first_words(message)
+    if result.message.strip() == COLLECTION:
+        return place, pytest_said(result.text) or result.message
+    if result.message is result.text:
+        lines = result.text.lstrip().split("\n", 1)
+        repeats = len(lines) == 2 and lines[0].strip() == _id(case)
+        return place, lines[1] if repeats else result.text  # PHPUnit names the test
+    return place, _with_breaks(fuller(result.message, result.text), result.text)
 
 
-def _lines(result: Result) -> str:
-    """Return the message with its line breaks.
+def _with_breaks(message: str, text: str) -> str:
+    """Return a message with its line breaks.
 
     XML turns a line break in an attribute into a space. When the text repeats
-    the message, its own line breaks are there.
+    the message somewhere, its own line breaks are there.
     """
-    words = result.message.split()
-    if "\n" in result.message or len(words) < 2:
-        return result.message
-    start = r"\s+".join(map(re.escape, words[:MAX_WORDS]))
-    match = re.search(start, result.text[:MAX_TEXT])
-    return match.group() if match and "\n" in match.group() else result.message
+    words = message.split()
+    if "\n" in message or len(words) < 2:
+        return message
+    start = r"[ \t]*" + r"\s+".join(map(re.escape, words[:MAX_WORDS]))
+    match = re.search(start, text[:MAX_TEXT])
+    return match.group() if match and "\n" in match.group() else message
 
 
 def _file(case: TestCase, suite: Suite) -> str:

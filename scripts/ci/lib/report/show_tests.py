@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from . import figures, merge
@@ -59,6 +60,7 @@ NAME_LIMIT = 200
 REASON_LIMIT = 500
 MOST_NAMES = 10
 PAGE_WIDTH = 860
+_GO_PLACE = re.compile(r"^\s+[^\s:]+\.go:\d+: ")
 
 
 def results(view: View, room: Room) -> Safe:
@@ -311,7 +313,7 @@ def _table(
         "where": ("Where", LEFT),
         "on": (f"{view.kind.capitalize()}s", LEFT),
         "reason": ("Reason", LEFT),
-        "message": ("First line of the error", LEFT),
+        "message": ("Error", LEFT),
         "attempts": ("Attempts", RIGHT),
     }
     rows: list[dict[str, Safe]] = []
@@ -328,7 +330,7 @@ def _table(
         if spread:
             row["on"] = jobs_of(view, item)
         if test.message and errors:
-            row["message"] = cell_code(test.message)
+            row["message"] = cell_code(_in_one_line(test.message))
         if isinstance(test, Test) and shows(test.reason):
             row["reason"] = text(test.reason or "")
         if isinstance(test, Test) and test.attempts:
@@ -340,6 +342,17 @@ def _table(
         for row in rows:
             row["test"] = joined([row["test"], row.pop("where", NOTHING)], "<br>")
     return tables(columns, rows)
+
+
+def _in_one_line(message: str) -> str:
+    """Return the line of a message that says the most, as written.
+
+    That is the first one, unless it ends in a colon: then it only introduces the
+    next, as Rust's "thread 'x' panicked at src/lib.rs:3:5:" does. Go's place goes.
+    """
+    lines = [line for line in message.splitlines() if line.strip()] or [message]
+    line = next((one for one in lines if not one.rstrip().endswith(":")), lines[0])
+    return _GO_PLACE.sub("", line).strip()
 
 
 def _fits(name: int, place: int, others: int) -> bool:

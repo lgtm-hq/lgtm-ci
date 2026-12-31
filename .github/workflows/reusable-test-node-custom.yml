@@ -307,6 +307,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      check-run-id: ${{ job.check_run_id }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       pages-coverage-node-version: ${{ steps.matrix.outputs.pages-coverage-node-version }}
 
@@ -3069,5 +3070,9 @@ jobs:
         && needs.prepare.result
         || needs.test.result != 'success' && needs.test.result
         || needs.aggregate-tests.result }}
+      # Named and linked in the report: it refuses inputs before any test runs.
+      stopped-job: >-
+        ${{ needs.prepare.result == 'failure'
+        && format('Prepare Node Matrix | {0}', needs.prepare.outputs.check-run-id) || '' }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

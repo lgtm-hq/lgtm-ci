@@ -40,6 +40,7 @@
 - `coverage-threshold-functions` (string, optional, default `""`) — Minimum function coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
 - `coverage-threshold-statements` (string, optional, default `""`) — Minimum statement coverage in percent for the coverage of coverage-file (empty: none; 0 is a threshold)
 - `job-result` (string, optional, default `"unknown"`) — Result of the test job: success, failure, cancelled or skipped (needs.&lt;job&gt;.result). The report says so where the results do not explain it. Without it (unknown), missing or damaged results fail this job. It runs only when the caller's if: admits it
+- `stopped-job` (string, optional, default `""`) — Name and check run id of a job that failed before any test, as "Prepare | 123". Without results the report names and links it (empty: not known)
 - `coverage-file` (string, optional, default `""`) — Path or glob of the coverage file inside coverage-artifact-name, or in the workspace without one: LCOV, Cobertura, JaCoCo, coverage.py, Istanbul or Go's profile; the format is recognised. Not for results-artifact-pattern, whose records have their coverage
 - `coverage-artifact-name` (string, optional, default `""`) — Artifact with coverage-file
 - `prebuilt-test-summary-file` (string, optional, default `""`) — Post this file as the test summary body (skips generation; used for matrix coverage artifacts)

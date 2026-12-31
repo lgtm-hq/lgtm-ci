@@ -25,12 +25,12 @@ from ..declare import Clock
 from ..tested import Tests
 from . import junit
 from .gather import About, Found, Outcome, tool
+from .messages import pytest_said
 from .values import (
     Unreadable,
     agree,
     count,
     epoch,
-    first_words,
     inside,
     installed,
     load,
@@ -300,9 +300,7 @@ def _message(stage: dict[str, Any]) -> str:
             parts = ()
         if isinstance(parts, tuple) and len(parts) == 3:
             return str(parts[2])
-    marked = re.search(r"^E {3}(\S.*)$", text, re.MULTILINE)
-    first: str = marked.group(1) if marked else first_words(text)
-    return first
+    return pytest_said(text) or text
 
 
 def _environment(about: About, data: dict[str, Any]) -> None:

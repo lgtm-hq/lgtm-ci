@@ -109,6 +109,20 @@ def test_a_single_file_is_looked_for_in_its_folder(mod: ModuleType, repo: Path) 
     )
 
 
+@pytest.mark.parametrize("name", ["lib/alias", "linked", "linked/a.sh"])
+def test_a_link_is_left_out_however_it_is_named(repo: Path, name: str) -> None:
+    """A walk leaves links out, so naming one must not bring in what it leads to."""
+    lay(repo, {"other/normal.sh": BASH})
+    (repo / "lib/alias").symlink_to("../other/normal.sh")
+    (repo / "linked").symlink_to("lib")
+    done = run(repo, COVERAGE_INCLUDE_PATHS=f"lib/a.sh,{name}")
+    assert_that(done.returncode).described_as(done.stderr).is_equal_to(0)
+    assert_that(done.stderr).contains("::warning::", f"behind one, skipped: {name}")
+    assert_that(list(json.loads(done.stdout)["scripts"])).is_equal_to(
+        [f"{repo}/lib/a.sh"]
+    )
+
+
 @pytest.mark.parametrize("bad", ["../outside", "/etc", "lib/../..", ".."])
 def test_a_path_out_of_the_checkout_stops(repo: Path, bad: str) -> None:
     """Two dots inside a name are no way out."""
@@ -207,6 +221,10 @@ def test_a_script_without_code_is_not_missed(mod: ModuleType, repo: Path) -> Non
         ("a.sh", b"# shellcheck shell=ksh\n", "OTHER"),
         ("a.sh", b"#!/bin/busybox sh\n", "SH"),
         ("a", b"#!/usr/bin/env -S sudo -E bash\n", "BASH"),
+        ("a", b"#!/bin/rbash\n", "BASH"),
+        ("a", b"#!/usr/bin/env rbash\n", "BASH"),
+        ("a", b"#!/bin/rksh\n", "OTHER"),
+        ("a", b"#!/usr/bin/rsh\n", None),
         ("a.bash.in", b"", "TEMPLATE"),
         ("a.in", b"#!/bin/zsh\n", "TEMPLATE"),
         ("a.md", b"# shellcheck shell=bash\n", None),

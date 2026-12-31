@@ -74,8 +74,10 @@ does not depend on it.
   `JUNIT_FILE` start, such as the caller's working directory. Without it that is the workspace.
   An absolute path stays as it is.
 - `COVERAGE_NOT_MEASURED`: for shell coverage, the `not-measured.json` that `bats_coverage.py`
-  leaves beside kcov's report. Without the file the record says nothing about it; one that cannot be
-  read makes the coverage unreadable, because the percentage would stand alone.
+  leaves beside kcov's report. When it is named and is lost, old or cannot be read, a measured
+  coverage is unreadable, because the percentage would stand alone.
+- `COVERAGE_AFTER_SUCCESS`: `true` for a tool that writes its coverage only when every test passed,
+  as cargo-llvm-cov does. Missing coverage then says that failed tests are the reason.
 - Every line of `TESTS_FILES` and `COVERAGE_FILES` needs a file that was written since
   `STARTED_AT`. When one line has none and another has, the result is unreadable and red, because
   the rest would be a part. `||` stands between names of which the first with such a file counts.
@@ -179,6 +181,8 @@ because the others alone would hide what is missing.
   sets it. Without it the folder is taken as you filled it.
 - `COMMENT_OUTPUT`: where the text goes. Without it the report goes on the page of the run.
 - `JOB_RESULT`: `needs.<job>.result`, or an object with a word for each job of a matrix.
+- `STOPPED_JOB`: a job that failed before any test, as `its name | its check run id`. A report without
+  any record names it and links its log.
 
 - `PAGE`: `false` writes nothing on the page of the run. `BODY_OUTPUT`: `true` gives the text as
   the output `comment-body` too.

@@ -516,3 +516,93 @@ def test_the_page_of_other_collecting_jobs(tmp_path: Path) -> None:
     alone = scenes.play(tmp_path / "alone", "python", "passed")
     pages = [bool(played.last.page) for played in (shell, several, alone)]
     assert_that(pages).is_equal_to([True, True, False])
+
+
+@pytest.mark.parametrize("language", ["rust", "playwright", "node", "python"])
+def test_a_failure_says_why_in_the_comment_and_on_the_page(
+    tmp_path: Path, language: str
+) -> None:
+    """The values that differ are what a reader looks for."""
+    said = {
+        "rust": "assertion `left == right` failed\n  left: 4\n right: 5",
+        "playwright": "Expected: 5\nReceived: 4",
+        "node": "AssertionError: expected 4 to be 5",
+        "python": " +  where 4 = add(2, 2)",
+    }[language]
+    played = scenes.play(tmp_path, language, "failed")
+    for report in (played.scene.comment, played.tests[0].page):
+        assert_that(report).contains(said)
+
+
+def test_a_failure_in_two_versions_is_named_once(tmp_path: Path) -> None:
+    """Rust numbers its threads differently in each job; the first one is shown."""
+    own = scenes.LANGUAGES["rust"]
+    scene = Scene(tmp_path, own.workflow)
+    names = ("stable", "beta")
+    matrix = {"include": [{"rust-toolchain": name} for name in names]}
+    given = {"matrix": json.dumps(matrix), "matrix-count": "2"}
+    scene.job("prepare", {own.matrix[1]: Stand(outputs=given)})
+    for name, number in zip(names, ("119", "4525"), strict=True):
+        stand = scenes.ran(own, "failed")
+
+        def lay(workspace: Path, stand: Stand = stand, number: str = number) -> None:
+            """Leave the real report with the thread number of this job."""
+            if stand.does:
+                stand.does(workspace)
+            path = workspace / own.files["junit.xml"]
+            text = path.read_text("utf-8").replace("(119)", f"({number})")
+            path.write_text(text, "utf-8")
+
+        steps = {**own.stands, own.step: Stand(stand.outcome, stand.outputs, lay)}
+        scene.job("test", steps, rust_toolchain=name)
+    scene.job("aggregate")
+    scene.publish()
+    assert_that((scene.comment or "").count("panicked at tests/mixed.rs")).is_equal_to(
+        1
+    )
+    assert_that(scene.comment).contains("(119) panicked").does_not_contain("(4525)")
+
+
+def test_rust_coverage_that_failed_tests_prevented(tmp_path: Path) -> None:
+    """The reason is the failed test, not only a file that is not there."""
+    own = scenes.LANGUAGES["rust"]
+    step = "Run Rust tests with coverage (llvm-cov nextest)"
+    stands = {step: scenes.ran(own, "failed")}
+    played = scenes.play(tmp_path, "rust", "failed", stands=stands, coverage=True)
+    agrees(played, green=False)
+    assert_that(played.scene.comment).contains(
+        "Not measured, because tests failed: cargo-llvm-cov reports only when all pass"
+    )
+    assert_that(played.scene.comment).does_not_contain("rust-coverage.lcov")
+    stands = {step: scenes.ran(own, "passed")}
+    lost = scenes.play(tmp_path / "2", "rust", "passed", stands=stands, coverage=True)
+    assert_that(lost.scene.comment).contains("rust-coverage.lcov does not exist")
+
+
+@pytest.mark.parametrize(
+    ("workflow", "step", "job"),
+    [
+        ("test-python", "Validate compat/coverage contract", "Prepare Python Matrix"),
+        ("test-node", "Validate artifact prefix", "Prepare Node Matrix"),
+        ("test-node-custom", "Validate artifact prefix", "Prepare Node Matrix"),
+        ("rust-test", "Validate artifact prefix", "Prepare Rust Matrix"),
+    ],
+)
+def test_a_set_up_that_refused_the_inputs_is_named_and_linked(
+    tmp_path: Path, workflow: str, step: str, job: str
+) -> None:
+    """No test ran and no record exists; the log of that job has the reason."""
+    scene = Scene(tmp_path, f"reusable-{workflow}.yml", test_command="x")
+    if workflow == "test-python":
+        scene.job("validate-inputs")
+    done = scene.job("prepare", {step: Stand("failure")})
+    number = int(done.context["job.check_run_id"]) if done else 0
+    for name in ("test", "test-vitest"):
+        scene.context[f"needs.{name}.result"] = "skipped"
+    for name in ("aggregate", "aggregate-tests"):
+        scene.context[f"needs.{name}.result"] = "failure"
+    scene.publish()
+    run = "https://github.com/octo-org/octo-repo/actions/runs/987654321"
+    assert_that(scene.comment).contains(
+        f"The job “{job}” failed, so no test ran", f"[Job log]({run}/job/{number})"
+    )

@@ -361,6 +361,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      check-run-id: ${{ job.check_run_id }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       server-stop: ${{ steps.server-stop.outputs.stopped }}
 
@@ -1613,6 +1614,8 @@ jobs:
           COVERAGE: ${{ inputs.coverage }}
           COVERAGE_FILES: ${{ inputs.working-directory }}/rust-coverage.lcov
           COVERAGE_TOOL: cargo-llvm-cov
+          # It writes no report when a test fails, and the reason is said then.
+          COVERAGE_AFTER_SUCCESS: "true"
           COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
           COVERAGE_THRESHOLD_LINES: ${{ inputs.coverage-threshold-lines }}
           COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
@@ -2454,6 +2457,10 @@ jobs:
         ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
         && needs.prepare.result
         || needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
+      # Named and linked in the report: it refuses inputs before any test runs.
+      stopped-job: >-
+        ${{ needs.prepare.result == 'failure'
+        && format('Prepare Rust Matrix | {0}', needs.prepare.outputs.check-run-id) || '' }}
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
       report-tool: cargo-nextest
       report-matrix-key: rust-toolchain

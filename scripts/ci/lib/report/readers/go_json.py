@@ -226,8 +226,11 @@ def _case(
     text = "".join(attempt.output)
     place, texts = None, dict(names)
     if end is Outcome.FAILED:
-        marked = go_log("".join(attempt.errors))
-        place, texts["message"] = marked[0] if marked else go_said(text) or (None, "")
+        # Newer versions of Go say which lines are the failure.
+        errors = "".join(attempt.errors)
+        marked = go_log(errors)
+        said = (marked[0][0], errors) if marked else go_said(text)
+        place, texts["message"] = said or (None, "")
     elif end is Outcome.SKIPPED:
         logged = go_log(text)
         place, texts["reason"] = logged[-1] if logged else (None, "")

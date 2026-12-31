@@ -17,7 +17,7 @@ workflow](results-v2-accepted.md#names). Download the results of a call with
 `<artifact-prefix>-results-*`.
 
 The artifacts are kept for seven days, and whoever can read the run can read them. A
-record names the tests that failed, with the first line of the failure (of BATS its output)
+record names the tests that failed, with what the tool said about the failure, without the stack,
 and the place in the code. In the Playwright workflows `upload-report: false` turns that off: the record
 then holds the counts, or what the comment shows where one is posted. The report says so.
 
@@ -181,9 +181,17 @@ uv run python scripts/ci/lib/report/generate.py --check
   record the disagreement.
 - Percentages and thresholds are plain digits from 0 to 100: `5`, not `05`, and
   no exponent.
-- `message` is the first line of a failure. BATS puts what a command did and printed
-  below that line, so of BATS it is all lines, up to the same limit. `reason` is why a
-  test was skipped or was expected to fail, as a whole.
+- `message` is all a tool says about a failure, exactly as it wrote it: with blank lines and
+  indentation, up to 2,000 characters. Left out are colours, the stack or the hint how to get
+  one, the excerpt of the source that Jest and Playwright print, and the title they repeat.
+  A JUnit file can have a short form in `message` and the full text in the element. The text is
+  taken when it begins with the short form and says more; the two are never put together. For Go
+  it is everything the test logged. A table with one line for each test shows the first line that
+  does not end in a colon.
+- Two jobs have one failure when id, message and reason are equal. The number of a thread or
+  process, an address in memory and a path in a temporary folder are not compared in the message.
+  What is shown is the text of the first job.
+- `reason` is why a test was skipped or was expected to fail, as a whole.
 - `Coverage.judged` gives the verdicts on the thresholds. No other code judges.
 
 ## Numbers in a report

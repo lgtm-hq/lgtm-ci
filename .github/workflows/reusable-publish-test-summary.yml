@@ -135,6 +135,13 @@ on:
         required: false
         type: string
         default: "unknown"
+      stopped-job:
+        description: >-
+          Name and check run id of a job that failed before any test, as "Prepare | 123". Without
+          results the report names and links it (empty: not known)
+        required: false
+        type: string
+        default: ""
       coverage-file:
         description: >-
           Path or glob of the coverage file inside coverage-artifact-name, or in the workspace
@@ -857,6 +864,7 @@ jobs:
           MATRIX_KEY: ${{ inputs.report-matrix-key }}
           MATRIX_JSON: ${{ inputs.report-matrix }}
           JOB_RESULT: ${{ inputs.job-result }}
+          STOPPED_JOB: ${{ inputs.stopped-job }}
           RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && format('{0}/lgtm-ci-records', runner.temp) || '' }}
           RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           JUNIT_DIR: ${{ steps.junit-sentinel.outputs.pattern != '' && format('{0}/lgtm-ci-junit', runner.temp) || '' }}

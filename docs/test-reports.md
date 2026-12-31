@@ -96,7 +96,7 @@ ModuleNotFoundError: No module named 'httpx'
 <details>
 <summary>🔁 Tests that passed on a retry (1)</summary>
 
-| Test | Where | First line of the error | Attempts |
+| Test | Where | Error | Attempts |
 | :-- | :-- | :-- | --: |
 | **test_mail_is_sent** | `tests/test_mail.py:12` | `TimeoutError: no answer after 5 s` | 2 |
 
@@ -486,7 +486,7 @@ ModuleNotFoundError: No module named 'httpx'
 <details>
 <summary>🔁 Tests that passed on a retry (1)</summary>
 
-| Test | Where | First line of the error | Attempts |
+| Test | Where | Error | Attempts |
 | :-- | :-- | :-- | --: |
 | **test_mail_is_sent** | `tests/test_mail.py:12` | `TimeoutError: no answer after 5 s` | 2 |
 
@@ -672,7 +672,7 @@ AssertionError: assert 90 == 89
 <details>
 <summary>🔁 Tests that passed on a retry (1)</summary>
 
-| Test | Where | Versions | First line of the error | Attempts |
+| Test | Where | Versions | Error | Attempts |
 | :-- | :-- | :-- | :-- | --: |
 | **test_mail_is_sent** | `tests/test_mail.py:12` | Python 3.12 | `TimeoutError: no answer after 5 s` | 2 |
 

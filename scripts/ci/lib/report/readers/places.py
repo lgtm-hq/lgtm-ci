@@ -119,8 +119,8 @@ def bats_said(text: str) -> str | None:
 def go_said(text: str) -> tuple[Place | None, str] | None:
     """Return place and message of a Go test's output.
 
-    Go marks no line as the failure, so this is the first one a test logged. A
-    panic comes before it.
+    Go marks no line as the failure, so the message is all the test wrote. The place
+    is that of a panic, else of the first line it logged.
 
     Args:
         text: The output of one test, frames such as ``=== RUN`` included.
@@ -131,22 +131,20 @@ def go_said(text: str) -> tuple[Place | None, str] | None:
     lines = plain(text).splitlines()
     if not any(_GO_FRAME.match(line) for line in lines):
         return None
-    panic = next((line for line in lines if _GO_PANIC.match(line)), None)
-    if panic:
-        return spot(text), panic
+    wrote = "\n".join(line for line in lines if not _GO_FRAME.match(line))
+    if any(_GO_PANIC.match(line) for line in lines):
+        return spot(text), wrote
     logged = go_log(text)
-    return logged[0] if logged else (None, "")
+    return logged[0][0] if logged else None, wrote
 
 
 def go_broken(output: str) -> tuple[Place | None, str]:
     """Return place and message of a Go package that failed outside its tests."""
     said = [line for line in plain(output).splitlines() if line.strip()]
-    for line in said:
-        match = _GO_BUILD.match(line)
-        if match:
-            return (match.group(1), int(match.group(2))), match.group(3)
     lines = [line for line in said if not _GO_NOISE.match(line)]
-    return None, (lines or said or [""])[0]
+    match = next(filter(None, map(_GO_BUILD.match, said)), None)
+    place = (match.group(1), int(match.group(2))) if match else None
+    return place, "\n".join(lines or said[:1])
 
 
 def go_log(text: str) -> list[tuple[Place | None, str]]:

@@ -112,7 +112,7 @@ def test_broken_set_ups_with_one_name_are_all_named() -> None:
     assert_that(_read(broken, broken, exit_code=1).tests.errors.number).is_equal_to(2)
     jest = samples.read(samples.FOLDER / "jest-suite-error.xml").tests.errors
     assert_that((jest.number, jest.counted)).is_equal_to((1, 0))
-    assert_that(jest.tests[0].message).starts_with("Must use import to load ES Module")
+    assert_that(jest.tests[0].message).starts_with("    Must use import to load ES")
 
 
 def test_two_passed_tests_with_one_name_are_not_flaky() -> None:
@@ -238,12 +238,14 @@ def test_declared_failures_keep_their_reason() -> None:
     assert_that(got.skipped.tests[0].reason).is_equal_to("todo")
 
 
-def test_messages_keep_their_first_line() -> None:
+def test_messages_keep_their_line_breaks() -> None:
     """XML makes a space of a line break in an attribute; the text has it."""
     rspec = samples.read(samples.FOLDER / "rspec.xml").tests.failed.tests
-    assert_that(rspec[0].message).is_equal_to("expected: 5")
+    assert_that(rspec[0].message).is_equal_to(
+        "  expected: 5\n       got: 4\n\n  (compared using ==)"
+    )
     vitest = samples.read(samples.FOLDER / "vitest.xml").tests.failed.tests
-    assert_that(vitest[-1].message).is_equal_to("always")
+    assert_that(vitest[-1].message).is_equal_to("Error: always\nmore")
     php = samples.read(samples.FOLDER / "phpunit.xml").tests.failed.tests
     assert_that(php[0].message).is_equal_to(
         "Failed asserting that 4 is identical to 5."

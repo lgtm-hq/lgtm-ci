@@ -520,6 +520,10 @@ if [[ "$STEP" == "run-tests" ]]; then
 	if bats_supports_allow_empty_suite; then
 		BATS_ARGS+=("--allow-empty-suite")
 	fi
+	# With times a skip can be told from a title that holds "# skip" (#2123).
+	if bats_supports_timing; then
+		BATS_ARGS+=("--timing")
+	fi
 	add_bats_report_args
 
 	# Run tests

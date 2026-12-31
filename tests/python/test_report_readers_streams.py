@@ -168,7 +168,7 @@ def test_go_message_is_what_go_marks_as_the_failure() -> None:
     lines = [json.dumps({"Package": PACKAGE, "Test": "T"} | item) for item in events]
     lines.append(json.dumps({"Package": PACKAGE, "Action": "fail"}))
     test = samples.text("go-json", "\n".join(lines)).tests.failed.tests[0]
-    assert_that((test.message, test.line)).is_equal_to(("wrong", 4))
+    assert_that((test.message, test.line)).is_equal_to(("    a_test.go:4: wrong", 4))
 
 
 def test_go_packages_that_broke_are_errors_with_their_place() -> None:
@@ -177,7 +177,8 @@ def test_go_packages_that_broke_are_errors_with_their_place() -> None:
     assert_that([error.message for error in errors]).is_equal_to(
         [
             "main boom",
-            'cannot use "a" (untyped string constant) as int value in return statement',
+            'broken/b.go:2:23: cannot use "a" (untyped string constant) as int value '
+            "in return statement",
         ]
     )
     assert_that((errors[1].file, errors[1].line)).is_equal_to(("broken/b.go", 2))

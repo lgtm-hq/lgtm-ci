@@ -27,6 +27,7 @@ from .declare import (
 from .figures import judge_flaky
 from .measured import Coverage, Tool
 from .model import Claim, Disagreement, Leg, Record, Run, Timing
+from .readers.messages import compared
 from .tested import NAMED, Counts, Entry, Errors, FlakyRule, Named, Plan, Tests, most
 
 COMPARED = ("id", "message", "reason")
@@ -131,8 +132,11 @@ def combine(jobs: Jobs, coverage: Coverage | None) -> Record:
 def joined(records: Sequence[Record], kind: str = "failed") -> tuple[Joined, ...]:
     """Name each test once with the jobs it belongs to.
 
-    Two entries are one only when id, message and reason are equal. A text that was
-    cut cannot be compared, so such an entry stays on its own.
+    Two entries are one only when id, message and reason are equal. In the message
+    numbers of threads and processes, addresses and temporary paths do not count; the
+    text of the first job is shown as it is. An id or a reason that was cut cannot be
+    compared, so such an entry stays on its own. Of a message that was cut the first
+    2,000 characters are compared: they are all that either entry shows.
 
     Args:
         records: Records of a matrix, from ``collect``.
@@ -147,9 +151,10 @@ def joined(records: Sequence[Record], kind: str = "failed") -> tuple[Joined, ...
         named: Named | Errors | None = getattr(record.tests, kind)
         seen: dict[tuple[object, ...], int] = {}
         for test in named.tests if named else ():
-            same = tuple(getattr(test, name, None) for name in COMPARED)
+            texts = {name: getattr(test, name, None) for name in COMPARED}
+            same = tuple((texts | {"message": compared(test.message)}).values())
             seen[same] = seen.get(same, 0) + 1
-            alone = leg if set(COMPARED) & set(test.cut) else None
+            alone = leg if {"id", "reason"} & set(test.cut) else None
             key = (*same, seen[same], alone)
             legs = found[key].legs if key in found else ()
             first = found[key].test if key in found else test

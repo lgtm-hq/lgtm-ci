@@ -270,7 +270,11 @@ class Case:
             name, minimum = METRICS[threshold.metric], figures.limit(threshold.minimum)
             if coverage and threshold.verdict is Verdict.MISSED:
                 value = figures.percentage(coverage.figure(threshold.metric))
-                words.append(f"{name} {value} is below the threshold of {minimum}")
+                missing = coverage.scope.said if coverage.scope else ""
+                beside = f" ({missing})" if missing else ""
+                words.append(
+                    f"{name} {value}{beside} is below the threshold of {minimum}"
+                )
             if threshold.verdict is Verdict.NOT_MEASURED:
                 words.append(f"{name} was not measured (threshold {minimum})")
         return " and ".join(words)

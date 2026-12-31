@@ -76,7 +76,7 @@ def _arrived(given: Given, found: Accepted, known: bool) -> Found:
         )
     if not found.calls:
         refused = _listed(found.problems)
-        nothing = adopt.nothing(given, _why(refused))
+        nothing = _stopped(given) or adopt.nothing(given, _why(refused))
         return Found((Entry(nothing, adopt.ended(given)),), None, refused)
     return together(given, found.calls[0], found.problems)
 
@@ -217,6 +217,20 @@ def _ended(given: Given, jobs: Leg) -> tuple[Mapping[str, Job], Job | None]:
     if unknown or jobs.group is Group.SHARDS:
         raise Misuse("JOB_RESULT may only name the jobs of the matrix")
     return ended, None
+
+
+def _stopped(given: Given) -> Record | None:
+    """Return a record that names and links the job that failed before the tests.
+
+    ``STOPPED_JOB`` is its name and the id of its check run, with ``|`` between them.
+    """
+    name, _, number = (
+        part.strip() for part in given.text("STOPPED_JOB").partition("|")
+    )
+    if not name:
+        return None
+    own = Given({**given.env, "JOB_CHECK_RUN_ID": number})
+    return adopt.nothing(own, f"The job “{name}” failed, so no test ran")
 
 
 def _listed(problems: Mapping[str, str]) -> list[str]:

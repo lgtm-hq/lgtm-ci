@@ -628,7 +628,7 @@ if ((count < EXPECTED_COUNT)); then
 	failed=true
 fi
 if ((${#twice[@]} > 0)); then
-	log_info "There more than once, so none of them is taken: $(join_names "${twice[@]}")"
+	log_info "There is more than one result with this name, so none is taken: $(join_names "${twice[@]}")"
 fi
 
 if [[ -n "$RESULTS_LIST" ]]; then

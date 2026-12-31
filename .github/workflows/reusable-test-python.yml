@@ -531,6 +531,7 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      check-run-id: ${{ job.check_run_id }}
       matrix-count: ${{ steps.matrix.outputs.matrix-count }}
       # The validated selector, passed on from validate-inputs (#1982).
       package-manager: ${{ needs.validate-inputs.outputs.package-manager }}
@@ -2799,6 +2800,10 @@ jobs:
         ${{ (needs.prepare.result == 'failure' || needs.prepare.result == 'cancelled')
         && needs.prepare.result
         || needs.test.result != 'success' && needs.test.result || needs.aggregate.result }}
+      # Named and linked in the report: it refuses inputs before any test runs.
+      stopped-job: >-
+        ${{ needs.prepare.result == 'failure'
+        && format('Prepare Python Matrix | {0}', needs.prepare.outputs.check-run-id) || '' }}
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
       report-tool: pytest
       report-matrix-key: python-version

@@ -85,6 +85,8 @@ def _run(root: Path, parts: list[Part]) -> Stand:
         for mark in part.marks:
             (left / mark).touch()
     (root / "files.txt").write_text("".join(names), encoding="utf-8")
+    scope = '{"places": [], "scripts": {}, "others": []}'
+    (root / "scope.json").write_text(scope, encoding="utf-8")
     paths = [str(root / "bin"), str(Path(sys.executable).parent), os.environ["PATH"]]
     done = subprocess.run(
         [
@@ -92,6 +94,7 @@ def _run(root: Path, parts: list[Part]) -> Stand:
             *("--coverage-dir", str(root / "coverage-report")),
             *("--tap-file", "bats-output.tap", "--report-dir", str(root / "report")),
             *("--processes", str(len(parts)), "--bats-arg=--tap"),
+            *("--scope", "scope.json"),
         ],
         cwd=root,
         env={

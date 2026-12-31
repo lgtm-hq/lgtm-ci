@@ -1555,7 +1555,7 @@ EOF
 	chmod +x "${MOCK_BIN}/bats"
 }
 
-@test "run-coverage: passes --timing when bats supports it, run-tests does not (#1422)" {
+@test "run-coverage/run-tests: pass --timing when bats supports it (#1422, #2123)" {
 	_mock_bats_with_timing
 
 	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report PARALLEL=1
@@ -1564,6 +1564,13 @@ EOF
 	assert_output "1"
 
 	: >"$BATS_CALLS"
+	run run_coverage STEP=run-tests TEST_PATH=tests
+	assert_success
+	run grep -c -- '--tap --timing tests$' "$BATS_CALLS"
+	assert_output "1"
+}
+
+@test "run-tests: omits --timing when bats lacks it (#2123)" {
 	run run_coverage STEP=run-tests TEST_PATH=tests
 	assert_success
 	run grep -c -- '--timing' "$BATS_CALLS"
