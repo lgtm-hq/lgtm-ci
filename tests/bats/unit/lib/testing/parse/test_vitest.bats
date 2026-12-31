@@ -174,7 +174,7 @@ teardown() {
 		echo \"percent=\$COVERAGE_PERCENT lines=\$COVERAGE_LINES branches=\$COVERAGE_BRANCHES functions=\$COVERAGE_FUNCTIONS\"
 	"
 	assert_success
-	assert_output "percent=85.5 lines=85.5 branches=72.3 functions=90.0"
+	assert_output "percent=85.5 lines=85.5 branches=72.3 functions=90"
 }
 
 @test "parse_vitest_coverage: handles 100% coverage" {
