@@ -13,12 +13,13 @@ from assertpy import assert_that
 from workflow_run import Stand
 
 ALL = tuple(scenes.LANGUAGES)
-MATRICES = ("python", "node", "custom")
+MATRICES = ("python", "node", "custom", "rust")
 #: What the report of the failed run names in each language.
 FAILED = {
     "python": ("test_add_wrong", "Lines and branches", "pytest · uv"),
     "node": ("adds wrongly", "Statements", "vitest · Node.js v22.21.0 · npm"),
     "custom": ("adds wrongly</b>", "Statements", "jest · Node.js v22.21.0"),
+    "rust": ("adds_wrongly", "cargo-nextest · Rust 1.92.0", "were skipped"),
 }
 
 

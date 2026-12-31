@@ -4944,18 +4944,14 @@ prepare_gate_pin_text() {
 	# (prepare_gate_unchanged).
 	declare -A expected=(
 		[reusable-test-python]=b348501c38c179d5bb80bd7302f2eac0cd4b285e
-		[reusable-rust-test]=3db7334a2b677b1c49c8906489865884418e293c
-		[reusable-rust-test-run]=3db7334a2b677b1c49c8906489865884418e293c
+		[reusable-rust-test]=35b014c83108a24b1c27b5aae86fd47870f295c6
+		[reusable-rust-test-run]=35b014c83108a24b1c27b5aae86fd47870f295c6
 		[reusable-test-node]=732f28f69c5228ee8b36889727e98391c7c47720
 		[reusable-test-node-run]=bb3f8bb62e4730bb26dab651a84f12b5e8e341fb
 		[reusable-test-node-custom]=6ecc0d82471122a7a2fd6b85efc12a90c841f8e5
 	)
-	local old='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download matrix results|Aggregate matrix results|Fail if any matrix leg failed|Recheck harden-runner agent'
-	local new='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download test records|Download test records|Report on all test jobs|Fail on a red test run|Fail if any matrix leg failed|Recheck harden-runner agent'
-	# The workflows that write the new records come first (#2123).
+	order='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download test records|Download test records|Report on all test jobs|Fail on a red test run|Fail if any matrix leg failed|Recheck harden-runner agent'
 	for wf in $PREPARE_GATE_REUSABLES; do
-		order="$old"
-		case "$wf" in reusable-test-python | reusable-test-node | reusable-test-node-run | reusable-test-node-custom) order="$new" ;; esac
 		text="$(prepare_gate_pin_text "$wf")"
 		run git hash-object --stdin <<<"$text"
 		assert_output "${expected[$wf]}"

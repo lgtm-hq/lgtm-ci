@@ -406,8 +406,6 @@ def _python_gate(tmp_path: Path, report: str | None, **given: Any) -> int:
 
 
 GATED = (
-    "reusable-rust-test.yml",
-    "reusable-rust-test-run.yml",
 )
 
 

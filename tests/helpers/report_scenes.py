@@ -92,6 +92,18 @@ LANGUAGES = {
         stands={"Setup Node.js": Stand(outputs=NODE)},
         setup="Install dependencies",
     ),
+    "rust": Language(
+        "reusable-rust-test.yml",
+        "test",
+        "nextest",
+        {"junit.xml": "target/nextest/ci/junit.xml"},
+        "Run Rust tests (nextest)",
+        tells_code=False,
+        collect="aggregate",
+        matrix=("rust-toolchain", "Generate Rust toolchain matrix"),
+        stands={"Setup Rust": Stand(outputs={"rustc-version": "1.92.0"})},
+        setup="Setup nextest toolchain",
+    ),
 }
 WITH_COVERAGE = ("python", "node", "custom")
 

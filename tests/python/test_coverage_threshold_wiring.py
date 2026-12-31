@@ -54,8 +54,6 @@ class Facade:
 
 
 FACADES = (
-    Facade("reusable-rust-test.yml", "coverage-threshold"),
-    Facade("reusable-rust-test-run.yml", "coverage-threshold", publishes=False),
     Facade("reusable-coverage.yml", "threshold", always_gates=True),
 )
 FACADE_IDS = [facade.workflow for facade in FACADES]
