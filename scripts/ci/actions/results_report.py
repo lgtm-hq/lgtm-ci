@@ -273,7 +273,9 @@ def write_page(given: Any) -> None:
 def _on_page(given: Any, used: list[Any], entries: Any) -> bool:
     """Tell whether the only job of a call wrote the same report itself."""
     shards = given.flag("SHARDS") or given.text("SHARD_TOTAL")
-    return len(used) == len(entries) == 1 and not shards
+    # Of a matrix with shards one entry can be several jobs, whose reports are parts.
+    joined = given.text("SHARD_KEY") and len(given.jobs().members) > 1
+    return len(used) == len(entries) == 1 and not (shards or joined)
 
 
 def _keep_whole(given: Any, place: str, records: list[Any]) -> None:

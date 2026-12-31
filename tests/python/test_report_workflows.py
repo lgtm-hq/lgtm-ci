@@ -498,3 +498,33 @@ def test_only_the_merged_report_of_playwright_shards_is_linked(tmp_path: Path) -
     assert_that(whole).is_length(2)
     assert_that(set(whole)).is_length(1)
     assert_that(apart).does_not_contain(whole[0])
+
+
+@pytest.mark.parametrize(
+    ("browsers", "shards", "written"),
+    [(1, 2, True), (1, 1, False), (2, 1, True), (2, 2, True)],
+)
+def test_the_page_of_a_playwright_matrix_has_the_joined_report(
+    tmp_path: Path, browsers: int, shards: int, written: bool
+) -> None:
+    """Shards of one browser are joined too; a job on its own has reported itself."""
+    names = ("chromium", "firefox")[:browsers]
+    cases = {(name, str(n + 1)): "flaky" for name in names for n in range(shards)}
+    page = scenes.browsers(tmp_path, cases).last.page
+    assert_that(bool(page)).is_equal_to(written)
+    if written and browsers == 1:
+        alone = scenes.browsers(tmp_path / "alone", {("chromium", "1"): "flaky"})
+        counts = [
+            re.findall(r"^\| \*\*(\d+)\*\* \|.*", text, re.MULTILINE)[0]
+            for text in (page, alone.tests[0].page)
+        ]
+        assert_that(int(counts[0])).is_equal_to(2 * int(counts[1]))
+
+
+def test_the_page_of_other_collecting_jobs(tmp_path: Path) -> None:
+    """Shell shards and several versions are written there, one version is not."""
+    shell = scenes.shards(tmp_path / "shell", "passed", "passed")
+    several = scenes.play(tmp_path / "several", "python", "passed", "passed")
+    alone = scenes.play(tmp_path / "alone", "python", "passed")
+    pages = [bool(played.last.page) for played in (shell, several, alone)]
+    assert_that(pages).is_equal_to([True, True, False])
