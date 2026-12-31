@@ -77,6 +77,8 @@ class Stand:
     outputs: Mapping[str, str] = field(default_factory=dict)
     #: Lays down the files the step leaves in the workspace.
     does: Callable[[Path], object] | None = None
+    #: Execute the step's own command after all, whatever it calls.
+    real: bool = False
 
 
 @dataclass
@@ -258,7 +260,9 @@ class Scene:
         outcome, outputs = "skipped", dict[str, str]()
         if base.admitted(step.get("if"), context):
             stand = stands.get(name)
-            if stand:
+            if stand and stand.real:
+                outcome, outputs = self._command(step, done, number, action)
+            elif stand:
                 outcome, outputs = stand.outcome, dict(stand.outputs)
                 if stand.does:
                     stand.does(done.workspace)
@@ -270,8 +274,9 @@ class Scene:
             context |= {
                 f"steps.{step['id']}.outputs.{k}": v for k, v in outputs.items()
             }
-        if outcome == "failure" and str(step.get("continue-on-error")) != "True":
-            context["job.status"] = "failure"
+        ended = outcome in ("failure", "cancelled")
+        if ended and str(step.get("continue-on-error")) != "True":
+            context["job.status"] = outcome
 
     def _real(
         self,
@@ -298,12 +303,23 @@ class Scene:
             return self._wait(run, env, done.workspace), {}
         if POSTER in run:
             return self._poster(step, env, done), {}
+        return self._command(step, done, number, action)
+
+    def _command(
+        self,
+        step: Mapping[str, Any],
+        done: Done,
+        number: int,
+        action: Path | None,
+    ) -> tuple[str, dict[str, str]]:
+        """Execute what a step runs, with its environment and in its folder."""
+        env = self._rendered(step.get("env"), done)
         folder = base.string(
             base.render(step.get("working-directory", "."), done.context)
         )
         if action:
             env["GITHUB_ACTION_PATH"] = str(action)
-        return self._execute(run, env, done, number, folder)
+        return self._execute(str(step["run"]), env, done, number, folder)
 
     @staticmethod
     def _rendered(values: Mapping[str, Any] | None, done: Done) -> dict[str, str]:
