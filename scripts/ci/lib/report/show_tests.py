@@ -319,10 +319,9 @@ def _table(
     names, places = [0], [0]
     for item in found:
         test, place = item.test, place_of(item.test)
-        name = (test.name if isinstance(test, Test) and place else None) or ""
-        short = bool(name) and len(name) <= NAME_LIMIT and unchanged(name)
-        row = {"test": bold(text(name)) if short else cell_code(test.id)}
-        names.append(len(name if short else test.id))
+        short = short_name(test)
+        row = {"test": bold(text(short)) if short else cell_code(test.id)}
+        names.append(len(short or test.id))
         places.append(len(place))
         if place:
             row["where"] = cell_code(place)
@@ -341,6 +340,12 @@ def _table(
         for row in rows:
             row["test"] = joined([row["test"], row.pop("where", NOTHING)], "<br>")
     return tables(columns, rows)
+
+
+def short_name(test: Named) -> str:
+    """Return the name a table shows instead of the id: a short one beside a place."""
+    name = (test.name if isinstance(test, Test) and place_of(test) else None) or ""
+    return name if len(name) <= NAME_LIMIT and unchanged(name) else ""
 
 
 def _fits(name: int, place: int, others: int) -> bool:

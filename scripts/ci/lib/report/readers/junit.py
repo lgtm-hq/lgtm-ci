@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Read JUnit XML as real tools write it (#2123).
 
-The file is read by its structure; the tool that wrote it is never guessed from
-a name. ``junit_totals.py`` lists where tools count differently.
+The file is read by its structure; no count and no name depends on which tool
+wrote it. Only the stack in a message does (``junit_tool.py``). ``junit_totals.py``
+lists where tools count differently.
 
 Test cases with the same class, name, file and line in one suite:
 
@@ -30,7 +31,9 @@ from typing import Any
 from ..declare import LONG
 from ..model import Timing
 from ..tested import Test
+from .forms import PYTHON, Forms, without_stack
 from .gather import About, Case, Found, Outcome, entry, settle, tool
+from .junit_tool import forms_of, forms_of_file
 from .junit_totals import (
     Checked,
     check,
@@ -51,7 +54,7 @@ from .junit_tree import (
     TestCase,
     parse,
 )
-from .messages import fuller, pytest_said, unshortened, without_stack
+from .messages import fuller, pytest_said, unshortened
 from .places import (
     go_broken,
     go_log,
@@ -81,12 +84,13 @@ class _Attempts:
     beside: list[TestCase] = field(default_factory=list)
 
 
-def read(raw: bytes, root: str | None = None) -> Found:
+def read(raw: bytes, root: str | None = None, tool_name: str | None = None) -> Found:
     """Read a report.
 
     Args:
         raw: The content of the file.
         root: The job's workspace; paths below it become relative to it.
+        tool_name: The caller's name of the tool, for a file that does not say it.
 
     Returns:
         What the file holds.
@@ -96,7 +100,7 @@ def read(raw: bytes, root: str | None = None) -> Found:
     found = Found(about=About(timing=_time(tree)))
     if checked.unwritten:
         found.unnamed[Outcome.SKIPPED] = checked.unwritten
-    _Suite(found, checked, root).add()
+    _Suite(found, checked, root, forms_of_file(tree, tool_name)).add()
     found.about.retries = any("flakes" in suite.attrs for suite in tree.walk())
     totals = [tree.comments.get(name, "0") for name in ("fail", "cancelled")]
     for suite in tree.walk():
@@ -113,10 +117,13 @@ def read(raw: bytes, root: str | None = None) -> Found:
 class _Suite:
     """Adds the tests of one suite and of the suites in it."""
 
-    def __init__(self, found: Found, checked: Checked, root: str | None) -> None:
+    def __init__(
+        self, found: Found, checked: Checked, root: str | None, forms: Forms
+    ) -> None:
         self.found = found
         self.checked = checked
         self.root = root
+        self.forms = forms
         #: How many skipped tests that look like passed ones are still to come.
         self.todo = checked.reading.todo
         # Vitest writes a group whose hook failed beside the tests in it.
@@ -135,7 +142,7 @@ class _Suite:
                 self.found.outside(id=name, message=result.message)
         for item in self.checked.suite.items:
             if isinstance(item, Suite):
-                _Suite(self.found, next(inner), self.root).add()
+                _Suite(self.found, next(inner), self.root, self.forms).add()
             elif id(item) in tests:
                 self._add(tests[id(item)])
 
@@ -217,7 +224,8 @@ class _Suite:
         place, texts, short = None, _reasons(case, kind), False
         if failed(case) or (results and "reason" not in texts):
             message, short = unshortened(results[0].message, results[0].text)
-            place, texts["message"] = _failure(results[0], message, case, suite)
+            forms = forms_of(results[0], self.forms)
+            place, texts["message"] = _failure(results[0], message, forms, case, suite)
         named = _file(case, suite)
         if place is None and named and "line" in case.attrs:
             place = (named, int(number(case.attrs["line"]) or 0))
@@ -279,12 +287,12 @@ def _outcome(case: TestCase) -> tuple[Outcome, list[Result]]:
 
 
 def _failure(
-    result: Result, message: str, case: TestCase, suite: Suite
+    result: Result, message: str, forms: Forms, case: TestCase, suite: Suite
 ) -> tuple[tuple[str, int] | None, str]:
     """Return where a test failed and what it said, from its whole ``message``."""
     said = go_broken(result.text) if is_package(case) else go_said(result.text)
     if said is not None:
-        return said[0], without_stack(said[1])
+        return said[0], without_stack(said[1], forms)
     names = [suite.attrs.get("name", "")]
     if not _repeats(case):
         names.append(case.classname)
@@ -294,15 +302,15 @@ def _failure(
         f"{result.attrs.get('message', '')}\n{result.text}", _file(case, suite), names
     )
     if result.message.strip() == COLLECTION:
-        return place, pytest_said(result.text) or fuller(message, result.text)
+        return place, pytest_said(result.text) or fuller(message, result.text, forms)
     if result.message is result.text:
         lines = result.text.lstrip().split("\n", 1)
         repeats = len(lines) == 2 and lines[0].strip() == _id(case)
         # PHPUnit names the test in the first line.
-        return place, without_stack(lines[1] if repeats else result.text)
+        return place, without_stack(lines[1] if repeats else result.text, forms)
     if case.classname == LOADER:  # unittest puts the stack into the message
-        return place, without_stack(message)
-    return place, fuller(message, result.text)
+        return place, without_stack(message, PYTHON)
+    return place, fuller(message, result.text, forms)
 
 
 def _file(case: TestCase, suite: Suite) -> str:

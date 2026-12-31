@@ -3,14 +3,8 @@
 
 Every line stays as the tool wrote it, with its indentation and the blank lines
 between. A tool that has a field for the message alone is taken at its word:
-``as_given`` takes out only colours. Where message and stack share one text,
-``without_stack`` takes out what has the full form of a tool, and nothing that only
-looks a little like it:
-
-- the lines of a stack, which name a file and a line in it. What follows them stays,
-  such as the error that caused this one;
-- the excerpt of the source that Jest and Playwright print around the failing line;
-- the title of the test that they repeat above the message.
+``as_given`` takes out only colours. Where message and stack share one text, the
+reader names the forms of its tool that are no message (``forms.py``).
 
 A JUnit file often has a short form in ``message`` and the full text in the element.
 ``fuller`` takes one of the two and never puts them together.
@@ -21,52 +15,9 @@ from __future__ import annotations
 import re
 from textwrap import dedent
 
-from .places import bats_said
-from .values import first_words, plain
+from .forms import PYTHON, Forms, edged, without_stack
+from .values import plain
 
-#: A file with a line, or with line and column. A time such as 09:00 is none.
-_AT = r"(?=\S*(?:[/\\]|\.[A-Za-z]))\S*:\d+"
-_FRAME = (
-    rf"[ \t]*at (?:(?:async )?{_AT}|[^()\n]*\({_AT}\)"
-    r"|[^()\n]+\([^()\n]*\) in .+:line \d+|async Promise\.\w+ \(index \d+\))"
-    r"(?: \{)?[ \t]*"
-)
-#: Below a frame with a place some have none.
-_NO_PLACE = (
-    r"[ \t]*at (?:[^\s()]+\([^()\n]*\)"
-    r"|[^()\n]+ \((?:<anonymous>|native|index \d+|eval at .*)\))[ \t]*"
-)
-_STACKS = re.compile(
-    r"^(?:"
-    rf"{_FRAME}(?:\n(?:{_FRAME}|{_NO_PLACE})$)*"  # JavaScript, Java and .NET
-    r"|[ \t]*❯ (?=.*[/\\.]).+:\d+:\d+[ \t]*"  # Vitest
-    # Go: the call, and its place below it
-    r"|goroutine \d+ \[.*\]:(?:\n\S.*\n\t\S.*:\d+(?: \+0x[0-9a-f]+)?$)+"
-    # Rust: a number and the call, and its place below it
-    r"|stack backtrace:\n +0: .*\n +at \S.*:\d+$(?:\n +(?:\d+: |at ).*)*"
-    r"|note: (?:run with `RUST_BACKTRACE=1` environment variable to display a"
-    r"|Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose)"
-    r" backtrace\.?"
-    # Python, which writes the exception below its stack
-    r"|Traceback \(most recent call last\):(?:\n  File \".*\", line \d+.*"
-    r"(?:\n(?:    |  \[Previous line ).*)*)+"
-    r")$\n?",
-    re.MULTILINE,
-)
-#: PHPUnit and RSpec end with the places alone.
-_PLACE = re.compile(r"[ \t]*(?:\.?/|[A-Za-z]:[\\/])\S*:\d+(?::in .*)?")
-_EXCERPT = re.compile(
-    r"(?:^[ \t]*(?:>[ \t]*)?(?:\d+[ \t]*)?\|.*(?:\n|\Z))+", re.MULTILINE
-)
-#: The failing line has a mark, and the line below it points at the column.
-_MARKED = re.compile(r"^[ \t]*>[ \t]*\d+[ \t]*\|.*\n[ \t]*\|[ \t]*\^", re.MULTILINE)
-_TITLE = re.compile(r"\s*(?:● .*|(?:\[[^\n]*\] › )?\S+:\d+:\d+ › [^\n]*─{3,}[ \t]*)\n")
-#: What Playwright writes below the errors of an attempt: files, and the next attempt.
-_REST = re.compile(
-    r"^[ \t]*(?:Error Context: \S+\.md|(?:Retry|attachment) #\d+.*─{3,})[ \t]*$",
-    re.MULTILINE,
-)
-_BLANK = re.compile(r"\A(?:[ \t]*\n)+")
 #: The class of an error, which only the longer form has.
 _KIND = re.compile(r"\A[\w.$\\]+(?: \[\w+\])?: ")
 #: What differs in the message of one failure from run to run: the number of a thread
@@ -76,7 +27,9 @@ _VARYING = re.compile(
     r"|(?i:\bpid[ =:#]{1,2}\d+\b)"
 )
 #: How Python prints an object or a function: with its address in memory.
-_ADDRESS = re.compile(r"((?: object|<function \S{1,200}) at )0x[0-9a-fA-F]+(?=>)")
+_ADDRESS = re.compile(
+    r"(<(?:[\w.<>]{1,200} object|function [\w.<>]{1,200}) at )0x[0-9a-fA-F]+(?=>)"
+)
 _CHAINED = (
     r"During handling of the above exception, another exception occurred:"
     r"|The above exception was the direct cause of the following exception:"
@@ -84,7 +37,7 @@ _CHAINED = (
 _PYTEST = re.compile(rf"^(?:E(?:   (.*))?|({_CHAINED}))$", re.MULTILINE)
 #: pytest keeps about 500 characters of a message in the attribute, and says so.
 _SHORTENED = re.compile(
-    r"(?:\n\[\+\d+ more lines?|\.\.\.\n\[truncated); full report in element text\]\s*\Z"
+    r"\n\[(?:\+\d+ more lines?|truncated); full report in element text\]\s*\Z"
 )
 _STAGE = re.compile(r'failed on (?:setup|teardown) with "')
 _GO_PLACE = re.compile(r"^\s+[^\s:]+\.go:\d+: ")
@@ -92,46 +45,27 @@ _GO_PLACE = re.compile(r"^\s+[^\s:]+\.go:\d+: ")
 
 def as_given(text: str) -> str:
     """Return a message that a tool gives in a field of its own, without colours."""
-    text = bats_said(text) or plain(text).replace("\r\n", "\n")
-    return _BLANK.sub("", text.rstrip())
+    return edged(plain(text).replace("\r\n", "\n"))
 
 
-def without_stack(text: str) -> str:
-    """Return the message in a text that can hold a stack too.
-
-    A text that is nothing but a stack gives its first line. BATS prints what a command
-    said, which can look like anything, so of it every line stays.
-    """
-    if bats_said(text) is not None:
-        return as_given(text)
-    text = plain(text).replace("\r\n", "\n")
-    title = _TITLE.match(text)
-    kept = text[title.end() :] if title else text
-    if rest := _REST.search(kept):
-        kept = kept[: rest.start()]
-    kept = _STACKS.sub("", kept)
-    kept = _EXCERPT.sub(_unless_marked, kept)
-    return _BLANK.sub("", _without_places(kept.rstrip())) or first_words(text)
-
-
-def fuller(message: str, text: str) -> str:
+def fuller(message: str, text: str, forms: Forms) -> str:
     """Return the short form of a failure, or the full one where that says more.
 
     Args:
         message: The attribute ``message``.
         text: The text of the element.
+        forms: Those of the tool that wrote the file.
 
     Returns:
         The text without the stack when it begins with all words of the message and has
-        more lines above the stack, else the message.
+        more lines, above the stack or below it, else the message.
     """
-    short, long = as_given(message), without_stack(text)
-    stack = _STACKS.search(plain(text))
-    above = without_stack(plain(text)[: stack.start()]) if stack else long
-    if _lines(above) > _lines(short):
-        start = " ".join(short.split())
+    short = as_given(message)
+    if not forms.field:
+        long, start = without_stack(text, forms), " ".join(short.split())
         for one in (_KIND.sub("", long.lstrip()), long):
-            if f"{' '.join(one.split())} ".startswith((f"{start} ", f"{start}: ")):
+            said = f"{' '.join(one.split())} "
+            if said.startswith((f"{start} ", f"{start}: ")) and _more(long, short):
                 return long
     return _with_breaks(short, plain(text))
 
@@ -151,13 +85,15 @@ def unshortened(message: str, text: str) -> tuple[str, bool]:
         return message, False
     stage = _STAGE.match(message)
     start = _solid(message[stage.end() if stage else 0 : mark.start()])
-    full = pytest_said(text) or without_stack(text)
+    full = pytest_said(text) or without_stack(text, PYTHON)
     errors = re.split(rf"^(?:{_CHAINED})$", full, flags=re.MULTILINE)
-    for error in reversed(errors):
-        if _solid(error).startswith(start):
-            # pytest indents an error as deep as the line that raised it.
-            error = dedent(error.strip("\n"))
-            return (f'{stage.group()}{error}"' if stage else error), False
+    # Where pytest cut the first line it added three dots.
+    for begin in dict.fromkeys((start, start.removesuffix("..."))):
+        for error in reversed(errors):
+            if _solid(error).startswith(begin):
+                # pytest indents an error as deep as the line that raised it.
+                error = dedent(error.strip("\n"))
+                return (f'{stage.group()}{error}"' if stage else error), False
     return message, True
 
 
@@ -202,24 +138,12 @@ def _with_breaks(message: str, text: str) -> str:
     return kept if "\n" in kept else message
 
 
-def _without_places(text: str) -> str:
-    """Return a text without the places it ends with; one alone is a message."""
-    lines = text.split("\n")
-    while len(lines) > 1 and (not lines[-1].strip() or _PLACE.fullmatch(lines[-1])):
-        lines.pop()
-    return "\n".join(lines)
-
-
 def _solid(text: str) -> str:
     """Return a text without white space."""
     return "".join(text.split())
 
 
-def _lines(text: str) -> int:
-    """Return how many lines say something."""
-    return sum(1 for line in text.splitlines() if line.strip())
-
-
-def _unless_marked(found: re.Match[str]) -> str:
-    """Return a table as it is, and nothing for an excerpt of the source."""
-    return "" if _MARKED.search(found.group()) else found.group()
+def _more(long: str, short: str) -> bool:
+    """Tell whether a text has more lines that say something than another one."""
+    one, other = (sum(map(bool, map(str.strip, t.splitlines()))) for t in (long, short))
+    return one > other

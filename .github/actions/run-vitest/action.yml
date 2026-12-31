@@ -178,10 +178,13 @@ runs:
         TESTS_FORMAT: jest-json
         TESTS_FILES: ${{ inputs.working-directory }}/vitest-results.json
         STEPS: tests | Run vitest | ${{ steps.run.outcome }}
-        # The HTML report is for people; it has no figures to read.
-        COVERAGE: ${{ inputs.coverage == 'true' && inputs.coverage-format != 'html' }}
+        COVERAGE: ${{ inputs.coverage == 'true' }}
+        # The HTML report is for people; the figures are in the summary that every run
+        # with coverage asks for.
         COVERAGE_FILES: >-
-          ${{ steps.run.outputs.coverage-file != ''
+          ${{ inputs.coverage == 'true' && inputs.coverage-format == 'html'
+          && format('{0}/coverage/coverage-summary.json', inputs.working-directory)
+          || steps.run.outputs.coverage-file != ''
           && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}
       run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
 

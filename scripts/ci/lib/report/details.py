@@ -10,6 +10,7 @@ from .declare import MAX_LISTED, bounded
 from .given import Given, Misuse
 from .model import Record
 from .readers.messages import in_one_line
+from .show_tests import place_of, short_name
 from .tested import NAMED, Test
 
 WITHHELD = (
@@ -48,8 +49,7 @@ def reduced(given: Given, whole: Record) -> Record:
         if (one := getattr(whole.tests, name)) is not None:
             most = KEPT[level].get(name, 0)
             tests = one.tests[:most]
-            if name in TABLES:
-                tests = tuple(map(_as_shown, tests))
+            tests = tuple(_as_shown(test, name in TABLES) for test in tests)
             lists[name] = replace(one, tests=tests, omitted=one.number - len(tests))
     tests, gone = whole.tests, any(one.number for one in lists.values())
     if gone and level == "none":
@@ -59,10 +59,27 @@ def reduced(given: Given, whole: Record) -> Record:
     return replace(whole, tests=replace(tests, **lists), artifacts=sent)
 
 
-def _as_shown(test: Test) -> Test:
-    """Return a test with the one line of its message that a table shows."""
-    line = in_one_line(test.message or "")
-    if line == (test.message or ""):
-        return test
-    cut = dict.fromkeys((*test.cut, "message"))
-    return replace(test, message=line or None, cut=tuple(cut))
+def _as_shown(test: Any, table: bool) -> Any:
+    """Return a test or an error with the fields a comment can show for its list.
+
+    A table has one line of the message, and either the id or place and name. The id
+    may hold the suite, so where the name is shown the id is made of the other two.
+    """
+    seen: dict[str, Any] = {}
+    if isinstance(test, Test):
+        seen = {"suite": None, "variant": None}
+        if table and (name := short_name(test)):
+            seen["id"] = bounded(f"{place_of(test)} › {name}")[0]
+        elif table:
+            seen["name"] = None
+    cut = set(test.cut)
+    if table and test.message:
+        seen["message"] = in_one_line(test.message)
+        cut |= {"message"} if seen["message"] != test.message else set()
+    left = {name for name in cut | set(test.hidden) if seen.get(name, name)}
+    return replace(
+        test,
+        **seen,
+        cut=tuple(sorted(cut & left)),
+        hidden=tuple(name for name in test.hidden if name in left),
+    )

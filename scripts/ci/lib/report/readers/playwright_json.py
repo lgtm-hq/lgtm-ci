@@ -21,8 +21,9 @@ from decimal import Decimal
 from typing import Any
 
 from ..declare import SHORT, Clock
+from .forms import PLAYWRIGHT, without_stack
 from .gather import About, Found, Outcome, tool
-from .messages import without_stack
+from .messages import as_given
 from .places import spot
 from .values import (
     Unreadable,
@@ -190,9 +191,15 @@ def _line(
 
 
 def _message(result: dict[str, Any]) -> str:
-    """Return the first error of an attempt."""
-    errors = objects(result, "errors") or [may(result, "error", dict) or {}]
-    return without_stack(_said(errors[0]))
+    """Return the first error of an attempt.
+
+    ``error`` has the message alone; in ``errors`` excerpt and place follow it.
+    """
+    alone = _said(may(result, "error", dict) or {})
+    first = _said(next(iter(objects(result, "errors")), {}))
+    if alone and (not first or first.startswith(alone)):
+        return as_given(alone)
+    return without_stack(first, PLAYWRIGHT)
 
 
 def _said(error: dict[str, Any]) -> str:
@@ -223,5 +230,5 @@ def _errors(found: Found, errors: list[dict[str, Any]], places: _Places) -> None
             id=places.shown(file) if file else first,
             file=places.path(file) if file else None,
             line=may(location, "line", int),
-            message=without_stack(text),
+            message=as_given(text),
         )

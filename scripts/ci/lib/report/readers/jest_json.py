@@ -22,8 +22,8 @@ from decimal import Decimal
 from typing import Any
 
 from ..declare import Clock
+from .forms import JAVASCRIPT, JEST, without_stack
 from .gather import Found, Outcome
-from .messages import without_stack
 from .values import (
     Unreadable,
     agree,
@@ -141,7 +141,7 @@ def _file(
             id=inside(path, root),
             file=inside(path, root),
             line=_line(message, *_endings(path, names)),
-            message=without_stack(message),
+            message=without_stack(message, JEST),
         )
     return seen
 
@@ -179,7 +179,7 @@ def _test(found: Found, test: dict[str, Any], path: str, root: str | None) -> No
         name=may(test, "title", str),
         file=inside(path, root),
         line=lines[0] if lines else may(location, "line", int),
-        message=without_stack(texts[0]) if texts else None,
+        message=without_stack(texts[0], JAVASCRIPT) if texts else None,
         reason=reason,
         attempts=runs if kind in (Outcome.FLAKY, Outcome.FAILED) else None,
     )

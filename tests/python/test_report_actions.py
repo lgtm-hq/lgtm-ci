@@ -265,6 +265,56 @@ def test_an_action_that_runs_tests(scene: Scene, action: str, case: str) -> None
     assert_that(silent.page).is_empty()
 
 
+#: Action, tool, format, and the output ``coverage-file`` of a run that wrote one.
+COVERED = [
+    ("run-pytest", "python", "json", "coverage.json"),
+    ("run-vitest", "node", "json", "coverage/coverage-summary.json"),
+    ("run-vitest", "node", "html", "coverage/index.html"),
+    ("run-tests", "python", "json", "coverage.json"),
+    ("run-tests", "node", "json", "coverage/coverage-summary.json"),
+    ("run-tests", "node", "html", "coverage/index.html"),
+    ("run-tests", "node", "xml", ""),
+]
+
+
+def _covered(language: str, file: str) -> Stand:
+    """Return a green run of the tests that told of a coverage file, or left none."""
+    own = scenes.LANGUAGES[language]
+    done = scenes.ran(own, "passed")
+    (report_file,) = [name for name in own.files.values() if "cov" in name]
+
+    def lay(workspace: Path) -> None:
+        """Leave the files of the run, with its coverage or without."""
+        if done.does:
+            done.does(workspace)
+        if file == "none":
+            (workspace / report_file).unlink()
+
+    told = "" if file == "none" else file
+    outputs = {"exit-code": "0", "runner": own.tool, "coverage-file": told}
+    return Stand(outputs=outputs, does=lay)
+
+
+@pytest.mark.parametrize("wrote", [True, False], ids=["a file", "no file"])
+@pytest.mark.parametrize("run", COVERED, ids="-".join)
+def test_coverage_that_was_asked_for_is_there_or_the_run_is_red(
+    scene: Scene, run: tuple[str, str, str, str], wrote: bool
+) -> None:
+    """Green tests and exit code 0 do not hide that the coverage is missing."""
+    action, language, form, file = run
+    step, _, inputs = RUNS[action]
+    stand = {step: _covered(language, file if wrote else "none")}
+    given = {**inputs, "coverage_format": form}
+    asked = scene.action(action, stand, **given, coverage="true")
+    assert_that(asked.outputs["passed"]).is_equal_to(str(wrote).lower())
+    assert_that(asked.result).is_equal_to("success" if wrote else "failure")
+    assert_that("no coverage report" in asked.page).is_equal_to(not wrote)
+    # Nobody asked, so neither a missing file nor one that lies there counts.
+    silent = scene.action(action, stand, **given)
+    assert_that(silent.outputs["passed"]).is_equal_to("true")
+    assert_that(silent.page.lower()).does_not_contain("coverage")
+
+
 REPORTS = base.FIXTURES / "playwright/reports"
 #: The reporter, its file, and passed, failed, skipped, expected failures and all.
 REPORTERS = {

@@ -16,7 +16,7 @@ import report_samples as samples
 from assertpy import assert_that
 from report import declare, details, merge, render, tested, view
 from report.given import Given
-from report.readers import messages
+from report.readers import forms, messages
 
 EXPECT = "expect(received).toBe(expected)"
 VALUES = "\n\nExpected: 5\nReceived: 4"
@@ -103,70 +103,6 @@ def test_a_file_that_did_not_load_says_why() -> None:
     assert_that(jest.message).does_not_contain("createRequireEsmError")
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "at least 3 (of 5) were expected",
-        "  at 5 o'clock\n  at noon (local time)",
-        "wrong table:\n | a | b |\n | 1 | 2 |",
-        "list:\n  1 | one\n  2 | two",
-        "see /etc/hosts:3\nand go on",
-        "● is a bullet, not a title",
-        "Traceback (most recent call last): was not expected",
-        "Traceback (most recent call last):\n  a line of the log\nend",
-        "the shop is closed\nat 09:00\nexpected: open",
-        "at 09:00:15\nexpected: open",
-        "at 12/31/2026 09:00:00\nexpected: open",
-        "closed at\n  at noon (09:00:15)\nexpected: open",
-        "❯ 09:00:15\nexpected: open",
-        "calls:\n  at most(3)\nexpected: 4",
-        "goroutine 7 [running]:\nwas not expected",
-        "stack backtrace:\nwas not expected",
-        "note: run with `RUST_BACKTRACE=1` or without",
-        "   > 1 | one\n     2 | two\nexpected: 3",
-        "Error Context: none\nRetry #1 was not expected",
-    ],
-)
-def test_a_text_that_only_looks_like_a_stack_stays(text: str) -> None:
-    """Nothing of a message may be lost for a likeness."""
-    assert_that(messages.without_stack(text)).is_equal_to(text)
-
-
-JS = "    at f (/a.js:1:2)\n    at new Promise (<anonymous>)\n    at /b.js:3:4\n"
-GO = "goroutine 7 [running]:\nmain.f(0x1)\n\t/a.go:3 +0x1d\nmain.main()\n\t/a.go:9\n"
-RUST_STACK = (
-    "stack backtrace:\n   0: begin_panic\n             at /rustc/std.rs:5:1\n"
-    "   1: calc::f\n             at ./src/lib.rs:3:5\n"
-    "note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose "
-    "backtrace.\n"
-)
-PYTHON = (
-    'Traceback (most recent call last):\n  File "/a.py", line 3, in f\n    g()\n'
-    '    ~^^\n  File "/a.py", line 5, in g\n    raise E\n'
-)
-
-
-@pytest.mark.parametrize(
-    "stack",
-    [
-        JS,
-        "\tat a.B.c(B.java:3)\n\tat java.base/d.E.f(Unknown Source)\n",
-        "   at A.B(Int32 c) in /src/B.cs:line 3\n   at System.C.D(Object e)\n",
-        " ❯ f /a.test.js:1:2\n ❯ b.js:3:4\n",
-        GO,
-        RUST_STACK,
-        PYTHON,
-        "    5 | f();\n  > 6 |   g();\n      |   ^\n    7 | h();\n",
-    ],
-)
-def test_the_stack_goes_and_what_follows_it_stays(stack: str) -> None:
-    """The error that caused this one, or a value, can stand below the stack."""
-    text = f"boom\n{stack}Caused by: bang\n{stack}at 09:00"
-    assert_that(messages.without_stack(text)).is_equal_to(
-        "boom\nCaused by: bang\nat 09:00"
-    )
-
-
 @pytest.mark.parametrize("name", ["junit.xml", "pytest-report.json"])
 def test_the_border_between_two_errors_stays(name: str) -> None:
     """Without it the message reads as if both were one error."""
@@ -223,7 +159,7 @@ def test_a_shortened_message_without_its_rest_is_marked() -> None:
 )
 def test_one_field_is_taken_and_never_both(message: str, text: str, kept: str) -> None:
     """The long form counts only when it begins with the short one and says more."""
-    assert_that(messages.fuller(message, text)).is_equal_to(kept)
+    assert_that(messages.fuller(message, text, forms.JAVASCRIPT)).is_equal_to(kept)
 
 
 @pytest.mark.parametrize(
@@ -265,6 +201,8 @@ def failing(name: str, message: str) -> Any:
         ("  left: 0x00\n right: 0x01", "  left: 0xFF\n right: 0x01", False),
         ("a fault at 0x00", "a fault at 0xFF", False),
         ("<register at 0x00>", "<register at 0xFF>", False),
+        ("bad object at 0x00>limit", "bad object at 0xFF>limit", False),
+        ("a < b, object at 0x00>", "a < b, object at 0xFF>", False),
         ("expected thread 1", "expected thread 2", False),
         ("expected 7 pieces", "expected 8 pieces", False),
         ("port 41 is used", "port 42 is used", False),
@@ -298,7 +236,10 @@ def test_only_what_varies_by_itself_is_left_out(
 def test_a_huge_text_does_not_stop_a_reader(piece: str) -> None:
     """The text comes from the tested project; each pattern looks at it once."""
     text = f"boom\n{piece * 200_000}x"
-    assert_that(messages.fuller("boom", text)).starts_with("boom")
+    for tool in (forms.PLAYWRIGHT, forms.VITEST, forms.JEST, forms.JAVA, forms.DOTNET):
+        assert_that(messages.fuller("boom", text, tool)).starts_with("boom")
+    for tool in (forms.GO, forms.RUST, forms.PYTHON, forms.PLACES, forms.UNKNOWN):
+        assert_that(messages.fuller("boom", text, tool)).starts_with("boom")
     mark = "\n[+1 more line; full report in element text]"
     assert_that(messages.unshortened(f"{text}{mark}", text)[0]).is_not_empty()
     assert_that(messages.compared(text)).starts_with("boom")
@@ -341,3 +282,49 @@ def test_a_reduced_record_has_the_line_a_table_shows(kind: str) -> None:
     assert_that(kept.cut).is_equal_to(("message",))
     shown = [render.render(view.line_up([one])) for one in (whole, sent)]
     assert_that(shown[1]).is_equal_to(shown[0])
+
+
+def test_a_reduced_record_has_no_field_that_no_comment_shows() -> None:
+    """Neither the suite nor the project is shown; the id holds the suite."""
+    test = tested.Test(
+        id="a.spec.js:3:1 › the secret suite › opens",
+        name="opens",
+        suite="the secret suite",
+        variant="the secret project",
+        file="a.spec.js",
+        line=4,
+        message="Error: boom",
+        attempts=2,
+        cut=("suite",),
+        hidden=("suite", "file"),
+    )
+    named = tested.Named(tests=(test,), omitted=0)
+    failing_too = sample.counted(2, 1, flaky=1)
+    whole = sample.record(replace(failing_too, flaky=named, failed=named))
+    sent = details.reduced(Given({"DETAILS": "comment"}), whole)
+    (retried,), (failed,) = sent.tests.flaky.tests, sent.tests.failed.tests
+    assert_that(retried).is_equal_to(
+        replace(
+            test,
+            id="a.spec.js:4 › opens",
+            suite=None,
+            variant=None,
+            cut=(),
+            hidden=("file",),
+        )
+    )
+    assert_that(failed.id).is_equal_to(test.id)  # below the name, ready to paste
+    assert_that([failed.suite, failed.variant]).is_equal_to([None, None])
+    page = render.render(view.line_up([sent]))
+    assert_that(page).contains("| **opens** |", "<b>1. opens</b>", "`Error: boom`")
+    assert_that(page).does_not_contain("the secret project")
+
+
+def test_a_table_that_shows_the_id_keeps_it() -> None:
+    """Without a place the name alone would not say which test it is."""
+    test = tested.Test(id="suite › opens", name="opens", suite="suite", attempts=2)
+    named = tested.Named(tests=(test,), omitted=0)
+    whole = sample.record(replace(sample.counted(1, flaky=1), flaky=named))
+    sent = details.reduced(Given({"DETAILS": "comment"}), whole)
+    (kept,) = sent.tests.flaky.tests
+    assert_that(kept).is_equal_to(replace(test, name=None, suite=None))

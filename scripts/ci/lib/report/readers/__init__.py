@@ -51,7 +51,8 @@ def read(
 
     Args:
         form: The format of all the files.
-        tool: The producer, when its TAP dialect matters.
+        tool: The producer: for the TAP of BATS, and for a JUnit file that does not
+            say which tool wrote it.
         files: Name and content of each, such as one JUnit file per class.
         root: The job's workspace. Paths below it become relative to it.
         exit_code: The exit code of the tool. Without it, two test cases with one
@@ -68,6 +69,8 @@ def read(
     reader = READERS[form]
     if form is Format.TAP and tool and tool.name.casefold() == "bats":
         reader = partial(tap.read, bats=tool)
+    if form is Format.JUNIT and tool:
+        reader = partial(junit.read, tool_name=tool.name)
     found = []
     for name, raw in files:
         try:
