@@ -36,29 +36,22 @@ merged_output_name() {
 	esac
 }
 
-# Render coverage.py data (COVERAGE_FILE, or the default .coverage) straight
-# to the requested OUTPUT_FORMAT when the CLI can produce it, so a request
-# for lcov or cobertura does not detour through JSON. Sets MERGED_FORMAT.
-# Usage: render_coverage_py_data <output-path>
+# Join coverage.py data files and render them straight to the requested
+# OUTPUT_FORMAT when the CLI can produce it, so a request for lcov or
+# cobertura does not detour through JSON. Sets MERGED_FORMAT.
+# Usage: render_coverage_py_data <output-path> <data-file>...
 render_coverage_py_data() {
-	local out="$1" render_format="${OUTPUT_FORMAT:-}"
+	local out="$1" render_format="${OUTPUT_FORMAT:-}" form
+	shift
 	if [[ -z "$render_format" ]]; then
 		[[ "$INPUT_FORMAT" == "cobertura" ]] && render_format="cobertura" || render_format="json"
 	fi
 	case "$render_format" in
-	lcov)
-		coverage lcov -o "$out"
-		MERGED_FORMAT="lcov"
-		;;
-	cobertura)
-		coverage xml -o "$out"
-		MERGED_FORMAT="cobertura"
-		;;
-	*)
-		coverage json -o "$out"
-		MERGED_FORMAT="json"
-		;;
+	lcov) form=lcov MERGED_FORMAT=lcov ;;
+	cobertura) form=xml MERGED_FORMAT=cobertura ;;
+	*) form=json MERGED_FORMAT=json ;;
 	esac
+	python3 -I "$SCRIPT_DIR/../lib/testing/coverage_py_data.py" "$form" "$out" "$@"
 }
 
 # Fail by name when no converter exists for src -> dst
@@ -341,15 +334,15 @@ merge)
 			fi
 		done
 
-		if [[ ${#existing_files[@]} -eq 1 ]] && is_coverage_py_data_file "${existing_files[0]}"; then
-			# A lone .coverage data file is SQLite; render it to a report so the
-			# output is never binary data under a .json name (#1078)
+		if [[ "$all_binary" == "true" ]]; then
+			# A data file is SQLite; render it to a report so the output is
+			# never binary data under a .json name (#1078)
 			if ! command -v coverage &>/dev/null; then
-				log_error "Cannot read coverage.py data file without the coverage CLI: ${existing_files[0]}"
+				log_error "Cannot read coverage.py data file without the coverage CLI: ${existing_files[*]}"
 				log_error "Install coverage, or produce a JSON/XML report in the test job instead"
 				exit 1
 			fi
-			COVERAGE_FILE="${existing_files[0]}" render_coverage_py_data "$temp_merged"
+			render_coverage_py_data "$temp_merged" "${existing_files[@]}"
 		elif [[ ${#existing_files[@]} -eq 1 ]]; then
 			cp "${existing_files[0]}" "$temp_merged"
 			# Detect actual format of the copied report; only report formats
@@ -365,13 +358,6 @@ merge)
 				exit 1
 				;;
 			esac
-		elif [[ "$all_binary" == "true" ]] && command -v coverage &>/dev/null; then
-			# Only use coverage combine for actual .coverage binary files
-			# Use --keep to preserve original files for debugging/re-runs
-			coverage combine --keep "${existing_files[@]}"
-			# Combined data lands in the default .coverage; render it the same
-			# way a lone data file is rendered
-			render_coverage_py_data "$temp_merged"
 		else
 			# Files are XML/JSON reports, not binary - can't use coverage combine
 			log_error "Cannot merge ${#existing_files[@]} coverage-py/cobertura files"

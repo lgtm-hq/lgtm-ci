@@ -159,6 +159,7 @@ then and says so; the exit code still decides.
   results are not whole. `result`: the headline of the report.
 - `duration-ms`: how long the tests took, added over all jobs.
 - `results-json`, from `write` alone: the path of the record, as the workflow gave it.
+- `reason`, from `write` alone: why the tests or the coverage have no usable result, or empty.
 - `history-summary` and `comment-file`, from `report` alone: for the poster.
 
 ## Paths

@@ -24,6 +24,10 @@ Aggregate coverage from multiple sources and formats.
 content; merges coverage across Python and JavaScript projects. Every entry of
 `coverage-files` must find a file: the others alone would be a part (#2123).
 
+Data files of coverage.py (`.coverage`, `.coverage.*`) need the `coverage` command in the job. Only
+the files you name count, and they stay as they are: the action works on copies, whatever lies
+beside them and whatever `data_file` or `parallel` say in the project's configuration.
+
 Format integrity (#1078): a detected format is checked against the file's
 content before merging, so a mislabeled file fails by name rather than
 yielding an empty report. With `output-format` empty the merged file keeps
