@@ -13,6 +13,7 @@ from .joint import (
     attempts_of,
     few,
     jobs_of,
+    name_of,
     places_of,
     same_everywhere,
     source,
@@ -38,7 +39,7 @@ from .markup import (
     unchanged,
 )
 from .model import Record
-from .names import NAME_LIMIT, place_of, short_name
+from .names import NAME_LIMIT, place_of
 from .readers.messages import in_one_line
 from .table import STRENGTH, Box
 from .tested import Entry as Named
@@ -322,9 +323,7 @@ def _table(
     names, places = [0], [0]
     for item in found:
         test, place = item.test, places_of(view, item)
-        # Two suites can give one id with other names; only the id is equal then.
-        same = {short_name(one) for one in (item.each or (test,))}
-        short = same.pop() if len(same) == 1 else ""
+        short = name_of(item)
         row = {"test": bold(text(short)) if short else cell_code(test.id)}
         names.append(len(short or test.id))
         places.append(max(len(place_of(one)) for one in (item.each or (test,))))

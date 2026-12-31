@@ -13,7 +13,7 @@ from typing import TypeVar
 
 from . import merge
 from .markup import NOTHING, Safe, cell_code, joined, text
-from .names import NAME_LIMIT, place_of
+from .names import NAME_LIMIT, place_of, short_name
 from .tested import Entry as Named
 from .tested import Test
 from .view import Listed, View
@@ -66,6 +66,15 @@ def same_everywhere(view: View, listed: Listed) -> bool:
 def all_of(view: View) -> str:
     """Say that something is so in every job."""
     return f"{'in' if view.kind == 'job' else 'on'} every {view.kind}"
+
+
+def name_of(item: merge.Joined) -> str:
+    """Return the short name of a test, or nothing when only its id may be shown.
+
+    Two suites can give one id with other names; only the id is equal then.
+    """
+    names = {short_name(test) for test in (item.each or (item.test,))}
+    return names.pop() if len(names) == 1 else ""
 
 
 def places_of(view: View, item: merge.Joined) -> Safe:
