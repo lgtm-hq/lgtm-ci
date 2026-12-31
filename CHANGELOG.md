@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.135.1] - 2026-12-31
+
+### Fixed
+
+- **deps**: update ghcr.io/lgtm-hq/py-lintro:latest docker digest to 403da43 (#2194)
+  (6211f08)
+- **reports**: accept green runs of pytest-results and of Vitest with type tests (#2205)
+  (b5d91f6)
+
 ## [0.135.0] - 2026-12-31
 
 ### Added
@@ -4489,7 +4498,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.1...HEAD
+[0.135.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.0...v0.135.1
 [0.135.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...v0.135.0
 [0.134.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.133.0...v0.134.0
 [0.133.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...v0.133.0
