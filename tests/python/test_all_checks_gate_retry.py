@@ -635,6 +635,112 @@ def matrix(attempt: int, first_id: int, *conclusions: str) -> list[dict[str, Any
     return [job(leg_id, "Matrix", attempt, outcome) for leg_id, outcome in legs]
 
 
+def verdicts(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """Return what the gate says about each check of the matrix, passed ones first."""
+    start = "  - check Matrix: "
+    lines = result.stdout.splitlines()
+    return [line.removeprefix(start) for line in lines if line.startswith(start)]
+
+
+def test_recorded_rerun_of_one_of_five_jobs_with_one_name(
+    tmp_path: Path,
+    responses: dict[str, Any],
+) -> None:
+    """GitHub's own list: attempt 2 has all five jobs, four of them copied (#2182)."""
+    rows = json.loads((CAPTURED / "shared-name-rerun.json").read_text("utf-8"))
+    first, second = ([j for j in rows if j["run_attempt"] == n] for n in (1, 2))
+    copied = {(j["runner_id"], j["started_at"]) for j in first} & {
+        (j["runner_id"], j["started_at"]) for j in second
+    }
+    assert_that([len(first), len(second), len(copied)]).is_equal_to([5, 5, 4])
+    assert_that([j["conclusion"] for j in first]).contains("failure")
+    responses["jobs"] = [
+        job(j["id"], "Matrix", j["run_attempt"], j["conclusion"]) for j in rows
+    ]
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).described_as(result.stdout + result.stderr).is_zero()
+    assert_that(verdicts(result)).is_equal_to(["success"] * 5)
+    # The same list, had the job failed again: five jobs, and one of them is red.
+    responses["jobs"][-1]["conclusion"] = "failure"
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).is_not_zero()
+    assert_that(verdicts(result)).is_equal_to(["success"] * 4 + ["failure"])
+
+
+@pytest.mark.parametrize("carried", [True, False], ids=["listed again", "left out"])
+def test_one_of_two_failed_jobs_run_again_is_still_red(
+    tmp_path: Path,
+    responses: dict[str, Any],
+    carried: bool,
+) -> None:
+    """The other failure counts, also if GitHub did not list it in attempt 2."""
+    second = ["success", "success", *(["failure"] if carried else [])]
+    old = matrix(1, 11, "failure", "failure", "success")
+    responses["jobs"] = old + matrix(2, 21, *second)
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).is_not_zero()
+    why = "failure (attempt 1; attempt 2 ran fewer jobs of this name)"
+    wanted = ["failure"] if carried else [why, why]
+    assert_that(verdicts(result)).is_equal_to(["success", "success", *wanted])
+
+
+@pytest.mark.parametrize("last", ["success", "failure"])
+def test_a_job_run_again_twice_has_its_third_result(
+    tmp_path: Path,
+    responses: dict[str, Any],
+    last: str,
+) -> None:
+    """Neither of the two older failures counts."""
+    responses["run"]["run_attempt"] = 3
+    first = matrix(1, 11, "failure", "success", "success")
+    second = matrix(2, 21, "success", "success", "failure")
+    responses["jobs"] = first + second + matrix(3, 31, "success", last, "success")
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).is_equal_to(int(last == "failure"))
+    assert_that(sorted(verdicts(result))).is_equal_to(sorted(["success"] * 2 + [last]))
+
+
+@pytest.mark.parametrize("other", ["success", "failure"])
+def test_two_runs_with_the_same_names_are_judged_apart(
+    tmp_path: Path,
+    responses: dict[str, Any],
+    other: str,
+) -> None:
+    """A re-run in one workflow run says nothing about the jobs of another."""
+    responses["jobs"] = matrix(1, 11, "failure", "success") + matrix(
+        2, 21, "success", "success"
+    )
+    beside = [
+        job(31, "Matrix", 1, "success") | {"run_id": 2, "suite": 60},
+        job(32, "Matrix", 1, other) | {"run_id": 2, "suite": 60},
+    ]
+    responses["checks"] = responses["jobs"] + beside
+    second = {"id": 2, "run_attempt": 1, "check_suite_id": 60}
+    responses["runs"] = [responses["run"], responses["run"] | second]
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).is_equal_to(int(other == "failure"))
+    assert_that(verdicts(result)).is_equal_to(["success"] * 3 + [other])
+
+
+@pytest.mark.parametrize("run_done", [False, True], ids=["run open", "run completed"])
+def test_a_job_still_running_in_the_latest_attempt_is_waited_for(
+    tmp_path: Path,
+    responses: dict[str, Any],
+    run_done: bool,
+) -> None:
+    """Neither its older result nor the finished jobs beside it give a verdict."""
+    if not run_done:
+        responses["run"].update(status="in_progress", conclusion=None)
+    second = matrix(2, 21, "success", "success")
+    second[0].update(status="in_progress", conclusion=None)
+    responses["jobs"] = matrix(1, 11, "failure", "success") + second
+    responses["env"] = {"TIMEOUT_SECONDS": "0"}
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).is_not_zero()
+    assert_that(result.stdout).contains("Timed out", "Still pending")
+    assert_that(result.stdout).does_not_contain("Matrix: failure")
+
+
 def test_full_rerun_retires_cancelled_matrix_legs(
     tmp_path: Path,
     responses: dict[str, Any],
@@ -668,17 +774,17 @@ def test_failed_only_rerun_keeps_cancelled_matrix_leg(
     "conclusion",
     ["failure", "timed_out", "action_required", "startup_failure", "stale"],
 )
-def test_full_rerun_keeps_older_matrix_failure(
+def test_full_rerun_retires_every_older_result(
     tmp_path: Path,
     responses: dict[str, Any],
     conclusion: str,
 ) -> None:
-    """Only cancelled legs retire; a genuine older failure stays gated."""
+    """The latest attempt has all four legs again, so no older one counts (#2182)."""
     old = matrix(1, 11, conclusion, "cancelled", "cancelled", "cancelled")
     responses["jobs"] = old + matrix(2, 21, *["success"] * 4)
     result = gate(tmp_path=tmp_path, responses=responses)
-    assert_that(result.returncode).is_not_zero()
-    assert_that(result.stdout).contains(f"check Matrix: {conclusion}")
+    assert_that(result.returncode).described_as(result.stdout + result.stderr).is_zero()
+    assert_that(verdicts(result)).is_equal_to(["success"] * 4)
 
 
 def test_rerun_with_fewer_legs_keeps_cancelled_matrix_legs(
@@ -693,23 +799,35 @@ def test_rerun_with_fewer_legs_keeps_cancelled_matrix_legs(
     assert_that(result.stdout).contains("check Matrix: cancelled")
 
 
-@pytest.mark.parametrize(
-    "conclusion",
-    ["failure", "cancelled", "timed_out", "skipped", "neutral"],
-)
-def test_unsuccessful_full_rerun_keeps_cancelled_matrix_legs(
+@pytest.mark.parametrize("conclusion", ["skipped", "neutral"])
+def test_a_leg_that_did_not_run_again_keeps_the_older_legs(
     tmp_path: Path,
     responses: dict[str, Any],
     conclusion: str,
 ) -> None:
-    """Any latest leg that is not success keeps every older cancelled leg gated."""
+    """Three legs ran where four had to, so every older cancelled leg stays gated."""
     old = matrix(1, 11, *["cancelled"] * 4)
     current = matrix(2, 21, "success", "success", "success", conclusion)
     responses["jobs"] = old + current
     result = gate(tmp_path=tmp_path, responses=responses)
     assert_that(result.returncode).is_not_zero()
-    cancelled = result.stdout.count("check Matrix: cancelled")
-    assert_that(cancelled).is_greater_than_or_equal_to(4)
+    why = "cancelled (attempt 1; attempt 2 ran fewer jobs of this name)"
+    wanted = ["success"] * 3 + [conclusion] + [why] * 4
+    assert_that(verdicts(result)).is_equal_to(wanted)
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out"])
+def test_a_leg_that_fails_again_is_red_by_itself(
+    tmp_path: Path,
+    responses: dict[str, Any],
+    conclusion: str,
+) -> None:
+    """The latest attempt is red, and it alone is what the gate reports."""
+    old = matrix(1, 11, *["cancelled"] * 4)
+    responses["jobs"] = old + matrix(2, 21, "success", "success", "success", conclusion)
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).is_not_zero()
+    assert_that(verdicts(result)).is_equal_to(["success"] * 3 + [conclusion])
 
 
 def test_three_attempts_compare_each_older_attempt_with_its_own_count(

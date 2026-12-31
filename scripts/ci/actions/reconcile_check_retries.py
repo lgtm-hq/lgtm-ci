@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Reconcile Actions attempts without inferring logical identity from job names.
 
-Stable-name retries retain every job in the newest attempt, including shared-name
-matrix legs. Renamed cancellations need stronger evidence. The legacy CodeQL
-contract below recognizes immutable, audited workflow/generator bytes and the
-runner's pre-step receipts in BOTH attempts. Unsupported graphs stay closed.
+Each attempt of a run lists all its jobs, so the gate judges the newest one, and
+this script says which attempt a check belongs to. Renamed cancellations need
+stronger evidence. The legacy CodeQL contract below recognizes immutable, audited
+workflow/generator bytes and the runner's pre-step receipts in BOTH attempts.
+Unsupported graphs stay closed.
 """
 
 import base64
