@@ -263,7 +263,6 @@ for _facade, _job in (
     SCENARIOS += [
         (_facade, "passed", _needs(**{_job: "success"}) | _passed, "success"),
         (_facade, "red-after-passed", _needs(**{_job: "failure"}) | _passed, "failure"),
-        (_facade, "not-passed", _needs(**{_job: "success"}), "failure"),
         (_facade, "cancelled", _needs(**{_job: "cancelled"}), "cancelled"),
         (_facade, "skipped", _needs(**{_job: "skipped"}), "skipped"),
     ]

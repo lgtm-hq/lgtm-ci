@@ -21,6 +21,7 @@ FAILED = {
     "custom": ("adds wrongly</b>", "Statements", "jest · Node.js v22.21.0"),
     "rust": ("adds_wrongly", "cargo-nextest · Rust 1.92.0", "were skipped"),
     "shell": ("adds wrongly", "tests/mixed.bats:15", "bats"),
+    "playwright": ("adds wrongly", "which does not count as a failure here"),
 }
 
 
@@ -306,3 +307,40 @@ def test_shards_that_ran_no_test(tmp_path: Path) -> None:
     played = scenes.shards(tmp_path, "no-tests", "no-tests")
     assert_that(played.last.result).is_equal_to("failure")
     assert_that(played.last.outputs["passed"]).is_equal_to("false")
+
+
+def test_the_shards_of_a_browser_are_one_row(tmp_path: Path) -> None:
+    """A lost shard leaves the browser incomplete, and each shard has its counts."""
+    cases = {
+        ("chromium", "1"): "failed",
+        ("chromium", "2"): "flaky",
+        ("firefox", "1"): "flaky",
+        ("firefox", "2"): "",
+    }
+    played = scenes.browsers(tmp_path, cases)
+    page = played.last.page
+    assert_that(played.last.result).is_equal_to("failure")
+    assert_that(page).contains("| **chromium** | ❌ 1 failed", "| **firefox** | ⚠️")
+    assert_that(page).contains("shard 2 did not report")
+    assert_that(page).does_not_contain("| **chromium / shard 1**")
+    counts = json.loads(played.last.outputs["shard-counts"])
+    assert_that([one["report"] for one in counts]).is_equal_to(
+        [
+            f"playwright-smoke-{name}/playwright-results.json"
+            for name in ("chromium-1", "chromium-2", "firefox-1")
+        ]
+    )
+    total = sum(one["passed"] for one in counts)
+    assert_that(played.last.outputs["total-passed"]).is_equal_to(str(total))
+
+
+@pytest.mark.parametrize("upload", [True, False])
+def test_a_green_playwright_matrix(tmp_path: Path, upload: bool) -> None:
+    """The counts are there with and without the merged report."""
+    cases = {("chromium", "1"): "flaky", ("chromium", "2"): "flaky"}
+    played = scenes.browsers(tmp_path, cases, upload_report=upload)
+    assert_that(played.last.result).is_equal_to("success")
+    assert_that(played.last.outputs["total-failed"]).is_equal_to("0")
+    assert_that(played.last.steps["Merge reports"]).is_equal_to(
+        "success" if upload else "skipped"
+    )

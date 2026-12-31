@@ -31,6 +31,7 @@
 - `tag-prefix` (string, optional, default `"@"`) — Tag prefix for filtering (e.g., "@" for @smoke, @visual)
 - `shards` (number, optional, default `1`) — Number of shards per suite (0 to disable sharding)
 - `reporter` (string, optional, default `"html"`) — Reporter to use: json, html, blob, junit (case-insensitive)
+- `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `upload-report` (boolean, optional, default `true`) — Upload test reports as artifacts
 - `publish-results` (boolean, optional, default `false`) — DEPRECATED (#770), accepted but inert. Pages publishing moved to reusable-publish-test-results-pages.yml, which the caller invokes in its own job; keeping the publish job here forced pages/id-token/ actions:write onto every caller, publishing or not. Setting this to true warns and does nothing. Removal is planned a release or two out.
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
@@ -58,5 +59,5 @@
 - `total-passed` — Total tests passed across all matrix jobs
 - `total-failed` — Total tests failed across all matrix jobs
 - `total-xfailed` — Total expected failures across all matrix jobs: test.fail() tests that failed as declared, not counted in total-passed
-- `shard-counts` — JSON array with one entry per shard JSON report the merge read: {"report": "&lt;artifact&gt;/playwright-results.json", "passed": n, "failed": n, "skipped": n}. Empty with reporter junit, whose legs write no JSON results (#1474).
+- `shard-counts` — JSON array with one entry per matrix job, from its test record: {"report": "&lt;artifact&gt;/playwright-results.json", "passed": n, "failed": n, "skipped": n, "xfailed": n}
 - `report-url` — DEPRECATED (#770), always empty. Kept so callers referencing it keep parsing; read the pages-url output of reusable-publish-test-results-pages.yml instead.

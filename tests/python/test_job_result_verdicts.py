@@ -76,7 +76,6 @@ EXPECTED_EXPORTS = {
 }
 EXPECTED_PUBLISHERS = {
     "reusable-coverage.yml",
-    "reusable-test-e2e-playwright.yml",
 }
 
 

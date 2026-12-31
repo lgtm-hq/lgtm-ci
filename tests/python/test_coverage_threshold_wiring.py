@@ -64,7 +64,6 @@ PUBLISHING = [facade for facade in FACADES if facade.publishes]
 LINE_ONLY_CALLERS = ("reusable-test-shell.yml",)
 #: Publishing workflows without any coverage threshold.
 NO_THRESHOLD_CALLERS = (
-    "reusable-test-e2e-playwright.yml",
     "reusable-site-quality.yml",
 )
 

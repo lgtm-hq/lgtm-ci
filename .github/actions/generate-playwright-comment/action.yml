@@ -26,39 +26,53 @@ inputs:
 outputs:
   comment-body:
     description: "Generated comment body in Markdown"
-    value: ${{ steps.generate.outputs.body }}
+    value: ${{ steps.generate.outputs.comment-body }}
   total-tests:
     description: "Total number of tests"
-    value: ${{ steps.generate.outputs.total }}
+    value: ${{ steps.generate.outputs.tests-total }}
   passed-tests:
     description: "Number of passed tests"
-    value: ${{ steps.generate.outputs.passed }}
+    value: ${{ steps.generate.outputs.tests-passed }}
   failed-tests:
     description: "Number of failed tests"
-    value: ${{ steps.generate.outputs.failed }}
+    value: ${{ steps.generate.outputs.tests-failed }}
   skipped-tests:
     description: "Number of skipped tests"
-    value: ${{ steps.generate.outputs.skipped }}
+    value: ${{ steps.generate.outputs.tests-skipped }}
   success:
     description: "Whether all tests passed"
-    value: ${{ steps.generate.outputs.success }}
+    value: ${{ steps.generate.outputs.passed }}
 
 runs:
   using: "composite"
   steps:
-    - name: Resolve scripts directory
+    - name: Read the results
       shell: bash
-      run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/export-action-scripts-dir.sh"
+      env:
+        REPORT_CALL: playwright-comment
+        TOOL: playwright
+        RESULTS_RUNNER: playwright-comment
+        RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-playwright-comment/results.v2.json
+        # The caller names the file, wherever it is from.
+        STARTED_AT: "1"
+        TESTS_FORMAT: playwright-json
+        TESTS_FILES: ${{ inputs['results-path'] }}
+        PAGE: "false"
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
 
     - name: Generate comment
       id: generate
       shell: bash
       env:
-        RESULTS_PATH: ${{ inputs['results-path'] }}
+        REPORT_CALL: playwright-comment
+        TOOL: playwright
+        RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-playwright-comment
+        COMMENT_TITLE: Playwright Tests
         REPORT_URL: ${{ inputs['report-url'] }}
-        SHOW_FAILED: ${{ inputs['show-failed-tests'] }}
-        MAX_FAILED: ${{ inputs['max-failed-tests'] }}
-      run: $SCRIPTS_DIR/ci/actions/generate-playwright-comment.sh
+        MAX_FAILED_TESTS: ${{ inputs['show-failed-tests'] == 'true' && inputs['max-failed-tests'] || '0' }}
+        COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-playwright-comment/comment.md
+        BODY_OUTPUT: "true"
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
 
 branding:
   icon: "play-circle"

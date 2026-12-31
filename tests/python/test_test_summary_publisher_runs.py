@@ -30,7 +30,6 @@ import pytest
 from assertpy import assert_that
 from publisher_run import (
     FIXTURES,
-    POST_FILE,
     RUN_ID,
     SHA,
     Run,
@@ -77,91 +76,8 @@ def _assert_no_post(run: Run, *errors: str) -> None:
 E2E_INPUTS = {"inputs.report-artifact-name": "ui"}
 
 
-@pytest.mark.parametrize(
-    ("needs", "fixture", "expected"),
-    [
-        pytest.param(
-            {"needs.test.result": "success", "needs.test.outputs.passed": "true"},
-            "valid-minimal.json",
-            ("Status: ✅ PASSED", "| **Total** | **3** |", "| Passed | 3 |"),
-            id="passed",
-        ),
-        pytest.param(
-            {"needs.test.result": "failure", "needs.test.outputs.passed": "false"},
-            "valid-full.json",
-            ("Status: ❌ FAILED", "| **Total** | **13** |", "| Failed | 2 |"),
-            id="tests-failed",
-        ),
-        pytest.param(
-            {"needs.test.result": "failure", "needs.test.outputs.passed": "false"},
-            "valid-error-no-tests.json",
-            ("Status: ❌ FAILED", "Test counts unavailable"),
-            id="failed-before-tests",
-        ),
-        pytest.param(
-            {"needs.test.result": "failure"},
-            None,
-            ("Status: ❌ FAILED", "Test results unavailable", "the test job failed"),
-            id="failed-before-upload",
-        ),
-        pytest.param(
-            {"needs.test.result": "cancelled"},
-            None,
-            ("Status: ⏭️ CANCELLED", "Test results unavailable", "was cancelled"),
-            id="cancelled",
-        ),
-        pytest.param(
-            {"needs.test.result": "skipped"},
-            None,
-            ("Status: ⏭️ SKIPPED", "Test results unavailable", "did not run"),
-            id="not-started",
-        ),
-    ],
-)
-def test_e2e_posts_the_exact_artifact_or_the_producer_status(
-    tmp_path: Path,
-    needs: dict[str, str],
-    fixture: str | None,
-    expected: tuple[str, ...],
-) -> None:
-    """The producer's upload name reaches the publisher's download and render."""
-    context = facade_context(E2E, E2E_INPUTS | needs)
-    name = upload_name(E2E, "test", "Upload results", context)
-    assert_that(name).is_equal_to("ui-results")
-    # A sibling call's document in the same run is never read.
-    artifacts = {"other-results": _results("valid-full.json")}
-    if fixture is not None:
-        artifacts[name] = _results(fixture)
-    run = _ran(run_publisher(tmp_path, E2E, context, artifacts))
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.posted_by).is_equal_to(POST_FILE)
-    assert_that(run.comment).contains(*expected)
-    if fixture != "valid-minimal.json":
-        assert_that(run.comment).does_not_contain("PASSED")
-    if fixture is None:
-        assert_that(run.comment).does_not_contain("| **Total** |")
-        assert_that(run.stderr).contains(
-            f"{IDENTITY} has no artifact matching ui-results"
-        )
 
 
-def test_e2e_success_without_its_artifact_fails_by_identity(tmp_path: Path) -> None:
-    """A producer that passed but uploaded under another name fails the publisher."""
-    context = facade_context(
-        E2E,
-        E2E_INPUTS
-        | {"needs.test.result": "success", "needs.test.outputs.passed": "true"},
-    )
-    run = _ran(
-        run_publisher(
-            tmp_path, E2E, context, {"ui-results-old": _results("valid-minimal.json")}
-        )
-    )
-    _assert_no_post(
-        run,
-        "::error title=test results missing::",
-        f"{IDENTITY} has no artifact matching ui-results",
-    )
 
 
 # Python: the real preparation decides what the comment may expect.

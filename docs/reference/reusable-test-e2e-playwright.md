@@ -39,7 +39,8 @@
 - `web-server` (string, optional, default `""`) — Passthrough web-server hint (exported as PLAYWRIGHT\_WEB\_SERVER for consumer playwright.config)
 - `working-directory` (string, optional, default `"."`) — Working directory for install and tests
 - `package-manager` (string, optional, default `"npm"`) — Package manager for dependency install: npm, bun, pnpm
-- `results-artifact-name` (string, optional, default `""`) — Artifact name for the results.v1 document (#1080) this run writes. Empty resolves to &lt;report-artifact-name&gt;-results when report-artifact-name is set (so sibling calls that already keep their reports apart keep their results apart too), else playwright-results-&lt;run\_id&gt;.
+- `results-artifact-name` (string, optional, default `""`) — First part of the name of the artifact with the test record (results.v2, #2123); the id of the job follows, so that no call replaces the record of another. Download it with &lt;results-artifact-name&gt;-\*. Empty resolves to &lt;report-artifact-name&gt;-results when report-artifact-name is set, else playwright-results-&lt;run\_id&gt;.
+- `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request for this workflow run
 - `comment-marker` (string, optional, default `"playwright-e2e-results"`) — Unique marker for upserting this workflow's test summary
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run

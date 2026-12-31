@@ -7,6 +7,7 @@
 load "../../../helpers/common"
 
 SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/merge-playwright-reports.sh"
+SHARD_2="${PROJECT_ROOT}/tests/fixtures/playwright/reports/json-matrix-shard-2of2.json"
 
 setup() {
 	setup_temp_dir
@@ -25,6 +26,23 @@ _github_output_value() {
 	grep "^$1=" "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-
 }
 
+# The step of the action after the merge: the record of every report. Its outputs get
+# the names the action gives them.
+_read_reports() {
+	local told="${BATS_TEST_TMPDIR}/record_output" files
+	files="$(awk '/^json-reports<</ { end = substr($0, 15); next } $0 == end { end = "" } end { print }' "$GITHUB_OUTPUT")"
+	: >"$told"
+	env GITHUB_OUTPUT="$told" GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/page.md" GITHUB_RUN_ID=1 \
+		GITHUB_RUN_ATTEMPT=1 GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r \
+		GITHUB_WORKSPACE="$BATS_TEST_TMPDIR" REPORT_CALL=merge TOOL=playwright RESULTS_RUNNER=merge \
+		RESULTS_V2_OUTPUT="${BATS_TEST_TMPDIR}/record/results.v2.json" STARTED_AT=1 \
+		TESTS_FORMAT=playwright-json TESTS_FILES="$files" EACH_FILE="$INPUT_DIR" \
+		python3 -I "${PROJECT_ROOT}/scripts/ci/actions/results_report.py" write || return
+	sed -E 's/^tests-(passed|failed|skipped|xfailed)=/total-\1=/; s/^job-counts=/shard-counts=/' "$told" >>"$GITHUB_OUTPUT"
+	cat "${BATS_TEST_TMPDIR}/page.md"
+	[[ "$(sed -n 's/^status=//p' "$told")" != "error" ]]
+}
+
 @test "merge-playwright-reports merge: sums per-shard JSON stats" {
 	install_fixture "playwright/reports/json-shard-1of2.json" "${INPUT_DIR}/a/playwright-results.json"
 	install_fixture "playwright/reports/json-shard-2of2.json" "${INPUT_DIR}/b/playwright-results.json"
@@ -32,11 +50,10 @@ _github_output_value() {
 	run env STEP=merge REPORT_FORMAT=json bash "$SCRIPT"
 	assert_success
 	assert_equal "${OUTPUT_DIR}/merged-results.json" "$(_github_output_value merged-path)"
-	run jq -c '[.stats.expected, .stats.unexpected, .stats.skipped, .stats.duration]' "${OUTPUT_DIR}/merged-results.json"
-	# failed = unexpected + flaky across both shards; duration is the integer-ms
-	# sum (2373 + 567), not whole seconds times 1000
-	assert_output "[1,2,1,2940]"
-	assert_equal "0" "$(_github_output_value unparseable-count)"
+	run jq -c '.stats | [.expected, .unexpected, .flaky, .skipped, (.duration | round)]' \
+		"${OUTPUT_DIR}/merged-results.json"
+	# Each statistic keeps Playwright's meaning.
+	assert_output "[1,1,1,1,2940]"
 }
 
 @test "merge-playwright-reports merge: a malformed shard is skipped, never used as base" {
@@ -48,7 +65,9 @@ _github_output_value() {
 	assert_success
 	assert_output --partial "Unparseable Playwright report skipped"
 	assert_output --partial "::warning title=Playwright merge::1 shard report(s) were not valid JSON"
-	assert_equal "1" "$(_github_output_value unparseable-count)"
+	run _read_reports
+	assert_failure 1
+	assert_output --partial "0-broken"
 	run jq -c '[.stats.expected, .stats.unexpected, .stats.skipped]' "${OUTPUT_DIR}/merged-results.json"
 	assert_output "[1,0,1]"
 }
@@ -60,27 +79,10 @@ _github_output_value() {
 	run env STEP=merge REPORT_FORMAT=json bash -O xpg_echo "$SCRIPT"
 	assert_success
 	assert_output --partial 'bad%\\n::error::x.json'
-	assert_output --partial 'good%\\n::error::y.json'
 	refute_output --partial $'\n::error::'
-}
-
-@test "merge-playwright-reports parse-merged: both logs show a discovered filename safely" {
-	install_fixture "playwright/reports/json-malformed.json" "$INPUT_DIR/"$'bad%\r::error::x.json'
-	run env STEP=parse-merged MERGED_PATH="$INPUT_DIR" bash "$SCRIPT"
-	assert_success
-	assert_line --index 0 --partial 'bad%\r::error::x.json'
-	assert_line --index 1 --partial 'bad%\r::error::x.json'
-	refute_output --partial $'\r'
-}
-
-@test "merge-playwright-reports summary: shows skipped invalid reports" {
-	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary.md"
-	: >"$GITHUB_STEP_SUMMARY"
-
-	run env STEP=summary TOTAL_PASSED=1 TOTAL_FAILED=0 TOTAL_SKIPPED=1 REPORT_COUNT=2 UNPARSEABLE_COUNT=1 bash "$SCRIPT"
-	assert_success
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_output --partial "| Reports skipped (invalid JSON) | :warning: 1 |"
+	# The record's step gets both names and shows neither as a command.
+	run _read_reports
+	refute_output --regexp $'(^|\n)::error::'
 }
 
 @test "merge-playwright-reports merge: only malformed reports yields no merged path" {
@@ -91,28 +93,11 @@ _github_output_value() {
 	assert_output --partial "No valid JSON reports found to merge"
 	assert_output --partial "::warning title=Playwright merge::1 shard report(s) were not valid JSON; nothing merged"
 	assert_equal "" "$(_github_output_value merged-path)"
-	# The summary must still be able to show the skipped report.
-	assert_equal "1" "$(_github_output_value unparseable-count)"
+	# The page of the run still names the report.
+	run _read_reports
+	assert_failure 1
+	assert_output --partial "could not be read"
 	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
-}
-
-@test "merge-playwright-reports parse-merged: malformed merged file reports zero tests" {
-	install_fixture "playwright/reports/json-malformed.json" "${BATS_TEST_TMPDIR}/merged-results.json"
-
-	run env STEP=parse-merged MERGED_PATH="${BATS_TEST_TMPDIR}/merged-results.json" bash "$SCRIPT"
-	assert_success
-	assert_output --partial "not valid JSON"
-	assert_equal "0" "$(_github_output_value total-passed)"
-}
-
-@test "merge-playwright-reports parse-merged: reads a merge-reports JSON" {
-	install_fixture "playwright/reports/json-merged.json" "${BATS_TEST_TMPDIR}/merged-results.json"
-
-	run env STEP=parse-merged MERGED_PATH="${BATS_TEST_TMPDIR}/merged-results.json" bash "$SCRIPT"
-	assert_success
-	assert_equal "1" "$(_github_output_value total-passed)"
-	assert_equal "2" "$(_github_output_value total-failed)"
-	assert_equal "1" "$(_github_output_value total-skipped)"
 }
 
 # --- merged totals equal the sum of the shards (#1474) ----------------------
@@ -128,12 +113,11 @@ _install_matrix_shards() {
 		"${INPUT_DIR}/playwright-smoke-chromium-2/playwright-results.json"
 }
 
-# Runs merge then parse-merged on the merge's own merged-path, as the
-# composite action does.
+# Runs merge and then the record of its reports, as the composite action does.
 _merge_then_parse() {
 	run env STEP=merge REPORT_FORMAT=html bash "$SCRIPT"
 	assert_success
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
+	run _read_reports
 	assert_success
 }
 
@@ -146,13 +130,13 @@ _merge_then_parse() {
 	assert_equal "2" "$(_github_output_value report-count)"
 }
 
-@test "merge-playwright-reports: parse-merged totals are the sum of two real shards" {
+@test "merge-playwright-reports: the totals are the sum of two real shards" {
 	_install_matrix_shards
 
 	_merge_then_parse
 	# Each shard ran one test; before #1474 the merged file kept only the
-	# first shard's suites and parse-merged printed "1 passed".
-	assert_output --partial "Parsed: 2 passed, 0 failed, 0 skipped"
+	# first shard's suites and the action printed "1 passed".
+	assert_output --partial "| **2** | 0 | 0 | 2 |"
 	assert_equal "2" "$(_github_output_value total-passed)"
 	assert_equal "0" "$(_github_output_value total-failed)"
 	assert_equal "0" "$(_github_output_value total-skipped)"
@@ -168,26 +152,25 @@ _merge_then_parse() {
 	run jq -c '[.stats.expected, .stats.unexpected, .stats.skipped, .stats.duration]' \
 		"${OUTPUT_DIR}/merged-results.json"
 	# Integer-ms sum: 1258 (1258.417) + 1400 (1400.075).
-	assert_output "[2,0,0,2658]"
+	assert_output "[2,0,0,2658.492]"
 }
 
-@test "merge-playwright-reports: parse-merged sums mixed-status shards" {
+@test "merge-playwright-reports: the totals of mixed-status shards" {
 	install_fixture "playwright/reports/json-shard-1of2.json" "${INPUT_DIR}/a/playwright-results.json"
 	install_fixture "playwright/reports/json-shard-2of2.json" "${INPUT_DIR}/b/playwright-results.json"
 
 	_merge_then_parse
 	# The same totals playwright merge-reports gives (json-merged.json): 1 / 2 / 1.
-	assert_equal "1" "$(_github_output_value total-passed)"
-	assert_equal "2" "$(_github_output_value total-failed)"
+	# A test that passed on a retry has passed; flaky-tests says when that blocks.
+	assert_equal "2" "$(_github_output_value total-passed)"
+	assert_equal "1" "$(_github_output_value total-failed)"
 	assert_equal "1" "$(_github_output_value total-skipped)"
 }
 
 @test "merge-playwright-reports merge: publishes per-shard counts" {
 	_install_matrix_shards
 
-	run env STEP=merge REPORT_FORMAT=html bash "$SCRIPT"
-	assert_success
-	assert_output --partial "Shard report 'playwright-smoke-chromium-2/playwright-results.json': 1 passed, 0 failed, 0 skipped"
+	_merge_then_parse
 	run jq -c '.' <<<"$(_github_output_value shard-counts)"
 	assert_success
 	assert_output '[{"report":"playwright-smoke-chromium-1/playwright-results.json","passed":1,"failed":0,"skipped":0,"xfailed":0},{"report":"playwright-smoke-chromium-2/playwright-results.json","passed":1,"failed":0,"skipped":0,"xfailed":0}]'
@@ -272,8 +255,12 @@ _matrix() {
 	sed -n 's/^matrix=//p' "$out"
 }
 
+_merge_and_read() {
+	env STEP=merge REPORT_FORMAT="${REPORT_FORMAT:-html}" "$@" bash "$SCRIPT" && _read_reports
+}
+
 _merge_expecting() {
-	run env STEP=merge REPORT_FORMAT=html EXPECTED_MATRIX="$1" ARTIFACT_PREFIX="${2:-playwright}" bash "$SCRIPT"
+	run _merge_and_read EXPECTED_MATRIX="$1" ARTIFACT_PREFIX="${2:-playwright}"
 }
 
 @test "merge-playwright-reports merge: a blob-prefixed artifact with JSON shards takes the JSON path" {
@@ -353,7 +340,8 @@ _merge_expecting() {
 	assert_output --partial "All 2 expected shard reports present"
 	refute_output --partial "::warning"
 	refute_output --partial "::error"
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
+	run _read_reports
+	assert_success
 	assert_equal "2" "$(_github_output_value total-passed)"
 }
 
@@ -398,7 +386,6 @@ _merge_expecting() {
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_success
 	assert_output --partial "All 2 expected shard reports present"
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
 	assert_equal "2" "$(_github_output_value total-passed)"
 }
 
@@ -502,7 +489,6 @@ STUB
 	assert_success
 	assert_output --partial "::warning title=Playwright merge::blob reports ignored with expected-matrix"
 	assert_file_not_exists "${BATS_TEST_TMPDIR}/bunx_calls"
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
 	assert_equal "2" "$(_github_output_value total-passed)"
 }
 
@@ -565,14 +551,27 @@ STUB
 @test "merge-playwright-reports merge: a well-formed zero-test shard passes and counts zero" {
 	install_fixture "playwright/reports/json-matrix-shard-1of2.json" \
 		"${INPUT_DIR}/playwright-smoke-chromium-1/playwright-results.json"
-	install_fixture "playwright/reports/json-empty.json" \
-		"${INPUT_DIR}/playwright-smoke-chromium-2/playwright-results.json"
+	# As with --pass-with-no-tests: nothing was found, and that is no error.
+	mkdir -p "${INPUT_DIR}/playwright-smoke-chromium-2"
+	jq '.errors = []' "${FIXTURES_DIR}/playwright/reports/json-empty.json" \
+		>"${INPUT_DIR}/playwright-smoke-chromium-2/playwright-results.json"
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_success
 	assert_output --partial "All 2 expected shard reports present"
 	run jq -c '[.[] | [.passed, .failed, .skipped]]' <<<"$(_github_output_value shard-counts)"
 	assert_output "[[1,0,0],[0,0,0]]"
+}
+
+@test "merge-playwright-reports merge: a shard that failed with 'No tests found' is red" {
+	install_fixture "playwright/reports/json-matrix-shard-1of2.json" \
+		"${INPUT_DIR}/playwright-smoke-chromium-1/playwright-results.json"
+	install_fixture "playwright/reports/json-empty.json" \
+		"${INPUT_DIR}/playwright-smoke-chromium-2/playwright-results.json"
+
+	_merge_expecting "$(_matrix smoke chromium 2)"
+	assert_failure
+	assert_output --partial "No tests found"
 }
 
 # --- stats counters must match the tests in suites (#1474) ------------------
@@ -585,13 +584,11 @@ _install_shard2_body() {
 }
 
 @test "merge-playwright-reports merge: stats that count tests the suites lack fail" {
-	# shard-counts would read 1, but parse-merged counts the suites: 1 dropped.
-	_install_shard2_body '{"suites":[],"stats":{"expected":1,"unexpected":0,"skipped":0,"flaky":0}}'
+	_install_shard2_body "$(jq -c '.suites = []' "$SHARD_2")"
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_failure
-	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: 'playwright-smoke-chromium-2/playwright-results.json' holds 0/0/0 passed/failed/skipped tests in suites but its stats count 1/0/0"
-	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
+	assert_output --partial "playwright-smoke-chromium-2/playwright-results.json: stats.expected=1 but the report holds 0"
 }
 
 @test "merge-playwright-reports merge: suites holding tests the stats do not count fail" {
@@ -602,7 +599,7 @@ _install_shard2_body() {
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_failure
-	assert_output --partial "holds 1/0/0 passed/failed/skipped tests in suites but its stats count 0/0/0"
+	assert_output --partial "playwright-smoke-chromium-2/playwright-results.json: stats.expected=0 but the report holds 1"
 }
 
 @test "merge-playwright-reports merge: stats without Playwright's integer counters fail" {
@@ -621,26 +618,25 @@ _install_shard2_body() {
 }
 
 @test "merge-playwright-reports merge: a complete, consistent zero-test report passes" {
-	_install_shard2_body '{"suites":[],"errors":[],"stats":{"duration":0,"expected":0,"unexpected":0,"skipped":0,"flaky":0}}'
+	_install_shard2_body "$(jq -c '.suites = [] | .stats.expected = 0' "$SHARD_2")"
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_success
 	assert_output --partial "All 2 expected shard reports present"
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
 	assert_equal "1" "$(_github_output_value total-passed)"
 }
 
 # --- one counting rule for the check, shard-counts and the totals (#1474) ---
 
-@test "merge-playwright-reports merge: a tests value jq cannot count fails closed" {
+@test "merge-playwright-reports merge: tests that nobody can count fail closed" {
 	# The stats claim 3; before, a jq error compared "" with "" and passed, and
 	# the stats fallback then published "3 passed".
-	_install_shard2_body '{"suites":[{"title":"a.spec.js","specs":[{"title":"t","tests":"oops"}]}],"stats":{"expected":3,"unexpected":0,"skipped":0,"flaky":0}}'
+	_install_shard2_body "$(jq -c '.suites[0].specs[0].tests = {"a": 1}' "$SHARD_2")"
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_failure
-	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2: cannot count the tests in 'playwright-smoke-chromium-2/playwright-results.json'"
-	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
+	assert_output --partial "The test report could not be read"
+	assert_output --partial "playwright-smoke-chromium-2/playwright-results.json"
 }
 
 @test "merge-playwright-reports: tests under config agree across check, shard-counts and totals" {
@@ -654,8 +650,6 @@ _install_shard2_body() {
 	assert_output --partial "All 2 expected shard reports present"
 	run jq -c '[.[] | [.passed, .failed, .skipped]]' <<<"$(_github_output_value shard-counts)"
 	assert_output "[[1,0,0],[1,0,0]]"
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
-	assert_success
 	# The merged totals equal the sum of shard-counts.
 	assert_equal "2" "$(_github_output_value total-passed)"
 	assert_equal "0" "$(_github_output_value total-failed)"
@@ -672,11 +666,10 @@ _install_shard2_body() {
 
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_failure
-	assert_output --partial "holds 0/0/1 passed/failed/skipped tests in suites but its stats count 0/1/0"
-	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
+	assert_output --partial "but the report holds"
 }
 
-@test "merge-playwright-reports merge: a flaky test counts as failed on both sides of the check" {
+@test "merge-playwright-reports merge: a flaky test counts as passed in the shard and in the total" {
 	local body
 	body=$(jq -c '.suites[0].specs[0].tests[0].status = "flaky"
 		| .stats += {expected: 0, unexpected: 0, skipped: 0, flaky: 1}' \
@@ -686,63 +679,29 @@ _install_shard2_body() {
 	_merge_expecting "$(_matrix smoke chromium 2)"
 	assert_success
 	run jq -c '[.[] | [.passed, .failed, .skipped]]' <<<"$(_github_output_value shard-counts)"
-	assert_output "[[1,0,0],[0,1,0]]"
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
-	assert_equal "1" "$(_github_output_value total-failed)"
+	assert_output "[[1,0,0],[1,0,0]]"
+	assert_equal "0" "$(_github_output_value total-failed)"
 }
 
-@test "merge-playwright-reports merge: a stats-only report merged with suite reports fails" {
-	# Without an expected matrix nothing checks the shards first. The merged
-	# suites would hide the stats-only report's 8/2/1, so the totals would drop
-	# them: the merge must fail instead.
+@test "merge-playwright-reports merge: a report of statistics alone is never merged in silence" {
+	# Playwright writes none. Its 8/2/1 would be missing from the merged file.
 	_install_matrix_shards
 	mkdir -p "${INPUT_DIR}/stats-only"
 	printf '%s' '{"stats":{"expected":8,"unexpected":2,"skipped":1,"flaky":0}}' \
 		>"${INPUT_DIR}/stats-only/playwright-results.json"
 
-	run env STEP=merge REPORT_FORMAT=json bash "$SCRIPT"
+	run _merge_and_read
 	assert_failure
-	assert_output --partial "::error title=Playwright merge::merged report counts 2 passed, 0 failed, 0 skipped, 0 expected failures but the shards sum to 10 passed, 2 failed, 1 skipped, 0 expected failures (for example, a report whose tests are only in its stats"
-	refute_line --partial "shard-counts="
-	run grep -c '^shard-counts=' "$GITHUB_OUTPUT"
-	assert_output "0"
+	assert_output --partial "stats-only/playwright-results.json"
+	assert_output --partial "The test report could not be read"
 }
-
-@test "merge-playwright-reports merge: a lone stats-only report still merges" {
-	mkdir -p "${INPUT_DIR}/stats-only"
-	printf '%s' '{"stats":{"expected":8,"unexpected":2,"skipped":1,"flaky":0}}' \
-		>"${INPUT_DIR}/stats-only/playwright-results.json"
-
-	run env STEP=merge REPORT_FORMAT=json bash "$SCRIPT"
-	assert_success
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
-	assert_equal "8" "$(_github_output_value total-passed)"
-	assert_equal "2" "$(_github_output_value total-failed)"
-	assert_equal "1" "$(_github_output_value total-skipped)"
-}
-
-@test "merge-playwright-reports merge: flaky tests are not counted twice in the merged stats" {
-	# Stats-only report with flaky:2. The merge folds flaky into unexpected, so
-	# keeping flaky:2 too would make the merged parse read 5 failed, not 3.
-	install_fixture "playwright/parse-playwright-json-includes-flaky-in-stats-failed-count.json" "${INPUT_DIR}/a/playwright-results.json"
-
-	run env STEP=merge REPORT_FORMAT=json bash "$SCRIPT"
-	assert_success
-	run jq -c '[.stats.expected, .stats.unexpected, .stats.skipped, .stats.flaky]' "${OUTPUT_DIR}/merged-results.json"
-	assert_output "[5,3,0,0]"
-	run env STEP=parse-merged MERGED_PATH="$(_github_output_value merged-path)" bash "$SCRIPT"
-	assert_equal "5" "$(_github_output_value total-passed)"
-	assert_equal "3" "$(_github_output_value total-failed)"
-}
-
 
 @test "merge-playwright-reports merge: with a failed test job, a malformed report from a leg that ran stays an error" {
 	# Shard 1 died before writing results (missing: a warning). Shard 2 ran and
-	# uploaded suites holding one test while its stats claim two: an
-	# independent report defect, which must not be excused as fallout (#1474).
+	# uploaded a report without statistics: an independent defect, which must not be excused as fallout (#1474).
 	local body
 	mkdir -p "${INPUT_DIR}/playwright-smoke-chromium-2"
-	body=$(jq -c '.stats.expected = 2' \
+	body=$(jq -c 'del(.stats)' \
 		"${PROJECT_ROOT}/tests/fixtures/playwright/reports/json-matrix-shard-2of2.json")
 	printf '%s' "$body" >"${INPUT_DIR}/playwright-smoke-chromium-2/playwright-results.json"
 
@@ -751,7 +710,6 @@ _install_shard2_body() {
 	assert_failure
 	assert_output --partial "::warning title=Playwright merge::shard playwright-smoke-chromium-1: expected 1 results file, found 0"
 	assert_output --partial "::error title=Playwright merge::shard playwright-smoke-chromium-2:"
-	assert_output --partial "but its stats count"
 }
 
 @test "merge-playwright-reports merge: with a failed test job, duplicate reports in one shard stay an error" {
@@ -769,7 +727,7 @@ _install_shard2_body() {
 # test.fail() expected failures (#1702)
 # =============================================================================
 
-@test "merge-playwright-reports: test.fail() tests are total-xfailed, out of total-passed, as in results.v1" {
+@test "merge-playwright-reports: test.fail() tests are total-xfailed, out of total-passed" {
 	install_fixture "playwright/reports/json-expected-failures.json" "${INPUT_DIR}/a/playwright-results.json"
 	install_fixture "playwright/reports/json-shard-2of2.json" "${INPUT_DIR}/b/playwright-results.json"
 
@@ -785,31 +743,6 @@ _install_shard2_body() {
 	assert_output "4"
 	run jq -c '.[0] | [.passed, .xfailed]' <<<"$(_github_output_value shard-counts)"
 	assert_output "[1,2]"
-
-	# The same report through the results.v1 path gives the same split.
-	run bash -c 'source "$1/scripts/ci/lib/testing.sh"; playwright_results_v1 "$2" | jq -c "[.counts.passed, .counts.xfailed]"' \
-		_ "$PROJECT_ROOT" "${INPUT_DIR}/a/playwright-results.json"
-	assert_output "[1,2]"
-}
-
-@test "merge-playwright-reports summary: an Expected failures row and a total that includes it" {
-	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary.md"
-	: >"$GITHUB_STEP_SUMMARY"
-
-	run env STEP=summary TOTAL_PASSED=3 TOTAL_FAILED=0 TOTAL_SKIPPED=1 TOTAL_XFAILED=2 REPORT_COUNT=1 \
-		UNPARSEABLE_COUNT=0 bash "$SCRIPT"
-	assert_success
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Expected failures | 2 |"
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Total | 6 |"
-
-	# Without one (or with a value that is not a count) there is no row.
-	: >"$GITHUB_STEP_SUMMARY"
-	run env STEP=summary TOTAL_PASSED=3 TOTAL_FAILED=0 TOTAL_SKIPPED=1 TOTAL_XFAILED=x REPORT_COUNT=1 \
-		UNPARSEABLE_COUNT=0 bash "$SCRIPT"
-	assert_success
-	run grep -c "Expected failures" "$GITHUB_STEP_SUMMARY"
-	assert_output "0"
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Total | 4 |"
 }
 
 @test "collect prints literal input paths on two log lines under xpg_echo" {

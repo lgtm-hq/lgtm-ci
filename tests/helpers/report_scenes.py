@@ -113,6 +113,16 @@ LANGUAGES = {
         inputs={"test_path": "tests"},
         setup="Install BATS and helpers",
     ),
+    "playwright": Language(
+        "reusable-test-e2e-playwright.yml",
+        "test",
+        "playwright",
+        {"playwright-report.json": "playwright-results.json"},
+        "Run Playwright",
+        inputs={"package_manager": "npm"},
+        stands={"Setup Node.js": Stand(outputs=NODE)},
+        setup="Install dependencies",
+    ),
 }
 WITH_COVERAGE = ("python", "node", "custom")
 
@@ -206,6 +216,37 @@ def shards(
             del scene.store[name]
     collected = scene.job("aggregate")
     return Play(scene, tests, collected, scene.publish())
+
+
+def browsers(root: Path, cases: Mapping[tuple[str, str], str], **inputs: Any) -> Play:
+    """Run the Playwright matrix: a case for each browser and shard, "" for none."""
+    inputs = {"package_manager": "npm", "upload_report": True} | inputs
+    scene = Scene(root, "reusable-test-e2e-matrix.yml", **inputs)
+    matrix = {
+        "suite": ["smoke"],
+        "browser": list(dict.fromkeys(browser for browser, _ in cases)),
+        "shard": list(dict.fromkeys(shard for _, shard in cases)),
+    }
+    reporter = {"reporter": "json", "json-results": "true"}
+    scene.job(
+        "setup",
+        {
+            "Generate matrix": Stand(outputs={"matrix": json.dumps(matrix)}),
+            "Normalise reporter": Stand(outputs=reporter),
+        },
+    )
+    own, tests = LANGUAGES["playwright"], []
+    for index, ((browser, shard), case) in enumerate(cases.items()):
+        if not case:
+            continue
+        values = {"suite": "smoke", "browser": browser, "shard": shard}
+        stands = {"Run Playwright": ran(own, case)}
+        done = scene.job("test", stands, _index=index, **values)
+        if done:
+            tests.append(done)
+    if "" in cases.values():
+        scene.context["needs.test.result"] = "failure"
+    return Play(scene, tests, scene.job("merge"), None)
 
 
 def _prepare(scene: Scene, own: Language, names: list[str]) -> None:
