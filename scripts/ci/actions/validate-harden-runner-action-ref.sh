@@ -128,7 +128,8 @@ _check_harden_with_blocks() {
 	local next_step_re='^[[:space:]]{6}- (name|uses|run):'
 
 	# The waived scorecard block (SCORECARD_NEEDS_AE) hardens with whatever
-	# the egress-preset job outputs, so that output gets the same analysis,
+	# the egress-preset job outputs. Its publication step writes that output
+	# (#2173), so the list the step takes in gets the same analysis,
 	# and the waiver only applies while the scorecard job needs that job.
 	local scorecard_waiver=0
 	if [[ "$wf_name" == "reusable-scorecards.yml" ]]; then
@@ -136,9 +137,9 @@ _check_harden_with_blocks() {
 		out_block="$(awk '
 			/^  egress-preset:$/ { in_job = 1; next }
 			in_job && /^  [A-Za-z0-9_-]+:$/ { in_job = 0 }
-			in_job && /^      allowed-endpoints:/ { on = 1; print; next }
-			on && /^        / { print; next }
-			on { on = 0 }
+			in_job && /^      allowed-endpoints: \$\{\{ steps\.scorecard-publication\.outputs\.allowed-endpoints \}\}$/ { wired = 1 }
+			in_job && wired && sub(/^          ALLOWED_ENDPOINTS:/, "          allowed-endpoints:") { on = 1; print; next }
+			on && /^            / { print; next } { on = 0 }
 		' "$workflow")"
 		if [[ -z "$out_block" ]]; then
 			echo "${wf_name}: egress-preset job must output allowed-endpoints for the scorecard job" >&2

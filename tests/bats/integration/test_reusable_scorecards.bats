@@ -153,7 +153,8 @@ PY
 
 @test "reusable-scorecards: scorecard job takes the egress-preset job's composed allowlist" {
 	# The map and the unknown-preset guard live in the egress-preset job; its
-	# output carries the canonical replace/append expression (#913, #1173).
+	# publication step takes in the canonical replace/append expression and
+	# writes the job output (#913, #1173, #2173).
 	run grep -cF "fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'scorecard']" "$WORKFLOW"
 	assert_output "3"
 	run awk '
@@ -168,18 +169,18 @@ PY
 		/^  egress-preset:/ { in_job = 1 }
 		/^  [a-zA-Z0-9_-]+:/ && !/^  egress-preset:/ { in_job = 0 }
 		in_job && /^    permissions: \{\}$/ { perms = 1 }
-		in_job && /^      allowed-endpoints: >-$/ { out = 1 }
+		in_job && /^      allowed-endpoints: \$\{\{ steps\.scorecard-publication\.outputs\.allowed-endpoints \}\}$/ { out = 1 }
 		in_job && /- name: Fail on unknown egress-preset/ { guard = 1 }
 		in_job && /# lgtm-ci-egress-presets:begin/ { map = 1 }
 		END { exit !(perms && out && guard && map) }
 	' "$WORKFLOW"
 	assert_success
-	# The output the scorecard job hardens with is the same expression the
-	# egress-preset job's own harden-runner (and guard gate) uses.
+	# The list that step takes in is the same expression the egress-preset
+	# job's own harden-runner (and guard gate) uses.
 	local output_expr harden_expr
 	output_expr="$(awk '
-		/^      allowed-endpoints: >-$/ { on = 1; next }
-		on && /^        / { print; next }
+		/^          ALLOWED_ENDPOINTS: >-$/ { on = 1; next }
+		on && /^            / { print; next }
 		on { exit }
 	' "$WORKFLOW" | tr -s ' \n' ' ')"
 	harden_expr="$(awk '

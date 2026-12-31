@@ -58,6 +58,7 @@ RECHECK_STEP = "Recheck harden-runner agent"
 RECHECK_END = f"# lgtm-ci-inline:end {RECHECK}"
 PRESET = "fail-unknown-egress-preset"
 PRESET_STEP = "Fail on unknown egress-preset"
+VISIBILITY = "repository-visibility"
 
 
 @pytest.fixture(name="sync")
@@ -138,8 +139,20 @@ def _step_runs(sync: ModuleType, step_name: str | tuple[str, ...]) -> list[str]:
         (VERIFY, VERIFY_STEP),
         (RECHECK, RECHECK_STEP),
         (PRESET, PRESET_STEP),
+        (VISIBILITY, "Decide repository visibility"),
+        ("scorecard-publication", "Decide Scorecard publication"),
     ],
-    ids=[TRIVY, GUARD, APP, EXTRACT, VERIFY, RECHECK, PRESET],
+    ids=[
+        TRIVY,
+        GUARD,
+        APP,
+        EXTRACT,
+        VERIFY,
+        RECHECK,
+        PRESET,
+        VISIBILITY,
+        "scorecard-publication",
+    ],
 )
 def test_every_generated_step_is_the_marked_source_body(
     sync: ModuleType,
@@ -174,6 +187,14 @@ def test_source_body_excludes_shebang_and_header(sync: ModuleType) -> None:
     assert_that(body[0]).starts_with("# Workflow-owned acquisition")
     assert_that("\n".join(body)).does_not_contain("SPDX").does_not_contain("#!/")
     assert_that(body[-1]).contains("GITHUB_PATH")
+
+
+def test_a_python_source_runs_isolated_from_a_quoted_heredoc(sync: ModuleType) -> None:
+    """The shell expands nothing in the copy and Python loads no caller module."""
+    body = sync.source_body(VISIBILITY)
+    assert_that(body[0]).is_equal_to("python3 -I - <<'PY'")
+    assert_that(body[-1]).is_equal_to("PY")
+    assert_that(body[1:-1]).does_not_contain("PY")
 
 
 def test_check_names_a_drifted_copy(

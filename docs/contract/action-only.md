@@ -37,10 +37,23 @@ For these workflows:
   non-`uses:` step in the scorecard job (#1173), so the map and the
   unknown-preset guard live in a separate `egress-preset` job (check name
   `Scorecard egress preset`); the scorecard job's harden-runner reads that
-  job's composed `allowed-endpoints` output. An unknown preset therefore fails
+  job's `allowed-endpoints` output. An unknown preset therefore fails
   `Scorecard egress preset` and the workflow run, and the `OpenSSF Scorecard`
   check reports skipped; a caller that requires the scorecard check on a
   ruleset should require both names.
+- `reusable-scorecards.yml` publishes results only for a repository known to be
+  public on github.com. `publish-results` (default `true`) then makes these
+  public for good: the score, every finding with its file paths, the repository
+  name, branch and commit in the Scorecard API, and the identity of the workflow
+  that signed them in the Sigstore transparency log.
+  - A private or internal repository, one whose visibility is missing or
+    contradictory in the event, and any repository on another server never
+    publish, also with `publish-results: true`. There is no way to turn this off.
+  - In such a run the scan job may not contact `api.scorecard.dev` or
+    `api.securityscorecards.dev`, even when `allowed-endpoints` lists them. The
+    scan and the SARIF upload need neither.
+  - The job summary of `Scorecard egress preset` says that nothing was
+    published and why. A public repository gets no such summary.
 - Do **not** assume `tooling-ref` pins the third-party action inside the
   reusable; those actions are pinned by SHA inside the workflow YAML.
 

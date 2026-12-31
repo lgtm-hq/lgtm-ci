@@ -47,6 +47,19 @@ BLOCKS: dict[str, Block] = {
         copies=28,
         reason="it is the first step, before any checkout",
     ),
+    # The "Decide repository visibility" step of the egress-preset job of
+    # reusable-scorecards.yml, for any guard that must know "public" (#2173).
+    "repository-visibility": Block(
+        script="scripts/ci/lib/repository_visibility.py",
+        copies=1,
+        reason="its job has no checkout or credential",
+    ),
+    # The "Decide Scorecard publication" step right after it (#2173).
+    "scorecard-publication": Block(
+        script="scripts/ci/bootstrap/scorecard_publication.py",
+        copies=1,
+        reason="its job has no checkout or credential",
+    ),
     "prepare-trivyignore": Block(
         script="scripts/ci/bootstrap/prepare-trivyignore.sh",
         copies=4,
