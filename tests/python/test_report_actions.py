@@ -679,7 +679,7 @@ def test_a_report_of_coverage_py_needs_its_meta(scene: Scene, tmp_path: Path) ->
     path.write_text(json.dumps(whole), "utf-8")
     done = covered(scene, "check-coverage-threshold", path, coverage_file="cov.json")
     assert_that(done.outputs["passed"]).described_as(done.log).is_equal_to("false")
-    assert_that(done.outputs["coverage-percent"]).is_empty()
+    assert_that(done.outputs["message"]).contains("could not be read")
 
 
 def test_the_coverage_comment_action(scene: Scene) -> None:
