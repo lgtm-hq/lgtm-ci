@@ -7,7 +7,7 @@ author: "lgtm-hq"
 
 inputs:
   coverage-files:
-    description: "Glob pattern or comma-separated list of coverage files"
+    description: "Glob patterns or names of coverage files, separated by commas or line breaks"
     required: false
     default: ""
   search-dir:

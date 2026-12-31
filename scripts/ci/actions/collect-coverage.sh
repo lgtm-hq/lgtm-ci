@@ -80,6 +80,37 @@ refuse_unreadable_coverage() {
 	exit 1
 }
 
+# Put the files that a name or glob finds into found_files; fail without one.
+# Usage: find_files ENTRY
+find_files() {
+	local entry="${1/#-/./-}" file IFS='' # no option of a command, and no split
+	local -a expanded
+	shopt -s nullglob
+	# shellcheck disable=SC2206
+	expanded=($entry)
+	shopt -u nullglob
+	found_files=()
+	# No match: a name with a bracket can still be a file.
+	for file in "${expanded[@]:-$entry}"; do
+		[[ ! -f "$file" ]] || found_files+=("$file")
+	done
+	[[ ${#found_files[@]} -gt 0 ]]
+}
+
+# Put a finished report in its place, all at once. An output that is one of the
+# inputs, also through a link, is refused: the caller would lose that file.
+# Usage: publish_report FINISHED OUTPUT INPUT...
+publish_report() {
+	local finished="$1" output="$2" input aside
+	shift 2
+	for input in "$@"; do
+		[[ ! "$output" -ef "$input" ]] || { github_annotation "::error title=coverage output::The output file $output is the same file as the input $input. Name another output file" && exit 1; }
+	done
+	aside=$(mktemp "$(dirname "$output")/.lgtm-ci-coverage-XXXXXX")
+	cp "$finished" "$aside" && mv -f "$aside" "$output" && return
+	rm -f "$aside" && exit 1
+}
+
 : "${STEP:?STEP is required}"
 
 # Source common action libraries
@@ -167,14 +198,7 @@ merge)
 
 	# Parse coverage files (comma-separated or newline-separated)
 	# Supports glob patterns that will be expanded
-	patterns=()
-	if [[ "$COVERAGE_FILES" == *","* ]]; then
-		# Comma-separated
-		IFS=',' read -ra patterns <<<"$COVERAGE_FILES"
-	else
-		# Newline-separated
-		mapfile -t patterns <<<"$COVERAGE_FILES"
-	fi
+	mapfile -t patterns <<<"${COVERAGE_FILES//,/$'\n'}"
 
 	# Expand glob patterns and filter to existing files
 	existing_files=()
@@ -183,23 +207,20 @@ merge)
 		pattern="${pattern#"${pattern%%[![:space:]]*}"}"
 		pattern="${pattern%"${pattern##*[![:space:]]}"}"
 		[[ -z "$pattern" ]] && continue
-		found=${#existing_files[@]}
 
-		# Expand glob pattern (nullglob-safe)
-		shopt -s nullglob
-		# shellcheck disable=SC2206
-		expanded=($pattern)
-		shopt -u nullglob
-
-		# No match: a name with a bracket can still be a file.
-		for file in "${expanded[@]:-$pattern}"; do
-			[[ ! -f "$file" ]] || existing_files+=("$file")
+		# A blank can be a part of a name. Only when no file has the whole name is it
+		# a list with blanks, such as YAML makes of lines after `>-`, and then every
+		# word has to find a file: `a b` never stands for the file `a` alone.
+		words=("$pattern")
+		find_files "$pattern" || read -ra words <<<"$pattern"
+		for word in "${words[@]}"; do
+			# The coverage of the others alone would be that of a part (#2123).
+			if ! find_files "$word"; then
+				github_annotation "::error title=coverage file missing::No file matches the coverage-files entry $word"
+				exit 1
+			fi
+			existing_files+=("${found_files[@]}")
 		done
-		# The coverage of the others alone would be that of a part (#2123).
-		if [[ ${#existing_files[@]} -eq $found ]]; then
-			github_annotation "::error title=coverage file missing::No file matches the coverage-files entry $pattern"
-			exit 1
-		fi
 	done
 
 	if [[ ${#existing_files[@]} -eq 0 ]]; then
@@ -248,7 +269,8 @@ merge)
 			file_format="$INPUT_FORMAT"
 			;;
 		esac
-		if ! validate_coverage_file "$file" "$file_format"; then
+		if ! reason=$(validate_coverage_file "$file" "$file_format" 2>&1); then
+			log_error "$reason"
 			log_error "Coverage file is not valid $file_format: $file"
 			exit 1
 		fi
@@ -276,7 +298,7 @@ merge)
 
 	# Create temp file for merging in input format
 	temp_merged=$(mktemp)
-	trap 'rm -f "$temp_merged"' EXIT
+	trap 'rm -f "$temp_merged" "$temp_merged.converted"' EXIT
 
 	# Track the actual format of the merged temp file (may differ from INPUT_FORMAT)
 	MERGED_FORMAT="$INPUT_FORMAT"
@@ -382,6 +404,7 @@ merge)
 	if [[ -z "$OUTPUT_FILE" ]]; then
 		OUTPUT_FILE=$(merged_output_name "$OUTPUT_FORMAT")
 	fi
+	OUTPUT_FILE="${OUTPUT_FILE/#-/./-}"
 
 	# Convert to output format if different from merged format
 	if [[ "$MERGED_FORMAT" != "$OUTPUT_FORMAT" ]]; then
@@ -398,21 +421,19 @@ merge)
 			# with a header-only file; hold it to the same content check as
 			# an input before it becomes the report
 			if ! validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT"; then
-				rm -f "$temp_converted"
 				log_error "Conversion produced no usable $OUTPUT_FORMAT report from $MERGED_FORMAT input"
 				exit 1
 			fi
-			mv "$temp_converted" "$OUTPUT_FILE"
+			publish_report "$temp_converted" "$OUTPUT_FILE" "${existing_files[@]}"
 			log_info "Conversion successful"
 		else
-			rm -f "$temp_converted"
 			log_error "Conversion failed: cannot convert from $MERGED_FORMAT to $OUTPUT_FORMAT"
 			log_error "Merged file was: $temp_merged"
 			log_error "This would produce an incorrectly labeled output file"
 			exit 1
 		fi
 	else
-		cp "$temp_merged" "$OUTPUT_FILE"
+		publish_report "$temp_merged" "$OUTPUT_FILE" "${existing_files[@]}"
 	fi
 
 	if [[ -f "$OUTPUT_FILE" ]]; then
@@ -428,7 +449,7 @@ merge)
 	;;
 
 convert)
-	: "${INPUT_FILE:=}"
+	INPUT_FILE="${INPUT_FILE-}" INPUT_FILE="${INPUT_FILE/#-/./-}"
 	: "${INPUT_FORMAT:=auto}"
 	: "${OUTPUT_FORMAT:=lcov}"
 	: "${OUTPUT_FILE:=}"
@@ -447,6 +468,7 @@ convert)
 		*) OUTPUT_FILE="coverage.out" ;;
 		esac
 	fi
+	OUTPUT_FILE="${OUTPUT_FILE/#-/./-}"
 
 	if [[ "$INPUT_FORMAT" == "auto" ]]; then
 		INPUT_FORMAT=$(detect_coverage_format "$INPUT_FILE") || {
@@ -493,7 +515,7 @@ convert)
 		log_error "Conversion produced an unreadable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
 		exit 1
 	fi
-	mv "$temp_converted" "$OUTPUT_FILE"
+	publish_report "$temp_converted" "$OUTPUT_FILE" "$INPUT_FILE"
 	log_success "Converted coverage written to: $OUTPUT_FILE"
 	set_github_output "converted-file" "$OUTPUT_FILE"
 	;;

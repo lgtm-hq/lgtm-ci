@@ -142,6 +142,128 @@ def test_every_format_is_made_of_the_named_file(
     assert_that(_files(project)).is_equal_to(before)
 
 
+@pytest.mark.parametrize("cut", [16, 100, 4096, -4097])
+@pytest.mark.parametrize(
+    "named",
+    [
+        ".coverage.one,.coverage.two",
+        ".coverage.two,.coverage.one",
+        ".coverage.one,.coverage.three,.coverage.two",
+        ".coverage.two",
+    ],
+)
+def test_a_damaged_file_is_no_smaller_report(
+    project: Path, collect: Collect, named: str, cut: int
+) -> None:
+    """coverage.py only warns about it, and joined the others to a green report."""
+    damaged = project / ".coverage.two"
+    damaged.write_bytes(damaged.read_bytes()[:cut])
+    before = _files(project)
+    done = collect("merge", COVERAGE_FILES=named, OUTPUT_FILE="joined.json")
+    assert_that(done.returncode).is_not_equal_to(0)
+    errors = [line for line in done.stdout.splitlines() if "::error" in line]
+    assert_that(errors).is_length(1)
+    assert_that(errors[0]).contains("no report of .coverage.two.")
+    assert_that(_files(project)).is_equal_to(before)
+
+
+def test_the_same_data_twice_is_no_missing_file(
+    project: Path, collect: Collect
+) -> None:
+    """coverage.py skips a copy of a file that it has, and counts it as used."""
+    shutil.copy(project / ".coverage.two", project / ".coverage.copy")
+    named = ".coverage.one,.coverage.two,.coverage.copy"
+    done = collect("merge", COVERAGE_FILES=named, OUTPUT_FILE="joined.json")
+    assert_that(done.returncode).described_as(done.stderr).is_equal_to(0)
+    totals = json.loads((project / "joined.json").read_text("utf-8"))["totals"]
+    assert_that(totals["covered_lines"]).is_equal_to(6)
+
+
+@pytest.mark.parametrize(
+    "name", [".coverage.one two", "a b/.coverage", ".coverage.*wo", "-a/.coverage"]
+)
+def test_a_name_is_taken_as_it_is(project: Path, collect: Collect, name: str) -> None:
+    """Split at the blank, the first word found the file beside it."""
+    path = project / name.replace("*", " ")
+    path.parent.mkdir(exist_ok=True)
+    (project / ".coverage.two").rename(path)
+    done = collect("merge", COVERAGE_FILES=name, OUTPUT_FILE="joined.json")
+    assert_that(done.returncode).described_as(done.stderr).is_equal_to(0)
+    (found,) = json.loads((project / "joined.json").read_text("utf-8"))[
+        "files"
+    ].values()
+    assert_that(found["executed_lines"]).is_equal_to([1, 3, 4, 5, 7])
+
+
+@pytest.mark.parametrize(
+    ("named", "missing"),
+    [
+        ("\n .coverage.one,\n .coverage.two\n", ""),
+        (".coverage.one .coverage.two", ""),  # as YAML folds lines after `>-`
+        (".coverage.one  .coverage.tw*", ""),
+        (".coverage.one two", "two"),  # a file that is gone: not the one beside it
+        (".coverage.one .coverage.gone", ".coverage.gone"),
+    ],
+)
+def test_a_list_with_blanks_is_whole_or_an_error(
+    project: Path, collect: Collect, named: str, missing: str
+) -> None:
+    """Every word has to find a file; none is left out without a word."""
+    done = collect("merge", COVERAGE_FILES=named, OUTPUT_FILE="joined.json")
+    assert_that(done.returncode).described_as(done.stderr).is_equal_to(bool(missing))
+    if missing:
+        assert_that(done.stdout).contains(f"the coverage-files entry {missing}\n")
+        return
+    totals = json.loads((project / "joined.json").read_text("utf-8"))["totals"]
+    assert_that(totals["covered_lines"]).is_equal_to(6)
+
+
+@pytest.mark.parametrize("link", ["", "symbolic", "hard"])
+@pytest.mark.parametrize("step", ["merge", "convert"])
+def test_the_output_is_never_one_of_the_inputs(
+    project: Path, collect: Collect, step: str, link: str
+) -> None:
+    """The report took the place of the data file it was made of."""
+    named = project / ".coverage.one"
+    output = project / ("report" if link else named.name)
+    if link == "symbolic":
+        output.symlink_to(named.name)
+    elif link == "hard":
+        output.hardlink_to(named)
+    before = _files(project)
+    given = {"COVERAGE_FILES": f"{named.name},.coverage.two"}
+    given |= {"INPUT_FILE": named.name, "OUTPUT_FORMAT": "lcov"}
+    done = collect(step, OUTPUT_FILE=output.name, **given)
+    assert_that(done.returncode).is_equal_to(1)
+    assert_that(done.stdout).contains(f"is the same file as the input {named.name}")
+    assert_that(_files(project)).is_equal_to(before)
+
+
+def test_a_link_to_another_file_is_replaced_and_not_followed(
+    project: Path, collect: Collect
+) -> None:
+    """The file behind it was overwritten too."""
+    (project / "report").symlink_to("code.py")
+    done = collect("merge", COVERAGE_FILES=".coverage.one", OUTPUT_FILE="report")
+    assert_that(done.returncode).described_as(done.stderr).is_equal_to(0)
+    assert_that((project / "code.py").read_text("utf-8")).is_equal_to(CODE)
+    assert_that((project / "report").is_symlink()).is_false()
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+@pytest.mark.parametrize("ending", ["", ".info"])
+def test_no_file_name_is_a_command(
+    project: Path, collect: Collect, ending: str, damaged: bool
+) -> None:
+    """A name can hold a line break, and GitHub reads each line of the log."""
+    name = f".coverage.x\n::notice::from a name{ending}"
+    content = (project / ".coverage.two").read_bytes()
+    (project / name).write_bytes(content[:100] if damaged else content)
+    done = collect("merge", COVERAGE_FILES=".coverage.x*,.coverage.one")
+    lines = f"{done.stdout}\n{done.stderr}".splitlines()
+    assert_that([x for x in lines if x.startswith("::notice::from")]).is_empty()
+
+
 def test_data_files_without_coverage_py_are_named(
     collect: Collect, tmp_path: Path
 ) -> None:

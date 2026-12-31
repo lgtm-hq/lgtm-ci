@@ -12,6 +12,11 @@ This works on copies in a folder of its own, where only the named files are. The
 project's folder stays the working directory, because the settings and the source
 files are there; ``COVERAGE_FILE`` overrules its ``data_file``.
 
+Every named file is in the report, or there is none. ``combine`` only warns about a file
+that it cannot read and joins the others. It deletes each file it used, a copy of
+another one too, and leaves such a file where it is; coverage.py promises that since
+before 7.4. So a copy that is left over is a file that the report would lack.
+
 Usage:
     coverage_py_data.py {json,lcov,xml} OUTPUT FILE...
 """
@@ -25,6 +30,11 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+# pylint: disable=wrong-import-position
+from workflow_command import escape_command_data  # noqa: E402
 
 FORMS = ("json", "lcov", "xml")
 #: No name that coverage.py takes for a part of its data file.
@@ -40,7 +50,8 @@ def write_report(form: str, output: str, files: Sequence[str]) -> int:
         files: The data files, each from any folder.
 
     Returns:
-        The exit code of coverage.py; 0 when the report is there.
+        0 when the report is there and holds every file; else the exit code of
+        coverage.py, or 1 when it left a file out.
     """
     with tempfile.TemporaryDirectory(prefix="lgtm-ci-coverage-") as folder:
         data = Path(folder) / ".coverage"
@@ -50,10 +61,25 @@ def write_report(form: str, output: str, files: Sequence[str]) -> int:
             parts = [str(data.with_name(PART.format(n))) for n in range(len(files))]
             for file, part in zip(files, parts, strict=True):
                 shutil.copyfile(file, part)
-            if code := _coverage(data, "combine", "-q", *parts):
-                return code
-            print(f"Joined {len(files)} data files: {', '.join(files)}", flush=True)
-        return _coverage(data, form, "-o", output)
+            code = _coverage(data, "combine", "-q", *parts)
+            pairs = zip(files, parts, strict=True)
+            left = [file for file, part in pairs if Path(part).exists()]
+            if left or code:
+                return _refuse(left or files, code or 1)
+            print(f"Joined {len(files)} data files", flush=True)
+        code = _coverage(data, form, "-o", output)
+        return _refuse(files, code) if code else 0
+
+
+def _refuse(files: Sequence[str], code: int) -> int:
+    """Name the files that coverage.py made no report of, and return the code."""
+    names = escape_command_data(", ".join(files))
+    print(
+        "::error title=coverage data::coverage.py made no report of "
+        f"{names}. Its own message is in the log",
+        flush=True,
+    )
+    return code
 
 
 def _coverage(data: Path, *arguments: str) -> int:
