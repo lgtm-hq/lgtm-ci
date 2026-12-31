@@ -260,6 +260,18 @@ steps:
 
 ### [Shards](contract/results-v2-rules.md#shards)
 
+## [Rules for the results of test reports (#2123)](contract/results-v2-rules.md)
+
+### [The laws](contract/results-v2-rules.md#the-laws)
+
+### [The facts](contract/results-v2-rules.md#the-facts)
+
+### [How a job ended](contract/results-v2-rules.md#how-a-job-ended)
+
+### [Several jobs](contract/results-v2-rules.md#several-jobs)
+
+### [Shards](contract/results-v2-rules.md#shards)
+
 ## [Runner policy tiers {#runner-policy-tiers}](contract/runner-policy.md)
 
 ### [Runner policy tiers](contract/runner-policy.md)

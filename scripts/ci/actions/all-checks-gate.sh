@@ -36,24 +36,14 @@
 #   - Check runs for HEAD_SHA, from every app. Actions check runs belong to
 #     the run in their URL and are judged per run and name; re-run attempts
 #     keep the run id. Retried runs bind checks to complete API job/attempt
-#     membership and retain every current matrix ID. When attempts of one
-#     run share a check name across several legs (matrix), older attempts'
-#     non-passing legs stay gated next to the latest attempt's legs, except
-#     that an older leg is retired when all of: it concluded cancelled; the
-#     latest attempt has at least as many legs of that name as the older
-#     attempt had (a full re-run of the matrix, not a failed-only re-run);
-#     and every latest leg of that name completed with success. Older
-#     failure, timed_out, action_required or other non-passing legs, fewer
-#     latest legs, or any latest leg that is not success (skipped and
-#     neutral included) keep the old legs gated. The leg count stands in for
-#     a "matrix setup job present" proof: setup jobs have no common name or
-#     shape, and proving one would need workflow sources or new API calls,
-#     while complete job/attempt membership already pins the counts. Known
-#     limits, both fail-closed: a dynamic matrix whose setup emits different
-#     legs on the re-run is trusted like the single-leg path trusts its
-#     latest attempt, and a failed-only re-run after a partly cancelled
-#     matrix stays red. Each older attempt is compared with its own count,
-#     so an intermediate attempt with more legs than the latest stays gated.
+#     membership. GitHub lists every job of a run again in each attempt: a
+#     job that was not re-run is copied with its result, under a new ID. So
+#     only the latest attempt that has a name counts for it, with all its
+#     jobs, also when several share the name. Nothing is matched one to one:
+#     jobs are counted per name and attempt. Where the latest attempt ran
+#     fewer jobs of a name than an older one (skipped and neutral ones did not
+#     run), or lists fewer, it does not prove that all of them were judged again; the older
+#     attempt's non-passing jobs then stay gated and the line says so.
 #     A renamed, runnerless cancellation is retired only under the audited
 #     source/runner-receipt contract in reconcile_check_retries.py. Unknown
 #     graphs stay closed. Other apps are judged per check suite and name.
@@ -79,8 +69,8 @@
 # as an API error, so a persistent rate limit runs into the timeout rather
 # than MAX_API_ERRORS.
 #
-# Known limit: without retry metadata, two jobs with the same display name in
-# one run still reduce to the newest ID; the run conclusion also gates them.
+# Known limit: when a run is not in the list of runs, two jobs with the same
+# display name in it still reduce to the newest ID.
 #
 # Environment variables:
 #   HEAD_SHA              - Commit to gate (required): the PR head SHA on
@@ -364,8 +354,11 @@ evaluate_snapshot() {
 			if $policy == "fail" and .conclusion == "cancelled" and no_current_unfinished_job($byrun)
 			then " (no unfinished job recorded). Re-run with gh run rerun \(.id)"
 			else "" end;
-		($checks[0]
-			| map(. + {run: ((.url | capture("/actions/runs/(?<run>[0-9]+)/") | .run) // "")})) as $all
+		($runs[0] | map({key: (.id | tostring), value: .run_attempt}) | from_entries) as $attempts
+		# A run in its first attempt has no older one to tell its checks from.
+		| ($checks[0]
+			| map(. + {run: ((.url | capture("/actions/runs/(?<run>[0-9]+)/") | .run) // "")}
+				| if $attempts[.run] == 1 then .attempt = 1 else . end)) as $all
 		| ($all | map(select(.run != "")) | group_by(.run)
 			| map({key: .[0].run, value: .}) | from_entries) as $byrun
 		| ($runs[0] | superseded_runs($byrun; $policy)) as $superseded
@@ -386,24 +379,12 @@ evaluate_snapshot() {
 					else [.app, (.suite | tostring), .name] end)})
 			| group_by(.key) | map(
 				if all(.[]; .attempt != null) then
-					(max_by(.attempt).attempt) as $latest
-					| ([.[] | select(.attempt == $latest)]) as $current
-					| (group_by(.attempt)
-						| map({key: (.[0].attempt | tostring), value: length})
-						| from_entries) as $legs
-					# A full re-run whose legs all succeeded retires only the
-					# cancelled legs of attempts with no more legs than it.
-					| (all($current[]; .status == "completed" and .conclusion == "success")) as $rerun_ok
-					# Preserve every real matrix ID in an attempt. Ambiguous
-					# historical matrix failures and skipped retries stay closed.
-					| if (group_by(.attempt) | any(.[]; length > 1))
-						or any($current[]; .conclusion == "skipped" or .conclusion == "neutral")
-					then [.[] | select(.attempt == $latest
-						or (((.conclusion // "none") | ok | not)
-							and (($rerun_ok and .status == "completed"
-								and .conclusion == "cancelled"
-								and $legs[.attempt | tostring] <= ($current | length)) | not)))]
-					else $current end
+					# The latest attempt has every job again. Only when it ran or
+					# lists fewer jobs of this name do the failures of an older one stay.
+					def ran: map(select(.conclusion != "skipped" and .conclusion != "neutral")) | length;
+					group_by(.attempt) | (last | ran) as $now | (last | length) as $listed
+					| last + [.[:-1][] | select(ran > $now or length > $listed) | .[]
+						| select((.conclusion // "none") | ok | not)]
 				else [max_by(.id)] end) | add // []) as $c
 		| ($statuses[0] | map(select(.context | ignored | not))) as $s
 		| run_lists($r; cancellation_hint($byrun)) as $rl
@@ -424,7 +405,10 @@ evaluate_snapshot() {
 				$rl.failed
 				+ [$c[] | select(.status == "completed")
 					| select((.conclusion // "none") | ok | not)
-					| "check \(.name | clean): \(.conclusion // "none")"]
+					| "check \(.name | clean): \(.conclusion // "none")"
+						+ if .attempt != null and .attempt < $attempts[.run]
+						then " (attempt \(.attempt); attempt \($attempts[.run]) ran or lists fewer jobs of this name)"
+						else "" end]
 				+ [$s[] | select(.state == "failure" or .state == "error")
 					| "status \(.context | clean): \(.state)"]),
 			passed: (

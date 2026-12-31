@@ -50,23 +50,23 @@ concluded `success`, `skipped` or `neutral`:
 - **Check runs** from every app: anything other than `success`, `skipped`
   or `neutral` (`failure`, `cancelled`, `timed_out`, `action_required`,
   `stale`, `startup_failure`, or no conclusion) fails the gate. Actions check runs are
-  judged per workflow run and job name (the newest re-run attempt counts),
-  so jobs that share a name in different workflows are judged separately.
-  Retried Actions runs additionally use complete job-to-check attempt membership,
-  preserving every current matrix job ID and retaining ambiguous historical
-  failures. A cancelled, never-started `inputs.job-name` placeholder is retired
-  only for the audited CodeQL source contract, after both attempts' runner
-  headers attest the same immutable reusable revision and evaluated inputs and
+  judged per workflow run and job name, so jobs that share a name in
+  different workflows are judged separately. Of each run only the latest
+  attempt counts, and every job of it, also when jobs share a name: five
+  matrix jobs with one name are five checks. After "Re-run failed jobs"
+  GitHub lists the jobs that had passed in the new attempt again, so none is
+  lost. If the latest attempt ran or lists fewer jobs of a name than an older
+  one (skipped and neutral jobs did not run), the gate cannot tell that all
+  were judged again: the older failures stay, and the log says
+  `attempt 2 ran or lists fewer jobs of this name`. Re-run all jobs then, or
+  push a commit when the matrix itself got smaller.
+  A cancelled, never-started `inputs.job-name` placeholder is retired only
+  for the audited CodeQL source contract, after both attempts' runner headers
+  attest the same immutable reusable revision and evaluated inputs and
   the later setup and analysis actually succeed. This currently supports one
   explicit language and the exact workflow/generator bytes recognized by
   `reconcile_check_retries.py`; auto-detect, multiple languages, other dynamic
-  graphs and unavailable evidence keep the cancellation. The one
-  successful-run rule: when an older attempt's same-name matrix legs
-  concluded `cancelled`, they are retired only if the latest attempt of the
-  same run has at least as many legs of that name and every one of them
-  completed with `success` (a full re-run of the matrix). Older `failure`,
-  `timed_out`, `action_required` or other non-passing legs, a failed-only
-  re-run with fewer legs, and any non-success latest leg keep the gate red.
+  graphs and unavailable evidence keep the cancellation.
 - **Commit statuses**: `pending` (CodeRabbit, `renovate/stability-days`)
   counts as not finished; `failure` and `error` fail the gate.
 
@@ -226,9 +226,6 @@ Limitations:
 - **`pull_request_target` workflows** run on the base commit, not the PR
   head, so the gate does not wait for their runs; only check runs that land
   on the PR head commit are gated.
-- **Duplicate job names in one run** cannot be told apart from re-run
-  attempts, so only the newest counts; the run's own conclusion still fails
-  the gate.
 - **The verdict is final until refreshed.** The optional
   [re-run companion](gate-rerun.md#gate-re-run-companion-reusable-all-checks-gate-rerunyml)
   refreshes failed gates after successful later workflow attempts. Without it,
