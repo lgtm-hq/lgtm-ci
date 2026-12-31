@@ -25,7 +25,8 @@ Three more serve the actions and the workflows that check results:
 - **`coverage`** judges a coverage file, or a percentage, without tests and without a report.
 - **`require`** fails unless every result in a folder is green. `reusable-required-check.yml` uses it.
   [Which results count](results-v2-accepted.md) is the same for it, for `report` and for `page`.
-- **`page`** writes a web page of a run, with the records beside it, for GitHub Pages.
+- **`page`** writes a web page of a run for GitHub Pages: counts and names of jobs. The records are
+  not put beside it, because they name tests, files and messages.
 
 They need Python 3.10 and nothing else: no package, no network, no token. They read only
 environment variables, so no text of a caller reaches a shell. They exit 2 with a message when

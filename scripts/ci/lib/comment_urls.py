@@ -29,7 +29,7 @@ MAX_URL_CHARS = 2048
 #: creates a cross-reference; never linked from untrusted text.
 GITHUB_HOSTS = re.compile(
     r"(?:.+\.)?(?:github\.com|githubusercontent\.com|githubassets\.com"
-    r"|github\.io|github\.dev|gh\.io|git\.io)",
+    r"|github\.io|github\.dev|gh\.io|git\.io|ghe\.com)",
 )
 
 #: GitHub links ".../issues/1" or ".../commit/<sha>" as a reference even when

@@ -250,6 +250,16 @@ def _hangs(*_: object, **__: object) -> None:
     signal.raise_signal(signal.SIGALRM)
 
 
+def test_a_system_without_that_signal_has_no_time_limit(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Windows has no SIGALRM; the command does its work all the same."""
+    monkeypatch.delattr(signal, "SIGALRM")
+    monkeypatch.delattr(signal, "alarm")
+    code = run.command.main(["gate"], {"PASSED": "true", "RESULT": "All passed"})
+    assert_that(code).described_as(capsys.readouterr().out).is_equal_to(0)
+
+
 def test_a_command_that_hangs_is_stopped(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

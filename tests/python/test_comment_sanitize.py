@@ -534,6 +534,8 @@ def test_link_text_shows_a_non_default_port(
         ("https://raw.githubusercontent.com/o/r/x", True),
         ("https://gh.io/x", True),
         ("https://git.io/x", True),
+        ("https://example.ghe.com/o/r/issues/1", True),
+        ("https://notghe.com/x", False),
         ("https://notgithub.com/x", False),
         ("https://github.com.example/x", False),
         ("http://github.com/x", False),

@@ -265,13 +265,12 @@ def require_green(given: Any) -> None:
 
 
 def write_page(given: Any) -> None:
-    """Write a web page of the run and put the records beside it."""
+    """Write a web page of the run, and nothing else into its folder.
+
+    The records name tests, files and messages, and the folder can be published.
+    """
     folder = given.root / given.need("OUTPUT_DIR", "the folder of the page")
     entries, overall, _, miscount = publish.entries(given)
-    for number, entry in enumerate(entries, 1):
-        if entry.record:
-            name = f"results-{number}.v2.json"
-            write.save(folder / name, codec.dumps(entry.record))
     title = given.text("TITLE") or "Test Results"
     text = page.html(title, entries, overall, miscount)
     write.save(folder / "index.html", text)
@@ -347,7 +346,13 @@ COMMANDS = {
 
 @contextmanager
 def limited(seconds: int) -> Iterator[None]:
-    """Stop a command that hangs, so that it cannot hold the job for hours."""
+    """Stop a command that hangs, so that it cannot hold the job for hours.
+
+    Windows has no such signal; only the time limit of the job holds there.
+    """
+    if not hasattr(signal, "SIGALRM"):
+        yield
+        return
 
     def stop(*_: object) -> None:
         """End what hangs; a reader that is stopped gets a little time to say so."""

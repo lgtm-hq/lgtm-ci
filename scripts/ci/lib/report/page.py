@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 """A small web page of one run, for a site the caller publishes (#2123).
 
-It has the headline of the report, one row for each job, and links to the records it
-is made from. A page is public, so it holds counts and names of jobs alone: names of
-tests and files, and messages, stay in the records' own report.
+It has the headline of the report and one row for each job. A page can be public, so
+it holds counts and names of jobs alone: names of tests and files, and messages, stay in
+the records, which are not put beside it.
 """
 
 from __future__ import annotations

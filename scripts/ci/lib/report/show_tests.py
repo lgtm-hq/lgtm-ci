@@ -165,6 +165,8 @@ def _counts(record: Record, *, alone: bool) -> dict[str, Safe]:
     counts, errors = record.tests.counts, record.tests.errors
     if counts:
         strong = "failed" if counts.failed else "passed"
+        if not counts.failed and Case(Fact(record)).blocked:
+            strong = "flaky"
         for key in COUNTS:
             count = getattr(counts, key)
             if (key in ALWAYS and count is not None) or (alone and count):

@@ -228,4 +228,6 @@ def test_a_web_page_of_a_run(workflow: run.Workflow) -> None:
     html = (workflow.root / "site" / "index.html").read_text("utf-8")
     assert_that(html).contains("&lt;Unit&gt;", "<td>a</td>", "Tests failed in 1 of 2")
     assert_that(html).does_not_contain("test_add_wrong")
-    assert_that((workflow.root / "site" / "results-2.v2.json").is_file()).is_true()
+    # The folder can be published, and a record names tests, files and messages.
+    files = [file.name for file in (workflow.root / "site").iterdir()]
+    assert_that(files).is_equal_to(["index.html"])
