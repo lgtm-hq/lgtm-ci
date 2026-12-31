@@ -55,10 +55,11 @@ concluded `success`, `skipped` or `neutral`:
   attempt counts, and every job of it, also when jobs share a name: five
   matrix jobs with one name are five checks. After "Re-run failed jobs"
   GitHub lists the jobs that had passed in the new attempt again, so none is
-  lost. If the latest attempt ran fewer jobs of a name than an older one
-  (skipped and neutral jobs did not run), the gate cannot tell that all were
-  judged again: the older failures stay, and the log says
-  `attempt 2 ran fewer jobs of this name`. Re-run all jobs then.
+  lost. If the latest attempt ran or lists fewer jobs of a name than an older
+  one (skipped and neutral jobs did not run), the gate cannot tell that all
+  were judged again: the older failures stay, and the log says
+  `attempt 2 ran or lists fewer jobs of this name`. Re-run all jobs then, or
+  push a commit when the matrix itself got smaller.
   A cancelled, never-started `inputs.job-name` placeholder is retired only
   for the audited CodeQL source contract, after both attempts' runner headers
   attest the same immutable reusable revision and evaluated inputs and

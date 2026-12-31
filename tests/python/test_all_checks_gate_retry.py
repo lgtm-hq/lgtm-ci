@@ -679,7 +679,7 @@ def test_one_of_two_failed_jobs_run_again_is_still_red(
     responses["jobs"] = old + matrix(2, 21, *second)
     result = gate(tmp_path=tmp_path, responses=responses)
     assert_that(result.returncode).is_not_zero()
-    why = "failure (attempt 1; attempt 2 ran fewer jobs of this name)"
+    why = "failure (attempt 1; attempt 2 ran or lists fewer jobs of this name)"
     wanted = ["failure"] if carried else [why, why]
     assert_that(verdicts(result)).is_equal_to(["success", "success", *wanted])
 
@@ -799,6 +799,19 @@ def test_rerun_with_fewer_legs_keeps_cancelled_matrix_legs(
     assert_that(result.stdout).contains("check Matrix: cancelled")
 
 
+def test_an_attempt_that_lists_fewer_jobs_keeps_the_older_failure(
+    tmp_path: Path,
+    responses: dict[str, Any],
+) -> None:
+    """One job ran in each attempt, but the skipped one is gone from the latest."""
+    old = matrix(1, 11, "failure", "skipped")
+    responses["jobs"] = old + matrix(2, 21, "success")
+    result = gate(tmp_path=tmp_path, responses=responses)
+    assert_that(result.returncode).is_not_zero()
+    why = "failure (attempt 1; attempt 2 ran or lists fewer jobs of this name)"
+    assert_that(verdicts(result)).is_equal_to(["success", why])
+
+
 @pytest.mark.parametrize("conclusion", ["skipped", "neutral"])
 def test_a_leg_that_did_not_run_again_keeps_the_older_legs(
     tmp_path: Path,
@@ -811,7 +824,7 @@ def test_a_leg_that_did_not_run_again_keeps_the_older_legs(
     responses["jobs"] = old + current
     result = gate(tmp_path=tmp_path, responses=responses)
     assert_that(result.returncode).is_not_zero()
-    why = "cancelled (attempt 1; attempt 2 ran fewer jobs of this name)"
+    why = "cancelled (attempt 1; attempt 2 ran or lists fewer jobs of this name)"
     wanted = ["success"] * 3 + [conclusion] + [why] * 4
     assert_that(verdicts(result)).is_equal_to(wanted)
 

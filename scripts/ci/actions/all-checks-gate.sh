@@ -42,7 +42,7 @@
 #     jobs, also when several share the name. Nothing is matched one to one:
 #     jobs are counted per name and attempt. Where the latest attempt ran
 #     fewer jobs of a name than an older one (skipped and neutral ones did not
-#     run), it does not prove that all of them were judged again; the older
+#     run), or lists fewer, it does not prove that all of them were judged again; the older
 #     attempt's non-passing jobs then stay gated and the line says so.
 #     A renamed, runnerless cancellation is retired only under the audited
 #     source/runner-receipt contract in reconcile_check_retries.py. Unknown
@@ -68,6 +68,9 @@
 # A rate-limited poll (primary or secondary limit) waits instead of counting
 # as an API error, so a persistent rate limit runs into the timeout rather
 # than MAX_API_ERRORS.
+#
+# Known limit: when a run is not in the list of runs, two jobs with the same
+# display name in it still reduce to the newest ID.
 #
 # Environment variables:
 #   HEAD_SHA              - Commit to gate (required): the PR head SHA on
@@ -376,11 +379,11 @@ evaluate_snapshot() {
 					else [.app, (.suite | tostring), .name] end)})
 			| group_by(.key) | map(
 				if all(.[]; .attempt != null) then
-					# The latest attempt has every job again. Only when it ran fewer
-					# jobs of this name do the failures of an older one stay.
+					# The latest attempt has every job again. Only when it ran or
+					# lists fewer jobs of this name do the failures of an older one stay.
 					def ran: map(select(.conclusion != "skipped" and .conclusion != "neutral")) | length;
-					group_by(.attempt) | (last | ran) as $now
-					| last + [.[:-1][] | select(ran > $now) | .[]
+					group_by(.attempt) | (last | ran) as $now | (last | length) as $listed
+					| last + [.[:-1][] | select(ran > $now or length > $listed) | .[]
 						| select((.conclusion // "none") | ok | not)]
 				else [max_by(.id)] end) | add // []) as $c
 		| ($statuses[0] | map(select(.context | ignored | not))) as $s
@@ -404,7 +407,7 @@ evaluate_snapshot() {
 					| select((.conclusion // "none") | ok | not)
 					| "check \(.name | clean): \(.conclusion // "none")"
 						+ if .attempt != null and .attempt < $attempts[.run]
-						then " (attempt \(.attempt); attempt \($attempts[.run]) ran fewer jobs of this name)"
+						then " (attempt \(.attempt); attempt \($attempts[.run]) ran or lists fewer jobs of this name)"
 						else "" end]
 				+ [$s[] | select(.state == "failure" or .state == "error")
 					| "status \(.context | clean): \(.state)"]),
