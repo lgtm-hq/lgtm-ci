@@ -372,5 +372,6 @@ def main(arguments: list[str], env: Mapping[str, str]) -> int:
 if __name__ == "__main__":
     # A console of Windows may know few letters, and -I ignores the variables for it.
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8")
+        # What the system could not read either goes out as it came in.
+        sys.stdout.reconfigure(encoding="utf-8", errors="surrogateescape")
     raise SystemExit(main(sys.argv[1:], os.environ))
