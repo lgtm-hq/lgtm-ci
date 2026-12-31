@@ -215,6 +215,44 @@ def test_a_set_that_is_not_whole_is_red(
     )
 
 
+BRANCHED = (
+    "SF:src/a.js\nDA:1,1\nLF:1\nLH:1\n"
+    "BRDA:1,0,0,1\nBRDA:1,0,1,{0}\nBRF:2\nBRH:{1}\nend_of_record\n"
+)
+
+
+@pytest.mark.parametrize("threshold", ["", "10"])
+@pytest.mark.parametrize("group", ["shards", "matrix", "alone"])
+def test_a_metric_that_files_cannot_join_is_said(
+    tmp_path: Path, group: str, threshold: str
+) -> None:
+    """The lines have a figure, so only a sentence tells that the branches have none."""
+    several = {"shards": {"SHARD_TOTAL": "2"}, "matrix": run.matrix(["1", "2"])}
+    workflow = run.Workflow(tmp_path, **several.get(group, {}))
+    place = {"shards": "SHARD_INDEX", "matrix": "MATRIX_VALUE"}.get(group, "NONE")
+    _lay(tmp_path / "1.info", BRANCHED.format(0, 1))
+    _lay(tmp_path / "2.info", BRANCHED.format(1, 2))
+    _lay(tmp_path / "out.tap", "1..1\nok 1 a\n")
+    asked = {"COVERAGE": "true", "COVERAGE_THRESHOLD_BRANCHES": threshold}
+    given = {"TESTS_FORMAT": "tap", "TESTS_FILES": "out.tap", "EXIT_CODE": "0"}
+    given |= {"COVERAGE": "true"} if group == "shards" else asked
+    passed = str(not threshold).lower()
+    for name in ("1",) if group == "alone" else ("1", "2"):
+        files = f"{name}.info" if group == "shards" else "1.info\n2.info"
+        workflow.write(name, **given, COVERAGE_FILES=files, **{place: name})
+        if group != "shards":
+            assert_that(workflow.outputs()["passed"]).is_equal_to(passed)
+    report = workflow.report(
+        **(asked if group == "shards" else {}), JOB_RESULT="success"
+    )
+    assert_that(workflow.outputs()["passed"]).is_equal_to(passed)
+    assert_that(report).contains(
+        "**100.00%**", "Branches of 2 lcov files are left out and not judged"
+    )
+    if threshold:
+        assert_that(report).contains("branch coverage was not measured (threshold 10%)")
+
+
 @pytest.mark.parametrize(
     ("folders", "figure"),
     [

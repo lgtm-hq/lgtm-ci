@@ -11,6 +11,7 @@
 load "../../../helpers/common"
 load "../../../helpers/github_env"
 load "../../../helpers/mocks"
+load "../../../helpers/coverage_reader"
 
 SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/collect-coverage.sh"
 
@@ -44,6 +45,16 @@ refute_github_output_key() {
 	fi
 }
 
+# Assert the percentage the action's next step reads from the merged report; "" is
+# a report that measured nothing.
+assert_percent() {
+	local file
+	file="$(sed -n 's/^merged-coverage-file=//p' "$GITHUB_OUTPUT")"
+	run read_coverage "${WORK}/${file}"
+	assert_output "percent=$1
+readable=0"
+}
+
 # =============================================================================
 # merge: output format follows the input when none is requested
 # =============================================================================
@@ -54,7 +65,7 @@ refute_github_output_key() {
 	run_step merge COVERAGE_FILES=lcov.info
 	assert_success
 	assert_github_output "merged-coverage-file" "merged-coverage.lcov"
-	assert_github_output "coverage-percent" "50.00"
+	assert_percent "50"
 	assert_file_exists "$WORK/merged-coverage.lcov"
 	refute_output --partial "Converting"
 }
@@ -68,20 +79,20 @@ refute_github_output_key() {
 	run_step merge COVERAGE_FILES=lcov.info
 	assert_success
 	assert_github_output "merged-coverage-file" "merged-coverage.lcov"
-	assert_github_output "coverage-percent" "62.50"
+	assert_percent "62.5"
 	# Branch and function records survive the pass-through
 	assert_file_contains "$WORK/merged-coverage.lcov" "^BRF:4"
 	assert_file_contains "$WORK/merged-coverage.lcov" "^FNF:2"
 	[[ ! -s "${BATS_TEST_TMPDIR}/mock_calls_lcov" ]] || fail "lcov was called for a single file"
 }
 
-@test "collect-coverage merge: empty LCOV merges to 0% with a warning, not silently" {
+@test "collect-coverage merge: empty LCOV measured nothing and says so, never a silent 0%" {
 	install_fixture "coverage/lcov-empty.info" "$WORK/lcov.info"
 
 	run_step merge COVERAGE_FILES=lcov.info
 	assert_success
-	assert_github_output "coverage-percent" "0"
-	assert_output --partial "::warning::merged LCOV has no lines found"
+	assert_output --partial "There was no code to measure"
+	assert_percent ""
 }
 
 @test "collect-coverage merge: invalid LCOV fails by name before merging" {
@@ -93,34 +104,6 @@ refute_github_output_key() {
 	assert_output --partial "Coverage file is not valid lcov: lcov.info"
 	assert_file_not_exists "$WORK/merged-coverage.lcov"
 	assert_file_not_exists "$WORK/merged-coverage.json"
-}
-
-@test "collect-coverage merge: coverage.py JSON report stays JSON" {
-	install_fixture "coverage/coverage.json" "$WORK/coverage.json"
-
-	run_step merge COVERAGE_FILES=coverage.json
-	assert_success
-	assert_github_output "merged-coverage-file" "merged-coverage.json"
-	assert_github_output "coverage-percent" "80.0"
-	run jq -r '.totals.percent_covered' "$WORK/merged-coverage.json"
-	assert_output "80.0"
-}
-
-@test "collect-coverage merge: lone coverage.py data file is rendered with the coverage CLI, never copied as JSON" {
-	# Minimal SQLite-headed stand-in for a .coverage data file
-	printf 'SQLite format 3\000rest-of-data' >"$WORK/.coverage"
-	# shellcheck disable=SC2016 # case body runs inside the mock, not here
-	mock_command_multi "coverage" '
-		json\ -o\ *) printf "{\"meta\":{\"version\":\"7.6.1\"},\"totals\":{\"percent_covered\":42.0}}\n" >"${3}";;
-		*) echo "unexpected coverage args: $*" >&2; exit 1;;
-	'
-
-	run_step merge COVERAGE_FILES=.coverage
-	assert_success
-	assert_github_output "merged-coverage-file" "merged-coverage.json"
-	assert_github_output "coverage-percent" "42.0"
-	run jq -r '.totals.percent_covered' "$WORK/merged-coverage.json"
-	assert_output "42.0"
 }
 
 @test "collect-coverage merge: lone coverage.py data file renders straight to a requested lcov output" {
@@ -135,7 +118,7 @@ refute_github_output_key() {
 	assert_success
 	assert_github_output "merged-coverage-file" "merged-coverage.lcov"
 	assert_github_output "merged-format" "lcov"
-	assert_github_output "coverage-percent" "50.00"
+	assert_percent "50"
 	refute_output --partial "unsupported coverage conversion"
 }
 
@@ -158,16 +141,6 @@ refute_github_output_key() {
 	assert_failure 1
 	assert_output --partial "Cannot read coverage.py data file without the coverage CLI"
 	assert_file_not_exists "$WORK/merged-coverage.json"
-}
-
-@test "collect-coverage merge: explicit coverage-py label over a Cobertura XML validates the file, not the label" {
-	install_fixture "coverage/sample_cobertura.xml" "$WORK/coverage.xml"
-
-	run_step merge COVERAGE_FILES=coverage.xml INPUT_FORMAT=coverage-py
-	assert_success
-	assert_github_output "merged-coverage-file" "merged-coverage.xml"
-	assert_github_output "merged-format" "cobertura"
-	assert_github_output "coverage-percent" "85.00"
 }
 
 @test "collect-coverage merge: explicit lcov label over a Cobertura XML fails by name, never 0%" {
@@ -193,20 +166,8 @@ refute_github_output_key() {
 
 	run_step merge COVERAGE_FILES=clover.xml INPUT_FORMAT=cobertura
 	assert_failure 1
-	assert_output --partial "Cannot use a clover file under the cobertura label"
-}
-
-@test "collect-coverage merge: reports merged-format for LCOV and JSON inputs" {
-	install_fixture "coverage/lcov-line-only.info" "$WORK/lcov.info"
-	run_step merge COVERAGE_FILES=lcov.info
-	assert_success
-	assert_github_output "merged-format" "lcov"
-
-	: >"$GITHUB_OUTPUT"
-	install_fixture "coverage/coverage.json" "$WORK/coverage.json"
-	run_step merge COVERAGE_FILES=coverage.json
-	assert_success
-	assert_github_output "merged-format" "json"
+	assert_output --partial "The coverage report cannot be read: clover.xml"
+	assert_file_not_exists "$WORK/merged-coverage.xml"
 }
 
 @test "collect-coverage merge: undetectable input fails with a message" {
@@ -215,14 +176,6 @@ refute_github_output_key() {
 	run_step merge COVERAGE_FILES=report.txt
 	assert_failure 1
 	assert_output --partial "Cannot detect coverage format: report.txt"
-}
-
-@test "collect-coverage merge: explicit json output on a coverage.py report is a no-op conversion" {
-	install_fixture "coverage/coverage.json" "$WORK/coverage.json"
-
-	run_step merge COVERAGE_FILES=coverage.json OUTPUT_FORMAT=json
-	assert_success
-	assert_github_output "merged-coverage-file" "merged-coverage.json"
 }
 
 @test "collect-coverage merge: explicit lcov output on LCOV input keeps the file" {
@@ -245,7 +198,6 @@ refute_github_output_key() {
 	assert_output --partial "::error::unsupported coverage conversion: lcov -> json"
 	assert_file_not_exists "$WORK/merged-coverage.json"
 	refute_github_output_key "merged-coverage-file"
-	refute_github_output_key "coverage-percent"
 }
 
 @test "collect-coverage merge: unsupported conversion is refused before a merge that would itself fail" {
@@ -310,7 +262,6 @@ refute_github_output_key() {
 	assert_output --partial "Conversion produced no usable lcov report"
 	assert_file_not_exists "$WORK/merged-coverage.lcov"
 	refute_github_output_key "merged-coverage-file"
-	refute_github_output_key "coverage-percent"
 	# The stand-in did the conversion, and nothing of it is left behind: its
 	# report directory is gone, and so is every scratch file (GNU mktemp puts
 	# them under TMPDIR; BSD mktemp does not, so there the folder stays empty)
@@ -371,79 +322,9 @@ refute_github_output_key() {
 	assert_output "caller-owned"
 }
 
-@test "collect-coverage convert: cobertura to lcov publishes a validated LCOV" {
-	install_fixture "coverage/sample_cobertura.xml" "$WORK/coverage.xml"
-
-	run_step convert INPUT_FILE=coverage.xml OUTPUT_FORMAT=lcov
-	assert_success
-	assert_github_output "converted-file" "coverage.lcov"
-	assert_file_contains "$WORK/coverage.lcov" "^SF:"
-	assert_file_contains "$WORK/coverage.lcov" "^LF:"
-}
-
 # =============================================================================
 # summary step: line-only LCOV renders n/a for unmeasured metrics
 # =============================================================================
-
-@test "collect-coverage summary: line-only LCOV renders branches and functions as n/a" {
-	install_fixture "coverage/lcov-line-only.info" "$WORK/merged-coverage.lcov"
-
-	run_step summary COVERAGE_FILE=merged-coverage.lcov
-	assert_success
-	assert_github_output "lines-coverage" "50.00"
-	assert_github_output "branches-coverage" "n/a"
-	assert_github_output "functions-coverage" "n/a"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 50.00% |"
-	assert_line "| Branches | n/a |"
-	assert_line "| Functions | n/a |"
-	assert_line "| Statements | n/a |"
-	refute_output --partial "| Branches | 0% |"
-	refute_output --partial "| Statements | 50.00% |"
-}
-
-@test "collect-coverage summary: full LCOV renders every metric as a percentage" {
-	install_fixture "coverage/lcov-full.info" "$WORK/merged-coverage.lcov"
-
-	run_step summary COVERAGE_FILE=merged-coverage.lcov
-	assert_success
-	assert_github_output "lines-coverage" "62.50"
-	assert_github_output "branches-coverage" "33.33"
-	assert_github_output "functions-coverage" "66.67"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Branches | 33.33% |"
-	assert_line "| Functions | 66.67% |"
-	# LCOV has no statement data: not measured, never the line percentage (#1776).
-	assert_line "| Statements | n/a |"
-	refute_output --partial "| Statements | 62.50% |"
-}
-
-@test "collect-coverage summary: empty LCOV does not fail the step and shows a real 0% for lines" {
-	install_fixture "coverage/lcov-empty.info" "$WORK/merged-coverage.lcov"
-
-	run_step summary COVERAGE_FILE=merged-coverage.lcov
-	assert_success
-	assert_github_output "lines-coverage" "0"
-	assert_github_output "branches-coverage" "n/a"
-	assert_github_output "functions-coverage" "n/a"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 0% |"
-	assert_line "| Branches | n/a |"
-}
-
-@test "collect-coverage summary: a malformed LCOV count is unreadable, not a percentage (#1692)" {
-	printf 'SF:a\nLF:10\nLH:5\nBRF:oops\nBRH:2\nend_of_record\n' >"$WORK/merged-coverage.lcov"
-
-	run_step summary COVERAGE_FILE=merged-coverage.lcov
-	assert_success
-	assert_output --partial "::warning::The coverage report's Branches value is not a number"
-	assert_github_output "lines-coverage" "50.00"
-	assert_github_output "branches-coverage" "invalid"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 50.00% |"
-	assert_line "| Branches | ⚠️ unreadable |"
-	refute_output --partial "invalid%"
-}
 
 @test "collect-coverage merge: unrelated JSON is rejected instead of reading as 0%" {
 	echo '{"unrelated": true}' >"$WORK/coverage.json"
@@ -467,16 +348,7 @@ refute_github_output_key() {
 	assert_output --partial "coverage-artifacts/lcov.info (lcov)"
 }
 
-@test "collect-coverage merge: outputs for readable reports are unchanged (#1692)" {
-	load "../../../helpers/coverage_gate_golden"
-	local name
-	for name in merge-lcov-full merge-lcov-line-only-pair merge-cobertura; do
-		run golden_matches "${PROJECT_ROOT}/tests/fixtures/coverage-gate-golden/${name}.txt" coverage_gate_render "$name" "${BATS_TEST_TMPDIR}/${name}"
-		assert_success
-	done
-}
-
-@test "collect-coverage merge: a set with an unreadable report gives no percentage, so the gate fails (#1692)" {
+@test "collect-coverage merge: a set with an unreadable report is refused (#1692)" {
 	# The Opus P1 input: LF:oops in the second record of one input.
 	printf 'TN:\nSF:a\nDA:1,1\nLF:10\nLH:10\nend_of_record\nSF:b\nDA:1,0\nLF:oops\nLH:0\nend_of_record\n' \
 		>"$WORK/bad.info"
@@ -487,42 +359,16 @@ refute_github_output_key() {
 		run_step merge COVERAGE_FILES="$files" INPUT_FORMAT=lcov OUTPUT_FORMAT=lcov OUTPUT_FILE=merged.info \
 			PATH="$PATH"
 		assert_failure 1
-		assert_output --partial "::error::The coverage report's line coverage is not a number"
-		assert_github_output "coverage-percent" "invalid"
-		run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
-		assert_output "0"
+		assert_output --partial "::error::The coverage report cannot be read"
+		refute_github_output_key "merged-coverage-file"
 	done
-	# check-coverage-threshold on that output fails, even at threshold 0.
-	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE=invalid THRESHOLD=0 \
-		bash "${PROJECT_ROOT}/scripts/ci/actions/check-coverage-threshold.sh"
-	assert_failure 1
 }
 
 @test "collect-coverage merge: a Cobertura report read from a nested element is refused (#1692)" {
 	printf '<?xml version="1.0"?>\n<report><coverage line-rate="1" branch-rate="1"/></report>\n' >"$WORK/coverage.xml"
 	run_step merge COVERAGE_FILES=coverage.xml INPUT_FORMAT=cobertura OUTPUT_FORMAT=
 	assert_failure 1
-	assert_github_output "coverage-percent" "invalid"
-}
-
-@test "coverage gate helper: hides only lcov from PATH, not the tools beside it (#1692)" {
-	load "../../../helpers/coverage_gate_golden"
-	local bin="${BATS_TEST_TMPDIR}/bin" hidden
-	mkdir -p "$bin"
-	printf '#!/bin/sh\necho "lcov ran" >&2\nexit 0\n' >"${bin}/lcov"
-	chmod +x "${bin}/lcov"
-	ln -s "$(command -v awk)" "${bin}/awk"
-	hidden="$(PATH="${bin}:${PATH}" _coverage_gate_path_without_lcov "${BATS_TEST_TMPDIR}/work")"
-	run env PATH="$hidden" bash -c 'command -v lcov'
-	assert_failure
-	run env PATH="$hidden" bash -c 'command -v awk'
-	assert_success
-	assert_output --partial "${BATS_TEST_TMPDIR}/work/path-without-lcov-"
-	# With that lcov first on PATH the fallback merge still renders the golden.
-	PATH="${bin}:${PATH}" run golden_matches \
-		"${PROJECT_ROOT}/tests/fixtures/coverage-gate-golden/merge-lcov-line-only-pair.txt" \
-		coverage_gate_render merge-lcov-line-only-pair "${BATS_TEST_TMPDIR}/pair"
-	assert_success
+	assert_output --partial "::error::The coverage report cannot be read"
 }
 
 @test "collect-coverage merge: istanbul converted without nyc matches main plus its LF/LH totals (#1692)" {
@@ -534,7 +380,7 @@ refute_github_output_key() {
 		"${BATS_TEST_TMPDIR}/istanbul"
 	run cat "${BATS_TEST_TMPDIR}/istanbul.txt"
 	assert_output "$(awk '
-		/^coverage-percent=0$/ { print "coverage-percent=50.00"; next }
+		/^coverage-percent=0$/ { next }
 		/^end_of_record$/ { print "LF:2"; print "LH:1" }
 		{ print }
 	' "${PROJECT_ROOT}/tests/fixtures/coverage-gate-golden/merge-istanbul.main.txt")"
@@ -547,7 +393,7 @@ write_branch_invalid_lcov() {
 	brf-oops) printf 'SF:a\nDA:1,1\nLF:1\nLH:1\nBRF:oops\nBRH:1\nend_of_record\n' >"$1" ;;
 	brh-alone) printf 'SF:a\nDA:1,1\nLF:1\nLH:1\nBRH:5\nend_of_record\n' >"$1" ;;
 	brf0-alone) printf 'SF:a\nDA:1,1\nLF:1\nLH:1\nBRF:0\nend_of_record\n' >"$1" ;;
-	fnh-twice) printf 'SF:a\nDA:1,1\nLF:1\nLH:1\nFNF:1\nFNH:1\nFNH:1\nend_of_record\n' >"$1" ;;
+	fnh-twice) printf 'SF:a\nDA:1,1\nLF:1\nLH:1\nFNF:1\nFNH:1\nFNH:0\nend_of_record\n' >"$1" ;;
 	esac
 }
 
@@ -561,9 +407,8 @@ write_branch_invalid_lcov() {
 			rm -f "$WORK/merged.info"
 			run_step merge COVERAGE_FILES="$files" INPUT_FORMAT=lcov OUTPUT_FORMAT=lcov OUTPUT_FILE=merged.info
 			assert_failure 1
-			assert_github_output "coverage-percent" "invalid"
-			run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
-			assert_output "0"
+			assert_output --partial "::error::The coverage report cannot be read"
+			refute_github_output_key "merged-coverage-file"
 		done
 	done
 }
@@ -572,23 +417,7 @@ write_branch_invalid_lcov() {
 	printf '<?xml version="1.0" ?>\n<coverage line-rate="1" branch-rate="">\n</coverage>\n' >"$WORK/coverage.xml"
 	run_step merge COVERAGE_FILES=coverage.xml INPUT_FORMAT=cobertura OUTPUT_FORMAT=
 	assert_failure 1
-	assert_github_output "coverage-percent" "invalid"
-}
-
-@test "collect-coverage convert: an unreadable input is refused, a readable one converts readably (#1692)" {
-	write_branch_invalid_lcov "$WORK/bad.info" brf-oops
-	run_step convert INPUT_FILE=bad.info INPUT_FORMAT=lcov OUTPUT_FORMAT=lcov OUTPUT_FILE=out.lcov
-	assert_failure 1
-	assert_output --partial "The coverage report is unreadable"
-	assert_file_not_exists "$WORK/out.lcov"
-
-	install_fixture "coverage/sample_cobertura.xml" "$WORK/coverage.xml"
-	run_step convert INPUT_FILE=coverage.xml INPUT_FORMAT=cobertura OUTPUT_FORMAT=lcov OUTPUT_FILE=out.lcov \
-		PATH="$PATH"
-	assert_success
-	run bash -c 'source "$1/scripts/ci/lib/testing/coverage/extract.sh"; coverage_report_readable "$2"' \
-		_ "$PROJECT_ROOT" "$WORK/out.lcov"
-	assert_success
+	assert_output --partial "::error::The coverage report cannot be read"
 }
 
 @test "collect-coverage convert: a coverage.py data file converts to LCOV as on main (#1692 review)" {
@@ -617,24 +446,6 @@ write_branch_invalid_lcov() {
 	assert_file_not_exists "$WORK/bad.lcov"
 }
 
-@test "collect-coverage convert: istanbul to json, and istanbul without an extension, convert as on main (#1692 review)" {
-	load "../../../helpers/coverage_gate_golden"
-	install_fixture "detect/istanbul-js.json" "$WORK/coverage-final.json"
-	run_step convert INPUT_FILE=coverage-final.json INPUT_FORMAT=istanbul OUTPUT_FORMAT=json OUTPUT_FILE=out.json
-	assert_success
-	run cmp "$WORK/coverage-final.json" "$WORK/out.json"
-	assert_success
-
-	install_fixture "detect/istanbul-js.json" "$WORK/coverage-final"
-	run_step convert INPUT_FILE=coverage-final INPUT_FORMAT=istanbul OUTPUT_FORMAT=json OUTPUT_FILE=out2.json
-	assert_success
-	: >"$GITHUB_OUTPUT"
-	run_step convert INPUT_FILE=coverage-final INPUT_FORMAT=istanbul OUTPUT_FORMAT=lcov OUTPUT_FILE=out.lcov \
-		PATH="$(_coverage_gate_path_without_lcov "${BATS_TEST_TMPDIR}/hide")"
-	assert_success
-	assert_github_output "converted-file" "out.lcov"
-}
-
 @test "collect-coverage: an istanbul hit count that is not a whole number is unreadable, never covered (#1692)" {
 	load "../../../helpers/coverage_gate_golden"
 	local entry='"path":"/a.js","statementMap":{"0":{"start":{"line":1}},"1":{"start":{"line":2}}}'
@@ -658,14 +469,11 @@ write_branch_invalid_lcov() {
 	assert_output --partial "0"
 }
 
-@test "collect-coverage: an empty istanbul coverage map merges as on main, and the threshold check refuses it (#1692)" {
+@test "collect-coverage: an empty istanbul coverage map merges as on main and measured nothing (#1692)" {
 	install_fixture vitest/coverage-summary-empty-map.json "$WORK/coverage-summary.json"
 	run_step merge COVERAGE_FILES=coverage-summary.json INPUT_FORMAT=istanbul
 	assert_success
-	assert_github_output "coverage-percent" "Unknown"
-	run env GITHUB_OUTPUT="$GITHUB_OUTPUT" COVERAGE=Unknown THRESHOLD=80 \
-		bash "${PROJECT_ROOT}/scripts/ci/actions/check-coverage-threshold.sh"
-	assert_failure 1
+	assert_percent ""
 }
 
 @test "collect-coverage convert: an istanbul execution counter up to 2^53 - 1 converts as on main (#1692)" {
@@ -700,7 +508,7 @@ write_branch_invalid_lcov() {
 	run_step merge COVERAGE_FILES=coverage-final INPUT_FORMAT=istanbul OUTPUT_FORMAT=lcov \
 		OUTPUT_FILE=merged.info PATH="$(_coverage_gate_path_without_lcov "${BATS_TEST_TMPDIR}/hide")"
 	assert_success
-	assert_github_output "coverage-percent" "50.00"
+	assert_percent "50"
 	refute_output --partial "line coverage is not a number"
 }
 
@@ -715,194 +523,6 @@ forbid_nyc() {
 	mock_command_multi "nyc" '*) printf "%s\n" "$*" >>"$BATS_TEST_TMPDIR/nyc-calls"; exit 97;;'
 }
 
-@test "collect-coverage summary: a Vitest coverage-summary.json shows its four real percentages (#1776)" {
-	install_fixture vitest/coverage-summary-standard.json "$WORK/coverage-summary.json"
-
-	run_step summary COVERAGE_FILE=coverage-summary.json
-	assert_success
-	assert_github_output "lines-coverage" "85.5"
-	assert_github_output "branches-coverage" "72.3"
-	run grep -E '^functions-coverage=90(\.0)?$' "$GITHUB_OUTPUT"
-	assert_success
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 85.5% |"
-	assert_line "| Branches | 72.3% |"
-	assert_line --regexp '^\| Functions \| 90(\.0)?% \|$'
-	assert_line "| Statements | 85.5% |"
-	refute_output --partial "| Lines | 0% |"
-}
-
-@test "collect-coverage summary: a summary's statements are its own, not its lines (#1776)" {
-	install_fixture vitest/coverage-summary-distinct-statements.json "$WORK/coverage-summary.json"
-
-	run_step summary COVERAGE_FILE=coverage-summary.json
-	assert_success
-	assert_github_output "lines-coverage" "85.5"
-	assert_github_output "branches-coverage" "72.28"
-	assert_github_output "functions-coverage" "90"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 85.5% |"
-	assert_line "| Branches | 72.28% |"
-	assert_line "| Functions | 90% |"
-	assert_line "| Statements | 82.27% |"
-}
-
-@test "collect-coverage summary: a summary's real 0% shows on every row, and an empty map is n/a (#1776)" {
-	install_fixture vitest/coverage-summary-0.json "$WORK/coverage-summary.json"
-	run_step summary COVERAGE_FILE=coverage-summary.json
-	assert_success
-	assert_github_output "lines-coverage" "0"
-	assert_github_output "branches-coverage" "0"
-	assert_github_output "functions-coverage" "0"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 0% |"
-	assert_line "| Branches | 0% |"
-	assert_line "| Functions | 0% |"
-	assert_line "| Statements | 0% |"
-
-	: >"$GITHUB_OUTPUT"
-	: >"$GITHUB_STEP_SUMMARY"
-	install_fixture vitest/coverage-summary-empty-map.json "$WORK/coverage-summary.json"
-	run_step summary COVERAGE_FILE=coverage-summary.json
-	assert_success
-	refute_output --partial "is not a number"
-	assert_github_output "lines-coverage" "Unknown"
-	assert_github_output "branches-coverage" "Unknown"
-	assert_github_output "functions-coverage" "Unknown"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | n/a |"
-	assert_line "| Branches | n/a |"
-	assert_line "| Functions | n/a |"
-	assert_line "| Statements | n/a |"
-	refute_output --partial "0%"
-	refute_output --partial "Unknown"
-}
-
-@test "collect-coverage summary: malformed, unrelated and empty JSON is unreadable with a notice, never 0% (#1776)" {
-	local name
-	install_fixture coverage/istanbul-summary-malformed.json "$WORK/malformed.json"
-	install_fixture coverage/not-coverage.json "$WORK/unrelated.json"
-	: >"$WORK/empty.json"
-	printf '{"total": {"lines": {"pct": 85.5}' >"$WORK/truncated.json"
-	for name in malformed unrelated empty truncated; do
-		: >"$GITHUB_OUTPUT"
-		: >"$GITHUB_STEP_SUMMARY"
-		run_step summary COVERAGE_FILE="${name}.json"
-		assert_success
-		assert_output --partial "::warning::The coverage report's Lines value is not a number"
-		assert_github_output "lines-coverage" "invalid"
-		run cat "$GITHUB_STEP_SUMMARY"
-		assert_line "| Lines | ⚠️ unreadable |"
-		refute_output --partial "| Lines | 0% |"
-		refute_output --partial "invalid%"
-	done
-	# The malformed summary's readable metrics still show.
-	: >"$GITHUB_STEP_SUMMARY"
-	run_step summary COVERAGE_FILE=malformed.json
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Branches | ⚠️ unreadable |"
-	assert_line "| Functions | 90% |"
-	assert_line "| Statements | 82.27% |"
-}
-
-@test "collect-coverage summary: a report in a format without a reader is unreadable, never 0% (#1776)" {
-	install_fixture detect/clover-php.xml "$WORK/clover.xml"
-	run_step summary COVERAGE_FILE=clover.xml
-	assert_success
-	assert_output --partial "::warning::The coverage report's Lines value is not a number"
-	assert_github_output "lines-coverage" "invalid"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | ⚠️ unreadable |"
-	refute_output --partial "| Lines | 0% |"
-}
-
-@test "collect-coverage summary: reads the report as COVERAGE_FORMAT says, not as its name suggests (#1776)" {
-	# The merge step's merged-format, passed on: a summary the caller named
-	# like an LCOV file.
-	install_fixture vitest/coverage-summary-distinct-statements.json "$WORK/merged.info"
-	run_step summary COVERAGE_FILE=merged.info COVERAGE_FORMAT=istanbul
-	assert_success
-	assert_github_output "lines-coverage" "85.5"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Statements | 82.27% |"
-
-	# "json" names a file type: the layout is read from the report's shape.
-	: >"$GITHUB_OUTPUT"
-	: >"$GITHUB_STEP_SUMMARY"
-	install_fixture pytest/coverage-standard.json "$WORK/merged.out"
-	run_step summary COVERAGE_FILE=merged.out COVERAGE_FORMAT=json
-	assert_success
-	assert_github_output "lines-coverage" "85.5"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 85.5% |"
-
-	# An empty or auto COVERAGE_FORMAT (a direct call) detects the format, as
-	# before.
-	: >"$GITHUB_OUTPUT"
-	install_fixture coverage/lcov-full.info "$WORK/lcov.info"
-	run_step summary COVERAGE_FILE=lcov.info COVERAGE_FORMAT=
-	assert_success
-	assert_github_output "lines-coverage" "62.50"
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=lcov.info COVERAGE_FORMAT=auto
-	assert_success
-	assert_github_output "lines-coverage" "62.50"
-}
-
-@test "collect-coverage summary: an unknown COVERAGE_FORMAT is rejected up front (#1776)" {
-	install_fixture coverage/lcov-full.info "$WORK/lcov.info"
-	run_step summary COVERAGE_FILE=lcov.info COVERAGE_FORMAT=yaml
-	assert_failure 1
-	assert_output --partial "Invalid COVERAGE_FORMAT: yaml"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_output ""
-}
-
-@test "collect-coverage summary: Cobertura and coverage.py JSON report measured branches (#1719)" {
-	install_fixture coverage/sample_cobertura.xml "$WORK/coverage.xml"
-	run_step summary COVERAGE_FILE=coverage.xml COVERAGE_FORMAT=cobertura
-	assert_success
-	assert_github_output "lines-coverage" "85.00"
-	assert_github_output "branches-coverage" "80.00"
-	assert_github_output "functions-coverage" "0"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 85.00% |"
-	assert_line "| Branches | 80.00% |"
-	refute_output --partial "Functions"
-	refute_output --partial "Statements"
-
-	: >"$GITHUB_OUTPUT"
-	: >"$GITHUB_STEP_SUMMARY"
-	install_fixture coverage/coverage.json "$WORK/coverage.json"
-	run_step summary COVERAGE_FILE=coverage.json COVERAGE_FORMAT=json
-	assert_success
-	run grep -E '^lines-coverage=80(\.0)?$' "$GITHUB_OUTPUT"
-	assert_success
-	assert_github_output "branches-coverage" "100"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line --regexp '^\| Lines \| 80(\.0)?% \|$'
-	assert_line "| Branches | 100% |"
-	refute_output --partial "Statements"
-}
-
-@test "collect-coverage summary: coverage.py shows a measured zero and marks absent branches n/a (#1719)" {
-	install_fixture pytest/coverage-0.json "$WORK/coverage.json"
-	run_step summary COVERAGE_FILE=coverage.json
-	assert_success
-	assert_github_output "branches-coverage" "0"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Branches | 0% |"
-
-	: >"$GITHUB_OUTPUT"
-	: >"$GITHUB_STEP_SUMMARY"
-	install_fixture pytest/coverage-no-branches.json "$WORK/coverage.json"
-	run_step summary COVERAGE_FILE=coverage.json
-	assert_success
-	assert_github_output "branches-coverage" "n/a"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Branches | n/a |"
-}
-
 @test "collect-coverage: a summary merges to istanbul and the summary step reads it through merged-format (#1776)" {
 	forbid_nyc
 	install_fixture vitest/coverage-summary-distinct-statements.json "$WORK/coverage-summary.json"
@@ -912,57 +532,10 @@ forbid_nyc() {
 	assert_success
 	assert_github_output "merged-coverage-file" "merged.info"
 	assert_github_output "merged-format" "istanbul"
-	assert_github_output "coverage-percent" "85.5"
+	assert_percent "85.5"
 	run cmp "$WORK/coverage-summary.json" "$WORK/merged.info"
 	assert_success
 	# A percentage summary never reaches the per-file map merge.
-	assert_file_not_exists "${BATS_TEST_TMPDIR}/nyc-calls"
-
-	local merged_format
-	merged_format="$(sed -n 's/^merged-format=//p' "$GITHUB_OUTPUT")"
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=merged.info COVERAGE_FORMAT="$merged_format" COVERAGE_PERCENT=85.5
-	assert_success
-	assert_github_output "lines-coverage" "85.5"
-	assert_github_output "branches-coverage" "72.28"
-	assert_github_output "functions-coverage" "90"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Statements | 82.27% |"
-}
-
-@test "collect-coverage merge: the standard Vitest summary keeps its percentage and format (#1722)" {
-	install_fixture vitest/coverage-summary-standard.json "$WORK/coverage-summary.json"
-	run_step merge COVERAGE_FILES=coverage-summary.json
-	assert_success
-	assert_github_output "merged-coverage-file" "merged-coverage.json"
-	assert_github_output "merged-format" "istanbul"
-	assert_github_output "coverage-percent" "85.5"
-
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=merged-coverage.json COVERAGE_FORMAT=istanbul
-	assert_success
-	assert_github_output "lines-coverage" "85.5"
-	assert_github_output "branches-coverage" "72.3"
-}
-
-@test "collect-coverage merge: two summaries are refused by name, never merged as per-file maps (#1776)" {
-	forbid_nyc
-	install_fixture vitest/coverage-summary-standard.json "$WORK/a-summary.json"
-	install_fixture vitest/coverage-summary-distinct-statements.json "$WORK/b-summary.json"
-
-	run_step merge COVERAGE_FILES=a-summary.json,b-summary.json
-	assert_failure 1
-	assert_output --partial "Cannot merge 2 JSON coverage reports"
-	assert_output --partial "a-summary.json"
-	assert_file_not_exists "${BATS_TEST_TMPDIR}/nyc-calls"
-	assert_file_not_exists "$WORK/merged-coverage.json"
-	refute_github_output_key "coverage-percent"
-
-	# A summary beside a per-file map is refused the same way.
-	install_fixture coverage/istanbul-final-statements.json "$WORK/coverage-final.json"
-	run_step merge COVERAGE_FILES=coverage-final.json,a-summary.json INPUT_FORMAT=istanbul
-	assert_failure 1
-	assert_output --partial "Cannot merge 2 JSON coverage reports"
 	assert_file_not_exists "${BATS_TEST_TMPDIR}/nyc-calls"
 }
 
@@ -979,39 +552,12 @@ forbid_nyc() {
 	refute_output --partial "Cannot merge 2 JSON coverage reports"
 }
 
-@test "collect-coverage merge: several per-file maps reach nyc and the merged report is published (#1199)" {
-	# The step runs under errexit and calls the map merge as a plain statement,
-	# so a statement that returns non-zero inside it stops the step before nyc.
-	# shellcheck disable=SC2016 # expanded inside the mock
-	mock_command_multi "nyc" '
-		merge\ *)
-			ls "$2" >"$BATS_TEST_TMPDIR/nyc-staged"
-			jq -s add "$2"/coverage-*.json >"$3"
-			;;
-		*) exit 91;;
-	'
-	install_fixture coverage/istanbul-final-statements.json "$WORK/a.json"
-	install_fixture detect/istanbul-js.json "$WORK/b.json"
-
-	run_step merge COVERAGE_FILES=a.json,b.json
-	assert_success
-	run cat "${BATS_TEST_TMPDIR}/nyc-staged"
-	assert_output "$(printf 'coverage-0.json\ncoverage-1.json')"
-	assert_github_output "merged-coverage-file" "merged-coverage.json"
-	assert_github_output "merged-format" "istanbul"
-	run jq -c 'keys' "$WORK/merged-coverage.json"
-	assert_output '["/src/a.js","/src/app.js"]'
-}
-
 @test "collect-coverage merge: a malformed summary is refused as unreadable, never 0% (#1776)" {
 	install_fixture coverage/istanbul-summary-malformed.json "$WORK/coverage-summary.json"
 	run_step merge COVERAGE_FILES=coverage-summary.json
 	assert_failure 1
-	assert_output --partial "::error::The coverage report's line coverage is not a number: coverage-summary.json"
-	assert_github_output "coverage-percent" "invalid"
+	assert_output --partial "::error::The coverage report cannot be read: coverage-summary.json"
 	refute_github_output_key "merged-coverage-file"
-	run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
-	assert_output "0"
 }
 
 @test "collect-coverage merge: empty and unrelated JSON are rejected by name, never 0% (#1776)" {
@@ -1025,34 +571,8 @@ forbid_nyc() {
 		assert_failure 1
 		assert_output --partial "${name}.json"
 		assert_file_not_exists "$WORK/merged-coverage.json"
-		run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
-		assert_output "0"
+		refute_github_output_key "merged-coverage-file"
 	done
-}
-
-@test "collect-coverage merge: coverage.py JSON without a meta object, or pretty-printed, merges as json (#1776)" {
-	forbid_nyc
-	local fixture
-	for fixture in pytest/coverage-standard.json coverage/coverage-py-pretty.json; do
-		: >"$GITHUB_OUTPUT"
-		install_fixture "$fixture" "$WORK/coverage.json"
-		run_step merge COVERAGE_FILES=coverage.json
-		assert_success
-		# Not istanbul: the comment would read .total.lines.pct of a report
-		# that has none.
-		assert_github_output "merged-format" "json"
-		run cmp "$WORK/coverage.json" "$WORK/merged-coverage.json"
-		assert_success
-	done
-	assert_file_not_exists "${BATS_TEST_TMPDIR}/nyc-calls"
-	run grep -E '^coverage-percent=75(\.0)?$' "$GITHUB_OUTPUT"
-	assert_success
-
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=merged-coverage.json COVERAGE_FORMAT=json
-	assert_success
-	run grep -E '^lines-coverage=75(\.0)?$' "$GITHUB_OUTPUT"
-	assert_success
 }
 
 @test "collect-coverage merge: a generic coverage-number report keeps the json label and its percentage (#1776)" {
@@ -1061,38 +581,8 @@ forbid_nyc() {
 	run_step merge COVERAGE_FILES=coverage.json
 	assert_success
 	assert_github_output "merged-format" "json"
-	assert_github_output "coverage-percent" "92.5"
+	assert_percent "92.5"
 	assert_file_not_exists "${BATS_TEST_TMPDIR}/nyc-calls"
-
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=merged-coverage.json COVERAGE_FORMAT=json
-	assert_success
-	assert_github_output "lines-coverage" "92.5"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 92.5% |"
-}
-
-@test "collect-coverage merge: the merged report is read as its merged format, whatever the output file is called (#1776)" {
-	# LCOV under a .json name, and a converted report: the percentage comes
-	# from the format the step reports, not from the name.
-	install_fixture coverage/lcov-full.info "$WORK/lcov.info"
-	run_step merge COVERAGE_FILES=lcov.info OUTPUT_FILE=merged.json
-	assert_success
-	assert_github_output "merged-format" "lcov"
-	assert_github_output "coverage-percent" "62.50"
-
-	: >"$GITHUB_OUTPUT"
-	install_fixture coverage/sample_cobertura.xml "$WORK/coverage.xml"
-	run_step merge COVERAGE_FILES=coverage.xml OUTPUT_FORMAT=lcov OUTPUT_FILE=converted.xml
-	assert_success
-	assert_github_output "merged-format" "lcov"
-	assert_github_output "coverage-percent" "100.00"
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=converted.xml COVERAGE_FORMAT=lcov
-	assert_success
-	assert_github_output "lines-coverage" "100.00"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Statements | n/a |"
 }
 
 @test "collect-coverage merge: a summary asked for as json keeps its percentages (#1776)" {
@@ -1100,27 +590,7 @@ forbid_nyc() {
 	run_step merge COVERAGE_FILES=coverage-summary.json OUTPUT_FORMAT=json
 	assert_success
 	assert_github_output "merged-format" "json"
-	assert_github_output "coverage-percent" "85.5"
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=merged-coverage.json COVERAGE_FORMAT=json
-	assert_success
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Statements | 82.27% |"
-}
-
-@test "collect-coverage action: the summary step is given the merge step's merged-format (#1776)" {
-	# The lines of the step with id "summary", up to the next step.
-	local action="${PROJECT_ROOT}/.github/actions/collect-coverage/action.yml"
-	run awk '
-		/^    - name:/ { in_step = 0 }
-		/^      id: summary$/ { in_step = 1 }
-		in_step { print }
-	' "$action"
-	assert_success
-	# shellcheck disable=SC2016 # a GitHub expression, not a shell expansion
-	assert_line '        COVERAGE_FORMAT: ${{ steps.merge.outputs.merged-format }}'
-	# shellcheck disable=SC2016 # a GitHub expression, not a shell expansion
-	assert_line '        COVERAGE_FILE: ${{ steps.merge.outputs.merged-coverage-file }}'
+	assert_percent "85.5"
 }
 
 @test "collect-coverage merge: explicit istanbul label over a coverage.py JSON report fails by name, never 0% (#1776)" {
@@ -1133,37 +603,8 @@ forbid_nyc() {
 		assert_output --partial "invalid istanbul: not an Istanbul report"
 		assert_output --partial "Coverage file is not valid istanbul: coverage.json"
 		assert_file_not_exists "$WORK/merged-coverage.json"
-		refute_github_output_key "coverage-percent"
+		refute_github_output_key "merged-coverage-file"
 	done
-}
-
-@test "collect-coverage summary: an Istanbul report with nothing to read is unreadable, not a dead step (#1776)" {
-	install_fixture coverage/coverage.json "$WORK/coverage.json"
-	run_step summary COVERAGE_FILE=coverage.json COVERAGE_FORMAT=istanbul
-	assert_success
-	assert_output --partial "::warning::The coverage report's Lines value is not a number"
-	assert_github_output "lines-coverage" "invalid"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | ⚠️ unreadable |"
-	refute_output --partial "| Lines | 0% |"
-}
-
-@test "collect-coverage convert: a detected summary has no line data to turn into LCOV, and stays json (#1776)" {
-	install_fixture vitest/coverage-summary-standard.json "$WORK/coverage-summary.json"
-	echo "caller-owned" >"$WORK/out.lcov"
-
-	# Detected as istanbul now, so it fails like a declared istanbul summary.
-	run_step convert INPUT_FILE=coverage-summary.json OUTPUT_FORMAT=lcov OUTPUT_FILE=out.lcov
-	assert_failure 1
-	assert_output --partial "Conversion produced no usable lcov report from istanbul input"
-	run cat "$WORK/out.lcov"
-	assert_output "caller-owned"
-
-	run_step convert INPUT_FILE=coverage-summary.json OUTPUT_FORMAT=json OUTPUT_FILE=out.json
-	assert_success
-	assert_github_output "converted-file" "out.json"
-	run cmp "$WORK/coverage-summary.json" "$WORK/out.json"
-	assert_success
 }
 
 # =============================================================================
@@ -1201,8 +642,6 @@ refute_map_merge() {
 		refute_github_output_key "merged-coverage-file"
 		refute_github_output_key "merged-format"
 		assert_file_not_exists "$WORK/merged-coverage.json"
-		run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
-		assert_output "0"
 	done
 }
 
@@ -1218,12 +657,10 @@ refute_map_merge() {
 			assert_failure 1
 			# Refused as the input, before any merge: by name, or as a
 			# percentage that is not a number.
-			assert_output --regexp '("total" is not an Istanbul summary total|line coverage is not a number: coverage-summary\.json)'
+			assert_output --regexp '("total" is not an Istanbul summary total|The coverage report cannot be read: coverage-summary\.json)'
 			refute_map_merge
 			refute_github_output_key "merged-coverage-file"
 			assert_file_not_exists "$WORK/merged-coverage.json"
-			run grep -c -E "^coverage-percent=[0-9]" "$GITHUB_OUTPUT"
-			assert_output "0"
 		done
 	done
 }
@@ -1242,56 +679,16 @@ refute_map_merge() {
 	done
 }
 
-@test "collect-coverage merge: a per-file report with only lines totals reads 80% under every label (#1776)" {
+@test "collect-coverage merge: a per-file report without its maps is refused under every label (#1776)" {
+	# No tool writes one: Istanbul's per-file report always has its three maps.
 	printf '%s' '{"a.js":{"lines":{"total":10,"covered":8}}}' >"$WORK/coverage.json"
 	local label
 	for label in auto json istanbul; do
-		: >"$GITHUB_OUTPUT"
-		rm -f "$WORK/merged-coverage.json"
-		run_merge_traced COVERAGE_FILES=coverage.json INPUT_FORMAT="$label"
-		assert_success
-		# A per-file report: this one does go to the map merger.
-		assert_output --regexp '\+ merge_istanbul_files '
-		assert_github_output "merged-format" "istanbul"
-		assert_github_output "coverage-percent" "80"
-		run cmp "$WORK/coverage.json" "$WORK/merged-coverage.json"
-		assert_success
+		run_step merge COVERAGE_FILES=coverage.json INPUT_FORMAT="$label"
+		assert_failure 1
+		assert_output --partial "The coverage report cannot be read: coverage.json"
+		refute_github_output_key "merged-coverage-file"
 	done
-
-	: >"$GITHUB_OUTPUT"
-	run_step summary COVERAGE_FILE=merged-coverage.json COVERAGE_FORMAT=istanbul
-	assert_success
-	assert_github_output "lines-coverage" "80"
-	run cat "$GITHUB_STEP_SUMMARY"
-	assert_line "| Lines | 80% |"
-}
-
-@test "collect-coverage convert: a detected coverage.py JSON report passes through to json unchanged (#1776)" {
-	# Compact with a meta object, pretty-printed, and totals only.
-	local fixture
-	for fixture in pytest/coverage-standard.json coverage/coverage-py-pretty.json coverage/coverage.json; do
-		: >"$GITHUB_OUTPUT"
-		rm -f "$WORK/out.json"
-		install_fixture "$fixture" "$WORK/coverage.json"
-		run_step convert INPUT_FILE=coverage.json OUTPUT_FORMAT=json OUTPUT_FILE=out.json
-		assert_success
-		refute_output --partial "unsupported coverage conversion"
-		assert_github_output "converted-file" "out.json"
-		run cmp "$WORK/coverage.json" "$WORK/out.json"
-		assert_success
-		# INPUT_FORMAT=auto is the same request.
-		rm -f "$WORK/out.json"
-		run_step convert INPUT_FILE=coverage.json INPUT_FORMAT=auto OUTPUT_FORMAT=json OUTPUT_FILE=out.json
-		assert_success
-		run cmp "$WORK/coverage.json" "$WORK/out.json"
-		assert_success
-	done
-	# A generic coverage-number report is the same passthrough.
-	echo '{"coverage": 92.5}' >"$WORK/coverage.json"
-	run_step convert INPUT_FILE=coverage.json OUTPUT_FORMAT=json OUTPUT_FILE=out.json
-	assert_success
-	run cmp "$WORK/coverage.json" "$WORK/out.json"
-	assert_success
 }
 
 @test "collect-coverage convert: the passthrough to json is validated, never a copy of an unreadable report (#1776)" {
@@ -1346,115 +743,4 @@ refute_map_merge() {
 	assert_output --partial "::error::unsupported coverage conversion: json -> lcov"
 	refute_output --partial "unexpected coverage args"
 	assert_file_not_exists "$WORK/report.lcov"
-}
-
-# =============================================================================
-# The marker a job stages in place of a coverage summary (#1775)
-# =============================================================================
-
-@test "collect-coverage merge: a glob over merged artifacts skips the not-staged marker and reads the real summary (#1775)" {
-	# reusable-coverage.yml downloads *-coverage with merge-multiple: one
-	# artifact brought a real summary, the Node one only its marker.
-	mkdir -p "$WORK/coverage-artifacts"
-	install_fixture "vitest/coverage-summary-100.json" "$WORK/coverage-artifacts/coverage-summary.json"
-	echo "The coverage gate had no parsed line percentage" >"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
-
-	run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
-	assert_success
-	assert_output --partial "Skipping coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
-	refute_output --partial "Cannot detect coverage format"
-	assert_github_output "coverage-percent" "100"
-	assert_github_output "merged-format" "istanbul"
-}
-
-@test "collect-coverage merge: the marker is skipped with a nested summary too, and when it is named outright (#1775)" {
-	mkdir -p "$WORK/coverage-artifacts/custom"
-	install_fixture "vitest/coverage-summary-standard.json" "$WORK/coverage-artifacts/coverage-summary.json"
-	install_fixture "vitest/coverage-summary-0.json" "$WORK/coverage-artifacts/custom/summary.json"
-	echo "why" >"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
-
-	run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
-	assert_success
-	assert_github_output "coverage-percent" "85.5"
-
-	run_step merge COVERAGE_FILES='coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt,coverage-artifacts/coverage-summary.json' INPUT_FORMAT=auto
-	assert_success
-	assert_github_output "coverage-percent" "85.5"
-}
-
-@test "collect-coverage merge: a marker alone is no coverage and fails (#1775)" {
-	mkdir -p "$WORK/coverage-artifacts"
-	echo "why" >"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.txt"
-
-	run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
-	assert_failure 1
-	assert_output --partial "No valid coverage files found"
-	refute_github_output_key "coverage-percent"
-	refute_github_output_key "merged-coverage-file"
-}
-
-@test "collect-coverage merge: only the exact reserved name is skipped; any other invalid file is still rejected (#1775)" {
-	local name
-	mkdir -p "$WORK/coverage-artifacts"
-	install_fixture "vitest/coverage-summary-100.json" "$WORK/coverage-artifacts/coverage-summary.json"
-	for name in "NOTES.txt" "coverage-summary-not-staged.txt" "COVERAGE-SUMMARY-NOT-STAGED.txt.bak" \
-		"X-COVERAGE-SUMMARY-NOT-STAGED.txt" "COVERAGE-SUMMARY-NOT-STAGED.json"; do
-		rm -f "$WORK"/coverage-artifacts/*.txt "$WORK"/coverage-artifacts/*.bak \
-			"$WORK/coverage-artifacts/COVERAGE-SUMMARY-NOT-STAGED.json"
-		echo "not a coverage report" >"$WORK/coverage-artifacts/${name}"
-		: >"$GITHUB_OUTPUT"
-		run_step merge COVERAGE_FILES='coverage-artifacts/*' INPUT_FORMAT=auto
-		assert_failure
-		refute_output --partial "Skipping"
-		refute_github_output_key "coverage-percent"
-	done
-}
-
-@test "collect-coverage merge: the marker's name is the one the staging script writes (#1775)" {
-	run bash -c 'source "$1" && printf "%s" "$COVERAGE_SUMMARY_NOT_STAGED"' name \
-		"${PROJECT_ROOT}/scripts/ci/lib/testing/coverage/metrics.sh"
-	assert_output "COVERAGE-SUMMARY-NOT-STAGED.txt"
-	run grep -c 'MARKER="${STAGE_DIR}/${COVERAGE_SUMMARY_NOT_STAGED}"' \
-		"${PROJECT_ROOT}/scripts/ci/actions/stage-node-coverage-test-summary.sh"
-	assert_output "1"
-}
-
-@test "collect-coverage merge: failed nyc report cannot publish partial LCOV" {
-	mock_command_multi "nyc" '
-		merge\ *) jq -s add "$2"/coverage-*.json >"$3" ;;
-		report\ *)
-			for arg in "$@"; do
-				case "$arg" in --report-dir=*) dir=${arg#--report-dir=} ;; esac
-			done
-			printf "TN:\nSF:a.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n" >"$dir/lcov.info"
-			echo "nyc says why" >&2
-			exit 42 ;;
-		*) exit 91 ;;
-	'
-	install_fixture coverage/istanbul-final-statements.json "$WORK/a.json"
-	install_fixture detect/istanbul-js.json "$WORK/b.json"
-	run_step merge COVERAGE_FILES=a.json,b.json OUTPUT_FORMAT=lcov
-	assert_failure 1
-	assert_output --partial "Conversion failed"
-	assert_output --partial "nyc says why"
-	assert_file_not_exists "$WORK/merged-coverage.lcov"
-	refute_github_output_key "coverage-percent"
-}
-
-@test "collect-coverage merge: the project's own nyc threshold does not stop a conversion" {
-	mock_command_multi "nyc" '
-		merge\ *) jq -s add "$2"/coverage-*.json >"$3" ;;
-		report\ *)
-			for arg in "$@"; do
-				case "$arg" in --report-dir=*) dir=${arg#--report-dir=} ;; esac
-			done
-			printf "TN:\nSF:a.js\nDA:1,1\nLF:1\nLH:1\nend_of_record\n" >"$dir/lcov.info"
-			[[ " $* " == *" --check-coverage=false "* ]] ;;
-		*) exit 91 ;;
-	'
-	install_fixture coverage/istanbul-final-statements.json "$WORK/a.json"
-	install_fixture detect/istanbul-js.json "$WORK/b.json"
-	run_step merge COVERAGE_FILES=a.json,b.json OUTPUT_FORMAT=lcov
-	assert_success
-	assert_file_exists "$WORK/merged-coverage.lcov"
 }

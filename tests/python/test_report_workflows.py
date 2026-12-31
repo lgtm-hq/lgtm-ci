@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import report_scenes as scenes
 from assertpy import assert_that
-from workflow_run import Stand
+from workflow_run import Scene, Stand
 
 ALL = tuple(scenes.LANGUAGES)
 MATRICES = ("python", "node", "custom", "rust")
@@ -22,6 +22,7 @@ FAILED = {
     "rust": ("adds_wrongly", "cargo-nextest · Rust 1.92.0", "were skipped"),
     "shell": ("adds wrongly", "tests/mixed.bats:15", "bats"),
     "playwright": ("adds wrongly", "which does not count as a failure here"),
+    "site": ("adds wrongly", "mixed.test.js:13", "Node.js v22.21.0"),
 }
 
 
@@ -344,3 +345,34 @@ def test_a_green_playwright_matrix(tmp_path: Path, upload: bool) -> None:
     assert_that(played.last.steps["Merge reports"]).is_equal_to(
         "success" if upload else "skipped"
     )
+
+
+@pytest.mark.parametrize(("least", "green"), [(60, True), (80, False)])
+def test_coverage_alone(tmp_path: Path, least: int, green: bool) -> None:
+    """The workflow without tests: its gate, output and comment have one figure."""
+    scene = Scene(tmp_path, "reusable-coverage.yml", threshold=float(least))
+    source = scenes.RUNNERS / "pytest/passed/coverage.json"
+
+    def lay(workspace: Path) -> None:
+        """Leave the merged file."""
+        (workspace / "merged-coverage.json").write_bytes(source.read_bytes())
+
+    merged = {"merged-coverage-file": "merged-coverage.json", "merged-format": "json"}
+    done = scene.job("coverage", {"Collect coverage": Stand(outputs=merged, does=lay)})
+    posting = next(
+        name
+        for name in ("publish-test-summary", "publish-coverage-summary")
+        if name in scene.job_names()
+    )
+    scene.publish(posting)
+    agrees(scenes.Play(scene, [], done, None), green=green)
+    assert_that(done.outputs["coverage-percent"] if done else "").is_equal_to("70")
+    assert_that(scene.comment).contains("70.00%", f"{least}%")
+
+
+def test_a_site_without_a_vitest_report(tmp_path: Path) -> None:
+    """The result of the command is on the page, and there is no comment as before."""
+    played = scenes.play(tmp_path, "site", "passed", vitest_json_path="")
+    assert_that(played.last.result).is_equal_to("success")
+    assert_that(played.last.page).contains("left no report to count")
+    assert_that(played.published).is_none()

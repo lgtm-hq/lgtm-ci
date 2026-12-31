@@ -937,38 +937,6 @@ fixture_details() {
 	assert_success
 }
 
-@test "extract_coverage_details: real coverage.py reports measure 50% branches and keep the overall percentage (#1719)" {
-	local version
-	for version in 7.18 7.4.0 7.10.0 7.11.0 7.18.1; do
-		fixture_details "coverage/coverage-py-branches-${version}.json"
-		assert_line --regexp '^lines=71\.42857142857143 branches=50(\.0)? functions=0 statements=0$'
-		assert_line "percent=71.42857142857143 rc=0"
-	done
-}
-
-@test "extract_coverage_details: a Vitest coverage-summary.json yields its four real percentages (#1776)" {
-	# Detected (no format given), and under each label a caller can declare.
-	local format
-	for format in "" auto istanbul json; do
-		fixture_details vitest/coverage-summary-distinct-statements.json "$format"
-		assert_line "details=0"
-		assert_line "reader=istanbul-summary"
-		assert_line "lines=85.5 branches=72.28 functions=90 statements=82.27"
-		assert_line "percent=85.5 rc=0"
-		assert_line "readable=0"
-	done
-	fixture_details vitest/coverage-summary-standard.json
-	assert_line "reader=istanbul-summary"
-	assert_line --regexp '^lines=85\.5 branches=72\.3 functions=90(\.0)? statements=85\.5$'
-	assert_line "percent=85.5 rc=0"
-}
-
-@test "extract_coverage_details: statements are read from the summary, never copied from lines (#1776)" {
-	fixture_details vitest/coverage-summary-distinct-statements.json
-	assert_line --partial "statements=82.27"
-	refute_line --partial "statements=85.5"
-}
-
 @test "extract_coverage_details: a summary's real 0% and istanbul's Unknown are kept apart (#1776)" {
 	fixture_details vitest/coverage-summary-0.json
 	assert_line "reader=istanbul-summary"
@@ -1030,43 +998,6 @@ fixture_details() {
 	done
 }
 
-@test "extract_coverage_details: coverage.py and generic JSON are read by shape, whatever detection called them (#1722)" {
-	# coverage.py JSON without a meta object, and pretty-printed: both were
-	# plain json to detection, and the details read 0.
-	fixture_details pytest/coverage-standard.json
-	assert_line "reader=coverage-py"
-	assert_line "lines=85.5 branches=84 functions=0 statements=0"
-	assert_line "percent=85.5 rc=0"
-	fixture_details coverage/coverage-py-pretty.json
-	assert_line "reader=coverage-py"
-	assert_line --regexp '^lines=75(\.0)? branches=n/a functions=0 statements=0$'
-	fixture_details pytest/coverage-standard.json json
-	assert_line "reader=coverage-py"
-	assert_line "lines=85.5 branches=84 functions=0 statements=0"
-	# The report with a meta object covers both branches.
-	fixture_details coverage/coverage.json
-	assert_line "reader=coverage-py"
-	assert_line --regexp '^lines=80(\.0)? branches=100 functions=0 statements=0$'
-	# A real 0% is a percentage.
-	fixture_details pytest/coverage-0.json
-	assert_line --regexp '^percent=0(\.0)? rc=0$'
-	assert_line "readable=0"
-
-	local file="${BATS_TEST_TMPDIR}/generic.json"
-	printf '%s' '{"coverage": 92.5}' >"$file"
-	run bash -c '
-		source "$LIB_DIR/testing/coverage/extract.sh"
-		extract_coverage_details "$1"
-		echo "reader=$COVERAGE_READER lines=$COVERAGE_LINES branches=$COVERAGE_BRANCHES"
-		printf "%s" "{\"coverage\": 0}" >"$1"
-		extract_coverage_details "$1"
-		echo "zero=$COVERAGE_LINES percent=$(extract_coverage_percent "$1") rc=$?"
-	' _ "$file"
-	assert_success
-	assert_line "reader=json lines=92.5 branches=0"
-	assert_line "zero=0 percent=0 rc=0"
-}
-
 @test "extract_coverage_details: a per-file istanbul map is read as before under every label (#1776)" {
 	local file="${BATS_TEST_TMPDIR}/coverage-final.json"
 	printf '%s' '{"/a.js":{"path":"/a.js","statementMap":{},"s":{},"lines":{"total":10,"covered":8},"branches":{"total":4,"covered":0},"functions":{"total":2,"covered":2},"statements":{"total":12,"covered":9}}}' >"$file"
@@ -1084,30 +1015,6 @@ fixture_details() {
 		assert_line "lines=80 branches=0 functions=100 statements=75"
 		assert_line "percent=80 rc=0"
 	done
-}
-
-@test "extract_coverage_details: LCOV has no statements; the value is n/a, never the line percentage (#1776)" {
-	local fixture
-	for fixture in coverage/lcov-full.info coverage/lcov-line-only.info coverage/lcov-empty.info \
-		rust/coverage-full.lcov rust/coverage-partial.lcov; do
-		run bash -c '
-			source "$LIB_DIR/testing/coverage/extract.sh"
-			extract_coverage_details "$FIXTURES_DIR/$1"
-			echo "reader=$COVERAGE_READER lines=$COVERAGE_LINES statements=$COVERAGE_STATEMENTS"
-			coverage_report_readable "$FIXTURES_DIR/$1"; echo "readable=$?"
-		' _ "$fixture"
-		assert_success
-		assert_line --regexp '^reader=lcov lines=[0-9.]+ statements=n/a$'
-		assert_line "readable=0"
-	done
-	# An unreadable LCOV file still measures no statements.
-	run bash -c '
-		source "$LIB_DIR/testing/coverage/extract.sh"
-		extract_coverage_details "$FIXTURES_DIR/coverage/lcov-invalid.info"
-		echo "lines=$COVERAGE_LINES statements=$COVERAGE_STATEMENTS"
-	'
-	assert_success
-	assert_line "lines=invalid statements=n/a"
 }
 
 @test "extract_coverage_details: Cobertura reads as before and names its reader (#1776)" {

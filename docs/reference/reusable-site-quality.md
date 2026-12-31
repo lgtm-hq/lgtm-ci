@@ -48,6 +48,7 @@
 - `site-artifact-name` (string, optional, default `"site-dist"`) — Artifact name for the built site upload
 - `site-artifact-path` (string, optional, default `""`) — Path to built site output for artifact upload. Defaults to the first lychee-path when empty.
 - `vitest-json-path` (string, optional, default `""`) — Optional Vitest JSON results path relative to working-directory for non-default summary layouts
+- `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `publish-test-summary` (boolean, optional, default `false`) — Publish pass/fail test summary on pull requests when vitest-json-path is set
 - `comment-marker` (string, optional, default `"site-test-results"`) — Upsert marker for site test summary comments
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run

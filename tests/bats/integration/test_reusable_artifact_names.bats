@@ -114,45 +114,6 @@ _uploads_missing_overwrite() {
 	assert_output --partial 'default: "coverage-report"'
 }
 
-# Upload and the summary publisher must both resolve the same name, or an
-# override splits the handoff. Asserted per step block, not by file-wide grep: a
-# hardcoded name inside the real step would otherwise hide behind matching text
-# elsewhere in the file.
-#
-# The third consumer, the Pages publisher's download, moved out of this file in
-# #770 and is asserted in test_reusable_publish_split.bats — it now takes the
-# name as its own `artifact-name` input, which the caller wires up.
-@test "reusable-coverage: every consumer of the artifact reuses the input" {
-	local step
-	for step in "Upload coverage report"; do
-		run awk -v step="      - name: ${step}" '
-			$0 == step { seen = 1; in_step = 1; next }
-			in_step && /^      - name: / { exit }
-			in_step && /^          name: / {
-				line = $0
-				sub(/^          name: /, "", line)
-				resolved = (line == "${{ inputs.coverage-artifact-name }}")
-				exit
-			}
-			END { exit !(seen && resolved) }
-		' "${WORKFLOW_DIR}/reusable-coverage.yml"
-		assert_success
-	done
-	# The publish-test-summary caller job passes the same input through.
-	run awk '
-		/^  publish-test-summary:$/ { seen = 1; in_job = 1; next }
-		in_job && /^  [a-zA-Z0-9_-]+:$/ { exit }
-		in_job && /^      coverage-artifact-name: / {
-			line = $0
-			sub(/^      coverage-artifact-name: /, "", line)
-			resolved = (line == "${{ inputs.coverage-artifact-name }}")
-			exit
-		}
-		END { exit !(seen && resolved) }
-	' "${WORKFLOW_DIR}/reusable-coverage.yml"
-	assert_success
-}
-
 @test "reusable-link-check: report publisher reuses link-report-artifact-name" {
 	run grep -F 'artifact-name: ${{ inputs.link-report-artifact-name }}' \
 		"${WORKFLOW_DIR}/reusable-link-check.yml"

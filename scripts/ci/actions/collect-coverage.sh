@@ -3,7 +3,7 @@
 # Purpose: Aggregate coverage from multiple sources and formats
 #
 # Required environment variables:
-#   STEP - Which step to run: detect, merge, convert, summary
+#   STEP - Which step to run: detect, merge, convert
 #
 # Optional environment variables:
 #   COVERAGE_FILES - Glob pattern or comma-separated list of coverage files
@@ -14,10 +14,6 @@
 #   MERGE_STRATEGY - How to merge: union, intersection (default: union)
 #   OUTPUT_FILE - Output file path (default: merged-coverage.<json|lcov|xml>)
 #   WORKING_DIRECTORY - Directory to run in
-#   COVERAGE_FORMAT - summary step: the format of COVERAGE_FILE, as the merge
-#                     step's merged-format output gives it (json, istanbul,
-#                     lcov, cobertura; coverage-py is accepted too). Empty or
-#                     auto detects it from the file (default: auto) (#1776).
 #
 # Exit codes:
 #   1 - invalid input (no files, mixed formats, unreadable content, tool failure)
@@ -75,13 +71,19 @@ require_conversion_supported() {
 	fi
 }
 
-# A report whose line coverage is not a number (#1692): the merge gives no
-# percentage from it, says so and fails, so neither the threshold check nor
-# the badge reads one.
+# Tell whether the reader of every report and gate (#2123) can read a file. Its
+# reason goes to the log.
+# Usage: coverage_readable FILE
+coverage_readable() {
+	COVERAGE_FILES="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" COVERAGE_PERCENT="" GITHUB_OUTPUT="" \
+		python3 -I "$SCRIPT_DIR/results_report.py" coverage
+}
+
+# A report nobody can read (#1692) is refused before the merge, which would
+# rebuild its totals and hide it.
 # Usage: refuse_unreadable_coverage DESCRIPTION
 refuse_unreadable_coverage() {
-	github_annotation "::error::The coverage report's line coverage is not a number: $1"
-	set_github_output "coverage-percent" "${COVERAGE_INVALID:-invalid}"
+	github_annotation "::error::The coverage report cannot be read: $1"
 	exit 1
 }
 
@@ -93,9 +95,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing.sh
 source "$SCRIPT_DIR/../lib/testing.sh"
-# COVERAGE_SUMMARY_NOT_STAGED, the reserved marker name (#1775).
-# shellcheck source=../lib/testing/coverage/metrics.sh
-source "$SCRIPT_DIR/../lib/testing/coverage/metrics.sh"
 
 case "$STEP" in
 detect)
@@ -109,7 +108,7 @@ detect)
 	# Look for common coverage file patterns
 	while IFS= read -r -d '' file; do
 		coverage_files+=("$file")
-	done < <(find . -maxdepth 3 \( \
+	done < <(find "${SEARCH_DIR:-.}" -maxdepth 3 \( \
 		-name "coverage.json" -o \
 		-name "coverage.xml" -o \
 		-name "coverage.lcov" -o \
@@ -191,6 +190,7 @@ merge)
 		pattern="${pattern#"${pattern%%[![:space:]]*}"}"
 		pattern="${pattern%"${pattern##*[![:space:]]}"}"
 		[[ -z "$pattern" ]] && continue
+		found=${#existing_files[@]}
 
 		# Expand glob pattern (nullglob-safe)
 		shopt -s nullglob
@@ -198,36 +198,16 @@ merge)
 		expanded=($pattern)
 		shopt -u nullglob
 
-		if [[ ${#expanded[@]} -eq 0 ]]; then
-			# No matches for pattern - check if it's a literal file
-			if [[ -f "$pattern" ]]; then
-				existing_files+=("$pattern")
-			else
-				log_warn "No files matched pattern: $pattern"
-			fi
-		else
-			for file in "${expanded[@]}"; do
-				if [[ -f "$file" ]]; then
-					existing_files+=("$file")
-				fi
-			done
+		# No match: a name with a bracket can still be a file.
+		for file in "${expanded[@]:-$pattern}"; do
+			[[ ! -f "$file" ]] || existing_files+=("$file")
+		done
+		# The coverage of the others alone would be that of a part (#2123).
+		if [[ ${#existing_files[@]} -eq $found ]]; then
+			github_annotation "::error title=coverage file missing::No file matches the coverage-files entry $pattern"
+			exit 1
 		fi
 	done
-
-	# A coverage artifact can hold the marker a job stages when it has no
-	# summary to show (#1775), and a glob such as coverage-artifacts/* then
-	# matches it. It is no report: drop it by its exact reserved name before
-	# any file is detected or merged. Every other file is still held to the
-	# checks below, and a list with nothing else left has no coverage.
-	coverage_only=()
-	for file in "${existing_files[@]}"; do
-		if [[ "${file##*/}" == "$COVERAGE_SUMMARY_NOT_STAGED" ]]; then
-			log_info "Skipping ${file}: a marker for a coverage summary that was not staged"
-			continue
-		fi
-		coverage_only+=("$file")
-	done
-	existing_files=("${coverage_only[@]+"${coverage_only[@]}"}")
 
 	if [[ ${#existing_files[@]} -eq 0 ]]; then
 		log_error "No valid coverage files found"
@@ -284,8 +264,7 @@ merge)
 		# coverage.py data files are SQLite, rendered and read after merging;
 		# a format the readers do not know is left to the checks below. Each
 		# is read as the format declared for it (as the convert step does).
-		if ! is_coverage_py_data_file "$file" &&
-			[[ "$(extract_coverage_percent "$file" "$file_format" 2>/dev/null)" == "${COVERAGE_INVALID:-invalid}" ]]; then
+		if ! is_coverage_py_data_file "$file" && ! coverage_readable "$file"; then
 			refuse_unreadable_coverage "$file"
 		fi
 	done
@@ -455,25 +434,7 @@ merge)
 		set_github_output "merged-coverage-file" "$OUTPUT_FILE"
 		set_github_output "merged-format" "$OUTPUT_FORMAT"
 
-		# Extract coverage percentage; an unreadable one is never a percentage
-		# (#1692): the step fails before the threshold check or the badge.
-		# The file is read as the format this step reports for it (#1776),
-		# not detected again from a name the caller may have chosen.
-		if ! coverage_percent=$(extract_coverage_percent "$OUTPUT_FILE" "$OUTPUT_FORMAT"); then
-			refuse_unreadable_coverage "the merged report $OUTPUT_FILE"
-		fi
-		set_github_output "coverage-percent" "$coverage_percent"
-		log_info "Combined coverage: ${coverage_percent}%"
-
-		# Valid LCOV with no measured lines is 0% by arithmetic; say so rather
-		# than let it pass as a quiet green (#1078)
-		if [[ "$OUTPUT_FORMAT" == "lcov" ]]; then
-			read -r lines_found _ < <(_lcov_read_metrics "$OUTPUT_FILE")
-			if [[ "$lines_found" == 0 ]]; then
-				echo "::warning::merged LCOV has no lines found (LF total 0); coverage is 0%"
-				log_warn "No instrumented lines in: ${existing_files[*]}"
-			fi
-		fi
+		coverage_readable "$OUTPUT_FILE" || refuse_unreadable_coverage "the merged report $OUTPUT_FILE"
 	else
 		log_error "Failed to create merged coverage file"
 		exit 1
@@ -518,14 +479,10 @@ convert)
 	require_conversion_supported "$INPUT_FORMAT" "$OUTPUT_FORMAT"
 
 	# The converters drop data they do not use, which would hide a malformed
-	# total; the input must be readable as a whole first (#1692), read as the
-	# format the caller declared. A coverage.py data file is SQLite, not a
-	# report: the coverage CLI reads it, and its output is checked below.
-	readable_status=0
-	if ! is_coverage_py_data_file "$INPUT_FILE"; then
-		coverage_report_readable "$INPUT_FILE" "$INPUT_FORMAT" >/dev/null || readable_status=$?
-	fi
-	if ((readable_status == 1)); then
+	# total; the input must be readable as a whole first (#1692). A coverage.py
+	# data file is SQLite, not a report: the coverage CLI reads it, and its
+	# output is checked below.
+	if ! is_coverage_py_data_file "$INPUT_FILE" && ! coverage_readable "$INPUT_FILE"; then
 		log_error "The coverage report is unreadable: $INPUT_FILE"
 		exit 1
 	fi
@@ -545,98 +502,14 @@ convert)
 		log_error "Conversion produced no usable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
 		exit 1
 	fi
-	# What every later reader will make of the converted file (#1692), read
-	# as the declared output format; "json" is the input's JSON report copied
-	# under that label, so it is read as the input's format.
-	output_reader="$OUTPUT_FORMAT"
-	[[ "$OUTPUT_FORMAT" == json ]] && output_reader="$INPUT_FORMAT"
-	readable_status=0
-	coverage_report_readable "$temp_converted" "$output_reader" >/dev/null || readable_status=$?
-	if ((readable_status == 1)); then
+	# What every later reader will make of the converted file (#1692).
+	if ! coverage_readable "$temp_converted"; then
 		log_error "Conversion produced an unreadable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
 		exit 1
 	fi
 	mv "$temp_converted" "$OUTPUT_FILE"
 	log_success "Converted coverage written to: $OUTPUT_FILE"
 	set_github_output "converted-file" "$OUTPUT_FILE"
-	;;
-
-summary)
-	: "${COVERAGE_FILE:=}"
-	: "${COVERAGE_PERCENT:=}"
-	# The merge step's merged-format: the summary reads the file as the merge
-	# did (#1776). Empty or auto (a direct call) detects the format.
-	: "${COVERAGE_FORMAT:=auto}"
-	case "$COVERAGE_FORMAT" in
-	auto | json | istanbul | coverage-py | cobertura | lcov) ;;
-	*)
-		log_error "Invalid COVERAGE_FORMAT: $COVERAGE_FORMAT (must be json, istanbul, coverage-py, cobertura, lcov, or auto)"
-		exit 1
-		;;
-	esac
-
-	add_github_summary "## Coverage Summary"
-	add_github_summary ""
-
-	# Initialize coverage variables before extraction
-	COVERAGE_LINES=""
-	COVERAGE_BRANCHES=""
-	COVERAGE_FUNCTIONS=""
-	COVERAGE_STATEMENTS=""
-
-	if [[ -n "$COVERAGE_FILE" ]] && [[ -f "$COVERAGE_FILE" ]]; then
-		# Extract detailed metrics. A report no reader can read (a format
-		# without one, or an Istanbul report with neither a summary nor
-		# per-file totals) has no percentage: unreadable, never the 0 the
-		# values start from (#1776).
-		COVERAGE_READER=""
-		if ! extract_coverage_details "$COVERAGE_FILE" "$COVERAGE_FORMAT" || [[ -z "$COVERAGE_READER" ]]; then
-			COVERAGE_LINES="${COVERAGE_INVALID:-invalid}"
-		fi
-
-		add_github_summary "| Metric | Coverage |"
-		add_github_summary "|--------|----------|"
-
-		# A metric the file does not measure renders as n/a, not 0% (#1078);
-		# istanbul's "Unknown" (an empty coverage map) is not measured either.
-		# Lines is always measured, so a 0 there is a real 0%; for the other
-		# rows a bare "0" is extract_coverage_details' initial value for a
-		# metric the format never set, and is hidden as before. An Istanbul
-		# summary states all four metrics, so its 0 is a real 0% on every
-		# row (#1776).
-		summary_zero="false"
-		[[ "$COVERAGE_READER" == istanbul-summary ]] && summary_zero="true"
-		add_summary_metric() {
-			local label="$1" value="$2" show_zero="${3:-false}"
-			if [[ "$value" == "${COVERAGE_NOT_MEASURED:-n/a}" || "$value" == "${COVERAGE_UNKNOWN:-Unknown}" ]]; then
-				add_github_summary "| $label | ${COVERAGE_NOT_MEASURED:-n/a} |"
-			elif [[ "$value" == "${COVERAGE_INVALID:-invalid}" ]]; then
-				# A value the file holds but not as a number (#1692).
-				github_annotation "::warning::The coverage report's ${label} value is not a number"
-				add_github_summary "| $label | ⚠️ unreadable |"
-			elif [[ -n "$value" ]] && { [[ "$value" != "0" ]] || [[ "$show_zero" == "true" ]]; }; then
-				add_github_summary "| $label | ${value}% |"
-			fi
-		}
-		add_summary_metric "Lines" "$COVERAGE_LINES" true
-		# coverage.py now reports n/a for unmeasured branches, so its zero
-		# is also a real 0% (#1719). Functions and statements still default to 0.
-		branch_zero="$summary_zero"
-		[[ "$COVERAGE_READER" == coverage-py ]] && branch_zero="true"
-		add_summary_metric "Branches" "$COVERAGE_BRANCHES" "$branch_zero"
-		add_summary_metric "Functions" "$COVERAGE_FUNCTIONS" "$summary_zero"
-		add_summary_metric "Statements" "$COVERAGE_STATEMENTS" "$summary_zero"
-
-		set_github_output "lines-coverage" "$COVERAGE_LINES"
-		set_github_output "branches-coverage" "$COVERAGE_BRANCHES"
-		set_github_output "functions-coverage" "$COVERAGE_FUNCTIONS"
-	elif [[ -n "$COVERAGE_PERCENT" ]]; then
-		add_github_summary "**Overall Coverage:** ${COVERAGE_PERCENT}%"
-	else
-		add_github_summary "> No coverage data available."
-	fi
-
-	add_github_summary ""
 	;;
 
 *)

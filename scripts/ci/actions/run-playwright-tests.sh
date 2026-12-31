@@ -3,7 +3,7 @@
 # Purpose: Playwright E2E helpers for reusable-test-e2e-playwright.yml
 #
 # Required environment variables:
-#   STEP - cache-key | assemble-args | install-browsers | run | parse | summary | upload-gate
+#   STEP - cache-key | assemble-args | install-browsers | run | upload-gate
 #
 # STEP=assemble-args is a unit-test / direct-invocation helper that writes
 # filter-args to GITHUB_OUTPUT. The workflow uses STEP=run, which calls
@@ -25,18 +25,13 @@
 #   PROJECT - Playwright --project filter
 #   GREP - Playwright --grep filter
 #   REPORTERS - Comma-separated reporter set passed as ONE --reporter flag
-#               (default: list,json,junit,html). Must contain json (parse
-#               reads the sidecar) and html (asserted after the run, #804).
+#               (default: list,json,junit,html). Must contain json (the
+#               test record is made from it) and html (asserted after the run, #804).
 #   BASE_URL - Exported as BASE_URL / PLAYWRIGHT_BASE_URL for config passthrough
 #   WEB_SERVER - Exported as PLAYWRIGHT_WEB_SERVER for config passthrough
 #   UPLOAD_REPORT - true/false; with EXIT_CODE gates artifact upload
 #   UPLOAD_REPORT_WHEN - failure (default) or always; narrows UPLOAD_REPORT
-#   EXIT_CODE - Playwright process exit code for upload-gate / summary
-#   TESTS_PASSED / TESTS_FAILED / TESTS_SKIPPED / TESTS_TOTAL - summary inputs
-#   REPORT_PATH - JSON results path for parse (default: playwright-results.json)
-#   MATRIX_KEY / MATRIX_VALUE - matrix coordinate recorded in results.v1
-#   RESULTS_OUTPUT - results.v1 path (default results/playwright/<matrix-value|default>/results.json)
-#   RESULTS_FILE - summary step: results.v1 document to render
+#   EXIT_CODE - Playwright process exit code for upload-gate
 
 set -euo pipefail
 
@@ -372,78 +367,6 @@ run)
 
 	set_github_output "exit-code" "$exit_code"
 	exit "$exit_code"
-	;;
-
-parse)
-	: "${REPORT_PATH:=playwright-results.json}"
-	: "${WORKING_DIRECTORY:=.}"
-	: "${EXIT_CODE:=}"
-	: "${MATRIX_KEY:=}"
-	: "${MATRIX_VALUE:=}"
-	: "${RESULTS_OUTPUT:=$(results_v1_path playwright "${MATRIX_VALUE:-default}")}"
-
-	working_directory="$(trim "$WORKING_DIRECTORY")"
-	if [[ -z "$working_directory" ]]; then
-		working_directory="."
-	fi
-
-	json_file="$REPORT_PATH"
-	if [[ "$json_file" != /* && ! -f "$json_file" && -f "${working_directory}/${json_file}" ]]; then
-		json_file="${working_directory}/${json_file}"
-	fi
-
-	# Native JSON reporter -> results.v1 (#1080). Every public output below
-	# is read back from that document, never from parser state.
-	artifacts=""
-	if [[ -f "$json_file" ]]; then
-		artifacts+="report=${json_file}"$'\n'
-	else
-		playwright_log WARN "Results file not found: $(playwright_shown "$json_file")"
-	fi
-	report_dir="$(dirname "$json_file")"
-	if [[ -f "${report_dir}/playwright-results.xml" ]]; then
-		artifacts+="junit=${report_dir}/playwright-results.xml"$'\n'
-	fi
-	if [[ -d "${report_dir}/playwright-report" ]]; then
-		artifacts+="html-report=${report_dir}/playwright-report"$'\n'
-	fi
-
-	mkdir -p "$(dirname "$RESULTS_OUTPUT")"
-	RESULTS_ARTIFACTS="$artifacts" playwright_results_v1 "$json_file" >"$RESULTS_OUTPUT"
-	results_v1_validate "$RESULTS_OUTPUT"
-	results_v1_github_outputs "$RESULTS_OUTPUT"
-	set_github_output "results-json" "$RESULTS_OUTPUT"
-
-	if [[ "$(jq -r .status "$RESULTS_OUTPUT")" == "error" && -f "$json_file" ]]; then
-		playwright_log WARN "Results file is not valid JSON; reporting zero tests: $(playwright_shown "$json_file")"
-	else
-		log_info "Test results: $(format_test_summary)"
-	fi
-	log_info "results.v1 written: ${RESULTS_OUTPUT}"
-	;;
-
-summary)
-	: "${BROWSERS:=chromium}"
-	: "${PROJECT:=}"
-	: "${GREP:=}"
-	# Pure renderer over the contract document. The legacy TESTS_* /
-	# EXIT_CODE inputs are still accepted: without RESULTS_FILE they are
-	# folded into a temporary document first.
-	: "${RESULTS_FILE:=}"
-	if [[ -z "$RESULTS_FILE" || ! -f "$RESULTS_FILE" ]]; then
-		RESULTS_FILE="$(mktemp)"
-		RESULTS_TOOL=playwright RESULTS_RUNNER=run-playwright-tests \
-			EXIT_CODE="${EXIT_CODE:-0}" results_v1_build >"$RESULTS_FILE"
-	fi
-	extra_rows="Browsers|${BROWSERS}"
-	if [[ -n "$(trim "${PROJECT:-}")" ]]; then
-		extra_rows+=$'\n'"Project|${PROJECT}"
-	fi
-	if [[ -n "$(trim "${GREP:-}")" ]]; then
-		extra_rows+=$'\n'"Grep|${GREP}"
-	fi
-	TITLE="Playwright E2E Results" RESULTS_FILE="$RESULTS_FILE" EXTRA_ROWS="$extra_rows" \
-		bash "$SCRIPT_DIR/render-step-summary.sh"
 	;;
 
 upload-gate)

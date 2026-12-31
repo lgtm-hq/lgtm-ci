@@ -8,11 +8,8 @@ author: "lgtm-hq"
 inputs:
   coverage-percent:
     description: >-
-      Current line coverage percentage (a number from 0 to 100). Not used
-      when a per-metric threshold is set together with coverage-file: every
-      metric is then read from the report. Empty reads as 0 for the single
-      threshold, as it always has; with a per-metric threshold and no
-      coverage-file it is no measurement, and a line threshold is not met
+      Line coverage as a percentage, for coverage that left no file. With
+      coverage-file it is not read
     required: false
     default: ""
   threshold:
@@ -48,16 +45,12 @@ inputs:
     default: ""
   coverage-file:
     description: >-
-      Coverage report every metric, lines included, is read from when a
-      per-metric threshold is set, by the reader generate-coverage-comment
-      uses (#1775). Without it only coverage-percent is known, and a branch,
-      function or statement threshold is not met
+      Coverage report to judge by its exact figures: LCOV, Cobertura, JaCoCo,
+      coverage.py, Istanbul or Go's profile; the format is recognised. For
+      coverage.py threshold is for lines and branches together, as its own
+      total is
     required: false
     default: ""
-  coverage-format:
-    description: "Format of coverage-file: istanbul, coverage-py, cobertura, lcov, json or auto"
-    required: false
-    default: "auto"
   fail-on-error:
     description: "Fail the step if coverage is below threshold"
     required: false
@@ -78,16 +71,15 @@ runs:
       id: check
       shell: bash
       env:
-        COVERAGE: ${{ inputs.coverage-percent }}
-        THRESHOLD: ${{ inputs.threshold }}
-        THRESHOLD_LINES: ${{ inputs.threshold-lines }}
-        THRESHOLD_BRANCHES: ${{ inputs.threshold-branches }}
-        THRESHOLD_FUNCTIONS: ${{ inputs.threshold-functions }}
-        THRESHOLD_STATEMENTS: ${{ inputs.threshold-statements }}
-        COVERAGE_FILE: ${{ inputs.coverage-file }}
-        COVERAGE_FORMAT: ${{ inputs.coverage-format }}
+        COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
+        COVERAGE_FILES: ${{ inputs.coverage-file }}
+        COVERAGE_THRESHOLD: ${{ inputs.threshold }}
+        COVERAGE_THRESHOLD_LINES: ${{ inputs.threshold-lines }}
+        COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.threshold-branches }}
+        COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.threshold-functions }}
+        COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.threshold-statements }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
-      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/check-coverage-threshold.sh"
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" coverage
 
 branding:
   icon: "check-circle"

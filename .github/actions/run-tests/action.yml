@@ -37,6 +37,19 @@ inputs:
     description: "Additional arguments to pass to the test runner"
     required: false
     default: ""
+  flaky-tests:
+    description: >-
+      What a test that failed and passed on a retry means for the result: pass
+      (default: the run stays green and the report names each one) or fail (the
+      run is red)
+    required: false
+    default: "pass"
+  job-summary:
+    description: >-
+      Write the report of this run on the page of the workflow run (true/false).
+      Set false when the caller writes one itself
+    required: false
+    default: "true"
   working-directory:
     description: "Working directory for running tests"
     required: false
@@ -51,25 +64,28 @@ outputs:
     value: ${{ steps.detect.outputs.runner }}
   tests-passed:
     description: "Number of tests passed"
-    value: ${{ steps.parse.outputs.tests-passed }}
+    value: ${{ steps.test-record.outputs.tests-passed }}
   tests-failed:
     description: "Number of tests failed"
-    value: ${{ steps.parse.outputs.tests-failed }}
+    value: ${{ steps.test-record.outputs.tests-failed }}
   tests-skipped:
     description: "Number of tests skipped"
-    value: ${{ steps.parse.outputs.tests-skipped }}
+    value: ${{ steps.test-record.outputs.tests-skipped }}
   tests-total:
     description: "Total number of tests"
-    value: ${{ steps.parse.outputs.tests-total }}
+    value: ${{ steps.test-record.outputs.tests-total }}
   tests-xfailed:
     description: "Number of expected failures (tests marked to fail that failed; not in tests-passed)"
-    value: ${{ steps.parse.outputs.tests-xfailed }}
+    value: ${{ steps.test-record.outputs.tests-xfailed }}
   tests-xpassed:
     description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
-    value: ${{ steps.parse.outputs.tests-xpassed }}
+    value: ${{ steps.test-record.outputs.tests-xpassed }}
   coverage-file:
     description: "Path to coverage file"
     value: ${{ steps.run.outputs.coverage-file }}
+  passed:
+    description: "Whether the run is green, by the rule of every report of this library"
+    value: ${{ steps.test-record.outputs.passed }}
 
 runs:
   using: "composite"
@@ -94,6 +110,12 @@ runs:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: $SCRIPTS_DIR/ci/actions/run-tests.sh
 
+    # A file from before this moment is left over and never read (#2123).
+    - name: Note when the tests begin
+      id: tests-start
+      shell: bash
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+
     - name: Run tests
       id: run
       shell: bash
@@ -109,39 +131,40 @@ runs:
       run: $SCRIPTS_DIR/ci/actions/run-tests.sh
       continue-on-error: true
 
-    - name: Parse results
-      id: parse
+    # The record (results.v2, #2123) is what the outputs, the report on the page of
+    # the run and the check below are made of.
+    - name: Write test record
+      id: test-record
+      if: always()
       shell: bash
       env:
-        STEP: parse
-        RUNNER:
-          ${{ inputs.runner != 'auto' && inputs.runner != '' && inputs.runner ||
-          steps.detect.outputs.runner }}
-        WORKING_DIRECTORY: ${{ inputs.working-directory }}
-      run: $SCRIPTS_DIR/ci/actions/run-tests.sh
-
-    - name: Generate summary
-      shell: bash
-      env:
-        STEP: summary
-        RUNNER:
-          ${{ inputs.runner != 'auto' && inputs.runner != '' && inputs.runner ||
-          steps.detect.outputs.runner }}
-        TESTS_PASSED: ${{ steps.parse.outputs.tests-passed }}
-        TESTS_FAILED: ${{ steps.parse.outputs.tests-failed }}
-        TESTS_SKIPPED: ${{ steps.parse.outputs.tests-skipped }}
-        TESTS_XFAILED: ${{ steps.parse.outputs.tests-xfailed }}
-        TESTS_XPASSED: ${{ steps.parse.outputs.tests-xpassed }}
-        TESTS_TOTAL: ${{ steps.parse.outputs.tests-total }}
+        REPORT_CALL: run-tests
+        REPORT_CALL_ID: ${{ job.check_run_id }}
+        JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+        RESULTS_V2_OUTPUT: ${{ runner.temp }}/run-tests/results.v2.json
+        RESULTS_RUNNER: run-tests
+        RESULTS_SOURCE_VERSION: ${{ github.action_ref }}
+        TOOL: ${{ steps.run.outputs.runner || 'tests' }}
+        STARTED_AT: ${{ steps.tests-start.outputs.started-at }}
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-      run: $SCRIPTS_DIR/ci/actions/run-tests.sh
+        FLAKY_TESTS: ${{ inputs.flaky-tests }}
+        PAGE: ${{ inputs.job-summary }}
+        COMMENT_TITLE: ${{ steps.run.outputs.runner || 'Tests' }}
+        TESTS_FORMAT: >-
+          ${{ fromJson('{"pytest":"pytest-json","vitest":"jest-json","playwright":"playwright-json"}')[
+          steps.run.outputs.runner] || 'none' }}
+        TESTS_FILES: >-
+          ${{ inputs.working-directory }}/${{ steps.run.outputs.runner || 'no' }}-results.json
+        STEPS: tests | Run tests | ${{ steps.run.outcome }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
 
     - name: Check test result
-      if: steps.run.outputs.exit-code != '' && steps.run.outputs.exit-code != '0'
+      if: always()
       shell: bash
       env:
-        EXIT_CODE: ${{ steps.run.outputs.exit-code }}
-      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/fail-with-exit-code.sh"
+        PASSED: ${{ steps.test-record.outputs.passed }}
+        RESULT: ${{ steps.test-record.outputs.result }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
 
 branding:
   icon: "check-circle"

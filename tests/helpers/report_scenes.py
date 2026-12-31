@@ -123,6 +123,21 @@ LANGUAGES = {
         stands={"Setup Node.js": Stand(outputs=NODE)},
         setup="Install dependencies",
     ),
+    "site": Language(
+        "reusable-site-quality.yml",
+        "site-test",
+        "vitest",
+        {"vitest-report.json": "vitest-results.json"},
+        "Run site tests",
+        tells_code=False,
+        inputs={
+            "package_manager": "npm",
+            "vitest_json_path": "vitest-results.json",
+            "publish_test_summary": True,
+        },
+        stands={"Setup Node.js": Stand(outputs=NODE)},
+        setup="Install dependencies",
+    ),
 }
 WITH_COVERAGE = ("python", "node", "custom")
 

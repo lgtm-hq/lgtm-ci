@@ -53,7 +53,7 @@ tests/python/test_all_checks_gate_supersession.py bare-assert 30
 tests/python/test_apt_helper.py bare-assert 5
 tests/python/test_egress_preset_equivalence.py bare-assert 18
 tests/python/test_inline_shell_tools.py bare-assert 1
-tests/python/test_job_result_verdicts.py bare-assert 25
+tests/python/test_job_result_verdicts.py bare-assert 22
 tests/python/test_match_renovate_pins.py bare-assert 1
 tests/python/test_measure_actions.py bare-assert 348
 tests/python/test_playwright_install_bound.py bare-assert 13

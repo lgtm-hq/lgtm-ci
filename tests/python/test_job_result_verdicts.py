@@ -74,9 +74,9 @@ EXPECTED_EXPORTS = {
     ("reusable-required-check.yml", "status"),
     ("reusable-required-check.yml", "exit-code"),
 }
-EXPECTED_PUBLISHERS = {
-    "reusable-coverage.yml",
-}
+#: Workflows whose comment job reads a verdict beside the result of its job. The test
+#: workflows read the result alone (test_report_job_result.py).
+EXPECTED_PUBLISHERS: set[str] = set()
 
 
 def _load(path: Path) -> dict[Any, Any]:
@@ -234,24 +234,6 @@ def test_shell_passed_candidates_require_their_job_result(
         assert _render(evaluator, template, red) == "false", (name, job)
         green = red | {f"jobs.{job}.result": "success"}
         assert _render(evaluator, template, green) == "true", (name, job)
-
-
-@pytest.mark.parametrize("name", sorted(EXPECTED_PUBLISHERS))
-def test_publisher_reports_failure_when_the_job_failed(
-    load_script: Callable[[str], ModuleType],
-    name: str,
-) -> None:
-    """Aggregate said passed, but the job went red: the comment says failure."""
-    evaluator = load_script("tests/helpers/gha_expr.py")
-    value = _publisher_results()[name]
-    (job,) = set(NEEDS_PASSED.findall(value))
-    passed = {f"needs.{job}.outputs.passed": "true"}
-    red = passed | {f"needs.{job}.result": "failure"}
-    assert _render(evaluator, value, red) == "failure"
-    green = passed | {f"needs.{job}.result": "success"}
-    assert _render(evaluator, value, green) == "success"
-    failed = {f"needs.{job}.result": "success", f"needs.{job}.outputs.passed": "false"}
-    assert _render(evaluator, value, failed) == "failure"
 
 
 def test_quality_lint_exit_code_only_flips_a_pass(

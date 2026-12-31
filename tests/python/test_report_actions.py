@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,9 @@ import report_scenes as scenes
 from assertpy import assert_that
 from workflow_run import Done, Scene, Stand
 
+PYTEST = scenes.RUNNERS / "pytest"
 PLAYWRIGHT = scenes.RUNNERS / "playwright"
+COVERAGE = PYTEST / "passed" / "coverage.json"
 Change = Callable[[dict[str, Any]], object]
 
 
@@ -25,11 +29,15 @@ def _scene(tmp_path: Path) -> Scene:
     return Scene(tmp_path, "reusable-test-e2e.yml", package_manager="npm")
 
 
+JUNIT = PYTEST / "failed" / "junit.xml"
+
+
 # --- run-pytest, run-vitest, run-playwright, run-tests --------------------------------
 RUNS = {
     "run-pytest": ("Run pytest", "python", {}),
     "run-vitest": ("Run vitest", "node", {"package_manager": "npm"}),
     "run-playwright": ("Run Playwright", "playwright", {"package_manager": "npm"}),
+    "run-tests": ("Run tests", "python", {}),
 }
 
 
@@ -106,6 +114,151 @@ def test_the_playwright_action_without_a_usable_file(
     assert_that(done.result).is_equal_to("failure")
     assert_that(done.page).contains("playwright-results.json")
     assert_that(done.page).does_not_contain("✅ Passed")
+
+
+# --- coverage -------------------------------------------------------------------------
+def covered(
+    scene: Scene, action: str, source: Path | None = COVERAGE, **more: str
+) -> Done:
+    """Use a coverage action on a real report."""
+
+    def lay(workspace: Path) -> None:
+        """Leave the report."""
+        if source:
+            shutil.copy(source, workspace / "cov.json")
+
+    return scene.action(action, before=lay, **more)
+
+
+@pytest.mark.parametrize(
+    ("given", "passed", "result"),
+    [
+        ({"coverage_file": "cov.json", "threshold": "70"}, "true", "success"),
+        ({"coverage_file": "cov.json", "threshold": "70.01"}, "false", "failure"),
+        ({"coverage_file": "cov.json", "threshold_lines": "75"}, "true", "success"),
+        ({"coverage_file": "cov.json", "threshold_branches": "51"}, "false", "failure"),
+        ({"coverage_file": "cov.json", "threshold_functions": "0"}, "false", "failure"),
+        ({"coverage_percent": "69.99", "threshold": "70"}, "false", "failure"),
+        ({"coverage_percent": "70", "threshold": "70"}, "true", "success"),
+        ({"threshold": "70"}, "false", "failure"),
+        ({"coverage_file": "gone.json", "threshold": "1"}, "false", "failure"),
+        ({"coverage_file": "gone.json"}, "true", "success"),
+        ({}, "true", "success"),
+        (
+            {"coverage_percent": "1", "threshold": "2", "fail_on_error": "false"},
+            "false",
+            "success",
+        ),
+    ],
+)
+def test_the_threshold_action(
+    scene: Scene, given: dict[str, Any], passed: str, result: str
+) -> None:
+    """It judges the exact figure, and a figure that is missing never meets it."""
+    done = covered(scene, "check-coverage-threshold", **given)
+    assert_that(done.outputs["passed"]).is_equal_to(passed)
+    assert_that(done.outputs["message"]).is_not_empty()
+    assert_that(done.result).is_equal_to(result)
+
+
+def test_coverage_is_judged_outside_github_too(tmp_path: Path) -> None:
+    """The scripts that merge reports work on a developer's machine."""
+    shutil.copy(COVERAGE, tmp_path / "cov.json")
+    script = base.PROJECT_ROOT / "scripts/ci/actions/results_report.py"
+    env = {"COVERAGE_FILES": "cov.json", "COVERAGE_THRESHOLD": "70"}
+    done = subprocess.run(
+        [sys.executable, "-I", str(script), "coverage"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert_that(done.returncode).described_as(done.stdout).is_equal_to(0)
+
+
+def test_a_coverage_file_nobody_can_read_is_red(scene: Scene) -> None:
+    """Also without a threshold: no number may be taken from it."""
+    given = {"coverage_file": "cov.json", "fail_on_error": "false"}
+    done = covered(scene, "check-coverage-threshold", JUNIT, **given)
+    assert_that(done.result).is_equal_to("failure")
+    wrong = covered(scene, "check-coverage-threshold", threshold="many")
+    assert_that(wrong.result).is_equal_to("failure")
+
+
+def test_the_coverage_comment_action(scene: Scene) -> None:
+    """The body is the report, and the outputs name each metric."""
+    given: dict[str, Any] = {"coverage_file": "cov.json", "test_suite_name": "Unit"}
+    done = covered(scene, "generate-coverage-comment", **given)
+    body = done.outputs["comment-body"]
+    assert_that(body).contains("## 🧪 Unit", "75.00%", "50.00%", "80%")
+    assert_that(done.outputs).contains_entry(
+        {"lines-coverage": "75"},
+        {"branches-coverage": "50"},
+        {"functions-coverage": "n/a"},
+        {"passed": "false"},
+    )
+    gate: dict[str, Any] = given | {"enforced_thresholds": "true", "threshold": "60"}
+    done = covered(scene, "generate-coverage-comment", **gate)
+    assert_that(done.outputs["passed"]).is_equal_to("true")
+    done = covered(scene, "generate-coverage-comment", JUNIT, **given)
+    assert_that(done.result).is_equal_to("failure")
+
+
+def test_the_badge_has_the_figure_of_the_gate(scene: Scene) -> None:
+    """The combined figure of coverage.py, as its threshold judges it."""
+    done = covered(scene, "generate-coverage-badge", coverage_file="cov.json")
+    assert_that(done.result).described_as(done.log).is_equal_to("success")
+    assert_that(done.outputs["coverage-percent"]).is_equal_to("70")
+    assert_that(done.outputs["badge-color"]).is_equal_to("yellow")
+    badge = done.workspace / done.outputs["badge-file"]
+    assert_that(badge.read_text("utf-8")).contains("70.0%")
+    given = covered(scene, "generate-coverage-badge", None, coverage_percent="95")
+    assert_that(given.outputs["coverage-percent"]).is_equal_to("95")
+    nothing = covered(scene, "generate-coverage-badge", None)
+    assert_that(nothing.result).is_equal_to("failure")
+
+
+def test_the_badge_of_a_report_that_measured_nothing(scene: Scene) -> None:
+    """An empty map is no 0% and no error: the badge is grey and says unknown."""
+    empty = base.FIXTURES / "vitest/coverage-summary-empty-map.json"
+    done = covered(scene, "generate-coverage-badge", empty, coverage_file="cov.json")
+    assert_that(done.result).described_as(done.log).is_equal_to("success")
+    assert_that(done.outputs["coverage-percent"]).is_empty()
+    assert_that(done.outputs["badge-color"]).is_equal_to("lightgrey")
+    badge = (done.workspace / done.outputs["badge-file"]).read_text("utf-8")
+    assert_that(badge).contains("coverage: unknown")
+
+
+@pytest.mark.parametrize(
+    "name", ["istanbul-summary-malformed.json", "not-coverage.json", "clover", "empty"]
+)
+def test_a_coverage_file_with_no_figure_to_trust(scene: Scene, name: str) -> None:
+    """Broken, foreign or empty: it is red and never 0%."""
+    path = base.FIXTURES / "coverage" / name
+    if name == "clover":
+        path = base.FIXTURES / "detect/clover-php.xml"
+    elif name == "empty":
+        path = scene.root / "empty.json"
+        path.touch()
+    done = covered(scene, "generate-coverage-comment", path, coverage_file="cov.json")
+    assert_that(done.result).is_equal_to("failure")
+    assert_that(done.outputs["comment-body"]).contains("could not be read")
+    # The thresholds are named; a figure or a table of figures is not there.
+    assert_that(done.outputs["comment-body"]).does_not_contain("0.00%")
+    assert_that(done.outputs["comment-body"]).does_not_contain("📈 Coverage\n")
+
+
+def test_collected_coverage_has_the_figures_of_the_reader(scene: Scene) -> None:
+    """The action merges files; its figures come from the merged one."""
+    done = covered(scene, "collect-coverage", coverage_files="cov.json")
+    assert_that(done.result).described_as(done.log).is_equal_to("success")
+    assert_that(done.outputs).contains_entry(
+        {"coverage-percent": "70"}, {"lines-coverage": "75"}, {"merged-format": "json"}
+    )
+    assert_that(done.page).contains("75.00%")
+    broken = covered(scene, "collect-coverage", JUNIT, coverage_files="cov.json")
+    assert_that(broken.result).is_equal_to("failure")
 
 
 # --- Playwright -----------------------------------------------------------------------
