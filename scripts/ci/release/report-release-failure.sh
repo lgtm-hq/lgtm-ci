@@ -765,9 +765,8 @@ $(failed_step_summary)
 ## Suggested Next Action
 
 - **Tier 1 (transient infra):** re-run the failed jobs — the known flake signatures are already covered by the automatic re-run safety net.
-- **Tier 2 (resume):** files are missing, and everything already published matches the attested files. Run your [release recovery workflow](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md#running-a-recovery) for this tag. It verifies the tag, the original run and the attestations, then publishes only what is missing, from the original files.
-- **PyPI is part of tier 2:** a version that lacks files can still be completed, so upload only the missing files. The upload runs in your own trusted-publishing job, and recovery checks PyPI again afterwards. Never upload a filename that PyPI already has. See [Resuming PyPI](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md#resuming-pypi).
-- **Tier 3 (new patch version):** only when a published file differs from the attested file or was never attested, when a needed PyPI filename was uploaded and then deleted, or when the original files cannot be recovered or verified.
+- **Tier 2 (resume):** files are missing, the tag never moved, and everything already published matches the attested files. Check the [prerequisites](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md#prerequisites), then start your [release recovery workflow](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md#running-a-recovery) for this tag, as a dry run first. It publishes only what is missing, from the original files; a missing Docker tag is promoted by hand. A PyPI version that lacks files can be completed too: upload only the missing files, in your own trusted-publishing job, and recovery checks PyPI again afterwards. Never upload a filename that PyPI already has. See [Resuming PyPI](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md#resuming-pypi).
+- **Tier 3 (new patch version):** when the tag moved, the files must change, a published file differs from the attested file or was never attested, a needed PyPI filename was uploaded and then deleted, or the original files cannot be recovered or verified. A failed prerelease is never recovered: cut a new prerelease.
 
 ---
 **Tracking key:** \`${tracking_key}\`
