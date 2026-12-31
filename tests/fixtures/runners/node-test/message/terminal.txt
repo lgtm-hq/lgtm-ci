@@ -1,0 +1,25 @@
+(node:28) MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 end listeners added to [TestsStream]. MaxListeners is 10. Use emitter.setMaxListeners() to increase limit
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ knows the time (0.414752ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 36.401664
+
+✖ failing tests:
+
+test at tests/message.test.js:3:1
+✖ knows the time (0.414752ms)
+  Error: the shop is closed
+  at 09:00
+  expected: open
+  actual: closed
+      at TestContext.<anonymous> (file:///work/tests/message.test.js:4:9)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)

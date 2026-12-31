@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="8" assertions="4" errors="1" failures="2" skipped="2" time="0.001330">
+    <testsuite name="CalcTest" file="/work/tests/CalcTest.php" tests="8" assertions="4" errors="1" failures="2" skipped="2" time="0.001330">
+      <testcase name="testAdds" file="/work/tests/CalcTest.php" line="7" class="CalcTest" classname="CalcTest" assertions="1" time="0.000184"/>
+      <testcase name="testAddsWrongly" file="/work/tests/CalcTest.php" line="8" class="CalcTest" classname="CalcTest" assertions="1" time="0.000336">
+        <failure type="PHPUnit\Framework\ExpectationFailedException">CalcTest::testAddsWrongly
+Failed asserting that 4 is identical to 5.
+
+/work/tests/CalcTest.php:8</failure>
+      </testcase>
+      <testcase name="testRaises" file="/work/tests/CalcTest.php" line="9" class="CalcTest" classname="CalcTest" assertions="0" time="0.000171">
+        <error type="RuntimeException">CalcTest::testRaises
+RuntimeException: boom
+
+/work/tests/CalcTest.php:9</error>
+      </testcase>
+      <testcase name="testSkipped" file="/work/tests/CalcTest.php" line="10" class="CalcTest" classname="CalcTest" assertions="0" time="0.000262">
+        <skipped/>
+      </testcase>
+      <testcase name="testIncomplete" file="/work/tests/CalcTest.php" line="11" class="CalcTest" classname="CalcTest" assertions="0" time="0.000128">
+        <skipped/>
+      </testcase>
+      <testcase name="testRisky" file="/work/tests/CalcTest.php" line="12" class="CalcTest" classname="CalcTest" assertions="0" time="0.000069"/>
+      <testsuite name="CalcTest::testData" tests="2" assertions="2" errors="0" failures="1" skipped="0" time="0.000180">
+        <testcase name="testData with data set #0" file="/work/tests/CalcTest.php" line="15" class="CalcTest" classname="CalcTest" assertions="1" time="0.000065"/>
+        <testcase name="testData with data set #1" file="/work/tests/CalcTest.php" line="15" class="CalcTest" classname="CalcTest" assertions="1" time="0.000115">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">CalcTest::testData with data set #1
+Failed asserting that 2 is identical to 1.
+
+/work/tests/CalcTest.php:15</failure>
+        </testcase>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

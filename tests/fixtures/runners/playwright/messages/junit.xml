@@ -1,0 +1,147 @@
+<testsuites id="" name="" tests="3" failures="2" skipped="0" errors="1" time="1.9338">
+<testsuite name="account tests/messages.spec.js" timestamp="2026-12-31T16:41:08.391Z" hostname="" tests="3" failures="2" skipped="0" time="0.024" errors="1">
+<testcase name="loads the settings" classname="account tests/messages.spec.js" time="0.004">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../../test-results/account tests-messages-loads-the-settings/error-context.md]]
+
+[[ATTACHMENT|../../test-results/account tests-messages-loads-the-settings-retry1/error-context.md]]
+]]>
+</system-out>
+<error message="could not load" type="Error">
+<![CDATA[  account tests/messages.spec.js:3:1 › loads the settings ──────────────────────────────────────────
+
+    Error: could not load
+
+      3 | test("loads the settings", () => {
+      4 |   const why = new Error("missing key", { cause: new Error("empty file") });
+    > 5 |   throw new Error("could not load", { cause: why });
+        |         ^
+      6 | });
+      7 |
+      8 | test.describe("closed accounts", () => {
+        at /work/tests/account tests/messages.spec.js:5:9
+    [cause]: Error: missing key
+        at /work/tests/account tests/messages.spec.js:4:15
+    [cause]: Error: empty file
+        at /work/tests/account tests/messages.spec.js:4:49
+
+    Error Context: ../test-results/account tests-messages-loads-the-settings/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: could not load
+
+      3 | test("loads the settings", () => {
+      4 |   const why = new Error("missing key", { cause: new Error("empty file") });
+    > 5 |   throw new Error("could not load", { cause: why });
+        |         ^
+      6 | });
+      7 |
+      8 | test.describe("closed accounts", () => {
+        at /work/tests/account tests/messages.spec.js:5:9
+    [cause]: Error: missing key
+        at /work/tests/account tests/messages.spec.js:4:15
+    [cause]: Error: empty file
+        at /work/tests/account tests/messages.spec.js:4:49
+
+    Error Context: ../test-results/account tests-messages-loads-the-settings-retry1/error-context.md
+]]>
+</error>
+</testcase>
+<testcase name="closed accounts › are refused" classname="account tests/messages.spec.js" time="0.01">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../../test-results/account tests-messages-closed-accounts-are-refused/error-context.md]]
+
+[[ATTACHMENT|../../test-results/account tests-messages-closed-accounts-are-refused-retry1/error-context.md]]
+]]>
+</system-out>
+<failure message="expect(received).toBe(expected) // Object.is equality" type="expect.toBe">
+<![CDATA[  account tests/messages.spec.js:9:3 › closed accounts › are refused ───────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 403
+
+       9 |   test("are refused", () => {
+      10 |     const status = 403;
+    > 11 |     expect(status).toBe(200);
+         |                    ^
+      12 |   });
+      13 |
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+        at /work/tests/account tests/messages.spec.js:11:20
+
+    Error Context: ../test-results/account tests-messages-closed-accounts-are-refused/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 403
+
+       9 |   test("are refused", () => {
+      10 |     const status = 403;
+    > 11 |     expect(status).toBe(200);
+         |                    ^
+      12 |   });
+      13 |
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+        at /work/tests/account tests/messages.spec.js:11:20
+
+    Error Context: ../test-results/account tests-messages-closed-accounts-are-refused-retry1/error-context.md
+]]>
+</failure>
+</testcase>
+<testcase name="closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have" classname="account tests/messages.spec.js" time="0.01">
+<system-out>
+<![CDATA[
+[[ATTACHMENT|../../test-results/account tests-messages-clo-3f302-r-role-that-person-may-have/error-context.md]]
+
+[[ATTACHMENT|../../test-results/account tests-messages-clo-3f302-r-role-that-person-may-have-retry1/error-context.md]]
+]]>
+</system-out>
+<failure message="expect(received).toBe(expected) // Object.is equality" type="expect.toBe">
+<![CDATA[  account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+      15 |     const status = 404;
+    > 16 |     expect(status).toBe(200);
+         |                    ^
+      17 |   });
+      18 | });
+      19 |
+        at /work/tests/account tests/messages.spec.js:16:20
+
+    Error Context: ../test-results/account tests-messages-clo-3f302-r-role-that-person-may-have/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+      15 |     const status = 404;
+    > 16 |     expect(status).toBe(200);
+         |                    ^
+      17 |   });
+      18 | });
+      19 |
+        at /work/tests/account tests/messages.spec.js:16:20
+
+    Error Context: ../test-results/account tests-messages-clo-3f302-r-role-that-person-may-have-retry1/error-context.md
+]]>
+</failure>
+</testcase>
+</testsuite>
+</testsuites>

@@ -1,0 +1,17 @@
+{
+  "terminal": ["4 failed", "messages.spec.js:3:1 › loads the settings", "soft.spec.js:3:1 › [beta] says all that is wrong"],
+  "exit_code": 1,
+  "tests": { "passed": 0, "failed": 4, "total": 4 },
+  "failed": [
+    { "id": "loads the settings", "file": "tests/account tests/messages.spec.js", "line": 5 },
+    { "id": "closed accounts › are refused", "file": "tests/account tests/messages.spec.js", "line": 11 },
+    {
+      "id": "closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have",
+      "file": "tests/account tests/messages.spec.js",
+      "line": 16
+    },
+    { "id": "[beta] says all that is wrong", "file": "tests/account tests/soft.spec.js", "line": 4 }
+  ],
+  "duration": true,
+  "note": "The project is called desktop chrome, and JUnit has it before every name (includeProjectInTestName). The last test has two soft failures, at lines 4 and 5."
+}

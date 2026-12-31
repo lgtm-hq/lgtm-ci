@@ -100,6 +100,14 @@ def full() -> Any:
             reason="why",
             tool=tool,
             on_empty=declare.OnEmpty.FAIL,
+            left_out=(declare.MetricName.BRANCHES,),
+            raw_files=(measured.RawFile(name="1-a.info", sha256="0" * 64),),
+            scope=measured.Scope(
+                files=2,
+                not_measured=(
+                    measured.NotMeasured(file="a.zsh", why=declare.Unmeasured.SH),
+                ),
+            ),
         ),
         artifacts=(
             model.Artifact(kind="report", path="a", name="b", url="https://x.y/z"),

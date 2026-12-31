@@ -1,0 +1,8 @@
+{
+  "image": "docker.io/library/php:8.5.14-cli@sha256:71fd4f9b2dfdc0d9398a8f5ee2318c71d94cbc5c21c4bb5f74e1d5e38732a807",
+  "setup": "pecl install pcov-1.0.12 >/dev/null && docker-php-ext-enable pcov && curl -fsSL -o phpunit.phar https://phar.phpunit.de/phpunit-13.5.7.phar && echo 'f935da4eaecd66e335cdcbea18e741d41dc22efd807508b28f7fa3f6da14ca44  phpunit.phar' | sha256sum -c -",
+  "versions": "php --version | head -1 && php phpunit.phar --version | head -1 && php --ri pcov | grep -i 'pcov version'",
+  "cases": {
+    "passed": "php phpunit.phar --coverage-cobertura \"$OUT/cobertura.xml\" --coverage-text"
+  }
+}

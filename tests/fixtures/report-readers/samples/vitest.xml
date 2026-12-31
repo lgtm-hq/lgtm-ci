@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="12" failures="5" errors="0" time="0.008592334">
+    <testsuite name="a.test.js" timestamp="2026-12-30T08:23:01.961Z" hostname="host" tests="8" failures="3" errors="0" skipped="2" time="0.006220542">
+        <testcase classname="a.test.js" name="calc &gt; adds" time="0.000899833">
+        </testcase>
+        <testcase classname="a.test.js" name="calc &gt; adds" time="0.003100916">
+            <failure message="expected 4 to be 5 // Object.is equality" type="AssertionError">
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ a.test.js:4:36
+            </failure>
+        </testcase>
+        <testcase classname="a.test.js" name="calc &gt; later" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="a.test.js" name="calc &gt; is skipped" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="a.test.js" name="calc &gt; fails as declared" time="0.000339542">
+        </testcase>
+        <testcase classname="a.test.js" name="calc &gt; declared to fail, passes" time="0.0002865">
+            <failure message="Expect test to fail" type="Error">
+Error: Expect test to fail
+            </failure>
+        </testcase>
+        <testcase classname="a.test.js" name="second try" time="0.000439625">
+        </testcase>
+        <testcase classname="a.test.js" name="never" time="0.000254834">
+            <failure message="always
+more" type="Error">
+Error: always
+more
+ ❯ a.test.js:12:43
+            </failure>
+            <failure message="always
+more" type="Error">
+Error: always
+more
+ ❯ a.test.js:12:43
+            </failure>
+        </testcase>
+    </testsuite>
+    <testsuite name="broken.test.js" timestamp="2026-12-30T08:23:01.964Z" hostname="host" tests="1" failures="1" errors="0" skipped="0" time="0">
+        <testcase classname="broken.test.js" name="broken.test.js" time="0">
+            <failure message="Cannot find module &apos;./nope&apos; imported from /work/js/vitest/broken.test.js" type="Error">
+Error: Cannot find module &apos;./nope&apos; imported from /work/js/vitest/broken.test.js
+ ❯ broken.test.js:1:1
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+Serialized Error: { code: &apos;ERR_MODULE_NOT_FOUND&apos; }
+            </failure>
+        </testcase>
+    </testsuite>
+    <testsuite name="hook.test.js" timestamp="2026-12-30T08:23:01.965Z" hostname="host" tests="3" failures="1" errors="0" skipped="2" time="0.002371792">
+        <testcase classname="hook.test.js" name="hooked &gt; one" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="hook.test.js" name="hooked &gt; two" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="hook.test.js" name="hooked" time="0.001885584">
+            <failure message="hook boom" type="Error">
+Error: hook boom
+ ❯ hook.test.js:2:52
+            </failure>
+        </testcase>
+    </testsuite>
+</testsuites>

@@ -1,0 +1,11 @@
+{
+  "terminal": ["Tests  2 failed (2)", "tests/soft.test.js:6:20", "tests/soft.test.js:12:16"],
+  "exit_code": 1,
+  "tests": { "passed": 0, "failed": 2, "total": 2 },
+  "failed": [
+    { "id": "says all that is wrong", "file": "tests/soft.test.js", "line": 6 },
+    { "id": "fails in another way each time", "file": "tests/soft.test.js", "line": 12 }
+  ],
+  "duration": true,
+  "note": "Each test has two failures: two soft assertions of one attempt, at lines 6 and 7, and one of each of two attempts."
+}

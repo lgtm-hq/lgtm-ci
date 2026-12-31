@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="2" failures="1" errors="0" time="0.005378541">
+    <testsuite name="same.test.js" timestamp="2026-12-30T09:01:02.093Z" hostname="host" tests="2" failures="1" errors="0" skipped="0" time="0.005378541">
+        <testcase classname="same.test.js" name="adds" time="0.004395833">
+            <failure message="expected 4 to be 5 // Object.is equality" type="AssertionError">
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ same.test.js:2:34
+            </failure>
+        </testcase>
+        <testcase classname="same.test.js" name="adds" time="0.000161792">
+        </testcase>
+    </testsuite>
+</testsuites>

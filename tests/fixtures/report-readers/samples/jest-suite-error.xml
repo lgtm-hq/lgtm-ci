@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="0" failures="0" errors="1" time="0.209">
+  <testsuite name="jest/broken.test.js" errors="1" failures="0" skipped="0" timestamp="1970-01-01T00:00:00" time="0" tests="0">
+    <testcase classname="Test suite failed to run" name="jest/broken.test.js" time="0">
+      <error>  ● Test suite failed to run
+
+    Must use import to load ES Module: /work/js/jest/broken.test.js
+
+    The file contains ESM syntax (import/export) that could not be executed as CommonJS. Either:
+      - Configure a transform (e.g. babel-jest) that compiles this file to CommonJS (see https://jestjs.io/docs/code-transformation)
+      - If the file is in &quot;node_modules&quot;, allow it to be transformed by adjusting &quot;transformIgnorePatterns&quot; (see https://jestjs.io/docs/configuration#transformignorepatterns-arraystring)
+      - Use Node v24.9+ where Jest supports require(esm) natively (see https://jestjs.io/docs/ecmascript-modules#require-of-esm)
+
+      at createRequireEsmError (../node_modules/jest-runtime/build/index.js:452:17)
+</error>
+    </testcase>
+    <testcase classname="Test suite failed to run" name="jest/broken.test.js" time="0">
+      <failure>{&quot;code&quot;:&quot;ERR_REQUIRE_ESM&quot;}</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

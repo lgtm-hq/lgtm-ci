@@ -1,0 +1,10 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": ".venv/bin/python -m pytest tests/test_skipped_file.py tests/test_passed.py $REPORTS -rs",
+  "exit_code": 0,
+  "files": {
+    "junit.xml": "57d404b3cb6b52ded4810a908f39c2c44a6e63b7394945e63f3b9cd565e20a04",
+    "pytest-report.json": "7904832d6380343efd3adb57fae1fb9f2e7584049ab1457497750e827a597095",
+    "terminal.txt": "8f39ea9903286668dd8d68d42573773f9ca0399ebcce9e04d3162644b3ea9571"
+  }
+}

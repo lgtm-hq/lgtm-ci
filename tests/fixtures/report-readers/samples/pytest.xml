@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="3" failures="4" skipped="1" tests="10" time="0.032" timestamp="2026-12-30T09:22:59.479671+01:00" hostname="host"><testcase classname="" name="pt_skipmod" time="0.000"><skipped message="collection skipped">('/work/py/pt_skipmod.py', 1, 'Skipped: whole module')</skipped></testcase><testcase classname="pt_more.TestGroup" name="test_param[a b]" time="0.000" /><testcase classname="pt_more.TestGroup" name="test_param[x[1]]" time="0.000"><failure message="AssertionError: assert 'x[1]' == 'a b'&#10;  &#10;  - a b&#10;  + x[1]">self = &lt;pt_more.TestGroup object at 0x10b739450&gt;, value = 'x[1]'
+
+    @pytest.mark.parametrize("value", ["a b", "x[1]"])
+    def test_param(self, value):
+&gt;       assert value == "a b"
+E       AssertionError: assert 'x[1]' == 'a b'
+E         
+E         - a b
+E         + x[1]
+
+pt_more.py:13: AssertionError</failure></testcase><testcase classname="pt_more" name="test_pass_then_teardown_error" time="0.000"><error message="failed on teardown with &quot;RuntimeError: teardown boom&quot;">@pytest.fixture
+    def bad_teardown():
+        yield
+&gt;       raise RuntimeError("teardown boom")
+E       RuntimeError: teardown boom
+
+pt_more.py:7: RuntimeError</error></testcase><testcase classname="pt_more" name="test_fail_then_teardown_error" time="0.000"><failure message="assert 1 == 2">bad_teardown = None
+
+    def test_fail_then_teardown_error(bad_teardown):
+&gt;       assert 1 == 2
+E       assert 1 == 2
+
+pt_more.py:21: AssertionError</failure></testcase><testcase classname="pt_more" name="test_fail_then_teardown_error" time="0.000"><error message="failed on teardown with &quot;RuntimeError: teardown boom&quot;">@pytest.fixture
+    def bad_teardown():
+        yield
+&gt;       raise RuntimeError("teardown boom")
+E       RuntimeError: teardown boom
+
+pt_more.py:7: RuntimeError</error></testcase><testcase classname="pt_more" name="test_loose_xpass" time="0.000" /><testcase classname="pt_more" name="test_strict_xpass" time="0.000"><failure message="[XPASS(strict)] strict one">[XPASS(strict)] strict one</failure></testcase><testcase classname="pt_more" name="test_always_fails" time="0.000" /><testcase classname="pt_more" name="test_always_fails" time="0.000" /><testcase classname="pt_more" name="test_always_fails" time="0.000"><failure message="AssertionError: again&#10;  second line&#10;assert 0">@pytest.mark.flaky(reruns=2)
+    def test_always_fails():
+&gt;       assert 0, "again\nsecond line"
+E       AssertionError: again
+E         second line
+E       assert 0
+
+pt_more.py:36: AssertionError</failure></testcase><testcase classname="pt_more" name="test_setup_error_rerun" time="0.000" /><testcase classname="pt_more" name="test_setup_error_rerun" time="0.000"><error message="failed on setup with &quot;RuntimeError: setup boom&quot;">@pytest.fixture
+    def bad_setup():
+&gt;       raise RuntimeError("setup boom")
+E       RuntimeError: setup boom
+
+pt_more.py:41: RuntimeError</error></testcase></testsuite></testsuites>

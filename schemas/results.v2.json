@@ -216,6 +216,14 @@
           "description": "The caller's coverage-on-empty, where there is one",
           "$ref": "#/$defs/OnEmpty"
         },
+        "left_out": {
+          "description": "Metrics the files hold that several files could not join; none has a figure, and a threshold on one is not measured",
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "$ref": "#/$defs/MetricName"
+          }
+        },
         "thresholds": {
           "description": "Judged thresholds",
           "type": "array",
@@ -223,6 +231,18 @@
           "items": {
             "$ref": "#/$defs/Threshold"
           }
+        },
+        "raw_files": {
+          "description": "All files a shard's part is in; the job that adds them up needs each",
+          "type": "array",
+          "maxItems": 12800,
+          "items": {
+            "$ref": "#/$defs/RawFile"
+          }
+        },
+        "scope": {
+          "description": "The files behind the figures; only shell coverage has it",
+          "$ref": "#/$defs/Scope"
         }
       }
     },
@@ -282,7 +302,7 @@
           "maximum": 999999999
         },
         "message": {
-          "description": "First line of the failure as written",
+          "description": "What the tool says about the failure, without the stack",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
@@ -411,6 +431,12 @@
           "minLength": 1,
           "maxLength": 200
         },
+        "artifact": {
+          "description": "Name of the artifact the record is uploaded as",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
         "members": {
           "description": "leg_id of every job expected in the group",
           "type": "array",
@@ -424,7 +450,7 @@
       }
     },
     "Metric": {
-      "description": "One coverage figure as the file gives it. A total of 0: not measured.",
+      "description": "One coverage figure as the file gives it. A total of 0: the code has none.",
       "type": "object",
       "required": [],
       "properties": {
@@ -518,6 +544,23 @@
         }
       }
     },
+    "NotMeasured": {
+      "description": "A file of the chosen folders that the figures say nothing true about.",
+      "type": "object",
+      "required": ["file", "why"],
+      "properties": {
+        "file": {
+          "description": "Path in the repository",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "why": {
+          "description": "Why the tool could not measure it",
+          "$ref": "#/$defs/Unmeasured"
+        }
+      }
+    },
     "OnEmpty": {
       "description": "The caller's choice for nothing to measure (``coverage-on-empty``).",
       "type": "string",
@@ -544,6 +587,27 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 999999999
+        }
+      }
+    },
+    "RawFile": {
+      "description": "A coverage file of a shard, in the folder ``coverage`` beside the record.",
+      "type": "object",
+      "required": ["name", "sha256"],
+      "properties": {
+        "name": {
+          "description": "Its name in that folder",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^([^/\\\\]+)$(?!\\n)"
+        },
+        "sha256": {
+          "description": "Its checksum",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^([0-9a-f]{64})$(?!\\n)"
         }
       }
     },
@@ -601,6 +665,27 @@
         }
       }
     },
+    "Scope": {
+      "description": "Which files the figures are about, where the run itself chose them.",
+      "type": "object",
+      "required": ["files"],
+      "properties": {
+        "files": {
+          "description": "Files the figures count",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        "not_measured": {
+          "description": "Files without a true figure; no lines are counted up",
+          "type": "array",
+          "maxItems": 12800,
+          "items": {
+            "$ref": "#/$defs/NotMeasured"
+          }
+        }
+      }
+    },
     "Source": {
       "description": "The lgtm-ci script that wrote the record.",
       "type": "object",
@@ -644,7 +729,7 @@
           "maximum": 999999999
         },
         "message": {
-          "description": "First line of the failure as written",
+          "description": "What the tool says about the failure, without the stack",
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
@@ -769,6 +854,7 @@
         "counted",
         "none-found",
         "not-a-test-job",
+        "untold",
         "partial",
         "missing",
         "unreadable"
@@ -859,8 +945,13 @@
         }
       }
     },
+    "Unmeasured": {
+      "description": "Why the coverage has no true figure for a file.",
+      "type": "string",
+      "enum": ["unseen", "other-shell", "sh-not-followed"]
+    },
     "Unreported": {
-      "description": "What the file of a tool is known not to say.",
+      "description": "What the file of a tool is known not to say (``limits.py``).",
       "type": "string",
       "enum": [
         "skipped",

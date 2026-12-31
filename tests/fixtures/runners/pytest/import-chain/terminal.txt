@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0
+rootdir: /work
+plugins: cov-7.1.0, json-report-1.5.0, metadata-3.1.1, rerunfailures-16.7
+collected 2 items / 1 error
+
+==================================== ERRORS ====================================
+_________________ ERROR collecting tests/test_import_chain.py __________________
+tests/test_import_chain.py:4: in <module>
+    raise KeyError("no such setting")
+E   KeyError: 'no such setting'
+
+The above exception was the direct cause of the following exception:
+tests/test_import_chain.py:6: in <module>
+    raise RuntimeError("the settings are broken") from error
+E   RuntimeError: the settings are broken
+------------- generated xml file: /work/out/import-chain/junit.xml -------------
+--------------------------------- JSON report ----------------------------------
+report saved to: /work/out/import-chain/pytest-report.json
+=========================== short test summary info ============================
+ERROR tests/test_import_chain.py - RuntimeError: the settings are broken
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+=============================== 1 error in 0.06s ===============================

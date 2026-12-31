@@ -1,0 +1,14 @@
+{
+  "terminal": [
+    "collected 2 items / 1 error",
+    "ERROR tests/test_import_chain.py",
+    "Interrupted: 1 error during collection"
+  ],
+  "exit_code": 2,
+  "tests": { "total": 0 },
+  "outside": [
+    { "id": "tests/test_import_chain.py", "file": "tests/test_import_chain.py", "line": 6 }
+  ],
+  "duration": true,
+  "note": "No test ran: the 2 collected tests were not started. Every file has two places, line 4 for the first error and line 6 for the one it caused, which ended the import."
+}

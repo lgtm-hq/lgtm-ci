@@ -98,6 +98,9 @@ class Leg:
         Group | None, Say("Kind of group; absent for a job on its own")
     ] = None
     group_name: Annotated[str | None, Say("The group's name", max=SHORT)] = None
+    artifact: Annotated[
+        str | None, Say("Name of the artifact the record is uploaded as", max=LONG)
+    ] = None
     members: Annotated[
         tuple[str, ...],
         Say("leg_id of every job expected in the group", items=MAX_MEMBERS, max=SHORT),

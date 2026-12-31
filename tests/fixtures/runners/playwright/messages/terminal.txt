@@ -1,0 +1,137 @@
+
+Running 3 tests using 1 worker
+
+(node:192) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 tests/account tests/messages.spec.js:3:1 › loads the settings (2ms)
+(node:204) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  2 tests/account tests/messages.spec.js:3:1 › loads the settings (retry #1) (2ms)
+(node:216) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  3 tests/account tests/messages.spec.js:9:3 › closed accounts › are refused (5ms)
+(node:228) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  4 tests/account tests/messages.spec.js:9:3 › closed accounts › are refused (retry #1) (5ms)
+(node:240) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  5 tests/account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have (5ms)
+(node:252) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  6 tests/account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have (retry #1) (5ms)
+
+
+  1) tests/account tests/messages.spec.js:3:1 › loads the settings ─────────────────────────────────
+
+    Error: could not load
+
+      3 | test("loads the settings", () => {
+      4 |   const why = new Error("missing key", { cause: new Error("empty file") });
+    > 5 |   throw new Error("could not load", { cause: why });
+        |         ^
+      6 | });
+      7 |
+      8 | test.describe("closed accounts", () => {
+        at /work/tests/account tests/messages.spec.js:5:9
+    [cause]: Error: missing key
+        at /work/tests/account tests/messages.spec.js:4:15
+    [cause]: Error: empty file
+        at /work/tests/account tests/messages.spec.js:4:49
+
+    Error Context: test-results/account tests-messages-loads-the-settings/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: could not load
+
+      3 | test("loads the settings", () => {
+      4 |   const why = new Error("missing key", { cause: new Error("empty file") });
+    > 5 |   throw new Error("could not load", { cause: why });
+        |         ^
+      6 | });
+      7 |
+      8 | test.describe("closed accounts", () => {
+        at /work/tests/account tests/messages.spec.js:5:9
+    [cause]: Error: missing key
+        at /work/tests/account tests/messages.spec.js:4:15
+    [cause]: Error: empty file
+        at /work/tests/account tests/messages.spec.js:4:49
+
+    Error Context: test-results/account tests-messages-loads-the-settings-retry1/error-context.md
+
+  2) tests/account tests/messages.spec.js:9:3 › closed accounts › are refused ──────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 403
+
+       9 |   test("are refused", () => {
+      10 |     const status = 403;
+    > 11 |     expect(status).toBe(200);
+         |                    ^
+      12 |   });
+      13 |
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+        at /work/tests/account tests/messages.spec.js:11:20
+
+    Error Context: test-results/account tests-messages-closed-accounts-are-refused/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 403
+
+       9 |   test("are refused", () => {
+      10 |     const status = 403;
+    > 11 |     expect(status).toBe(200);
+         |                    ^
+      12 |   });
+      13 |
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+        at /work/tests/account tests/messages.spec.js:11:20
+
+    Error Context: test-results/account tests-messages-closed-accounts-are-refused-retry1/error-context.md
+
+  3) tests/account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+      15 |     const status = 404;
+    > 16 |     expect(status).toBe(200);
+         |                    ^
+      17 |   });
+      18 | });
+      19 |
+        at /work/tests/account tests/messages.spec.js:16:20
+
+    Error Context: test-results/account tests-messages-clo-3f302-r-role-that-person-may-have/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+      15 |     const status = 404;
+    > 16 |     expect(status).toBe(200);
+         |                    ^
+      17 |   });
+      18 | });
+      19 |
+        at /work/tests/account tests/messages.spec.js:16:20
+
+    Error Context: test-results/account tests-messages-clo-3f302-r-role-that-person-may-have-retry1/error-context.md
+
+  3 failed
+    tests/account tests/messages.spec.js:3:1 › loads the settings ──────────────────────────────────
+    tests/account tests/messages.spec.js:9:3 › closed accounts › are refused ───────────────────────
+    tests/account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have 

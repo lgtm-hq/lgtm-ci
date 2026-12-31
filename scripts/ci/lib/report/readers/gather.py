@@ -27,7 +27,6 @@ from ..declare import (
 from ..measured import Tool
 from ..model import Timing
 from ..tested import NAMED, Counts, Entry, Errors, Named, Plan, Test, Tests, most
-from .values import first_words
 
 NAMELESS = "(no name)"
 
@@ -81,7 +80,7 @@ class Found:
     unnamed_errors: int = 0
     #: Why the results are not complete, or why there are none.
     gap: str = ""
-    nothing: str = ""
+    note: str = ""  # why no tests were found, or a limit of a complete result
     about: About = field(default_factory=About)
 
     def add(self, outcome: Outcome, **texts: Any) -> None:
@@ -98,6 +97,15 @@ class Found:
         if why not in gaps and len(gaps) < MAX_LISTED:
             self.gap = "; ".join([*gaps, why])
 
+    def must_show(self, why: str) -> None:
+        """Hold the law: a file that says something failed never looks complete.
+
+        Args:
+            why: Where the file says so. It becomes the reason why the results
+                are incomplete when no failure and no error was found.
+        """
+        self._hold(why, Outcome.FAILED, Outcome.FLAKY, Outcome.EXPECTED_FAILURE)
+
     def must_fail(self, why: str) -> None:
         """Hold the law where only a failure at the end explains what is said."""
         self._hold(why, Outcome.FAILED)
@@ -107,6 +115,17 @@ class Found:
         found = any(case.outcome in kinds for case in self.cases)
         if not found and not self.errors and not self.unnamed_errors:
             self.missing(why)
+
+    def no_test(self, test: Test, *, counted: bool) -> None:
+        """Add what a file writes like a test and is an error outside one."""
+        error = Entry(
+            id=test.id,
+            file=test.file,
+            line=test.line,
+            message=test.message,
+            cut=tuple(name for name in test.cut if name in ("id", "file", "message")),
+        )
+        self.errors.append((error, counted))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -118,13 +137,15 @@ class Report:
     tool: Tool | None = None
     runtime: Tool | None = None
     exit_code: int | None = None
+    #: An empty pytest invocation explains code 5 beside files with tests.
+    empty_pytest: bool = False
 
 
 def entry(kind: type[Any], **texts: Any) -> Any:
     """Return a named test or error whose texts a record can hold.
 
-    An empty text was not reported. ``message`` becomes its first line, and a
-    line or a number of attempts that cannot be true is left out.
+    An empty text was not reported. A line or a number of attempts that cannot be true
+    is left out. The reader took the stack out of ``message``.
     """
     values: dict[str, Any] = {}
     cut = []
@@ -133,13 +154,17 @@ def entry(kind: type[Any], **texts: Any) -> Any:
             known = isinstance(value, int) and 1 <= value <= MAX_COUNT
             values[name] = value if known else None
             continue
-        text = first_words(value or "") if name == "message" else value or ""
-        kept, changed = bounded(text, SHORT if name == "variant" else LONG)
+        kept, changed = bounded(value or "", SHORT if name == "variant" else LONG)
         if changed:
             cut.append(name)
-        values[name] = kept or None
+        values[name] = kept if kept.strip() or name == "id" else None
     values["id"] = values.get("id") or NAMELESS
     return kind(cut=tuple(cut), **values)
+
+
+def tool(name: str, version: str | None) -> Tool:
+    """Return a program with the version a file gives it."""
+    return Tool(name=name, version=bounded(version or "", SHORT)[0] or None)
 
 
 def settle(attempts: Sequence[Case]) -> Case:
@@ -222,14 +247,16 @@ def report(found: Sequence[Found], exit_code: int | None = None) -> Report:
         tool=_same([item.about.tool for item in found]),
         runtime=_same([item.about.runtime for item in found]),
         exit_code=_exit_code(found),
+        empty_pytest=state is TestsState.COUNTED and _empty_pytest(found),
     )
 
 
 def _cases(found: Sequence[Found], exit_code: int | None) -> list[Case]:
     """Return the tests, and take equal names for a retry only when the run fits.
 
-    Read as retries, the results must explain the exit code. Else each test case
-    is a test of its own, so that a retry nobody confirmed never hides a failure.
+    The rule is in docs/contract/results-v2-readers.md. Read as retries, the
+    results must explain the exit code. Else each test case is a test of its own,
+    so that a retry nobody confirmed never hides a failure.
     """
     cases = [case for item in found for case in item.cases]
     code = _exit_code(found) if exit_code is None else exit_code
@@ -242,6 +269,18 @@ def _cases(found: Sequence[Found], exit_code: int | None) -> list[Case]:
     return [part for case in cases for part in case.repeats or (case,)]
 
 
+def _empty(item: Found) -> bool:
+    """Tell whether a file has neither tests nor errors."""
+    return not (
+        item.cases or item.unnamed.total() or item.errors or item.unnamed_errors
+    )
+
+
+def _empty_pytest(found: Sequence[Found]) -> bool:
+    """Did an empty invocation explain pytest's no-collection exit?"""
+    return any(item.about.exit_code == 5 and _empty(item) for item in found)
+
+
 def _state(
     found: Sequence[Found], exit_code: int | None, *, some: bool
 ) -> tuple[TestsState, str | None]:
@@ -252,13 +291,20 @@ def _state(
     """
     gaps = [item.gap for item in found if item.gap]
     code = _exit_code(found) if exit_code is None else exit_code
-    if not code:
+    if not code or (code == 5 and some and _empty_pytest(found)):
         gaps += [item.about.unexplained for item in found if item.about.unexplained]
     if gaps:
         return TestsState.PARTIAL, bounded("; ".join(gaps))[0]
     if some:
-        return TestsState.COUNTED, None
-    nothing = next((item.nothing for item in found if item.nothing), "")
+        empty = sum(map(_empty, found))
+        noun = "file" if empty == 1 else "files"
+        notes = list(
+            dict.fromkeys(item.note for item in found if item.note and not _empty(item))
+        )
+        if empty:
+            notes.append(f"{empty} {noun} held no tests")
+        return TestsState.COUNTED, bounded("; ".join(notes))[0] or None
+    nothing = next((item.note for item in found if item.note), "")
     return TestsState.NONE_FOUND, bounded(nothing)[0] or None
 
 

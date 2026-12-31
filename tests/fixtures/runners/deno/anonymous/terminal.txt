@@ -1,0 +1,16 @@
+running 1 test from ./lists_test.js
+doubles ... ok (371µs)
+
+ok | 1 passed | 0 failed (6ms)
+
+| File      | Branch % | Function % | Line % |
+| --------- | -------- | ---------- | ------ |
+| lists.js  |    100.0 |       50.0 |   66.7 |
+| All files |    100.0 |       50.0 |   66.7 |
+Lcov coverage report has been generated at file:///work/cov2/lcov.info
+HTML coverage report has been generated at file:///work/cov2/html/index.html
+Lcov coverage report has been generated at file:///work/out/anonymous/lcov.info
+cover file:///work/lists.js ... 66.667% (6/9)
+   6 | export function positive(all) {
+   7 |   return all.filter((value) => value > 0);
+   8 | }

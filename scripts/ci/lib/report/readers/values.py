@@ -36,6 +36,9 @@ _COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 _TIME = re.compile(
     r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(?:Z|([+-])(\d\d):?(\d\d))"
 )
+_INSTALLED = re.compile(
+    r"(^|/)(node_modules|site-packages|\.venv|vendor|lib/python3\.\d+)/"
+)
 _KINDS = {
     str: "text",
     int: "a whole number",
@@ -118,12 +121,6 @@ def first_words(text: str) -> str:
     return first_line(plain(text))
 
 
-def suite_words(text: str) -> str:
-    """Return the first line of what Jest says about a file, without its title."""
-    lines = [line.strip() for line in plain(text).splitlines()]
-    return next((line for line in lines if line and line[0] != "●"), "")
-
-
 def inside(path: str, root: str | None) -> str:
     """Return a path below the root relative to it; any other stays as written."""
     path = path.replace("\\", "/") if re.match(r"[A-Za-z]:\\", path) else path
@@ -131,6 +128,31 @@ def inside(path: str, root: str | None) -> str:
     if base and path.startswith(f"{base}/"):
         path = path[len(base) + 1 :]
     return posixpath.normpath(path) if path else ""
+
+
+def within(path: str, *roots: str | None) -> str:
+    """Return a path relative to the first of several folders it is in.
+
+    A tool that ran in a container names other folders than the job's own, so the
+    root its file names comes after the workspace.
+    """
+    for root in roots:
+        short = inside(path, root)
+        if short != inside(path, None):
+            return short
+    return inside(path, None)
+
+
+def installed(path: str) -> bool:
+    """Tell whether a path belongs to an installed package, not to the project."""
+    return _INSTALLED.search(path) is not None
+
+
+def number(text: str) -> Decimal | None:
+    """Return a plain decimal number of a file, or None."""
+    if not re.fullmatch(r"[0-9]{1,12}(\.[0-9]{1,40})?([eE][-+]?[0-9]{1,2})?", text):
+        return None
+    return Decimal(text)
 
 
 def utc(text: str | None) -> str | None:

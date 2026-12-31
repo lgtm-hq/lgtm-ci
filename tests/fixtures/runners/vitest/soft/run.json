@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nvitest/5.1.2 linux-arm64 node-v26.14.0",
+  "command": "npx vitest run tests/soft.test.js $REPORTS",
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "5aa0b770e755bd18d8ce7740b765eff29265ad2bf17357544c299b463e0a79f2",
+    "terminal.txt": "88e6fb65a1d97067b3dfeee0b1e24be16e7fbf298b475525f93f7fca0ebb309c",
+    "vitest-report.json": "8e67911dc1f141662bb0e5bd18c811cc6ea1941ef34967201568ca17d064fa2b"
+  }
+}
