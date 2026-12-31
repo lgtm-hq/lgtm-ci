@@ -36,6 +36,7 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 Value = str | float | bool | None
 
@@ -43,7 +44,8 @@ _TOKEN = re.compile(
     r"\s*(?:"
     r"(?P<str>'(?:[^']|'')*')"
     r"|(?P<num>-?\d+(?:\.\d+)?)"
-    r"|(?P<op>&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|,)"
+    r"|(?P<op>&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|,|\[|\])"
+    r"|(?P<member>\.[A-Za-z_][A-Za-z0-9_-]*)"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)"
     r")",
 )
@@ -61,7 +63,7 @@ class Token:
     """One lexical token.
 
     Attributes:
-        kind: Token category (`str`, `num`, `op`, or `ident`).
+        kind: Token category (`str`, `num`, `op`, `member`, or `ident`).
         text: Raw token text.
     """
 
@@ -309,18 +311,61 @@ class Parser:
             value = _LITERALS[token.text]
         elif self._at_op("("):
             self.take("(")
-            if token.text == "format":
-                value = self._format()
-            elif token.text == "endsWith":
-                text = _string(self.parse_or())
-                self.take(",")
-                suffix = _string(self.parse_or())
-                value = text.casefold().endswith(suffix.casefold())
-            else:
-                value = self._status(token.text)
+            value = self._call(token.text)
             self.take(")")
         else:
-            value = self.context.get(token.text) if self.evaluating else None
+            path = token.text
+            if self._at_op("[") and path not in self.context:  # inputs['a-b']
+                self.take("[")
+                path = f"{path}.{_string(self.parse_or())}"
+                self.take("]")
+            value = self.context.get(path) if self.evaluating else None
+        inside: Value = self._inside(value)
+        return inside
+
+    def _call(self, name: str) -> Any:
+        """Evaluate a function whose name and bracket were read."""
+        if name == "format":
+            return self._format()
+        if name.lower() == "fromjson":
+            return self._from_json(_string(self.parse_or()))
+        if name == "join":
+            return self._join()
+        if name == "endsWith":
+            text = _string(self.parse_or())
+            self.take(",")
+            suffix = _string(self.parse_or())
+            return text.casefold().endswith(suffix.casefold())
+        return self._status(name)
+
+    def _from_json(self, text: str) -> Any:
+        """Return a JSON text as a value; nothing at all stays nothing."""
+        try:
+            return json.loads(text) if self.evaluating and text else None
+        except ValueError as error:
+            raise ExpressionError(f"fromJSON of no JSON: {text[:40]!r}") from error
+
+    def _join(self) -> str:
+        """Parse a list and what stands between its items."""
+        items: Any = self.parse_or()
+        self.take(",")
+        between = _string(self.parse_or())
+        return between.join(map(_string, items or []))
+
+    def _inside(self, value: Any) -> Any:
+        """Follow ``.name`` and ``[key]`` into a value from JSON."""
+        while (token := self.peek()) and (token.kind == "member" or token.text == "["):
+            self.take()
+            if token.kind == "member":
+                key: Any = token.text[1:]
+            else:
+                key = self.parse_or()
+                self.take("]")
+            if isinstance(value, list):
+                place = int(to_number(key))
+                value = value[place] if 0 <= place < len(value) else None
+            else:
+                value = value.get(_string(key)) if isinstance(value, dict) else None
         return value
 
     def _format(self) -> str:

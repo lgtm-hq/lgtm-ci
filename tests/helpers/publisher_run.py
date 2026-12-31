@@ -48,6 +48,7 @@ PULL_REQUEST: dict[str, Any] = {
     "github.event_name": "pull_request",
     "github.event.pull_request.head.repo.fork": False,
     "github.event.pull_request.draft": False,
+    "github.event.pull_request.head.sha": SHA[::-1],
     "github.run_id": RUN_ID,
     "github.run_attempt": "1",
     "github.sha": SHA,
@@ -105,7 +106,9 @@ def _typed(spec: Mapping[str, Any], value: Any) -> Any:
 
 def call_inputs(name: str) -> dict[str, Any]:
     """Return workflow ``name``'s workflow_call inputs (PyYAML reads ``on`` as True)."""
-    inputs: dict[str, Any] = load(name)[True]["workflow_call"]["inputs"]
+    document = load(name)
+    events = document.get(True) or document["on"]
+    inputs: dict[str, Any] = (events.get("workflow_call") or {}).get("inputs") or {}
     return inputs
 
 
