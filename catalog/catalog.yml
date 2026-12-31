@@ -198,8 +198,9 @@ entries:
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062463
     results: "Test record (`results.v2.json`, #2123) in artifact
-              `<coverage-artifact-name>-results-<id>-merged`"
+              `<coverage-artifact-name>-results-tests`"
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
@@ -707,6 +708,7 @@ entries:
     reason: "No external-fixture run yet; only exercised nested inside the stable test reusables, on
               `pull_request`"
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
@@ -957,6 +959,7 @@ entries:
       last-green: 2097a900753e3e5ad0e336483501b278e99855ae
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/42608219355
     permissions:
+      actions: read
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
@@ -989,7 +992,7 @@ entries:
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062859
     results: "Test record (`results.v2.json`, #2123) per job in artifact
-              `<prefix>-results-<id>-<rust-toolchain>`"
+              `<prefix>-results-<rust-toolchain>`"
     permissions:
       actions: read
       contents: read
@@ -1035,7 +1038,7 @@ entries:
       last-green: 00a4db8bf8bc9f0eb3ec7798a9913eb26d5271ab
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37857465432
     results: "Test record (`results.v2.json`, #2123) per job in artifact
-              `<prefix>-results-<id>-<rust-toolchain>`"
+              `<prefix>-results-<rust-toolchain>`"
     permissions:
       actions: read
       contents: read
@@ -1177,6 +1180,7 @@ entries:
     tier: preview
     reason: "No external-fixture run yet"
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
@@ -1215,6 +1219,7 @@ entries:
               `ubuntu-24.04`, #1446); with Bun under `egress-policy: block` the caller must
               append an endpoint until #1467 is fixed"
     permissions:
+      actions: read
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
     runners: [ubuntu-26.04]
@@ -1238,8 +1243,9 @@ entries:
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062637
     results: "Test record (`results.v2.json`, #2123) in artifact
-              `<results-artifact-name>-<id>-tests` (default `playwright-results-<run_id>-<id>-tests`)"
+              `<results-artifact-name>-tests` (default `playwright-results-tests`)"
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
@@ -1276,7 +1282,7 @@ entries:
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062303
     results: "Test record (`results.v2.json`, #2123) per job in artifact
-              `<prefix>-results-<id>-<node-version>`"
+              `<prefix>-results-<node-version>`"
     permissions:
       actions: read
       contents: read
@@ -1318,6 +1324,7 @@ entries:
     reason: "No external-fixture run yet; custom test command variant generated from
               `reusable-test-node.yml` and an overlay (#1356)"
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
@@ -1357,7 +1364,7 @@ entries:
       last-green: 16aa956ba3ef2680c0b521ea0299b4282fedbf89
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37852212819
     results: "Test record (`results.v2.json`, #2123) per job in artifact
-              `<prefix>-results-<id>-<node-version>`"
+              `<prefix>-results-<node-version>`"
     permissions:
       actions: read
       contents: read
@@ -1393,7 +1400,7 @@ entries:
       last-green: 5185136b26b9cb76bcb77d9390ed8c57cfbcb191
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062309
     results: "Test record (`results.v2.json`, #2123) per job in artifact
-              `<prefix>-results-<id>-<python-version>`"
+              `<prefix>-results-<python-version>`"
     permissions:
       actions: read
       contents: read
@@ -1481,7 +1488,7 @@ entries:
     reason: "No external-fixture run of the facade itself (only its publish job differs from the stable
               `reusable-test-shell-run`, whose jobs the fixture proves); input or check-name changes
               here also change that stable variant and need a migration note"
-    results: "Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests`
+    results: "Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-tests`
               (single and sharded path)"
     permissions:
       actions: read
@@ -1513,7 +1520,7 @@ entries:
       fixture: readonly-shell.yml
       last-green: 524235714721697ff0f1e3c4bb8feb207dd991f2
       run: https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37854613092
-    results: "Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests`
+    results: "Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-tests`
               (single and sharded path)"
     permissions:
       actions: read
@@ -2294,7 +2301,7 @@ entries:
     reason: "For the test workflows of this repository"
     permissions:
       contents: read
-    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
     runners: []
     package-managers: []
     prerequisites: []

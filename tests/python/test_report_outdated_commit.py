@@ -158,8 +158,8 @@ def test_an_event_without_a_pull_request_asks_nothing(tmp_path: Path) -> None:
 
 
 def test_only_the_job_that_posts_reads_the_head() -> None:
-    """The check needs no permission that the comment did not need before."""
+    """The check needs no permission of its own; ``actions`` is for the results."""
     job = base.load(base.PUBLISHER)["jobs"]["publish-test-summary"]
     assert_that(job["permissions"]).is_equal_to(
-        {"contents": "read", "pull-requests": "write"}
+        {"actions": "read", "contents": "read", "pull-requests": "write"}
     )

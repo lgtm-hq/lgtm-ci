@@ -38,13 +38,14 @@ step fails rather than run unbounded. The retry is narrow on purpose:
 
 <!-- markdownlint-disable MD013 -- behaviour column exceeds default line length -->
 
-| Condition                                                                                                     | Behaviour                                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Listing shows fewer than expected                                                                             | retried for up to 90 s, then the failure names the missing legs                                                                        |
-| HTTP 404 downloading an id the listing returned                                                               | retried for up to 300 s (#1995)                                                                                                        |
-| Listing or download answers HTTP 500, 502, 503 or 504 (#1606)                                                 | retried for up to 90 s, with the answers seen and attempt count reported on failure                                                    |
-| Listing shows **more** than expected, or a matching name outside the matrix                                   | fails at once — a sibling call in the same run uploaded under the same names (see [Artifact names](artifacts.md#artifact-names), #752) |
-| Any other listing/download error (401, 403, other 4xx), timeout, digest mismatch, corrupt or escaping archive | fails at once                                                                                                                          |
+| Condition                                                                                                     | Behaviour                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Listing shows fewer than expected                                                                             | retried for up to 90 s, then the failure names the missing legs                                                                                                                                                                        |
+| HTTP 404 downloading an id the listing returned                                                               | retried for up to 300 s (#1995)                                                                                                                                                                                                        |
+| Listing or download answers HTTP 500, 502, 503 or 504 (#1606)                                                 | retried for up to 90 s, with the answers seen and attempt count reported on failure                                                                                                                                                    |
+| Two artifacts with one name                                                                                   | never chosen between: neither is downloaded, and the report is red (see [which results count](../contract/results-v2-accepted.md)). After a re-run retried for up to 90 s, because a result that was just replaced can still be listed |
+| A name outside the matrix                                                                                     | ignored: it belongs to another call                                                                                                                                                                                                    |
+| Any other listing/download error (401, 403, other 4xx), timeout, digest mismatch, corrupt or escaping archive | fails at once                                                                                                                                                                                                                          |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -76,10 +77,10 @@ answering a server error fails with `Artifact listing still answered HTTP
 <code> after <n> polls over <s>s …`.
 
 Aggregation then runs once against the downloaded set with its existing
-strictness (#1058). The happy path adds one API call and no sleep. A rerun
-of failed jobs lists the earlier attempt's artifacts too; the wait keeps the
-newest artifact per name, as `actions/download-artifact` does, so a rerun is
-not mistaken for contamination.
+strictness (#1058). The happy path adds one API call and no sleep. The ids
+of artifacts do not rise with time, so of two with one name nobody can tell
+the newer one. `actions/download-artifact` takes one without a word, and this
+script takes none.
 
 The sharded path of `reusable-test-shell.yml` is affected by the same race
 and runs the script in a lighter mode: listing only (empty `DOWNLOAD_DIR`),
@@ -95,7 +96,7 @@ permanent under-count is missing. The artifact pattern is
 `<artifact-prefix>-test-results-<comment-marker>-shard-*`, so keep the marker
 free of glob characters (`*`, `?`, `[`); the prefix is validated.
 
-This is why all four workflows request `actions: read` on the aggregate job:
+This is why these workflows request `actions: read` on the job that collects:
 `GITHUB_TOKEN` cannot read the artifact listing without it, and a reusable
 workflow's request is validated statically, so every caller must grant
 `actions: read` alongside `contents: read` and `pull-requests: write`. The

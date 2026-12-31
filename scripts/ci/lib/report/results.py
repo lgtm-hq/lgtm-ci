@@ -100,7 +100,9 @@ class _View:
         return Job.FAILURE if self.case.job is Job.FAILURE and not broken else None
 
 
-def decide(facts: Sequence[Fact], overall: Job | None = None) -> Result:
+def decide(
+    facts: Sequence[Fact], overall: Job | None = None, miscount: str = ""
+) -> Result:
     """Return the result of a run.
 
     Args:
@@ -108,6 +110,8 @@ def decide(facts: Sequence[Fact], overall: Job | None = None) -> Result:
             Shards are merged into one record first (``merge.shards``).
         overall: How all of them ended together, for a matrix whose single jobs
             are not known (``needs.<job>.result``).
+        miscount: Why these are not as many results as the caller expects. It is no
+            fact about a job, and red whatever they say.
 
     Returns:
         The state, the headline and the kind of box.
@@ -117,6 +121,15 @@ def decide(facts: Sequence[Fact], overall: Job | None = None) -> Result:
     """
     if not facts:
         raise ValueError("no job to report on; pass one fact per expected job")
+    found = _decided(facts, overall)
+    if not miscount:
+        return found
+    headline = f"{miscount} · {found.headline}"
+    return Result("miscount", headline, Box.FAILED, Status.ERROR)
+
+
+def _decided(facts: Sequence[Fact], overall: Job | None) -> Result:
+    """Return the result of a run by its jobs alone."""
     if len(facts) == 1 or overall in GREEN:
         # These two words are true of each job, the others of at least one.
         facts = [replace(fact, job=fact.job or overall) for fact in facts]

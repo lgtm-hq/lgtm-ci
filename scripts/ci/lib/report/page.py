@@ -24,18 +24,24 @@ STYLE = (
 HEAD = ("Job", "Result", "Passed", "Failed", "Skipped", "Total", "Coverage", "Duration")
 
 
-def html(title: str, entries: Sequence[Entry], overall: Job | None = None) -> str:
+def html(
+    title: str,
+    entries: Sequence[Entry],
+    overall: Job | None = None,
+    miscount: str = "",
+) -> str:
     """Return the page.
 
     Args:
         title: The heading.
         entries: One for each expected job.
         overall: How all jobs ended together, when known.
+        miscount: Why these are not as many results as the caller expects.
 
     Returns:
         A whole HTML document. Every text in it is escaped.
     """
-    verdict = gate.judge(entries, overall)
+    verdict = gate.judge(entries, overall, miscount)
     rows = [_row(entry, overall) for entry in entries]
     parts = (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">',

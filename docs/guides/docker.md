@@ -114,6 +114,7 @@ jobs:
   coverage:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-coverage.yml@<sha>
     permissions:
+      actions: read
       contents: read
       # Declared by the `publish-test-summary` job. The Pages scopes moved out
       # with the publish job in #770.

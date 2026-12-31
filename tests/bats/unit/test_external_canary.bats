@@ -4943,24 +4943,20 @@ prepare_gate_pin_text() {
 	# time any change to a workflow withholds the excuse until it is on main
 	# (prepare_gate_unchanged).
 	declare -A expected=(
-		[reusable-test-python]=b348501c38c179d5bb80bd7302f2eac0cd4b285e
-		[reusable-rust-test]=35b014c83108a24b1c27b5aae86fd47870f295c6
-		[reusable-rust-test-run]=35b014c83108a24b1c27b5aae86fd47870f295c6
-		[reusable-test-node]=732f28f69c5228ee8b36889727e98391c7c47720
-		[reusable-test-node-run]=bb3f8bb62e4730bb26dab651a84f12b5e8e341fb
-		[reusable-test-node-custom]=6ecc0d82471122a7a2fd6b85efc12a90c841f8e5
+		[reusable-test-python]=faafc43807a0335d7f385eb1a64e32e08bcc4043
+		[reusable-rust-test]=0ffe61afea7a000480cf31232ab053aa2caca897
+		[reusable-rust-test-run]=0ffe61afea7a000480cf31232ab053aa2caca897
+		[reusable-test-node]=79da7e04ff2dcc864241358495a1aa73cd52264b
+		[reusable-test-node-run]=e91362c50f887b2e7f98ebb1aa54bbec048ad1a6
+		[reusable-test-node-custom]=82ecdee0bab49f92212dac31043eec1d409f1ac5
 	)
-	order='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download test records|Download test records|Report on all test jobs|Fail on a red test run|Fail if any matrix leg failed|Recheck harden-runner agent'
+	order='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download test records|Report on all test jobs|Fail on a red test run|Fail if any matrix leg failed|Recheck harden-runner agent'
 	for wf in $PREPARE_GATE_REUSABLES; do
 		text="$(prepare_gate_pin_text "$wf")"
 		run git hash-object --stdin <<<"$text"
 		assert_output "${expected[$wf]}"
 		run bash -c 'grep "^      - name: " | sed "s/^      - name: //" | paste -sd "|" -' <<<"$text"
-		if [[ "$wf" == reusable-test-node-custom ]]; then
-			assert_output "${order/Wait for and download test records|/}"
-		else
-			assert_output "$order"
-		fi
+		assert_output "$order"
 		run bash -c 'grep "^gate: " | grep -cF "echo \"::error::Matrix preparation concluded '"'"'\${PREPARE_RESULT}'"'"'; failing the check.\""' <<<"$text"
 		assert_output 1
 		run bash -c 'grep "^gate: " | grep -cF "if: needs.prepare.result != '"'"'success'"'"'"' <<<"$text"

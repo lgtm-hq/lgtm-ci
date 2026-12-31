@@ -236,7 +236,7 @@ def raw_coverage(given: Given, found: evidence.Found) -> dict[str, bytes]:
 
 def place(given: Given) -> Leg:
     """Return the place of this job among the jobs of its call."""
-    artifact = given.text("RESULT_NAME") or None
+    artifact = given.artifact() or None
     if field := given.text("ACTION_KEY"):
         # A matrix of the caller's own: no job of it knows the others.
         value = given.text("ACTION_VALUE")

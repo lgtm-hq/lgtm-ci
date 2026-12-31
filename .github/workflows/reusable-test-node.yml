@@ -113,7 +113,7 @@ on:
       artifact-prefix:
         description: >-
           Namespace for this call's artifacts (<prefix>-coverage-<version>,
-          <prefix>-results-<id>-<version>,
+          <prefix>-results-<version>,
           <prefix>-build-<version>); give a second call in the same run its
           own prefix so the two calls' coverage and result summaries do not
           overwrite each other (#1091). Must match [A-Za-z0-9_.]+ ('-'
@@ -1745,6 +1745,9 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.node-version }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run vitest
         id: run
@@ -1852,7 +1855,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: artifact-prefix
       - name: Evaluate pages coverage upload gate
         id: pages-upload-gate
         if: always() && inputs.upload-pages-coverage-html && inputs.coverage
@@ -2630,7 +2632,6 @@ jobs:
     # test job; this coordinator leg keeps its own fixed cap.
     timeout-minutes: 10
     permissions:
-      # lgtm-ci-overlay:aggregate-actions-read:begin
       # `actions: read` is the one scope the REST artifact listing accepts
       # from GITHUB_TOKEN. The pre-aggregation availability wait (#803) polls
       # `GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts` so a leg
@@ -2640,7 +2641,6 @@ jobs:
       # docs/reusable-workflows.md); it was deliberately absent before #803
       # (#730), when the job only used the runtime-token download action.
       actions: read
-      # lgtm-ci-overlay:aggregate-actions-read:end
       contents: read
     outputs:
       # lgtm-ci-overlay:aggregate-outputs:begin
@@ -3126,12 +3126,11 @@ jobs:
           sparse-checkout-extra: |
             schemas/
             scripts/ci/
-      # lgtm-ci-overlay:wait-for-records:begin
       # Bounded availability wait, then download (#803): the artifact listing
       # is eventually consistent, so a one-shot download can miss a leg whose
       # upload already succeeded. Only under-counts, 404s on a listed id and
-      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried;
-      # an over-count fails at once as sibling contamination (#752).
+      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried.
+      # The list says too when two calls gave their results one name (#2123).
       - name: Wait for and download test records
         # A record that does not arrive is no reason to stop here: the report names its
         # job, and the gate below fails.
@@ -3141,33 +3140,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DOWNLOAD_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_KEY: node-version
           EXPECTED_COUNT: ${{ needs.prepare.outputs.matrix-count }}
           RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-results-*
           # Only a listed download returning 404 can use the full 300s.
           # Listings and 5xx stop at 90s, and a failed producer gets 10s.
+          # lgtm-ci-overlay:wait-budget:begin
           WAIT_BUDGET_SECONDS: ${{ needs.test-vitest.result == 'success' && '300' || '10' }}
+          # lgtm-ci-overlay:wait-budget:end
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
           "$EXPECTED_COUNT" "$RESULTS_PATTERN"
-      # lgtm-ci-overlay:wait-for-records:end
-      - name: Download test records
-        # Needs no permission, unlike the step before.
-        # lgtm-ci-overlay:download-condition:begin
-        if: steps.wait.outcome == 'failure'
-        # lgtm-ci-overlay:download-condition:end
-        continue-on-error: true
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          # The names of this call's own jobs, and the marks beside them.
-          pattern: >-
-            ${{ inputs.artifact-prefix }}-results-{${{ needs.prepare.outputs.matrix != ''
-            && join(fromJson(needs.prepare.outputs.matrix).include.*.node-version, ',')
-            || '' }},}{,-name-taken}
-          path: ${{ runner.temp }}/lgtm-ci-records
       # lgtm-ci-overlay:aggregate-steps:begin
       - name: Report on all test jobs
         # The same records and the same code as the comment (#2123).
@@ -3185,6 +3170,7 @@ jobs:
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           JOB_RESULT: ${{ needs.test-vitest.result }}
           RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           COMMENT_TITLE: ${{ inputs.job-name }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       # lgtm-ci-overlay:aggregate-steps:end
@@ -3334,6 +3320,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -3345,11 +3332,8 @@ jobs:
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the records the aggregate job judged (#2123).
       # Without a matrix, when preparing it failed, there is no job to name.
-      # The names of this call's own jobs, and the marks beside them.
-      results-artifact-pattern: >-
-        ${{ inputs.artifact-prefix }}-results-{${{ needs.prepare.outputs.matrix != ''
-        && join(fromJson(needs.prepare.outputs.matrix).include.*.node-version, ',')
-        || '' }},}{,-name-taken}
+      # A name for each job of the matrix, whose value takes the place of the *.
+      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-*
       # lgtm-ci-overlay:summary-results-inputs:begin
       report-call: ${{ needs.prepare.outputs.matrix != '' && inputs.artifact-prefix || '' }}
       report-tool: vitest

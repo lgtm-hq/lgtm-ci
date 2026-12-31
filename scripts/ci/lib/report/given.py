@@ -26,6 +26,8 @@ from .model import Leg
 Kind = TypeVar("Kind", bound=Word)
 NUMBER = re.compile(r"0*([0-9]{1,3}(?:\.[0-9]{1,30})?)")
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+# What GitHub refuses in the name of an artifact, and blanks that somebody trims.
+UNNAMED = re.compile(r'[":<>|*?\\/\x00-\x1f]|^ |  | $')
 
 
 class Misuse(ValueError):
@@ -146,6 +148,18 @@ class Given:
             if whole.is_relative_to(root):
                 return whole.relative_to(root).as_posix()
         return whole.name
+
+    def artifact(self) -> str:
+        """Return ``RESULT_NAME``, the name of the artifact of this job's result."""
+        name = self.env.get("RESULT_NAME", "")
+        if UNNAMED.search(name) or len(name) > SHORT:
+            raise Misuse(
+                f"the result of this job cannot be called {name[:80]!r}: at most "
+                f'{SHORT} characters, none of " : < > | * ? \\ / and no line break in '
+                "it, no blank at an end and no two in a row. Change the input or the "
+                "value of the matrix that names it"
+            )
+        return name
 
     def call(self) -> str:
         """Return the name of this call of a workflow."""

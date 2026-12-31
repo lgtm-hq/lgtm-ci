@@ -306,7 +306,7 @@ def test_a_mistake_in_the_renderer_leaves_the_result(
 ) -> None:
     """The outputs are there, and the reader gets the headline."""
 
-    def broken(*_: Any) -> None:
+    def broken(*_: Any, **__: Any) -> None:
         raise KeyError("/private/path")
 
     monkeypatch.setattr(run.command.renderer, "render", broken)
@@ -566,7 +566,7 @@ def test_the_tooling_alone_is_enough(tmp_path: Path, python: str) -> None:
     workflow = run.Workflow(tmp_path)
     shutil.copy(PYTEST / "passed" / "pytest-report.json", tmp_path / "report.json")
     script = tmp_path / "vendored/ci/actions/results_report.py"
-    env = workflow.env | READ | {"RESULTS_V2_OUTPUT": "records/results.v2.json"}
+    env = workflow.env | READ | {"RESULTS_V2_OUTPUT": "records/x/results.v2.json"}
     for name in ("write", "report"):
         done = subprocess.run(
             [python, "-I", str(script), name],

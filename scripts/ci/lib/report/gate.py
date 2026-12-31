@@ -42,17 +42,20 @@ def passes(record: Record) -> bool:
     return judge([Fact(record=record)]).passed
 
 
-def judge(facts: Sequence[Fact], overall: Job | None = None) -> Verdicts:
+def judge(
+    facts: Sequence[Fact], overall: Job | None = None, miscount: str = ""
+) -> Verdicts:
     """Judge a job, or all jobs of a call together.
 
     Args:
         facts: One for each expected job. One without a record of its own is red.
         overall: How all jobs ended together, when the workflow knows.
+        miscount: Why these are not as many results as the caller expects.
 
     Returns:
         The decision the report shows, in the words of the outputs.
     """
-    found = decide(facts, overall)
+    found = decide(facts, overall, miscount)
     return Verdicts(found.passed, str(found.status), found.headline)
 
 

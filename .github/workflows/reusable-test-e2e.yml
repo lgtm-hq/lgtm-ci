@@ -717,6 +717,9 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.report-artifact-name || 'e2e' }}-results-tests
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run Playwright
         id: test
@@ -811,7 +814,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: report-artifact-name
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'

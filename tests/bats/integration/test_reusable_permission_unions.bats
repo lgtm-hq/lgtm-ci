@@ -124,7 +124,8 @@ security-events: write"
 @test "reusable-coverage: caller permission union is pinned" {
 	run _permission_union "${PROJECT_ROOT}/.github/workflows/reusable-coverage.yml"
 	assert_success
-	assert_output "contents: read
+	assert_output "actions: read
+contents: read
 pull-requests: write"
 }
 
@@ -132,7 +133,8 @@ pull-requests: write"
 	run _permission_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-e2e-matrix.yml"
 	assert_success
-	assert_output "contents: read"
+	assert_output "actions: read
+contents: read"
 }
 
 # Read-only variants (#1081): the facade's jobs without the publish job, so a

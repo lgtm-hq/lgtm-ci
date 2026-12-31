@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -233,31 +233,37 @@ def shards(
     return Play(scene, tests, collected, scene.publish())
 
 
-def browsers(root: Path, cases: Mapping[tuple[str, str], str], **inputs: Any) -> Play:
+def browsers(
+    root: Path,
+    cases: Mapping[tuple[str, str], str],
+    suites: Sequence[str] = ("smoke",),
+    **inputs: Any,
+) -> Play:
     """Run the Playwright matrix: a case for each browser and shard, "" for none."""
     inputs = {"package_manager": "npm", "upload_report": True} | inputs
     scene = Scene(root, "reusable-test-e2e-matrix.yml", **inputs)
     matrix = {
-        "suite": ["smoke"],
+        "suite": list(suites),
         "browser": list(dict.fromkeys(browser for browser, _ in cases)),
         "shard": list(dict.fromkeys(shard for _, shard in cases)),
     }
-    reporter = {"reporter": "json", "json-results": "true"}
     scene.job(
         "setup",
         {
             "Generate matrix": Stand(outputs={"matrix": json.dumps(matrix)}),
-            "Normalise reporter": Stand(outputs=reporter),
+            "Normalise reporter": Stand(
+                outputs={"reporter": "json", "json-results": "true"}
+            ),
         },
     )
     own, tests = LANGUAGES["playwright"], []
-    for index, ((browser, shard), case) in enumerate(cases.items()):
-        if not case:
+    every = [(suite, *place) for suite in suites for place in cases]
+    for index, place in enumerate(every):
+        if not (case := cases[place[1:]]):
             continue
-        values = {"suite": "smoke", "browser": browser, "shard": shard}
-        stands = {"Run Playwright": ran(own, case)}
-        done = scene.job("test", stands, _index=index, **values)
-        if done:
+        values = dict(zip(matrix, place, strict=True))
+        step = {"Run Playwright": ran(own, case)}
+        if done := scene.job("test", step, _index=index, **values):
             tests.append(done)
     if "" in cases.values():
         scene.context["needs.test.result"] = "failure"

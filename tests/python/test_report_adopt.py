@@ -151,11 +151,11 @@ def test_the_record_of_all_shards_is_the_record_of_one_job(tmp_path: Path) -> No
             **shards,
             SHARD_INDEX=str(index),
         )
-    whole = {"RESULTS_V2_OUTPUT": "whole/results.v2.json", "JOB_RESULT": "failure"}
+    whole = {"RESULTS_V2_OUTPUT": "whole/x/results.v2.json", "JOB_RESULT": "failure"}
     first = workflow.report(**shards, **whole, COVERAGE="true")
     outputs = workflow.outputs()
-    assert_that(outputs["results-json"]).is_equal_to("whole/results.v2.json")
-    record = json.loads((tmp_path / "whole" / "results.v2.json").read_text("utf-8"))
+    assert_that(outputs["results-json"]).is_equal_to("whole/x/results.v2.json")
+    record = json.loads((tmp_path / "whole/x/results.v2.json").read_text("utf-8"))
     assert_that(record["leg"]["group_name"]).is_equal_to("shell")
     for call in ({"REPORT_CALL": "shell"}, OWN):
         own = call | {"RESULTS_DIR": "whole", "JOB_RESULT": "failure"}

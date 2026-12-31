@@ -13,9 +13,10 @@ from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from typing import NamedTuple
 
 from . import adopt, evidence, github, write
-from .accepted import Arrived, accepted
+from .accepted import Accepted, Arrived, accepted
 from .declare import SHORT, CoverageState, Group, OnEmpty, TestsState, bounded
 from .given import Given, Misuse
 from .measured import Coverage, Tool
@@ -31,7 +32,14 @@ STAND_IN = Source(runner="report", version="unknown")  # no job wrote such a rec
 MOST_NAMED = 5
 
 
-Found = tuple[tuple[Entry, ...], Job | None, list[str]]
+class Found(NamedTuple):
+    """The jobs of a report, how all ended, and what is wrong with what arrived."""
+
+    entries: tuple[Entry, ...]
+    overall: Job | None
+    refused: list[str]
+    #: Why these are not as many results as the caller expects, or nothing.
+    miscount: str = ""
 
 
 def entries(given: Given) -> Found:
@@ -40,17 +48,26 @@ def entries(given: Given) -> Found:
     A caller of its own does not say which jobs there are. The records do then, or
     they are made from its files or numbers.
     """
-    if given.text("REPORT_CALL"):
-        found = accepted(given, given.jobs())
-        tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
-        return together(given, found.calls[0], found.problems, tool)
+    known = bool(given.text("REPORT_CALL"))
     if given.text("JOB_RESULT") == "unknown":
         given = Given({**given.env, "JOB_RESULT": ""})
-    if not given.text("RESULTS_DIR"):
-        return adopt.entries(given)
-    found = accepted(given)
-    if found.audits:
-        found.problems |= dict.fromkeys(found.audits, "an audit is no test run")
+    if not (known or given.text("RESULTS_DIR")):
+        return Found(*adopt.entries(given))
+    found = accepted(given, given.jobs() if known else None)
+    found.problems |= dict.fromkeys(found.audits, "an audit is no test run")
+    said = _arrived(given, found, known)
+    if not found.miscount:
+        return said
+    return said._replace(
+        miscount=found.miscount, refused=[*said.refused, found.counted]
+    )
+
+
+def _arrived(given: Given, found: Accepted, known: bool) -> Found:
+    """Return the entries of the one call that a report is about."""
+    if known:
+        tool = Tool(name=given.need("TOOL", "the test tool, such as pytest"))
+        return together(given, found.calls[0], found.problems, tool)
     if len(found.calls) > 1:
         names = [repr(call.name) for call in found.calls]
         raise Misuse(
@@ -60,7 +77,7 @@ def entries(given: Given) -> Found:
     if not found.calls:
         refused = _listed(found.problems)
         nothing = adopt.nothing(given, _why(refused))
-        return (Entry(nothing, adopt.ended(given)),), None, refused
+        return Found((Entry(nothing, adopt.ended(given)),), None, refused)
     return together(given, found.calls[0], found.problems)
 
 
@@ -91,7 +108,9 @@ def together(
     whole_call = all(name in records for name in names)
     if jobs.group is Group.SHARDS:
         call.refused = refused
-        return (_shards(given, call, nothing, overall, tool is None),), overall, refused
+        return Found(
+            (_shards(given, call, nothing, overall, tool is None),), overall, refused
+        )
     if given.flag("COVERAGE"):
         raise Misuse("only shards have coverage to merge; other jobs judge their own")
     if given.text("SHARD_KEY"):
@@ -102,8 +121,8 @@ def together(
         for name in names
         if refused and name not in records
     }
-    found = {**stand_in, **records}
-    rows = tuple(Entry(found.get(name), ended.get(name), name) for name in names)
+    every = {**stand_in, **records}
+    rows = tuple(Entry(every.get(name), ended.get(name), name) for name in names)
     if whole_call:
         rows += tuple(
             Entry(
@@ -117,7 +136,7 @@ def together(
             )
             for name, why in problems.items()
         )
-    return rows, overall, refused
+    return Found(rows, overall, refused)
 
 
 def _shards(
@@ -138,7 +157,7 @@ def _shards(
     else:
         found = whole(given, call, nothing)
     if found:
-        artifact = given.text("RESULT_NAME") or None
+        artifact = given.artifact() or None
         leg = Leg(leg_id=call.name, group_name=call.name, artifact=artifact)
         found = replace(found, leg=leg, tests=_with_reasons(found.tests, call.refused))
     return Entry(found, overall, call.name)

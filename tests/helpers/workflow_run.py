@@ -10,7 +10,7 @@ commands fails.
 - A step whose ``run:`` calls the report commands is executed as it stands, in a
   workspace that holds the tooling where the workflow checks it out.
 - Uploads and downloads of artifacts work on a store of this run, by the real names
-  and patterns.
+  and patterns, and the script that collects results reads that store as it stands.
 - Everything a test cannot run (set-up, checkouts, the test tool) is a stand-in:
   it succeeds and says nothing, or does what the test says in ``stands``.
 """
@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import shutil
-import string
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -30,19 +30,23 @@ from typing import Any
 
 import publisher_run as base
 import yaml
+from artifact_store import Store
 
 TOOLING = ".lgtm-ci-tooling"
 COMMANDS = "results_report.py"
 WAIT = "wait-for-artifacts.sh"
 POSTER = "post-pr-comment.sh"
 COMMENT = "Publish test summary from file"
-#: Scripts of the actions that put files together or draw a badge.
+#: Scripts that run as they stand.
 SCRIPTS = (
+    "assert-required-check.sh",
     "collect-coverage.sh",
     "coverage_download.py",
     "generate-coverage-badge.sh",
+    "make-results-download-dir.sh",
     "merge-playwright-reports.sh",
     "prepare-junit-download.sh",
+    WAIT,
 )
 #: The action every record goes through; its steps run as they stand.
 UPLOADER = "upload-test-record"
@@ -102,7 +106,7 @@ class Scene:
     def __init__(self, root: Path, workflow: str, **inputs: Any) -> None:
         self.root = root
         self.workflow = workflow
-        self.store: dict[str, Path] = {}
+        self.store = Store()
         self.comment: str | None = None
         self.posted: dict[str, str] = {}
         self.jobs = 0
@@ -201,6 +205,7 @@ class Scene:
         if unknown:
             raise base.WiringError(f"{which} has no input {sorted(unknown)}")
         context = dict(base.PULL_REQUEST)
+        context["github.run_attempt"] = self.context["github.run_attempt"]
         for key, spec in document["inputs"].items():
             context[f"inputs.{key}"] = given.get(key, str(spec.get("default", "")))
         self.jobs += 1
@@ -228,6 +233,7 @@ class Scene:
         context |= {
             "runner.temp": str(temp),
             "github.workspace": str(workspace),
+            "github.token": "of-the-job",
             "job.status": "success",
             "job.check_run_id": float(90 + self.jobs),
         }
@@ -294,12 +300,10 @@ class Scene:
         uses, run = str(step.get("uses", "")), str(step.get("run", ""))
         if "uses" in step:
             return self._used(step, done, number, uses)
-        known = (WAIT, POSTER, COMMANDS, *SCRIPTS)
+        known = (POSTER, COMMANDS, *SCRIPTS)
         if not any(word in run for word in known) and not run.startswith("echo"):
             return "failure" if run.strip() == "exit 1" else "success", {}
         env = self._rendered(step.get("env"), done)
-        if WAIT in run:
-            return self._wait(run, env, done.workspace), {}
         if POSTER in run:
             return self._poster(step, env, done), {}
         return self._command(step, done, number, action)
@@ -370,6 +374,8 @@ class Scene:
         temp = Path(done.context["runner.temp"])
         output = temp / f"output-{number}"
         path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
+        if WAIT in run:
+            path = self.store.install(temp / "bin") + path
         given = env | base.github_environment(done.workspace, output)
         given |= {
             "PATH": path,
@@ -404,21 +410,24 @@ class Scene:
             wrong = options.get("if-no-files-found") == "error"
             return "failure" if wrong else "success"
         name = options["name"]
-        if name in self.store and options.get("overwrite") != "true":
-            return "failure"
-        target = self.root / "store" / name.replace("/", "_")
-        shutil.rmtree(target, ignore_errors=True)
+        store = self.root / "store"
+        store.mkdir(exist_ok=True)
+        number = len(list(store.iterdir()))
+        target = store / f"{number}-{name.replace('/', '_')}"
         target.mkdir(parents=True)
         for path in there:
             if path.is_dir():
                 shutil.copytree(path, target, dirs_exist_ok=True)
             else:
                 shutil.copy2(path, target / path.name)
-        self.store[name] = target
+        self.store.upload(name, target, overwrite=options.get("overwrite") == "true")
         return "success"
 
     def matching(self, pattern: str) -> list[str]:
         """Return the artifacts a pattern of the download action finds."""
+        literal = re.sub(r"\\(.)", r"\1", pattern)  # one that means a single name
+        if literal != pattern:
+            return [name for name in self.store if name == literal]
         return [name for name in self.store if matches(pattern, name)]
 
     def _download(self, options: Mapping[str, str], workspace: Path) -> str:
@@ -434,20 +443,6 @@ class Scene:
         for name in found:
             place = target if flat else target / name
             shutil.copytree(self.store[name], place, dirs_exist_ok=True)
-        return "success"
-
-    def _wait(self, run: str, env: Mapping[str, str], workspace: Path) -> str:
-        """Stand in for the script that waits: it wants an exact number of names."""
-        pattern = string.Template(run.split()[-1].strip('"')).substitute(env)
-        found = self.matching(pattern)
-        if env.get("MATRIX_JSON") and pattern.count("*") != 1:
-            raise base.WiringError("the script needs exactly one * in the pattern")
-        if len(found) != int(env["EXPECTED_COUNT"]):
-            return "failure"
-        for name in found:
-            if env.get("DOWNLOAD_DIR"):
-                target = workspace / env["DOWNLOAD_DIR"] / name
-                shutil.copytree(self.store[name], target, dirs_exist_ok=True)
         return "success"
 
     def _poster(

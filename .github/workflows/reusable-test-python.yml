@@ -201,7 +201,7 @@ on:
       artifact-prefix:
         description: >-
           Namespace for this call's artifacts (<prefix>-coverage,
-          <prefix>-results-<id>-<version>); give a second call in the same run
+          <prefix>-results-<version>); give a second call in the same run
           its own prefix so the two calls' coverage and result summaries do
           not overwrite each other (#1091). Must match [A-Za-z0-9_.]+ ('-'
           separates prefix from the rest of the name)
@@ -1795,6 +1795,9 @@ jobs:
         if: needs.prepare.outputs.pipeline-skip != 'true'
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.python-version }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run pytest
         if: needs.prepare.outputs.pipeline-skip != 'true'
@@ -1907,7 +1910,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.record.outputs.result-name }}
-          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && needs.prepare.outputs.pipeline-skip != 'true' && steps.egress.outcome == 'success'
@@ -2546,8 +2548,8 @@ jobs:
       # Bounded availability wait, then download (#803): the artifact listing
       # is eventually consistent, so a one-shot download can miss a leg whose
       # upload already succeeded. Only under-counts, 404s on a listed id and
-      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried;
-      # an over-count fails at once as sibling contamination (#752).
+      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried.
+      # The list says too when two calls gave their results one name (#2123).
       - name: Wait for and download test records
         # A record that does not arrive is no reason to stop here: the report names its
         # job, and the gate below fails.
@@ -2558,6 +2560,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DOWNLOAD_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_KEY: python-version
           EXPECTED_COUNT: ${{ needs.prepare.outputs.matrix-count }}
@@ -2568,20 +2571,6 @@ jobs:
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
           "$EXPECTED_COUNT" "$RESULTS_PATTERN"
-      - name: Download test records
-        # What did arrive: the other jobs of the matrix keep their rows (#2123).
-        if: steps.wait.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          # The names of this call's own jobs, and the marks beside them.
-          pattern: >-
-            ${{ inputs.artifact-prefix }}-results-{${{ needs.prepare.outputs.matrix != ''
-            && join(fromJson(needs.prepare.outputs.matrix).include.*.python-version, ',')
-            || '' }},}{,-name-taken}
-          path: ${{ runner.temp }}/lgtm-ci-records
       - name: Report on all test jobs
         # The same records and the same code as the comment (#2123).
         if: >-
@@ -2598,6 +2587,7 @@ jobs:
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           JOB_RESULT: ${{ needs.test.result }}
           RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           COMMENT_TITLE: ${{ inputs.job-name }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       - name: Fail on a red test run
@@ -2790,6 +2780,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -2800,11 +2791,8 @@ jobs:
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the records the aggregate job judged (#2123).
-      # The names of this call's own jobs, and the marks beside them.
-      results-artifact-pattern: >-
-        ${{ inputs.artifact-prefix }}-results-{${{ needs.prepare.outputs.matrix != ''
-        && join(fromJson(needs.prepare.outputs.matrix).include.*.python-version, ',')
-        || '' }},}{,-name-taken}
+      # A name for each job of the matrix, whose value takes the place of the *.
+      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-*
       # The first of the preparing, the test and the aggregate job that did not succeed
       # (#1203). The test job is only skipped after the first.
       job-result: >-

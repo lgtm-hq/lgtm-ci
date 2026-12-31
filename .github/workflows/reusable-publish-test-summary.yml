@@ -60,8 +60,9 @@ on:
         default: ""
       results-artifact-pattern:
         description: >-
-          Artifact name or glob of the test records (results.v2, #2123) of one call, e.g.
-          <artifact-prefix>-results-*. The report is made from them alone, so no count and no
+          Glob of the artifacts with the test records (results.v2, #2123) of one call, e.g.
+          <artifact-prefix>-results-*. With report-call it is a name, in which only * is
+          special: a value of report-matrix. The report is made from them alone, so no count and no
           coverage input is read. A job of that call without a record is named and makes this job
           fail. When nothing arrives, or a matching artifact holds no usable record, the comment
           says so and this job fails, unless job-result explains it
@@ -305,6 +306,8 @@ jobs:
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
+      # The list of the run's artifacts: two calls with one name are both in it (#2123).
+      actions: read
       contents: read
       pull-requests: write
 
@@ -791,17 +794,26 @@ jobs:
         with:
           name: ${{ inputs.coverage-artifact-name }}
           path: ${{ runner.temp }}/lgtm-ci-coverage
-      - name: Download test records
+      - name: Collect test records
         # Nothing that arrives is a result too: the report says which job left no record.
         if: inputs.results-artifact-pattern != '' && inputs.prebuilt-test-summary-file == ''
         continue-on-error: true
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ${{ inputs.results-artifact-pattern }}
-          path: ${{ runner.temp }}/lgtm-ci-records
-          merge-multiple: false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOWNLOAD_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
+          RESULTS_PATTERN: ${{ inputs.results-artifact-pattern }}
+          EXPECTED_COUNT: ${{ inputs.results-expected-count }}
+          # A workflow of this repository gives the name of its results, a caller a glob.
+          LITERAL: ${{ inputs.report-call != '' }}
+          MATRIX_KEY: ${{ inputs.report-matrix-key }}
+          MATRIX_JSON: ${{ inputs.report-matrix }}
+          WAIT_BUDGET_SECONDS: ${{ inputs.job-result == 'success' && '90' || '10' }}
+          MISSING_LEVEL: ${{ inputs.job-result == 'success' && 'error' || 'warning' }}
+        run: >-
+          bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
+          "$EXPECTED_COUNT" "$RESULTS_PATTERN"
       # download-artifact makes one sub-directory per artifact only when two
       # or more match (#1959): a sentinel artifact matched beside the caller's
       # keeps a single JUnit artifact in a directory named after it.
@@ -846,6 +858,7 @@ jobs:
           MATRIX_JSON: ${{ inputs.report-matrix }}
           JOB_RESULT: ${{ inputs.job-result }}
           RESULTS_DIR: ${{ inputs.results-artifact-pattern != '' && format('{0}/lgtm-ci-records', runner.temp) || '' }}
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           JUNIT_DIR: ${{ steps.junit-sentinel.outputs.pattern != '' && format('{0}/lgtm-ci-junit', runner.temp) || '' }}
           JUNIT_ARTIFACT: ${{ inputs.junit-artifact }}
           JUNIT_SENTINEL: ${{ steps.junit-sentinel.outputs.name }}

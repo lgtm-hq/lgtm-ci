@@ -204,6 +204,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -238,6 +239,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:

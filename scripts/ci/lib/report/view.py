@@ -34,7 +34,8 @@ class Entry(Fact):
 class Options:
     """What the caller chooses; the names are those of the workflow inputs.
 
-    ``report_url`` is a report the caller hosts, on any server.
+    ``report_url`` is a report the caller hosts, on any server. ``miscount`` says why
+    these are not as many results as the caller expects.
     """
 
     title: str = ""
@@ -43,6 +44,7 @@ class Options:
     max_failed_tests: int = 10
     report_url: str = ""
     footer: str = ""
+    miscount: str = ""
 
     @property
     def extras(self) -> list[str]:
@@ -175,7 +177,7 @@ class View:
 
     def result(self) -> Result:
         """Return the result of all jobs together."""
-        return decide(self.entries, self.overall)
+        return decide(self.entries, self.overall, self.options.miscount)
 
     @cached_property
     def _runtime(self) -> str:

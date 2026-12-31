@@ -2,19 +2,23 @@
 """Which of the downloaded results count: the one place that decides it (#2123).
 
 A result is an artifact, and its name is its identity: a job that runs again replaces
-its own, and nothing is chosen, dropped or replaced here. ``report``, ``require`` and
-``page`` all ask here, and nobody else counts files. The law is the table "The cases"
-in docs/contract/results-v2-accepted.md. The order of files never matters.
+its own, and nothing is chosen, dropped or replaced here. GitHub takes a second artifact
+with a name that is there, so the list of the run says whether two calls share one.
+``report``, ``require`` and ``page`` all ask here, and nobody else counts files. The law
+is the table "The cases" in docs/contract/results-v2-accepted.md. The order of files
+never matters.
 """
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NamedTuple
 
-from . import audit, github, mark
+from . import audit, github
 from .codec import MAX_BYTES, RecordError, loads
 from .declare import Group
 from .folders import Folders
@@ -23,8 +27,15 @@ from .model import Leg, Record, Run
 
 RECORD, AUDIT = "results.v2.json", "results.json"
 MOST_NAMED = 10
-#: A single artifact is downloaded without its name.
-ALONE = "the artifact"
+TWICE = (
+    "this run has {} results with this name. If two calls share it, give each a name "
+    "of its own in the workflow file, with artifact-prefix or the input that names its "
+    "results; if only one call has it, GitHub kept an old result: re-run all jobs"
+)
+UNLISTED = (
+    "the artifacts of this run could not be listed, so nobody knows which there are. "
+    "The step that collects them has the reason, mostly a missing 'actions: read'"
+)
 ELSEWHERE = "it is from another run or commit"
 UNEQUAL = (
     "the records of this call do not expect the same jobs. Two calls have its name: "
@@ -61,9 +72,24 @@ class Accepted:
 
     calls: list[Arrived] = field(default_factory=list)
     problems: dict[str, str] = field(default_factory=dict)
+    #: Whether each audit passed, by its file: an artifact can hold several.
     audits: dict[str, bool] = field(default_factory=dict)
-    #: The name of every result that counts: one for each artifact with a valid one.
+    #: The artifacts with a valid result. Each counts once, whatever it holds.
     names: list[str] = field(default_factory=list)
+    #: Why this is not the number the caller expects, or nothing.
+    miscount: str = ""
+
+    def count(self, wanted: int | None) -> None:
+        """Compare the number of results with the one the caller expects."""
+        self.names = sorted({*self.names})
+        if wanted is not None and wanted != len(self.names):
+            results = "result" if wanted == 1 else "results"
+            self.miscount = f"{wanted} {results} expected, {len(self.names)} found"
+
+    @property
+    def counted(self) -> str:
+        """Return the miscount with the names that were found."""
+        return f"{self.miscount}: {', '.join(self.names[:MOST_NAMED]) or 'none'}"
 
 
 def accepted(
@@ -83,20 +109,13 @@ def accepted(
     for file in _read(given, found):
         leg = file.leg
         joined = own or leg.group or (together and leg.key)
-        single = leg.artifact or (leg.group_name if file.artifact == ALONE else None)
-        name = (leg.group_name or "") if joined else single or file.artifact
+        name = (leg.group_name or "") if joined else file.artifact
         if own and name not in groups:
             found.problems[file.artifact] = f"it is from another call, named {name!r}"
             continue
         groups.setdefault(name, []).append(file)
-        found.names.append(file.leg.artifact or file.artifact)
     found.calls = [_call(name, files, own) for name, files in sorted(groups.items())]
-    wanted = given.whole("EXPECTED_COUNT", 10**6)
-    if wanted is not None and wanted != len(found.names):
-        those = ", ".join(sorted(found.names)[:MOST_NAMED]) or "none"
-        found.problems["results-expected-count"] = (
-            f"{wanted} expected, {len(found.names)} found: {those}"
-        )
+    found.count(given.whole("EXPECTED_COUNT", 10**6))
     return found
 
 
@@ -104,17 +123,17 @@ def _read(given: Given, found: Accepted) -> list[File]:
     """Read every artifact on its own; one that holds no result is a problem."""
     folder = given.root / given.need("RESULTS_DIR", "the folder with the records")
     files: list[File] = []
-    for artifact in _artifacts(folder):
-        name = ALONE if artifact == folder else artifact.name
+    for artifact in _artifacts(given, folder, found):
+        name = artifact.name
         audits, paths = sorted(artifact.rglob(AUDIT)), sorted(artifact.rglob(RECORD))
         if not paths and not audits:
-            found.problems[name] = mark.read(artifact) or "it holds no test record"
+            found.problems[name] = "it holds no test record"
         for path in audits:
-            passed = audit.passed(path)
+            passed, place = audit.passed(path), path.relative_to(folder).as_posix()
             if isinstance(passed, str):
-                found.problems[path.relative_to(folder).as_posix()] = passed
+                found.problems[place] = passed
             else:
-                found.audits[name] = passed
+                found.audits[place] = passed
                 found.names.append(name)
         for path in paths:
             record = _loaded(path, given)
@@ -125,26 +144,43 @@ def _read(given: Given, found: Accepted) -> list[File]:
             elif record not in [file.record for file in files]:
                 leg = record.leg or Leg(leg_id=name)
                 files.append(File(name, record, leg, path.parent))
+                found.names.append(name)
     return files
 
 
 def _misplaced(record: Record, name: str, files: Sequence[File]) -> str:
     """Say why a record cannot be the result of this artifact, or nothing."""
     meant = record.leg.artifact if record.leg else None
-    if meant and name not in (meant, ALONE):
+    if meant and name != meant:
         return f"its record was written for {meant!r}"
     others = [file.artifact for file in files if file.record == record]
     return f"it holds the same record as {others[0]!r}" if {*others} - {name} else ""
 
 
-def _artifacts(folder: Path) -> list[Path]:
-    """Return the folder of each artifact.
+def _artifacts(given: Given, folder: Path, found: Accepted) -> list[Path]:
+    """Return the folder of each artifact, and say of every other one what is wrong.
 
-    The download action makes one for each of several artifacts and none for a single
-    one, whose files then lie in the download itself and whose name nobody knows.
+    ``RESULTS_LIST`` is what the run has, from GitHub. Without it the folder is one the
+    caller filled itself.
     """
     there = sorted(folder.iterdir()) if folder.is_dir() else []
-    return there if all(path.is_dir() for path in there) else [folder]
+    folders = {path.name: path for path in there if path.is_dir()}
+    if not given.text("RESULTS_LIST"):
+        return list(folders.values())
+    try:
+        text = Path(given.text("RESULTS_LIST")).read_text("utf-8")
+        listed = Counter(str(one["name"]) for one in json.loads(text))
+    except (OSError, ValueError, TypeError, KeyError):
+        found.problems["the results"] = UNLISTED
+        return []
+    for name, times in sorted(listed.items()):
+        if times > 1:
+            found.problems[name] = TWICE.format(times)
+        elif name not in folders:
+            found.problems[name] = "it could not be downloaded"
+    return [
+        folders[one] for one, n in sorted(listed.items()) if n == 1 and one in folders
+    ]
 
 
 def _loaded(path: Path, given: Given) -> Record | str:

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The commands between a test tool, its report and its gate (#2123).
 
-Usage: python3 -I results_report.py start|write|report|coverage|gate|require|page|clash
+Usage: python3 -I results_report.py start|write|again|report|coverage|gate|require|page
 
 ``write`` runs in the test job right after the tests, also when they failed: it
 writes the record of the job and its report on the page of the run. ``report`` reads
@@ -32,6 +32,7 @@ LIB = Path(__file__).resolve().parents[1] / "lib"
 if str(LIB) not in sys.path:  # python3 -I leaves it off
     sys.path.insert(0, str(LIB))
 
+again: Any = import_module("report.again")
 codec: Any = import_module("report.codec")
 details: Any = import_module("report.details")
 evidence: Any = import_module("report.evidence")
@@ -39,7 +40,6 @@ fresh: Any = import_module("report.fresh")
 gate: Any = import_module("report.gate")
 given_values: Any = import_module("report.given")
 github: Any = import_module("report.github")
-mark: Any = import_module("report.mark")
 page: Any = import_module("report.page")
 publish: Any = import_module("report.publish")
 renderer: Any = import_module("report.render")
@@ -169,11 +169,10 @@ def _warn_refused(refused: list[str]) -> None:
         say(kind, "test record not used", why)
 
 
-def _put_results(
-    given: Any, entries: Any, overall: Any, used: list[Any], verdict: Any
-) -> None:
+def _put_results(given: Any, found: Any, used: list[Any], verdict: Any) -> None:
     """Set the outputs of a call: its verdict, counts, coverage and history line."""
-    line = renderer.history_line(entries, overall)
+    entries = found.entries
+    line = renderer.history_line(entries, found.overall, found.miscount)
     # A figure of the jobs that arrived would hide the one that did not.
     whole = len(used) == len(entries)
     if whole and len(used) == 1:
@@ -192,23 +191,23 @@ def write_report(given: Any) -> None:
     wanted = given.text("COMMENT_OUTPUT")
     path = given.root / wanted if wanted else None
     try:
-        entries, overall, refused = publish.entries(given)
+        found = publish.entries(given)
     except given_values.Misuse:
         raise
     except evidence.UNFORESEEN as error:
         _write_failure(given, path, type(error).__name__)
         return
-    _warn_refused(refused)
+    _warn_refused(found.refused)
+    entries, overall = found.entries, found.overall
     records = [entry.record for entry in entries if entry.record]
     used = [record for record in records if record.source != publish.STAND_IN]
-    verdict = gate.judge(entries, overall)
-    _put_results(given, entries, overall, used, verdict)
+    verdict = gate.judge(entries, overall, found.miscount)
+    _put_results(given, found, used, verdict)
     if place := given.text("RESULTS_V2_OUTPUT"):
         _keep_whole(given, place, records)
-    options, where = publish.options(given), github.address(given)
+    options = replace(publish.options(given), miscount=found.miscount)
     own = given.text("REPORT_CALL")
-    alone = own and _on_page(given, used, entries, verdict)
-    if not path and alone:
+    if not path and own and _on_page(given, used, entries, verdict):
         print("The report of its only job is on the page of the run already")
         return
     shown(
@@ -216,7 +215,7 @@ def write_report(given: Any) -> None:
         path,
         options.title,
         verdict.result,
-        lambda: renderer.render(entries, options, overall, where),
+        lambda: renderer.render(entries, options, overall, github.address(given)),
     )
     if path:
         put(given, {"comment-file": str(path)})
@@ -258,33 +257,17 @@ def require_green(given: Any) -> None:
     print(f"{len(names)} results passed: {', '.join(sorted(names))}")
 
 
-def judge_clash(given: Any) -> None:
-    """Say why the upload of a record failed: the name is taken, or something else.
-
-    A taken name gets a mark, which the next step uploads. GitHub can accept an upload
-    and still report it as failed; what is there is then this job's own.
-    """
-    folders = [Path(given.need(name, "a folder")) for name in ("MINE", "THEIRS")]
-    sentence = mark.taken(given, *folders)
-    put(given, {"taken": str(bool(sentence)).lower()})
-    if sentence is None:
-        say("error", "test record", "GitHub did not take the record. Run the job again")
-        raise Red
-    if sentence:
-        write.save(Path(given.need("MARK", "a file")), f"{sentence}\n")
-        say("error", "two results with one name", sentence)
-
-
 def write_page(given: Any) -> None:
     """Write a web page of the run and put the records beside it."""
     folder = given.root / given.need("OUTPUT_DIR", "the folder of the page")
-    entries, overall, _ = publish.entries(given)
+    entries, overall, _, miscount = publish.entries(given)
     for number, entry in enumerate(entries, 1):
         if entry.record:
             name = f"results-{number}.v2.json"
             write.save(folder / name, codec.dumps(entry.record))
     title = given.text("TITLE") or "Test Results"
-    write.save(folder / "index.html", page.html(title, entries, overall))
+    text = page.html(title, entries, overall, miscount)
+    write.save(folder / "index.html", text)
     print(f"Page: {given.shown(folder / 'index.html')} (jobs: {len(entries)})")
 
 
@@ -329,18 +312,28 @@ def stop_red(given: Any) -> None:
 
 
 def note_start(given: Any) -> None:
-    """Set the output ``started-at``, for ``STARTED_AT`` of ``write``."""
+    """Set the output ``started-at``, for ``STARTED_AT`` of ``write``.
+
+    A name that GitHub would refuse for the result stops the job here, before its tests.
+    """
+    given.artifact()
     put(given, {"started-at": fresh.tick(given.root)})
+
+
+def look_again(given: Any) -> None:
+    """Say what the upload of a job that runs again may replace."""
+    put(given, found := again.outputs(given))
+    print(*(f"{name}: {value}" for name, value in found.items()))
 
 
 COMMANDS = {
     "start": note_start,
     "write": write_record,
+    "again": look_again,
     "report": write_report,
     "coverage": judge_coverage,
     "gate": stop_red,
     "require": require_green,
-    "clash": judge_clash,
     "page": write_page,
 }
 

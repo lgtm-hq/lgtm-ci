@@ -42,6 +42,7 @@ jobs:
   playwright-with-deps:
     name: Playwright --with-deps in block mode
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     uses: ./.github/workflows/reusable-site-quality.yml

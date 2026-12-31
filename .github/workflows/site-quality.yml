@@ -70,6 +70,7 @@ jobs:
     # (its optional test summary comment, off here); GitHub requires the
     # caller to grant it even when that job is skipped.
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     uses: ./.github/workflows/reusable-site-quality.yml

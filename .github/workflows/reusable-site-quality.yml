@@ -169,6 +169,14 @@ on:
         required: false
         type: boolean
         default: false
+      artifact-prefix:
+        description: >-
+          Namespace for this call's artifacts, the test record
+          <prefix>-results-tests (results.v2, #2123); give a second call in the
+          same run its own prefix
+        required: false
+        type: string
+        default: "site-tests"
       comment-marker:
         description: "Upsert marker for site test summary comments"
         required: false
@@ -1779,6 +1787,9 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run site tests
         id: test-run
@@ -1796,7 +1807,7 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
-          RESULT_NAME: ${{ inputs.comment-marker }}-results-tests
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COMMENT_TITLE: ${{ inputs.test-job-name }}
           RESULTS_SOURCE_VERSION: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
@@ -1829,7 +1840,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: comment-marker
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -1956,6 +1966,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -1967,7 +1978,7 @@ jobs:
       comment-fields: ${{ inputs.comment-fields }}
       job-result: ${{ needs.site-test.result }}
       # The comment is made from the record the test job judged (#2123).
-      results-artifact-pattern: ${{ inputs.comment-marker }}-results-tests{,-name-taken}
+      results-artifact-pattern: ${{ inputs.artifact-prefix }}-results-tests
       report-call: site-tests
       report-tool: vitest
       tooling-ref: ${{ inputs.tooling-ref }}

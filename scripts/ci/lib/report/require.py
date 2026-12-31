@@ -19,11 +19,13 @@ def judged(given: Given) -> tuple[list[str], list[str]]:
     found = accepted(given, together=False)
     wrong = [f"{name}: {why}" for name, why in found.problems.items()]
     wrong += [
-        f"{name}: the audit failed" for name, ok in found.audits.items() if not ok
+        f"{file}: the audit failed" for file, ok in found.audits.items() if not ok
     ]
     for call in found.calls:
-        entries, overall, _ = publish.together(given, call, {})
-        wrong += _bad_jobs(given, call.name, entries, overall)
+        jobs = publish.together(given, call, {})
+        wrong += _bad_jobs(given, call.name, jobs.entries, jobs.overall)
+    if found.miscount:
+        wrong.append(f"results-expected-count: {found.counted}")
     if not (found.names or wrong):
         wrong.append("no artifact fits the pattern, so there is no result")
     return found.names, wrong

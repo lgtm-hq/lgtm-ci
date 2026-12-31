@@ -120,7 +120,7 @@ on:
         default: "shell-test-results"
       artifact-prefix:
         description: >-
-          Namespace for this call's artifacts (<prefix>-results-<id>-tests,
+          Namespace for this call's artifacts (<prefix>-results-tests,
           <prefix>-test-results, <prefix>-coverage, and the sharded
           <prefix>-test-results-<comment-marker>-shard-N /
           <prefix>-coverage-<comment-marker>-shard-N, plus
@@ -910,6 +910,9 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run BATS tests
         if: ${{ !inputs.coverage }}
@@ -1048,7 +1051,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -2389,6 +2391,9 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-shard-record-${{ matrix.shard }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run BATS tests with coverage
         id: coverage-run
@@ -2573,7 +2578,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -3347,23 +3351,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_COUNT: ${{ inputs.coverage-shards }}
+          MATRIX_KEY: shard
+          MATRIX_JSON: ${{ needs.shard-setup.outputs.matrix }}
           RESULTS_PATTERN: ${{ inputs.artifact-prefix }}-shard-record-*
           DOWNLOAD_DIR: ${{ runner.temp }}/shard-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           # Only a listed download returning 404 can use the full 300s.
           # Listings and 5xx stop at 90s, and a failed producer gets 10s.
           WAIT_BUDGET_SECONDS: ${{ needs.test-sharded.result == 'success' && '300' || '10' }}
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
           "$EXPECTED_COUNT" "$RESULTS_PATTERN"
-      - name: Download shard records again
-        if: always() && steps.wait.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: ${{ inputs.artifact-prefix }}-shard-record-*
-          path: ${{ runner.temp }}/shard-records
       - name: Merge shard Cobertura reports
         id: merge
         if: always() && steps.server-stop.outcome != 'failure'
@@ -3413,6 +3411,7 @@ jobs:
           MATRIX_JSON: ${{ needs.shard-setup.outputs.matrix }}
           JOB_RESULT: ${{ needs.test-sharded.result }}
           RESULTS_DIR: ${{ runner.temp }}/shard-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
           RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-record/results.v2.json
           COVERAGE: ${{ inputs.coverage }}
@@ -3431,7 +3430,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.report.outputs.result-name }}
-          named-by: artifact-prefix
       # #1422: merge the shards' bats-durations-shard.json (inside the TAP
       # artifacts downloaded above) into one bats-durations.json, on pushes
       # to the default branch only. Best effort like the shard step: the

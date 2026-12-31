@@ -29,9 +29,11 @@ sibling when `coverage: true`). Node no longer uses inline matrix publish jobs
 | --------------------- | ---------------------------------------------------- | --------------------------------------------- |
 | Quality / lint only   | `contents: read`, `packages: read`                   | `reusable-quality-lint.yml`                   |
 | Quality summary       | `contents: read`, `pull-requests: write`             | `reusable-publish-quality-summary.yml`        |
-| Test / coverage only  | `contents: read`                                     | Reusables with `publish-test-summary: false`  |
-| Test / report publish | `contents: read`, `pull-requests: write`             | `reusable-publish-test-summary.yml`,          |
-|                       |                                                      | `reusable-publish-artifact-report.yml`        |
+| Test only             | `actions: read`, `contents: read`                    | The `-run` variants of the test reusables     |
+| Required check        | `actions: read`, `contents: read`                    | `reusable-required-check.yml` (#2123)         |
+| Test summary publish  | `actions: read`, `contents: read`,                   | `reusable-publish-test-summary.yml` and every |
+|                       | `pull-requests: write`                               | test or coverage reusable that calls it       |
+| Report publish        | `contents: read`, `pull-requests: write`             | `reusable-publish-artifact-report.yml`        |
 | Publish to Pages      | `contents: read`, `pages: write`, `id-token: write`, | Separate publish job; `actions: write`        |
 |                       | `actions: write`                                     | clears stale Pages artifacts (#415)           |
 | Release version       | `contents: write`, `pull-requests: write`,           | `reusable-release-version-pr.yml`             |
@@ -49,8 +51,9 @@ sibling when `coverage: true`). Node no longer uses inline matrix publish jobs
 |                       |                                                      | by the caller when it attaches assets (#770)  |
 | Pages report publish  | `contents: read`, `pages: write`,                    | `reusable-publish-test-results-pages.yml`,    |
 |                       | `id-token: write`, `actions: write`                  | called by the caller when it publishes (#770) |
-| Coverage              | `contents: read`, `pull-requests: write`             | `reusable-coverage.yml` (#770)                |
-| E2E matrix            | `contents: read`                                     | `reusable-test-e2e-matrix.yml` (#770)         |
+| Coverage              | `actions: read`, `contents: read`,                   | `reusable-coverage.yml` (#770)                |
+|                       | `pull-requests: write`                               |                                               |
+| E2E matrix            | `actions: read`, `contents: read`                    | `reusable-test-e2e-matrix.yml` (#770)         |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -112,6 +115,7 @@ existing `.git`, `actions/checkout` wipes the workspace and deletes
 - [`reusable-quality-lint`](../reference/reusable-quality-lint.md)
 - [`reusable-release-auto-tag`](../reference/reusable-release-auto-tag.md)
 - [`reusable-release-version-pr`](../reference/reusable-release-version-pr.md)
+- [`reusable-required-check`](../reference/reusable-required-check.md)
 - [`reusable-sbom`](../reference/reusable-sbom.md)
 - [`reusable-sbom-release-upload`](../reference/reusable-sbom-release-upload.md)
 - [`reusable-test-e2e-matrix`](../reference/reusable-test-e2e-matrix.md)

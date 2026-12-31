@@ -64,7 +64,7 @@ Enterprise Server** line of an entry names what it needs, with the source.
 | -------- | ----- | ---------- | ---- |
 | github.com | 125 | 0 | 0 |
 | Enterprise Cloud | 0 | 125 | 0 |
-| Enterprise Server | 0 | 95 | 30 |
+| Enterprise Server | 0 | 94 | 31 |
 
 ### What GitHub Enterprise Server lacks
 
@@ -194,12 +194,12 @@ Coverage Workflow
 - **Tier:** stable
 - **Evidence:** [`coverage-lcov.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062463) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
-- **Permissions:** `contents: read`, `pull-requests: write`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
+- **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Coverage`, `Publish test summary / Publish test summary`
-- **Results:** Test record (`results.v2.json`, #2123) in artifact `<coverage-artifact-name>-results-<id>-merged`
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<coverage-artifact-name>-results-tests`
 - **Deprecated:** [output `pages-url`](#deprecation-coverage-pages-url), [input `publish-pages`](#deprecation-coverage-publish-pages), [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -347,8 +347,8 @@ Required Check Gate
 - **Tier:** stable
 - **Evidence:** [`readonly-shell.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/42608219355) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `2097a900`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
-- **Permissions:** `contents: read`
+- **On Enterprise Server:** uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `${{ inputs.job-name }}`
@@ -362,12 +362,12 @@ Rust Test Workflow
 - **Tier:** stable
 - **Evidence:** [`rust.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062859) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
 - **Check names:** `Prepare Rust Matrix`, `Rust Tests`, `Aggregate Rust Results`, `publish-test-summary / Publish test summary`
-- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<rust-toolchain>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<rust-toolchain>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -395,12 +395,12 @@ Rust Test Workflow (read-only)
 - **Tier:** stable
 - **Evidence:** [`readonly-rust.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37857465432) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `00a4db8b`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `cargo`
 - **Check names:** `Prepare Rust Matrix`, `Rust Tests`, `Aggregate Rust Results`
-- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<rust-toolchain>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<rust-toolchain>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -454,12 +454,12 @@ Playwright E2E Test Workflow
 - **Tier:** stable
 - **Evidence:** [`playwright.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062637) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
-- **Permissions:** `contents: read`, `pull-requests: write`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
+- **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`
 - **Check names:** `${{ inputs.job-name }}`, `publish-test-summary / Publish test summary`
-- **Results:** Test record (`results.v2.json`, #2123) in artifact `<results-artifact-name>-<id>-tests` (default `playwright-results-<run_id>-<id>-tests`)
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<results-artifact-name>-tests` (default `playwright-results-tests`)
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -483,12 +483,12 @@ Node.js Vitest Test Workflow
 - **Tier:** stable
 - **Evidence:** [`node-bun.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062303) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
 - **Check names:** `Prepare Node Matrix`, `Node.js Tests`, `Pages coverage upload status`, `Aggregate Node.js Results`, `publish-test-summary / Publish test summary`
-- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<node-version>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<node-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -515,12 +515,12 @@ Node.js Vitest Test Workflow (read-only)
 - **Tier:** stable
 - **Evidence:** [`readonly-node.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37852212819) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `16aa956b`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
 - **Check names:** `Prepare Node Matrix`, `Node.js Tests`, `Pages coverage upload status`, `Aggregate Node.js Results`
-- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<node-version>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<node-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -543,12 +543,12 @@ Python Test Workflow
 - **Tier:** stable
 - **Evidence:** [`python.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37770062309) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `5185136b`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `uv`, `pipenv`, `poetry`
 - **Check names:** `Validate Python inputs`, `Prepare Python Matrix`, `Python Tests`, `Collect Python Results`, `Aggregate Python Results`, `publish-test-summary / Publish test summary`
-- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<id>-<python-version>`
+- **Results:** Test record (`results.v2.json`, #2123) per job in artifact `<prefix>-results-<python-version>`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -577,12 +577,12 @@ Shell Test Workflow (read-only)
 - **Tier:** stable
 - **Evidence:** [`readonly-shell.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/actions/runs/37854613092) in `TurboCoder13/lgtm-ci-consumer-fixture`, green at lgtm-ci `52423571`
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Shell Tests`, `Coverage shard matrix`, `${{ inputs.job-name }} (shard ${{ matrix.shard }}/${{ inputs.coverage-shards }})`
-- **Results:** Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests` (single and sharded path)
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-tests` (single and sharded path)
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -1074,7 +1074,7 @@ Publish Test Summary Workflow
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
 - **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
-- **Permissions:** `contents: read`, `pull-requests: write`
+- **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Publish test summary`
@@ -1242,8 +1242,8 @@ Documentation Site Quality Workflow
 - **Path:** [`.github/workflows/reusable-site-quality.yml`](../.github/workflows/reusable-site-quality.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
-- **Permissions:** `contents: read`, `pull-requests: write`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
+- **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
 - **Check names:** `Build and check documentation site`, `Test documentation site`, `publish-test-summary / Publish test summary`
@@ -1259,7 +1259,7 @@ E2E Test Workflow
 - **Path:** [`.github/workflows/reusable-test-e2e.yml`](../.github/workflows/reusable-test-e2e.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -1280,8 +1280,8 @@ E2E Matrix Test Workflow
 - **Path:** [`.github/workflows/reusable-test-e2e-matrix.yml`](../.github/workflows/reusable-test-e2e-matrix.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
-- **Permissions:** `contents: read`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
+- **Permissions:** `actions: read`, `contents: read`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
 - **Check names:** `Setup Matrix`, `E2E tests`, `Merge Reports`
@@ -1301,8 +1301,8 @@ Node.js Custom Test Workflow
 - **Path:** [`.github/workflows/reusable-test-node-custom.yml`](../.github/workflows/reusable-test-node-custom.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
-- **Permissions:** `contents: read`, `pull-requests: write`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
+- **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
 - **Check names:** `Prepare Node Matrix`, `Node.js Tests`, `Pages coverage upload status`, `Aggregate Node.js Results`, `publish-test-summary / Publish test summary`
@@ -1370,12 +1370,12 @@ Shell Test Workflow
 - **Path:** [`.github/workflows/reusable-test-shell.yml`](../.github/workflows/reusable-test-shell.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context))
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`upload-test-record`](#upload-test-record), which is `no` there
 - **Permissions:** `actions: read`, `contents: read`, `pull-requests: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** —
 - **Check names:** `Shell Tests`, `Coverage shard matrix`, `${{ inputs.job-name }} (shard ${{ matrix.shard }}/${{ inputs.coverage-shards }})`, `publish-test-summary / Publish test summary`
-- **Results:** Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-<id>-tests` (single and sharded path)
+- **Results:** Test record (`results.v2.json`, #2123) in artifact `<prefix>-results-tests` (single and sharded path)
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
 **Prerequisites:**
@@ -2387,8 +2387,8 @@ Upload the test record (results.v2) that the job wrote into lgtm-ci-record in th
 
 - **Path:** [`.github/actions/upload-test-record/action.yml`](../.github/actions/upload-test-record/action.yml)
 - **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later in steps that a run can skip or that may fail ([source](https://github.com/actions/upload-artifact#ghes-support))
+- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
+- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support))
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —

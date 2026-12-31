@@ -139,7 +139,7 @@ _uploads_missing_overwrite() {
 		assert_success
 	done
 	# The publish-test-summary caller job reads the record named after the same input.
-	run grep -cF 'results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-tests{,-name-taken}' \
+	run grep -cF 'results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-tests' \
 		"${WORKFLOW_DIR}/reusable-coverage.yml"
 	assert_output "1"
 }
@@ -268,7 +268,7 @@ _uploads_missing_overwrite() {
 # literal `playwright`, so two calls of this reusable in one run shared one
 # namespace and the second call's merge swallowed the first call's shards.
 
-# Raw value of `key` under the `with:` block of the named step, read out of the
+# Raw value of `key` under the `with:` or `env:` block of the named step, read out of the
 # real YAML so the assertions below cannot drift from the workflow.
 #
 # Fails loudly when the step or key is absent: returning an empty string with
@@ -299,11 +299,18 @@ _e2e_matrix_with_value() {
 
 # Every shard artifact holds the same playwright-results.json; merged into one
 # directory they overwrite each other and the merge sees only the last shard
-# (#1474). One directory per shard keeps them all.
-@test "reusable-test-e2e-matrix: shard reports download into separate directories" {
-	run _e2e_matrix_with_value "Download all reports" merge-multiple
+# (#1474). The script gives each one a directory of its own, also a single one.
+@test "reusable-test-e2e-matrix: shard reports are collected by the exact names of the matrix" {
+	run _e2e_matrix_with_value "Download all reports" NAMES
 	assert_success
-	assert_output "false"
+	assert_output '${{ inputs.artifact-prefix }}-report-*-*-*'
+	run _e2e_matrix_with_value "Download all reports" MATRIX_KEY
+	assert_output 'suite, browser, shard'
+	# A leg that died has an error of its own, and the canary retries only by that.
+	run _e2e_matrix_with_value "Download all reports" MISSING_LEVEL
+	assert_output "\${{ needs.test.result == 'success' && 'error' || 'warning' }}"
+	run _e2e_matrix_with_value "Collect test records" MISSING_LEVEL
+	assert_output "\${{ needs.test.result == 'success' && 'error' || 'warning' }}"
 }
 
 # The merge checks every leg against the setup matrix, so a leg that uploaded
@@ -313,7 +320,7 @@ _e2e_matrix_with_value() {
 	assert_success
 	assert_output "\${{ needs.setup.outputs.json-results == 'true' && needs.setup.outputs.matrix || '' }}"
 	run _e2e_matrix_with_value "Merge reports" artifact-prefix
-	assert_output '${{ inputs.artifact-prefix }}'
+	assert_output '${{ inputs.artifact-prefix }}-report'
 }
 
 # A leg that died before Playwright wrote results already failed the test job:
@@ -636,11 +643,12 @@ _lang_job_validates_prefix() {
 # report-artifact-name must keep their test records apart too (#752).
 @test "reusable-test-e2e-playwright: results name follows report-artifact-name for sibling calls" {
 	local wf="${WORKFLOW_DIR}/reusable-test-e2e-playwright.yml"
-	# The record and the comment job, and the input of its own comes first in both.
+	# The look at the name before the tests, the record and the comment job, and the
+	# input of its own comes first in all three.
 	run grep -c "^ *&& format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests" "$wf"
-	assert_output "2"
+	assert_output "3"
 	run grep -c "{{ inputs.results-artifact-name || inputs.report-artifact-name != ''\$" "$wf"
-	assert_output "2"
+	assert_output "3"
 }
 
 # What a job uploads is what its gate judged (#2123): the record is written with the

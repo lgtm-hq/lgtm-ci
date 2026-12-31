@@ -4,7 +4,7 @@
 #          (reusable-test-e2e-matrix #739; the language test reusables #1091).
 #
 # Every artifact a call uploads is named "<prefix>-<rest>" (E2E shards:
-# "<prefix>-<suite>-<browser>-<shard>"; language tests: "<prefix>-coverage",
+# "<prefix>-report-<suite>-<browser>-<shard>"; language tests: "<prefix>-coverage",
 # "<prefix>-results-<version>", ...) and its aggregate/merge job collects them
 # with a glob "<prefix>-<rest>-*". Such a glob only isolates one call of the
 # workflow from another when no prefix is a hyphen-delimited prefix of another:

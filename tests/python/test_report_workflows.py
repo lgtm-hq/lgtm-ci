@@ -315,7 +315,7 @@ def test_the_shards_of_a_browser_are_one_row(tmp_path: Path) -> None:
     counts = json.loads(played.last.outputs["shard-counts"])
     assert_that([one["report"] for one in counts]).is_equal_to(
         [
-            f"playwright-smoke-{name}/playwright-results.json"
+            f"playwright-report-smoke-{name}/playwright-results.json"
             for name in ("chromium-1", "chromium-2", "firefox-1")
         ]
     )

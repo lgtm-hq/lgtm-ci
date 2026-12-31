@@ -28,10 +28,8 @@
 #   pages-status-needs: Test job id.
 #   pages-status-test-outcome: Test job id.
 #   aggregate-needs: Test job id.
-#   aggregate-actions-read: No artifact listing, so no actions: read.
 #   aggregate-outputs: Aggregate outputs.
-#   wait-for-records: Reading the list of artifacts needs actions: read, which this workflow does not ask for.
-#   download-condition: The only download here.
+#   wait-budget: Test job id.
 #   aggregate-steps: Test job id and tool.
 #   aggregate-fail-condition: Test job id.
 #   summary-results-inputs: Tool of the report.
@@ -137,6 +135,9 @@ name: Reusable Node.js Custom Test Workflow
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.node-version }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run custom test command
         id: custom-run
@@ -203,14 +204,11 @@ name: Reusable Node.js Custom Test Workflow
 @@ aggregate-needs
       - test
 
-@@ aggregate-actions-read
-
 @@ aggregate-outputs
       passed: ${{ needs.test.result == 'success' && steps.report.outputs.passed == 'true' }}
 
-@@ wait-for-records
-
-@@ download-condition
+@@ wait-budget
+          WAIT_BUDGET_SECONDS: ${{ needs.test.result == 'success' && '300' || '10' }}
 
 @@ aggregate-steps
       - name: Report on all test jobs
@@ -227,6 +225,7 @@ name: Reusable Node.js Custom Test Workflow
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           JOB_RESULT: ${{ needs.test.result }}
           RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           COMMENT_TITLE: ${{ inputs.job-name }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
 

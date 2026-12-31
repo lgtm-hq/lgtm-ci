@@ -50,6 +50,7 @@ jobs:
   e2e-playwright:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@<sha>
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -63,6 +64,7 @@ jobs:
       # Just read since #770: the Pages deploy moved to
       # reusable-publish-test-results-pages.yml, which the caller invokes in its
       # own job when it publishes.
+      actions: read
       contents: read
     with:
       test-suites: smoke,visual

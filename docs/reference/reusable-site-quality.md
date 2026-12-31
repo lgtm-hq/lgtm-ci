@@ -49,6 +49,7 @@
 - `vitest-json-path` (string, optional, default `""`) — Optional Vitest JSON results path relative to working-directory for non-default summary layouts
 - `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `publish-test-summary` (boolean, optional, default `false`) — Publish pass/fail test summary on pull requests when vitest-json-path is set
+- `artifact-prefix` (string, optional, default `"site-tests"`) — Namespace for this call's artifacts, the test record &lt;prefix&gt;-results-tests (results.v2, #2123); give a second call in the same run its own prefix
 - `comment-marker` (string, optional, default `"site-test-results"`) — Upsert marker for site test summary comments
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)

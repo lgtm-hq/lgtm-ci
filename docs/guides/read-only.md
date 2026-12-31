@@ -60,6 +60,7 @@ jobs:
       && needs.test.outputs.tests-total != ''
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha>
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:

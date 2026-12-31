@@ -117,7 +117,7 @@ def test_one_source_of_results_alone(scene: Scene) -> None:
     done = post(scene, **given)
     assert_that(done.result).is_equal_to("failure")
     assert_that(done.log).contains("not both")
-    assert_that(done.steps["Download test records"]).is_equal_to("skipped")
+    assert_that(done.steps["Collect test records"]).is_equal_to("skipped")
     assert_that(scene.comment).is_none()
 
 
@@ -163,11 +163,11 @@ def test_a_file_the_caller_wrote_is_posted_as_it_is(scene: Scene) -> None:
     assert_that(done.steps["Write the report"]).is_equal_to("skipped")
 
 
-def test_the_posting_job_has_the_permissions_it_had() -> None:
-    """It reads the code and writes the comment, and no more."""
+def test_the_posting_job_reads_and_writes_only_the_comment() -> None:
+    """It reads the code and the list of the artifacts, and no more."""
     job = base.load(base.PUBLISHER)["jobs"]["publish-test-summary"]
     assert_that(job["permissions"]).is_equal_to(
-        {"contents": "read", "pull-requests": "write"}
+        {"actions": "read", "contents": "read", "pull-requests": "write"}
     )
 
 
@@ -181,5 +181,5 @@ def test_a_record_that_is_missing(scene: Scene, expected: str, result: str) -> N
     given |= {"results-expected-count": expected}
     done = scene.post(base.publisher_inputs({"with": given}, {}))
     assert_that(done.result).is_equal_to(result)
-    said = "2 expected, 1 found: python-results-3.12"
+    said = "2 results expected, 1 found"
     assert_that(said in (scene.comment or "")).is_equal_to(expected == "2")

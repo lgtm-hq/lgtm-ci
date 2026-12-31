@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Wait for a run's matrix result artifacts to become listable before
-#          aggregation, then (optionally) download them (#803).
+# Purpose: Collect the artifacts of this run that hold results: wait until they are
+#          listed, say which there are, and download each by its id (#803, #2123).
+#
+# A name is no proof of one artifact: GitHub takes a second upload with a name that
+# is there, and "actions/download-artifact" then takes one of the two without a word.
+# Its ids do not rise with time either. So nothing is chosen here. RESULTS_LIST gets
+# every artifact that fits, and of a name that is there twice none is downloaded.
 #
 # GitHub's artifact listing is eventually consistent: a matrix leg whose upload
 # reported success can be missing from the run's artifact list for tens of
@@ -9,33 +14,36 @@
 # download for several minutes. A one-shot download then fails the aggregate with
 # "Expected N matrix summaries, found N-1" on a run whose legs all passed.
 #
-# This script polls the listing until it shows at least EXPECTED_COUNT
-# artifacts matching PATTERN, or the wait budget expires. The retry is
-# deliberately narrow:
+# This script polls the listing until it shows at least EXPECTED_COUNT names that
+# fit, or the wait budget expires. The retry is deliberately narrow:
 #
-#   - retried:     listing under-counts; HTTP 404 on a concrete artifact id
-#                  during download; a listing or download that answers a
-#                  transient server error (HTTP 500, 502, 503 or 504, #1606)
-#   - not retried: over-counts (a sibling call in the same run uploaded under
-#                  the same names — see `artifact-prefix`, #752); a timed-out
-#                  call; any other listing/download error (401, 403, other
-#                  4xx, anything unrecognised); integrity failures (digest
+#   - retried:     listing under-counts; a name that is there twice after a re-run,
+#                  because a result that was just replaced can still be listed; HTTP
+#                  404 on a concrete artifact id during download; a listing or
+#                  download that answers a transient server error (HTTP 500, 502, 503
+#                  or 504, #1606), or whose connection breaks (called HTTP 000, #1562)
+#   - not retried: a timed-out call; any other listing/download error (401, 403,
+#                  other 4xx, anything unrecognised); integrity failures (digest
 #                  mismatch, bad or unsafe zip)
 #
 # One clock covers listing and all downloads. Only a listed download that
 # answers 404 may retry past 90 seconds (#1995). A 404 and a 5xx on the
 # same artifact still share one backoff schedule.
 #
-# Nothing is judged here: the report of all jobs reads the downloaded set, and a
-# record that is missing makes the run red (#1058).
+# Nothing is judged here: the report and the required check read the list and the
+# downloaded set, and what is missing or there twice makes them red (#1058). After an
+# error this script goes on with the other artifacts, so their jobs keep their rows,
+# and exits 1 at the end.
 #
 # Usage:
 #   wait-for-artifacts.sh EXPECTED_COUNT PATTERN
 #
-#   EXPECTED_COUNT  Positive integer: artifacts the matrix must have produced.
-#   PATTERN         Shell glob matched against artifact names, e.g.
-#                   "<artifact-prefix>-results-*" ("python-results-*" with
-#                   the default prefix, #1091).
+#   EXPECTED_COUNT  Positive integer: names that must fit. Empty: any number, or that
+#                   of the matrix.
+#   PATTERN         A caller's own glob, with *, ?, [...], {a,b} and !(a|b), such as
+#                   "python-results-*" (#1091). Or, with MATRIX_KEY or LITERAL, a
+#                   name: each * in it is a value of the matrix, and everything else
+#                   is what it is, also a bracket.
 #
 # Environment:
 #   GITHUB_REPOSITORY   (required) owner/repo
@@ -46,13 +54,18 @@
 #                       layout actions/download-artifact uses with
 #                       merge-multiple: false. When unset, only the listing is
 #                       awaited.
-#   MATRIX_JSON         (optional) Matrix JSON ({"include":[{KEY: value}, …]})
-#   MATRIX_KEY          (optional) Include key whose value fills PATTERN's `*`.
-#                       Both set: the check is by name — a matching artifact
-#                       outside the matrix fails like an over-count, and a
-#                       permanent under-count names the missing legs. PATTERN
-#                       must then contain exactly one `*`; any other shape is
-#                       rejected rather than silently checked by count only.
+#   RESULTS_LIST        (optional) File that gets what fits as JSON: an array with
+#                       the id and the name of each artifact. It is not written when
+#                       the listing failed.
+#   MATRIX_JSON         (optional) The matrix: {"include":[{KEY: value}, ...]}, or an
+#                       array of values for each key
+#   MATRIX_KEY          (optional) Its keys, with commas between them, one for each *
+#                       of PATTERN. Only these exact names are taken, and a permanent
+#                       under-count names the missing ones.
+#   LITERAL             (optional) true: PATTERN is a name, also without a matrix
+#   MISSING_LEVEL       (optional) error (default) or warning: how to say that names are
+#                       missing. The job that failed and left none has its own error,
+#                       and the external canary retries a run only by that one.
 #   WAIT_BUDGET_SECONDS (optional) Total retry window (default and maximum:
 #                       300). Listing and server errors stop at 90 seconds
 #                       or the supplied limit, whichever comes first.
@@ -70,11 +83,12 @@
 #                       `elapsed-seconds` when set.
 
 set -euo pipefail
+shopt -s extglob
 
 # shellcheck source=../lib/annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 
-EXPECTED_COUNT="${1:?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
+EXPECTED_COUNT="${1?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
 PATTERN="${2:?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
 
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
@@ -83,12 +97,20 @@ PATTERN="${2:?usage: wait-for-artifacts.sh EXPECTED_COUNT PATTERN}"
 : "${DOWNLOAD_DIR:=}"
 : "${MATRIX_JSON:=}"
 : "${MATRIX_KEY:=}"
+: "${RESULTS_LIST:=}"
+: "${LITERAL:=false}"
+: "${MISSING_LEVEL:=error}"
+: "${GITHUB_RUN_ATTEMPT:=1}"
 : "${WAIT_BUDGET_SECONDS:=300}"
 : "${BACKOFF_SCHEDULE:=2 4 8 16 30}"
 : "${GH_CMD_TIMEOUT:=30}"
 
-if [[ ! "$EXPECTED_COUNT" =~ ^[1-9][0-9]*$ ]]; then
-	github_annotation "::error::EXPECTED_COUNT must be a positive integer (got '${EXPECTED_COUNT}')"
+if [[ -n "$EXPECTED_COUNT" && ! "$EXPECTED_COUNT" =~ ^(0|[1-9][0-9]*)$ ]]; then
+	github_annotation "::error::EXPECTED_COUNT must be a whole number or empty (got '${EXPECTED_COUNT}')"
+	exit 1
+fi
+if [[ "$MISSING_LEVEL" != error && "$MISSING_LEVEL" != warning ]]; then
+	github_annotation "::error::MISSING_LEVEL must be error or warning (got '${MISSING_LEVEL}')"
 	exit 1
 fi
 if [[ ! "$WAIT_BUDGET_SECONDS" =~ ^(0|[1-9][0-9]*)$ ]]; then
@@ -154,57 +176,80 @@ gh_bounded() {
 	bounded_run "$GH_CMD_TIMEOUT" 10 gh "$@" </dev/null
 }
 
-# Expected artifact names, one per line on stdout, when the matrix is known.
-# Empty when MATRIX_JSON/MATRIX_KEY are unset or the pattern has no single `*`
-# to fill. A MATRIX_JSON that does not parse, or whose include entries are not
-# objects, is a caller bug, not a reason to fall back to the weaker count-only
-# check: return non-zero (diagnostic on stderr) so the caller fails loudly
-# rather than silently degrading or treating the diagnostic as a name.
+# The exact names, one per line, when PATTERN is a name: each * is the value of one
+# matrix key, in the order of MATRIX_KEY. A matrix that does not parse, or a key that
+# it does not have, is a mistake of the workflow: fail rather than take fewer names.
 expected_names() {
-	[[ -n "$MATRIX_JSON" && -n "$MATRIX_KEY" ]] || return 0
-	if [[ "${PATTERN//[^*]/}" != "*" ]]; then
-		echo "PATTERN '${PATTERN}' must contain exactly one '*' for MATRIX_KEY to fill" >&2
-		return 1
+	if [[ -z "$MATRIX_KEY" ]]; then
+		[[ "$PATTERN" != *"*"* ]] || {
+			echo "PATTERN '${PATTERN}' is a name, but it has a '*' and no MATRIX_KEY" >&2
+			return 1
+		}
+		printf '%s\n' "$PATTERN"
+		return
 	fi
-	local prefix="${PATTERN%%\**}" suffix="${PATTERN#*\*}"
-	if ! jq -e 'type == "object" and ((.include // []) | type == "array" and all(type == "object"))' \
-		<<<"$MATRIX_JSON" >/dev/null 2>&1; then
-		echo "MATRIX_JSON is not an object whose include entries are all objects" >&2
-		return 1
-	fi
-	local names
-	names="$(jq -r --arg key "$MATRIX_KEY" --arg prefix "$prefix" --arg suffix "$suffix" \
-		'.include[]? | .[$key] | select(. != null) | "\($prefix)\(.)\($suffix)"' \
-		<<<"$MATRIX_JSON")" || return 1
-	# A key that names no include entry is a typo in the workflow, not a
-	# matrix without legs: fail rather than quietly lose the by-name check.
-	if [[ -z "$names" ]] && jq -e '(.include // []) | length > 0' <<<"$MATRIX_JSON" >/dev/null; then
-		echo "MATRIX_KEY '${MATRIX_KEY}' matches no include entry of MATRIX_JSON" >&2
-		return 1
-	fi
-	printf '%s\n' "$names"
+	[[ -n "$MATRIX_JSON" ]] || return 0
+	jq -r --arg keys "$MATRIX_KEY" --arg pattern "$PATTERN" '
+		def wrong(why): error("MATRIX_JSON, MATRIX_KEY and PATTERN: " + why);
+		. as $matrix
+		| ($keys | split(",") | map(gsub("^\\s+|\\s+$"; ""))) as $keys
+		| ($pattern | split("*")) as $parts
+		| if ($parts | length) != ($keys | length) + 1 then wrong("one * for each key") else . end
+		| (if type != "object" then wrong("the matrix is no object")
+			elif has("include") then .include
+			else reduce $keys[] as $key ([{}];
+				[.[] as $row | ($matrix[$key] // wrong("no key " + $key))[] as $value
+				| $row + {($key): $value}])
+			end)
+		| if type != "array" or any(type != "object") then wrong("include must list objects") else .[] end
+		| . as $row
+		| [$keys[] | $row[.] // wrong("a job without " + .) | tostring] as $values
+		| reduce range($values | length) as $at ($parts[0]; . + $values[$at] + $parts[$at + 1])
+	' <<<"$MATRIX_JSON"
 }
 
-# Lines of "<id>\t<name>" for every non-expired artifact on the run whose name
-# matches PATTERN, one per name. The run-level listing spans every attempt of
-# the run, so after `Re-run failed jobs` a leg can appear once per attempt;
-# like actions/download-artifact's `latest`, keep only the highest id per name
-# so a rerun is not mistaken for sibling contamination. Exits non-zero when
-# the listing call itself fails; the caller treats that as an unrelated error.
+# PATTERN as bash reads it: {a,b} of the download action is @(a|b) here.
+bash_glob() {
+	local char depth=0 index glob=""
+	for ((index = 0; index < ${#PATTERN}; index++)); do
+		char="${PATTERN:index:1}"
+		case "$char" in
+		"{") depth=$((depth + 1)) char="@(" ;;
+		"}") ((depth == 0)) || { depth=$((depth - 1)) char=")"; } ;;
+		",") ((depth == 0)) || char="|" ;;
+		esac
+		glob+="$char"
+	done
+	printf '%s' "$glob"
+}
+
+# Whether an artifact is asked for: by its exact name, or by the caller's glob.
+is_wanted() {
+	local expected
+	if [[ "$BY_NAME" != true ]]; then
+		# shellcheck disable=SC2053 # a glob by contract
+		[[ "$1" == $GLOB ]]
+		return
+	fi
+	for expected in ${EXPECTED_NAMES[@]+"${EXPECTED_NAMES[@]}"}; do
+		[[ "$1" != "$expected" ]] || return 0
+	done
+	return 1
+}
+
+# Lines of "<id>\t<name>\t<digest>" for every artifact of the run that is asked for,
+# also when several have one name. Exits non-zero when the listing call itself fails;
+# the caller treats that as an unrelated error.
 list_matching() {
 	local listing
 	# `--paginate` so a run with >100 artifacts (large sibling fan-outs) cannot
 	# hide a leg on a later page; `--slurp` folds the pages into one array.
 	listing="$(gh_bounded api -X GET --paginate --slurp "${ARTIFACTS_ENDPOINT}?per_page=100" \
 		2>"$STDERR_FILE")" || return $?
-	jq -r '[.[].artifacts[]? | select(.expired != true)]
-		| group_by(.name) | map(max_by(.id)) | sort_by(.id)
+	jq -r '[.[].artifacts[] | select(.expired != true)] | sort_by(.name, .id)
 		| .[] | "\(.id)\t\(.name)\t\(.digest // "")"' <<<"$listing" |
 		while IFS=$'\t' read -r id name digest; do
-			# shellcheck disable=SC2254 # PATTERN is a glob by contract
-			case "$name" in
-			$PATTERN) printf '%s\t%s\t%s\n' "$id" "$name" "$digest" ;;
-			esac
+			! is_wanted "$name" || printf '%s\t%s\t%s\n' "$id" "$name" "$digest"
 		done
 }
 
@@ -237,7 +282,9 @@ join_names() {
 # different code such as `HTTP 5030`, never does. The whole diagnostic must
 # agree: any other `gh:` line (a 401 or 403 next to the 503, or an error
 # this script does not know) makes the failure non-transient, so it is
-# never retried and never reported as a server error.
+# never retried and never reported as a server error. A connection that breaks
+# has no status: it is 000, as curl calls it, and treated as a server error. One
+# that is refused is not: that is how blocked egress looks.
 retryable_answer() {
 	local phase="$1" line code answer=""
 	while IFS= read -r line || [[ -n "$line" ]]; do
@@ -253,6 +300,9 @@ retryable_answer() {
 			[[ -n "$answer" ]] || answer="$code"
 		elif [[ "$line" == gh:* ]]; then
 			return 1
+		elif [[ "$line" =~ (connection\ reset\ by\ peer|unexpected\ EOF|(i/o|handshake)\ timeout)$ ]]; then
+			[[ "$answer" != 404 ]] || return 1
+			[[ -n "$answer" ]] || answer=000
 		fi
 	done <"$STDERR_FILE"
 	[[ -n "$answer" ]] || return 1
@@ -308,37 +358,37 @@ elapsed() {
 	fi
 }
 
-# Expected names are resolved once. When the matrix is known the check is by
-# name, not just by count: a sibling call's artifact standing in for a missing
-# leg would otherwise satisfy the count while the wrong set gets aggregated.
+# Expected names are resolved once. The parser's exit status must reach this shell,
+# so a partial list can never pass as whole.
 EXPECTED_NAMES=()
-# Plain command substitution, not process substitution: the parser's exit
-# status must reach this shell so a partial name list can never pass as whole.
-if ! expected_output="$(expected_names 2>"$STDERR_FILE")"; then
-	github_annotation "::error::Expected artifact names could not be derived from MATRIX_JSON, MATRIX_KEY and PATTERN: $(tr '\n' ' ' <"$STDERR_FILE")"
-	exit 1
+BY_NAME=false
+GLOB=""
+if [[ -n "$MATRIX_KEY" || "$LITERAL" == true ]]; then
+	BY_NAME=true
+	if ! expected_output="$(expected_names 2>"$STDERR_FILE")"; then
+		github_annotation "::error::The names of the artifacts are not known: $(tr '\n' ' ' <"$STDERR_FILE")"
+		exit 1
+	fi
+	while IFS= read -r expected; do
+		[[ -z "$expected" ]] || EXPECTED_NAMES+=("$expected")
+	done <<<"$expected_output"
+	: "${EXPECTED_COUNT:=${#EXPECTED_NAMES[@]}}"
+	if ((${#EXPECTED_NAMES[@]} != EXPECTED_COUNT)); then
+		github_annotation "::error::EXPECTED_COUNT is ${EXPECTED_COUNT} but the matrix has ${#EXPECTED_NAMES[@]} names ($(join_names ${EXPECTED_NAMES[@]+"${EXPECTED_NAMES[@]}"}))"
+		exit 1
+	fi
+else
+	GLOB="$(bash_glob)"
 fi
-while IFS= read -r expected; do
-	[[ -n "$expected" ]] && EXPECTED_NAMES+=("$expected")
-done <<<"$expected_output"
-if ((${#EXPECTED_NAMES[@]} > 0)) && ((${#EXPECTED_NAMES[@]} != EXPECTED_COUNT)); then
-	github_annotation "::error::EXPECTED_COUNT is ${EXPECTED_COUNT} but MATRIX_JSON names ${#EXPECTED_NAMES[@]} legs ($(join_names "${EXPECTED_NAMES[@]}")); the matrix and the count disagree"
-	exit 1
-fi
-
-is_expected_name() {
-	local candidate="$1" expected
-	for expected in "${EXPECTED_NAMES[@]}"; do
-		[[ "$candidate" == "$expected" ]] && return 0
-	done
-	return 1
-}
+: "${EXPECTED_COUNT:=0}"
 
 log_info "Waiting for ${EXPECTED_COUNT} artifact(s) matching '${PATTERN}' on run ${GITHUB_RUN_ID} (budget ${short_budget}s, backoff ${BACKOFF[*]}s)"
 
+[[ -z "$RESULTS_LIST" ]] || rm -f "$RESULTS_LIST"
 polls=0
 matched=""
 listing_answers=()
+failed=false
 while :; do
 	polls=$((polls + 1))
 	status=0
@@ -347,7 +397,7 @@ while :; do
 		if ((status == 124 || status == 137)); then
 			github_annotation "::error::Artifact listing timed out after ${GH_CMD_TIMEOUT}s (poll ${polls}, exit ${status}); not retrying — only under-counts and transient server errors are retried"
 		elif grep -q 'HTTP 403' "$STDERR_FILE"; then
-			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(request_detail <"$STDERR_FILE"). The caller job must grant 'actions: read' alongside 'contents: read' for this reusable workflow (#803)."
+			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(request_detail <"$STDERR_FILE"). The job that calls this reusable workflow must have 'actions: read' under 'permissions:', beside what it has (#803, #2123)."
 		elif answer="$(retryable_answer listing)"; then
 			# A transient server error on the listing waits like an
 			# under-count, within the same budget (#1606).
@@ -367,7 +417,7 @@ while :; do
 	fi
 
 	found_names=()
-	unexpected=()
+	twice=()
 	while IFS=$'\t' read -r _ name _; do
 		[[ -n "$name" ]] || continue
 		# Artifact names are used as directory names below. GitHub rejects
@@ -377,9 +427,11 @@ while :; do
 			github_annotation "::error::Artifact name '${name}' is not a safe directory name; refusing to download"
 			exit 1
 		fi
-		found_names+=("$name")
-		if ((${#EXPECTED_NAMES[@]} > 0)) && ! is_expected_name "$name"; then
-			unexpected+=("$name")
+		# Sorted by name, so the same name comes right after its first.
+		if ((${#found_names[@]} > 0)) && [[ "$name" == "${found_names[${#found_names[@]} - 1]}" ]]; then
+			twice+=("$name")
+		else
+			found_names+=("$name")
 		fi
 	done <<<"$matched"
 	count=${#found_names[@]}
@@ -388,16 +440,12 @@ while :; do
 		found_list="$(join_names "${found_names[@]}")"
 	fi
 
-	if ((count > EXPECTED_COUNT)) || ((${#unexpected[@]} > 0)); then
-		reason="More artifacts than matrix legs"
-		if ((${#unexpected[@]} > 0)); then
-			reason="Artifacts outside the matrix ($(join_names "${unexpected[@]}"))"
-		fi
-		github_annotation "::error::Found ${count} artifacts matching '${PATTERN}' but expected ${EXPECTED_COUNT}: ${found_list}. ${reason} means another call in this run uploaded under the same names; set a distinct artifact-prefix per call (#752). Not retrying."
-		exit 1
+	# In the first attempt nothing was replaced, so two of a name are two uploads.
+	settled=true
+	if ((${#twice[@]} > 0 && GITHUB_RUN_ATTEMPT > 1)); then
+		settled=false
 	fi
-
-	if ((count == EXPECTED_COUNT)); then
+	if ((count >= EXPECTED_COUNT)) && [[ "$settled" == true ]]; then
 		log_success "Found ${count}/${EXPECTED_COUNT} artifacts matching '${PATTERN}' on poll ${polls} after $(elapsed)s: ${found_list}"
 		break
 	fi
@@ -410,6 +458,9 @@ while :; do
 		continue
 	fi
 
+	if ((count >= EXPECTED_COUNT)); then
+		break
+	fi
 	missing=()
 	for expected in ${EXPECTED_NAMES[@]+"${EXPECTED_NAMES[@]}"}; do
 		present=false
@@ -426,9 +477,26 @@ while :; do
 	if ((${#missing[@]} > 0)); then
 		detail="missing: $(join_names "${missing[@]}"); ${detail}"
 	fi
-	github_annotation "::error::Expected ${EXPECTED_COUNT} artifacts matching '${PATTERN}', found ${count} after ${polls} polls over ${now}s (${detail}). A leg that never uploaded stays missing; an upload that succeeded but is still unlisted after the budget is a GitHub incident (#803)."
-	exit 1
+	github_annotation "::${MISSING_LEVEL}::Expected ${EXPECTED_COUNT} artifacts matching '${PATTERN}', found ${count} after ${polls} polls over ${now}s (${detail}). A leg that never uploaded stays missing; an upload that succeeded but is still unlisted after the budget is a GitHub incident (#803)."
+	failed=true
+	break
 done
+if ((${#twice[@]} > 0)); then
+	log_info "There more than once, so none of them is taken: $(join_names "${twice[@]}")"
+fi
+
+is_twice() {
+	local other
+	for other in ${twice[@]+"${twice[@]}"}; do
+		[[ "$1" != "$other" ]] || return 0
+	done
+	return 1
+}
+
+if [[ -n "$RESULTS_LIST" ]]; then
+	jq -Rn '[inputs | select(. != "") | split("\t") | {id: (.[0] | tonumber), name: .[1]}]' \
+		<<<"$matched" >"$RESULTS_LIST"
+fi
 
 # The zip endpoint answers 302 to blob storage; the CLI follows it and
 # streams the archive to stdout. The `>` redirection truncates the archive
@@ -440,110 +508,123 @@ download_one() {
 		>"$zip" 2>"$STDERR_FILE"
 }
 
+# Download one artifact into the folder of its name; say why when it cannot be had.
+fetch() {
+	local id="$1" name="$2" digest="$3"
+	local dest="${DOWNLOAD_DIR}/${name}" zip="${WORK_DIR}/artifact-${id}.zip"
+	local attempt=0 answers=() answer budget reason now delay status actual entries details
+	while :; do
+		attempt=$((attempt + 1))
+		download_attempts=$((download_attempts + 1))
+		status=0
+		download_one "$id" "$zip" || status=$?
+		if ((status == 0)); then
+			break
+		fi
+		if ((status == 124 || status == 137)); then
+			github_annotation "::error::Download of artifact ${name} (id ${id}) timed out after ${GH_CMD_TIMEOUT}s (exit ${status}); not retrying — only HTTP 404 on a listed id and transient server errors are retried"
+			return 1
+		fi
+		# Two answers are retried. A 404 on an id the listing just
+		# returned is the known consistency lag (#803, third occurrence);
+		# HTTP 500/502/503/504 is a transient server error (#1606).
+		# Anything else is a real error and fails at once, and so does a
+		# diagnostic that mixes one of them with another `gh:` error line.
+		if ! answer="$(retryable_answer download)"; then
+			github_annotation "::error::Download of artifact ${name} (id ${id}) failed (exit ${status}): $(request_detail <"$STDERR_FILE")"
+			return 1
+		fi
+		if [[ "$answer" == 404 ]]; then
+			budget=$WAIT_BUDGET_SECONDS
+			reason="is listed but not yet downloadable (HTTP 404)"
+		else
+			budget=$short_budget
+			reason="download answered HTTP ${answer} (transient server error)"
+		fi
+		answers+=("$answer")
+		# Drop whatever the failed attempt wrote; the next attempt starts
+		# from an empty file, and the integrity checks below only ever see
+		# the archive of the attempt that succeeded.
+		rm -f "$zip"
+		now="$(elapsed)"
+		if delay="$(next_delay "$attempt" "$now" "$budget")"; then
+			log_info "Artifact ${name} (id ${id}) ${reason}; retrying in ${delay}s ($((budget - now))s of budget left)"
+			sleep "$delay"
+			slept=$((slept + delay))
+			continue
+		fi
+		if ((answer == 404)); then
+			github_annotation "::error::Artifact ${name} (id ${id}) was uploaded but still not downloadable after ${now} seconds (HTTP 404, ${attempt} download attempts, #803). Answers seen: $(answers_seen "${answers[@]}")"
+		else
+			# The external canary has no signature for this message yet
+			# (#1611 adds one once the message is seen in a real run).
+			# A later signature must match this text exactly.
+			github_annotation "::error::Download of artifact ${name} (id ${id}) still answered HTTP ${answer} after ${attempt} attempts over ${now}s (answers seen: $(answers_seen "${answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
+		fi
+		return 1
+	done
+	# Integrity, not lag or a server error: none of these checks is
+	# retried, whatever happened before the download succeeded. The
+	# listing's digest is the sha256 of the archive as uploaded (what
+	# actions/download-artifact verifies too); absent on pre-v4 artifacts,
+	# so only checked when set.
+	if [[ -n "$digest" ]]; then
+		actual="$(file_digest "$zip")"
+		if [[ "$actual" != "$digest" ]]; then
+			github_annotation "::error::Artifact ${name} (id ${id}) digest mismatch: listing says ${digest}, download is ${actual}; not retrying"
+			return 1
+		fi
+	fi
+	# Entry paths that escape the destination (`../` components or an
+	# absolute path) are an integrity failure too: unzip 6.0 strips a
+	# leading `/` but not `..`.
+	if ! entries="$(unzip -Z1 "$zip" 2>/dev/null)"; then
+		github_annotation "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
+		return 1
+	fi
+	if grep -Eq '(^|/)\.\.(/|$)|^/' <<<"$entries"; then
+		github_annotation "::error::Artifact ${name} (id ${id}) contains entries that escape the destination directory; not retrying"
+		return 1
+	fi
+	# Symlink entries could point outside the destination and be written
+	# through by a later entry; result summaries never need them.
+	# Captured first rather than piped into `grep -q`: under pipefail an
+	# early grep exit can SIGPIPE unzip and turn a match into "no match".
+	details="$(unzip -Z "$zip" 2>/dev/null || true)"
+	if grep -Eq '^l' <<<"$details"; then
+		github_annotation "::error::Artifact ${name} (id ${id}) contains symlink entries; not retrying"
+		return 1
+	fi
+	mkdir -p "$dest"
+	if ! unzip -oq "$zip" -d "$dest"; then
+		rm -rf "$dest" # half an artifact is none
+		github_annotation "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
+		return 1
+	fi
+	rm -f "$zip"
+	log_info "Downloaded ${name} (id ${id}) to ${dest}${digest:+ (digest verified)}"
+}
+
+downloaded=0
 if [[ -n "$DOWNLOAD_DIR" ]]; then
 	mkdir -p "$DOWNLOAD_DIR"
 	download_attempts=0
 	while IFS=$'\t' read -r id name digest; do
-		[[ -n "$id" ]] || continue
-		dest="${DOWNLOAD_DIR}/${name}"
-		zip="${WORK_DIR}/artifact-${id}.zip"
-		attempt=0
-		answers=()
-		while :; do
-			attempt=$((attempt + 1))
-			download_attempts=$((download_attempts + 1))
-			status=0
-			download_one "$id" "$zip" || status=$?
-			if ((status == 0)); then
-				break
-			fi
-			if ((status == 124 || status == 137)); then
-				github_annotation "::error::Download of artifact ${name} (id ${id}) timed out after ${GH_CMD_TIMEOUT}s (exit ${status}); not retrying — only HTTP 404 on a listed id and transient server errors are retried"
-				exit 1
-			fi
-			# Two answers are retried. A 404 on an id the listing just
-			# returned is the known consistency lag (#803, third occurrence);
-			# HTTP 500/502/503/504 is a transient server error (#1606).
-			# Anything else is a real error and fails at once, and so does a
-			# diagnostic that mixes one of them with another `gh:` error line.
-			if ! answer="$(retryable_answer download)"; then
-				github_annotation "::error::Download of artifact ${name} (id ${id}) failed (exit ${status}): $(request_detail <"$STDERR_FILE")"
-				exit 1
-			fi
-			if [[ "$answer" == 404 ]]; then
-				budget=$WAIT_BUDGET_SECONDS
-				reason="is listed but not yet downloadable (HTTP 404)"
-			else
-				budget=$short_budget
-				reason="download answered HTTP ${answer} (transient server error)"
-			fi
-			answers+=("$answer")
-			# Drop whatever the failed attempt wrote; the next attempt starts
-			# from an empty file, and the integrity checks below only ever see
-			# the archive of the attempt that succeeded.
-			rm -f "$zip"
-			now="$(elapsed)"
-			if delay="$(next_delay "$attempt" "$now" "$budget")"; then
-				log_info "Artifact ${name} (id ${id}) ${reason}; retrying in ${delay}s ($((budget - now))s of budget left)"
-				sleep "$delay"
-				slept=$((slept + delay))
-				continue
-			fi
-			if ((answer == 404)); then
-				github_annotation "::error::Artifact ${name} (id ${id}) was uploaded but still not downloadable after ${now} seconds (HTTP 404, ${attempt} download attempts, #803). Answers seen: $(answers_seen "${answers[@]}")"
-			else
-				# The external canary has no signature for this message yet
-				# (#1611 adds one once the message is seen in a real run).
-				# A later signature must match this text exactly.
-				github_annotation "::error::Download of artifact ${name} (id ${id}) still answered HTTP ${answer} after ${attempt} attempts over ${now}s (answers seen: $(answers_seen "${answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
-			fi
-			exit 1
-		done
-		# Integrity, not lag or a server error: none of these checks is
-		# retried, whatever happened before the download succeeded. The
-		# listing's digest is the sha256 of the archive as uploaded (what
-		# actions/download-artifact verifies too); absent on pre-v4 artifacts,
-		# so only checked when set.
-		if [[ -n "$digest" ]]; then
-			actual="$(file_digest "$zip")"
-			if [[ "$actual" != "$digest" ]]; then
-				github_annotation "::error::Artifact ${name} (id ${id}) digest mismatch: listing says ${digest}, download is ${actual}; not retrying"
-				exit 1
-			fi
+		if [[ -z "$id" ]] || is_twice "$name"; then
+			continue
 		fi
-		# Entry paths that escape the destination (`../` components or an
-		# absolute path) are an integrity failure too: unzip 6.0 strips a
-		# leading `/` but not `..`.
-		if ! entries="$(unzip -Z1 "$zip" 2>/dev/null)"; then
-			github_annotation "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
-			exit 1
+		if fetch "$id" "$name" "$digest"; then
+			downloaded=$((downloaded + 1))
+		else
+			failed=true
 		fi
-		if grep -Eq '(^|/)\.\.(/|$)|^/' <<<"$entries"; then
-			github_annotation "::error::Artifact ${name} (id ${id}) contains entries that escape the destination directory; not retrying"
-			exit 1
-		fi
-		# Symlink entries could point outside the destination and be written
-		# through by a later entry; result summaries never need them.
-		# Captured first rather than piped into `grep -q`: under pipefail an
-		# early grep exit can SIGPIPE unzip and turn a match into "no match".
-		details="$(unzip -Z "$zip" 2>/dev/null || true)"
-		if grep -Eq '^l' <<<"$details"; then
-			github_annotation "::error::Artifact ${name} (id ${id}) contains symlink entries; not retrying"
-			exit 1
-		fi
-		mkdir -p "$dest"
-		if ! unzip -oq "$zip" -d "$dest"; then
-			github_annotation "::error::Artifact ${name} (id ${id}) downloaded but is not a valid zip; not retrying"
-			exit 1
-		fi
-		rm -f "$zip"
-		log_info "Downloaded ${name} (id ${id}) to ${dest}${digest:+ (digest verified)}"
 	done <<<"$matched"
-	log_success "Downloaded ${EXPECTED_COUNT} artifact(s) to ${DOWNLOAD_DIR} in ${download_attempts} request(s)"
+	log_success "Downloaded ${downloaded} artifact(s) to ${DOWNLOAD_DIR} in ${download_attempts} request(s)"
 fi
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 	set_github_output "polls" "$polls"
-	set_github_output "artifact-count" "$EXPECTED_COUNT"
+	set_github_output "artifact-count" "$count"
 	set_github_output "elapsed-seconds" "$(elapsed)"
 fi
+[[ "$failed" == false ]]

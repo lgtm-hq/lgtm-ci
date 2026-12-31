@@ -829,6 +829,9 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.coverage-artifact-name }}-results-tests
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Collect coverage
         id: collect
@@ -911,7 +914,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: coverage-artifact-name
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -1036,6 +1038,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -1046,7 +1049,7 @@ jobs:
       comment-history-limit: ${{ inputs.comment-history-limit }}
       comment-fields: ${{ inputs.comment-fields }}
       # The comment is made from the record this call wrote (#2123).
-      results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-tests{,-name-taken}
+      results-artifact-pattern: ${{ inputs.coverage-artifact-name }}-results-tests
       report-call: coverage
       report-tool: coverage
       job-result: ${{ needs.coverage.result }}

@@ -290,18 +290,16 @@ def test_the_merge_reads_the_final_download_outcome(workflow: str) -> None:
 
 
 @pytest.mark.parametrize("workflow", WORKFLOW_FILES)
-def test_the_records_are_fetched_again_after_a_failure(workflow: str) -> None:
-    """A second download, and a record that is still missing is a lost shard."""
+def test_the_records_come_from_the_script_that_tries_again(workflow: str) -> None:
+    """It retries a connection that breaks; a record still missing is a lost shard."""
     steps = _aggregate_steps(workflow)
-    first = _by_id(steps)["wait"]
-    again = steps[steps.index(first) + 1]
-    assert_that(first["continue-on-error"]).is_true()
-    assert_that(again["if"]).is_equal_to("always() && steps.wait.outcome == 'failure'")
-    assert_that(again["uses"]).is_equal_to(DOWNLOAD_ACTION)
-    assert_that(again["with"]["pattern"]).is_equal_to(first["env"]["RESULTS_PATTERN"])
-    assert_that(again["with"]["path"]).is_equal_to(first["env"]["DOWNLOAD_DIR"])
-    report = _by_id(steps)["report"]
-    assert_that(steps.index(report)).is_greater_than(steps.index(again))
+    collect, report = (_by_id(steps)[name] for name in ("wait", "report"))
+    assert_that(collect["continue-on-error"]).is_true()
+    assert_that(collect["run"]).contains("wait-for-artifacts.sh")
+    assert_that(collect["env"]["WAIT_BUDGET_SECONDS"]).contains("'300' || '10'")
+    for name, own in (("RESULTS_DIR", "DOWNLOAD_DIR"), ("RESULTS_LIST",) * 2):
+        assert_that(report["env"][name]).is_equal_to(collect["env"][own])
+    assert_that(steps.index(report)).is_greater_than(steps.index(collect))
 
 
 @pytest.mark.parametrize(

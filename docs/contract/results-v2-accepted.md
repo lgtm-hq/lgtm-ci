@@ -12,18 +12,26 @@ artifacts. One function decides which of them count: `accepted` in
 caller gives the first part, with `artifact-prefix` or the input that names the results where a
 workflow has no prefix. The job is the value of the matrix, or `tests`.
 
-1. In the first attempt of a run a name can be used once. When two calls want the same one, the
-   second fails and says so, and leaves a mark, `<name>-name-taken`, that keeps the run red.
-2. A job that runs again replaces its own result. One that does not run again keeps it.
-3. So every downloaded artifact is one result, and all of them count. Nothing is chosen, dropped or
-   replaced afterwards. An artifact without a result that can be used is a problem with a name.
+1. Whoever collects results starts from GitHub's list of the run's artifacts, which needs
+   `actions: read`. Two artifacts with one name are red, and neither is used: two calls share the
+   name, and nobody can tell whose result is whose. A list that cannot be read is red too.
+2. A job that runs again replaces its own result of an earlier attempt, and never one of the same
+   attempt. One that does not run again keeps it.
+3. So every artifact is one result, and all of them count. Nothing is chosen, dropped or replaced
+   afterwards. One without a result that can be used, or that could not be downloaded, is a problem
+   with a name. Where an artifact holds several results, all are read and the worst one counts.
 4. The jobs a call expects come from its records. A job without a record is red, and so are records
    that expect different jobs.
-5. `results-expected-count` is the number of artifacts with a valid result.
+5. `results-expected-count` is the number of artifacts with a valid result. Another number is red and
+   has a message of its own.
 6. The records say how the tests ended, and `needs.<job>.result` how the job did. Both must be green:
    a job that ran again and stopped before it wrote leaves its old result.
 
-Two calls with one name are only certain to be found when both leave a result in the first attempt.
+GitHub takes a second upload of a name without an error, whatever the page of the upload action
+says, and a download by name then takes one of the two without a word. "Re-run all jobs" removes every
+artifact of the run first; "Re-run failed jobs" removes none.
+
+Two calls with one name are only certain to be found when both leave a result in the same attempt.
 Give each call its own name, or set `results-expected-count`.
 
 ## The cases
@@ -39,8 +47,9 @@ order.
 | a job ran again and fails now                             | 1     | red    |
 | only the failed job of a matrix ran again                 | 2     | green  |
 | a re-run was cancelled before it wrote, after a green one | 1     | red    |
-| two calls with one name                                   | 1     | red    |
-| the same, and the failed one ran again and passes         | 1     | red    |
+| two calls with one name                                   | 0     | red    |
+| two calls with one name beside a good result              | 1     | red    |
+| a result that could not be downloaded beside a good one   | 1     | red    |
 | an expected job left no result                            | 1     | red    |
 | records of one call that expect different jobs            | 2     | red    |
 | two results for one job of a call                         | 2     | red    |
@@ -51,7 +60,9 @@ order.
 | a record that was written for another name                | 1     | red    |
 | a passed audit                                            | 1     | green  |
 | a failed audit                                            | 1     | red    |
-| a failed audit in one artifact with a green record        | 2     | red    |
+| a failed audit in one artifact with a green record        | 1     | red    |
+| two audits in one artifact, and both passed               | 1     | green  |
+| two audits in one artifact, and the first failed          | 1     | red    |
 | an audit without its counts                               | 0     | red    |
 | an old results.json of a test run                         | 0     | red    |
 | two jobs of a caller's own matrix (`pytest-results`)      | 2     | green  |
@@ -64,23 +75,25 @@ artifact `<artifact-prefix>-results-tests`.
 
 ## Names
 
-| Workflow or action                 | Name of the result                                                    |
-| ---------------------------------- | --------------------------------------------------------------------- |
-| Python, Node and Rust tests        | `<artifact-prefix>-results-<version>`                                 |
-| Shell tests                        | `<artifact-prefix>-results-tests`                                     |
-| One shard of the shell tests       | `<artifact-prefix>-shard-record-<shard>`                              |
-| `reusable-test-e2e-matrix.yml`     | `<artifact-prefix>-results-<suite>-<browser>-<shard>`                 |
-| `reusable-test-e2e-playwright.yml` | `<results-artifact-name>-tests`, else `playwright-results-tests`      |
-| `reusable-test-e2e.yml`            | `<report-artifact-name>-results-tests`, else `e2e-results-tests`      |
-| `reusable-coverage.yml`            | `<coverage-artifact-name>-results-tests`                              |
-| `reusable-site-quality.yml`        | `<comment-marker>-results-tests`                                      |
-| `pytest-results`                   | Yours: you upload the record. The value of the matrix belongs into it |
+| Workflow or action                 | Name of the result                                                                                            |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Python, Node and Rust tests        | `<artifact-prefix>-results-<version>`                                                                         |
+| Shell tests                        | `<artifact-prefix>-results-tests`                                                                             |
+| One shard of the shell tests       | `<artifact-prefix>-shard-record-<shard>`                                                                      |
+| `reusable-test-e2e-matrix.yml`     | `<artifact-prefix>-results-<suite>-<browser>-<shard>`                                                         |
+| `reusable-test-e2e-playwright.yml` | `<results-artifact-name>-tests`, else `<report-artifact-name>-results-tests`, else `playwright-results-tests` |
+| `reusable-test-e2e.yml`            | `<report-artifact-name>-results-tests`, else `e2e-results-tests`                                              |
+| `reusable-coverage.yml`            | `<coverage-artifact-name>-results-tests`                                                                      |
+| `reusable-site-quality.yml`        | `<artifact-prefix>-results-tests`, by default `site-tests-results-tests`                                      |
+| `pytest-results`                   | Yours: you upload the record. The value of the matrix belongs into it                                         |
 
 A matrix of your own around one of these workflows needs another name for each of its jobs, such as
 `artifact-prefix: py_${{ matrix.system }}`.
 
-Ask for a result with a pattern, such as `python-results-*`. An exact name does not find the mark, and
-the result of the other call then looks like a whole run.
+A name that GitHub refuses stops the job before its tests: one with `"`, `:`, `<`, `>`, `|`, `*`, `?`,
+`\\` or `/`, with more than 200 characters, or with a blank at an end or two in a row. Every other name
+is compared letter by letter. In a pattern of your own `*`, `?`, `[...]`, `{a,b}` and `!(a|b)` are
+special, as in `actions/download-artifact`.
 
 ## The results document of an audit
 

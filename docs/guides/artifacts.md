@@ -2,11 +2,12 @@
 
 <!-- Begin guidance -->
 
-`actions/upload-artifact` v4+ rejects a second upload of an existing name with
-`409 Conflict`. Every artifact upload in a reusable workflow therefore sets
-`overwrite: true`, so a caller that invokes the same reusable twice in one run
-(a bounded retry, or two legs of a fan-out) publishes the latest attempt rather
-than failing — the latest attempt is authoritative.
+GitHub keeps two artifacts when a name is uploaded twice in a run, although
+`actions/upload-artifact` promises `409 Conflict`, and a download by name takes
+one of them without a word. Every artifact upload in a reusable workflow
+therefore sets `overwrite: true`, so that a job that runs again leaves its latest
+one. Only the test records do it another way, see
+[below](#calling-a-language-test-reusable-twice-in-one-run-1091).
 
 Report-style convenience artifacts (link reports, validation reports, audit
 comment payloads, test-summary coverage payloads, debug Playwright/TAP output)
@@ -25,6 +26,7 @@ disambiguate further:
 | ---------------------------------- | --------------------------- | ---------------------------- |
 | `reusable-link-check.yml`          | `link-report-artifact-name` | `lychee-report`              |
 | `reusable-site-quality.yml`        | `link-report-artifact-name` | `site-lychee-report`         |
+| `reusable-site-quality.yml`        | `artifact-prefix`           | `site-tests`                 |
 | `reusable-test-e2e-playwright.yml` | `report-artifact-name`      | `playwright-report-<run_id>` |
 | `reusable-test-e2e.yml`            | `report-artifact-name`      | `e2e-report-<run_id>`        |
 | `reusable-coverage.yml`            | `coverage-artifact-name`    | `coverage-report`            |
@@ -98,11 +100,11 @@ jobs:
       artifact-prefix: worker # worker-coverage, worker-results-3.12
 ```
 
-Two calls that keep the same prefix share names. For the test records that is an error: the
-second call fails in the first attempt, says which name is taken, and leaves a mark that keeps
-the run red ([which results count](../contract/results-v2-accepted.md)). Two calls with one name
-are only certain to be found when both leave a result in the first attempt. Give each call its own
-name, or set `results-expected-count`. The other artifacts are replaced without a word: isolation
+Two calls that keep the same prefix share names. For the test records that is an error: both
+results stay, and every job that collects them finds two with one name and is red, also after a re-run
+([which results count](../contract/results-v2-accepted.md)). Two calls with one name are only certain
+to be found when both leave a result in the same attempt. Give each call its own name, or set
+`results-expected-count`. The other artifacts are replaced without a word: isolation
 is only as good as the prefixes the caller passes. `pages-coverage-artifact-name`
 is not derived from the prefix (its default is a published Pages contract, see
 above) and stays a per-call input of its own.

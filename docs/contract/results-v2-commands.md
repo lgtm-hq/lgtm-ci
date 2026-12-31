@@ -11,7 +11,8 @@ python3 -I scripts/ci/actions/results_report.py report
 python3 -I scripts/ci/actions/results_report.py gate
 ```
 
-- **`start`** runs right before the tests and gives the output `started-at`.
+- **`start`** runs right before the tests and gives the output `started-at`. With `RESULT_NAME` it fails
+  when GitHub would refuse that name.
 - **`write`** runs in the test job right after the tests, with `if: always()`. It writes
   [the record](results-v2.md), the report of this job on the page of the run, and the outputs.
 - **`report`** reads the records of all jobs of a call and writes one report: the comment's text
@@ -168,7 +169,11 @@ because the others alone would hide what is missing.
 
 ## Variables of `report`
 
-- `RESULTS_DIR`, needed: the folder with the downloaded records, at any depth.
+- `RESULTS_DIR`, needed: the folder with the downloaded records. Each artifact has a folder with its
+  name in it, also when there is only one.
+- `RESULTS_LIST`: the list of the run's artifacts, which `wait-for-artifacts.sh` writes. It says which
+  name is there twice and what could not be downloaded, for `require` and `page` too. Every workflow
+  sets it. Without it the folder is taken as you filled it.
 - `COMMENT_OUTPUT`: where the text goes. Without it the report goes on the page of the run.
 - `JOB_RESULT`: `needs.<job>.result`, or an object with a word for each job of a matrix.
 
@@ -185,7 +190,7 @@ The expected jobs come from these variables, never from a record.
 Without `REPORT_CALL` the report is made of one of these, the first that is given:
 
 - `RESULTS_DIR`: the records of one call, which name all jobs of that call. Records of several
-  calls are refused with their names. `EXPECTED_COUNT` is the number of jobs with a record.
+  calls are refused with their names. `EXPECTED_COUNT` is the number of artifacts with one.
 - `JUNIT_DIR`, `JUNIT_PATH`, `EXPECTED_COUNT` and `JUNIT_SENTINEL`:
   [JUnit reports](../junit-artifact.md), one job for each artifact.
 - `TESTS_PASSED`, `TESTS_FAILED`, `TESTS_SKIPPED`, `TESTS_XFAILED`, `TESTS_XPASSED` and
@@ -200,7 +205,7 @@ the run is red.
 
 ## What comes from GitHub
 
-None of it needs a permission or a request.
+None of it needs a permission or a request. Only the list of the artifacts does, `actions: read`.
 
 - **Server, repository, run and attempt:** the runner's `GITHUB_` variables.
 - **Head commit of the pull request:** the event's file, `pull_request.head.sha`.
@@ -213,7 +218,7 @@ None of it needs a permission or a request.
 
 GitHub Enterprise Server has no `job.check_run_id`. The report links the run then.
 
-These need `actions: read`, which the job that posts does not have, so the report leaves them out:
+These need more requests, one for each job, so the report leaves them out:
 
 - how each job of a matrix ended, because `needs` has one word for all of them,
 - that a job ran out of time, because `needs` does not tell it from other ends,
@@ -222,9 +227,11 @@ These need `actions: read`, which the job that posts does not have, so the repor
 ## Two calls in one run
 
 Each needs a name of its own ([the rule](results-v2-accepted.md#the-rule)). The action
-`upload-test-record` uploads a record and fails when its name is taken. The command **`clash`** serves
-it: it compares the record in `MINE` with the one in `THEIRS`, says whether another job has the name
-`RESULT_NAME`, and writes the sentence for the mark into `MARK`. `NAMED_BY` is the input to change.
+`upload-test-record` uploads a record. In a later attempt it first looks at what has the name, and
+replaces only a result of an earlier attempt; what is of this attempt is another call's. The report
+and the required check find both in the list of the run. The command **`again`** serves it: it gives
+`RESULT_NAME` as a `pattern` in which nothing is special, and with `BEFORE`, the folder with what has
+the name, it says whether to `overwrite`.
 
 <!-- End guidance -->
 

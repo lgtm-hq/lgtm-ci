@@ -181,11 +181,11 @@ _job_run_commands() {
 		in_job && /results_report\.py report$/ { report = NR }
 		in_job && /GH_TOKEN: \$\{\{ github\.token \}\}/ { token = 1 }
 		in_job && /EXPECTED_COUNT: \$\{\{ needs\.prepare\.outputs\.matrix-count \}\}/ { count = 1 }
-		# A download of its own only takes what did arrive, after a wait that failed.
-		in_job && /if: steps\.wait\.outcome == .failure.$/ { failed = NR }
+		# No download of its own: of two artifacts with one name it would take one.
 		in_job && /actions\/download-artifact@/ { dl = NR }
+		in_job && /RESULTS_LIST: / { list++ }
 		in_job && /^ *actions: read$/ { scope = 1 }
-		END { exit !(wait && wait < failed && failed < dl && dl < report && token && count && scope) }
+		END { exit !(wait && wait < report && !dl && list == 2 && token && count && scope) }
 	' "$WORKFLOW"
 	assert_success
 	run grep -F "matrix-count: \${{ steps.matrix.outputs.matrix-count }}" "$WORKFLOW"

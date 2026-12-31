@@ -113,11 +113,9 @@ on:
       results-artifact-name:
         description: >-
           First part of the name of the artifact with the test record
-          (results.v2, #2123); the id of the job follows, so that no call
-          replaces the record of another. Download it with
-          <results-artifact-name>-*. Empty resolves to
-          <report-artifact-name>-results when report-artifact-name is set,
-          else playwright-results-<run_id>.
+          (results.v2, #2123), which is <results-artifact-name>-tests. Empty resolves
+          to <report-artifact-name>-results when report-artifact-name is set, else
+          playwright-results. Two calls in one run need two names.
         required: false
         type: string
         default: ""
@@ -937,6 +935,11 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: >-
+            ${{ inputs.results-artifact-name || inputs.report-artifact-name != ''
+            && format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run Playwright
         id: run
@@ -1053,7 +1056,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: results-artifact-name
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -1182,6 +1184,7 @@ jobs:
       LGTM_CI_TOOLING_APP_CLIENT_ID: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     permissions:
+      actions: read
       contents: read
       # Scoped to upserting the PR test-summary comment only.
       pull-requests: write
@@ -1200,7 +1203,7 @@ jobs:
       # The comment is made from the record the test job judged (#2123).
       results-artifact-pattern: >-
         ${{ inputs.results-artifact-name || inputs.report-artifact-name != ''
-        && format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests{,-name-taken}
+        && format('{0}-results', inputs.report-artifact-name) || 'playwright-results' }}-tests
       report-call: playwright-tests
       report-tool: playwright
       job-result: ${{ needs.test.result }}

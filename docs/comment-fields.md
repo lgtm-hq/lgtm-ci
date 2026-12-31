@@ -9,6 +9,7 @@ jobs:
   e2e:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:

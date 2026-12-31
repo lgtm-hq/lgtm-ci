@@ -111,9 +111,11 @@ def _fitted(view: View, limit: int) -> str:
     return _page(parts, shortened, options)
 
 
-def history_line(entries: Sequence[Entry], overall: Job | None = None) -> str:
+def history_line(
+    entries: Sequence[Entry], overall: Job | None = None, miscount: str = ""
+) -> str:
     """Return the result as plain text, for the poster's ``history-summary``."""
-    result = decide(entries, overall)
+    result = decide(entries, overall, miscount)
     return f"{ICONS[result.box]} {result.headline}"
 
 

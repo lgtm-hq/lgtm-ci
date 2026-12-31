@@ -264,6 +264,7 @@ test-summary:
   if: ${{ !cancelled() && github.event_name == 'pull_request' }}
   uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-summary.yml@<sha> # vX.Y.Z
   permissions:
+    actions: read
     contents: read
     pull-requests: write
   with:
@@ -551,9 +552,8 @@ folder. The test workflows of this repository use it; its name is the identity o
 - uses: lgtm-hq/lgtm-ci/.github/actions/upload-test-record@<sha> # vX.Y.Z
   with:
     name: python-results-3.13 # the name of the call, then its job
-    named-by: artifact-prefix # the input to change when the name is taken
 ```
 
-In the first attempt of a run a taken name fails the job, and the artifact `<name>-name-taken` keeps
-the run red also after a re-run. A later attempt replaces the result
+A job that runs again replaces its own result of an earlier attempt. A result of the same attempt with
+this name is another call's: both stay, and the job that collects them is red
 ([which results count](../contract/results-v2-accepted.md)).

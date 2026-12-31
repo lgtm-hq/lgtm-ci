@@ -71,8 +71,10 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-test-node.yml"
 		in_job && /results_report\.py report$/ { report = NR }
 		in_job && /GH_TOKEN: \$\{\{ github\.token \}\}/ { token = 1 }
 		in_job && /EXPECTED_COUNT: \$\{\{ needs\.prepare\.outputs\.matrix-count \}\}/ { count = 1 }
+		in_job && /actions\/download-artifact@/ { dl = NR }
+		in_job && /RESULTS_LIST: / { list++ }
 		in_job && /^ *actions: read$/ { scope = 1 }
-		END { exit !(wait && report && wait < report && token && count && scope) }
+		END { exit !(wait && report && wait < report && !dl && list == 2 && token && count && scope) }
 	' "$WORKFLOW"
 	assert_success
 	run grep -F "matrix-count: \${{ steps.matrix.outputs.matrix-count }}" "$WORKFLOW"

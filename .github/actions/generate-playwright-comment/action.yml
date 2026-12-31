@@ -52,7 +52,7 @@ runs:
         REPORT_CALL: playwright-comment
         TOOL: playwright
         RESULTS_RUNNER: playwright-comment
-        RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-playwright-comment/results.v2.json
+        RESULTS_V2_OUTPUT: ${{ runner.temp }}/lgtm-ci-playwright-comment/own/results.v2.json
         # The caller names the file, wherever it is from.
         STARTED_AT: "1"
         TESTS_FORMAT: playwright-json

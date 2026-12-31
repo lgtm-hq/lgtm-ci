@@ -967,6 +967,7 @@ jobs:
   e2e-smoke:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-playwright.yml@<sha> # vX.Y.Z
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     with:
@@ -1017,12 +1018,12 @@ restores it (#1659; trust model and residual threat in
 `publish-allowed-endpoints` are **deprecated and inert** since #770 — see
 below.
 
-Shards upload as `<artifact-prefix>-<suite>-<browser>-<shard>` and the merge
-job collects them with `<artifact-prefix>-*`, so a caller running this workflow
-twice in one run must give the second call its own `artifact-prefix` — otherwise
-each merge picks up the other call's shards. The prefix must match
-`[A-Za-z0-9_.]+`: `-` is reserved as the separator, and allowing it inside the
-prefix would let `e2e-*` match an `e2e-nightly` call's shards.
+Shards upload their report as `<artifact-prefix>-report-<suite>-<browser>-<shard>`
+and their [test record](../contract/results-v2-accepted.md#names) as
+`<artifact-prefix>-results-<suite>-<browser>-<shard>`. The merge job collects
+exactly the names of its matrix, so a caller running this workflow twice in one
+run must give the second call its own `artifact-prefix`: two calls with one name
+are red. The prefix must match `[A-Za-z0-9_.]+`: `-` is reserved as the separator.
 
 #### Publishing moved out (#770)
 
@@ -1085,7 +1086,7 @@ other Playwright workflows; the merged report's `stats.expected` keeps
 Playwright's meaning (passed plus expected failures).
 
 The `Merge Reports` job fails unless every matrix leg's artifact
-(`<artifact-prefix>-<suite>-<browser>-<shard>`) holds exactly one Playwright
+(`<artifact-prefix>-report-<suite>-<browser>-<shard>`) holds exactly one Playwright
 JSON report whose `suites` hold as many tests as its `stats` count, so a leg
 that uploaded nothing, or an empty or inconsistent report, cannot shrink the
 totals. A consistent zero-test report passes. `reporter: junit` writes no JSON
@@ -1346,6 +1347,7 @@ lintro-code-quality:
   if: always()
   uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-required-check.yml@<sha> # vX.Y.Z
   permissions:
+    actions: read
     contents: read
   with:
     job-name: "🛠️ Lintro Code Quality"

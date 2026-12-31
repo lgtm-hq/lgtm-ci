@@ -143,7 +143,7 @@ on:
       artifact-prefix:
         description: >-
           Namespace for this call's artifacts, the test records
-          <prefix>-results-<id>-<toolchain>; give a second call in the same run
+          <prefix>-results-<toolchain>; give a second call in the same run
           its own prefix so that everybody can tell their results apart (#1091).
           Must match [A-Za-z0-9_.]+ ('-'
           separates prefix from the rest of the name)
@@ -1467,6 +1467,9 @@ jobs:
         id: tests-start
         timeout-minutes: 1
         shell: bash
+        env:
+          # GitHub may refuse it, and nobody wants to know that after the tests.
+          RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.rust-toolchain }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
       - name: Run Rust tests (nextest)
         id: run-nextest
@@ -1581,7 +1584,6 @@ jobs:
         uses: ./.lgtm-ci-tooling/.github/actions/upload-test-record
         with:
           name: ${{ steps.test-record.outputs.result-name }}
-          named-by: artifact-prefix
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -2210,8 +2212,8 @@ jobs:
       # Bounded availability wait, then download (#803): the artifact listing
       # is eventually consistent, so a one-shot download can miss a leg whose
       # upload already succeeded. Only under-counts, 404s on a listed id and
-      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried;
-      # an over-count fails at once as sibling contamination (#752).
+      # transient server answers (HTTP 500, 502, 503, 504; #1606) are retried.
+      # The list says too when two calls gave their results one name (#2123).
       - name: Wait for and download test records
         # A record that does not arrive is no reason to stop here: the report names its
         # job, and the gate below fails.
@@ -2221,6 +2223,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DOWNLOAD_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           MATRIX_KEY: rust-toolchain
           EXPECTED_COUNT: ${{ needs.prepare.outputs.matrix-count }}
@@ -2231,20 +2234,6 @@ jobs:
         run: >-
           bash .lgtm-ci-tooling/scripts/ci/actions/wait-for-artifacts.sh
           "$EXPECTED_COUNT" "$RESULTS_PATTERN"
-      - name: Download test records
-        # What did arrive: the other jobs of the matrix keep their rows (#2123).
-        if: steps.wait.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 5
-        # Pinned to SHA for supply chain security
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          # The names of this call's own jobs, and the marks beside them.
-          pattern: >-
-            ${{ inputs.artifact-prefix }}-results-{${{ needs.prepare.outputs.matrix != ''
-            && join(fromJson(needs.prepare.outputs.matrix).include.*.rust-toolchain, ',')
-            || '' }},}{,-name-taken}
-          path: ${{ runner.temp }}/lgtm-ci-records
       - name: Report on all test jobs
         # The same records and the same code as the comment (#2123).
         if: always() && needs.prepare.outputs.matrix != '' && steps.egress.outcome == 'success'
@@ -2258,6 +2247,7 @@ jobs:
           MATRIX_JSON: ${{ needs.prepare.outputs.matrix }}
           JOB_RESULT: ${{ needs.test.result }}
           RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
+          RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           COMMENT_TITLE: ${{ inputs.job-name }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       - name: Fail on a red test run
