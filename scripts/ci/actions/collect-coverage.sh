@@ -87,18 +87,18 @@ refuse() {
 	exit 1
 }
 
-# Put the files that a name or glob finds into found_files; fail without one.
+# Put the file of this name, else those a glob finds, into found_files; fail
+# without one. A name can have a bracket or a star in it.
 # Usage: find_files ENTRY
 find_files() {
 	local entry="${1/#-/./-}" file IFS='' # no option of a command, and no split
 	local -a expanded
 	shopt -s nullglob
 	# shellcheck disable=SC2206
-	expanded=($entry)
+	[[ -f "$entry" ]] && expanded=("$entry") || expanded=($entry)
 	shopt -u nullglob
 	found_files=()
-	# No match: a name with a bracket can still be a file.
-	for file in "${expanded[@]:-$entry}"; do
+	for file in "${expanded[@]}"; do
 		[[ ! -f "$file" ]] || found_files+=("${file/#-/./-}")
 	done
 	[[ ${#found_files[@]} -gt 0 ]]

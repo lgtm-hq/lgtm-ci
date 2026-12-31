@@ -237,6 +237,19 @@ def test_a_glob_that_finds_a_folder_with_a_dash(
     assert_that(done.returncode).described_as(done.stderr).is_equal_to(0)
 
 
+@pytest.mark.parametrize("name", [".coverage.t[w]o", ".coverage.one t[w]o"])
+def test_the_file_of_that_very_name_comes_first(
+    project: Path, collect: Collect, name: str
+) -> None:
+    """As a glob it would find another file, and only that one was protected."""
+    (project / name.replace("[w]", "w")).write_text("no data", "utf-8")
+    shutil.copy(project / ".coverage.one", project / name)
+    done = collect("merge", COVERAGE_FILES=name, OUTPUT_FILE=name)
+    assert_that(done.stdout).contains("is the same file as the input")
+    done = collect("merge", COVERAGE_FILES=name, OUTPUT_FILE="joined.json")
+    assert_that(done.returncode).described_as(done.stderr).is_equal_to(0)
+
+
 @pytest.mark.parametrize("step", ["merge", "convert"])
 def test_a_folder_is_no_output(project: Path, collect: Collect, step: str) -> None:
     """Nothing is put into it."""
