@@ -116,7 +116,7 @@ def test_a_report_from_before_the_job_in_the_same_second(
 ) -> None:
     """A time is compared as exactly as it is written."""
     flow = run.Workflow(tmp_path)
-    os.utime(tmp_path / "event.json", (1767000000.9, 1767000000.9))
+    os.utime(tmp_path / "_github_workflow", (1767000000.9, 1767000000.9))
     source = run.samples.RUNNERS / "pytest/passed/pytest-report.json"
     data = json.loads(source.read_text("utf-8"))
     text = json.dumps(data | {"created": 0}).replace(

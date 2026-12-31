@@ -385,7 +385,7 @@ class Scene:
             "SCRIPTS_DIR": str(base.PROJECT_ROOT / "scripts"),
             "GITHUB_RUN_ATTEMPT": str(self.context["github.run_attempt"]),
         }
-        os.utime(given["GITHUB_EVENT_PATH"], (STAMPED, STAMPED))
+        os.utime(Path(given["GITHUB_EVENT_PATH"]).parent, (STAMPED, STAMPED))
         found = subprocess.run(
             ["bash", "-eo", "pipefail", "-c", run],
             cwd=done.workspace / folder,

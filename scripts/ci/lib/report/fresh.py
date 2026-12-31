@@ -48,10 +48,15 @@ def tick(folder: Path) -> str:
 
 
 def job_began(given: Given) -> int | None:
-    """Return when the job began: the runner writes the event's file before any step."""
+    """Return when the job began: when the runner made the folder of the event's file.
+
+    It does so before the first step, in a temporary folder that it cleared for the job.
+    The file itself is no clock: the runner writes it again before every step (runner
+    v2.339.1, ``ExecutionContext.WriteWebhookPayload``). That leaves the folder's time.
+    """
     path = Path(given.text("GITHUB_EVENT_PATH"))  # not set, it would be this folder
     try:
-        return path.stat().st_mtime_ns if path.is_file() else None
+        return path.parent.stat().st_mtime_ns if path.is_file() else None
     except OSError:
         return None
 
