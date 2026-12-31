@@ -80,7 +80,6 @@ EXPECTED_PUBLISHERS = {
     "reusable-test-e2e-playwright.yml",
     "reusable-test-node-custom.yml",
     "reusable-test-node.yml",
-    "reusable-test-python.yml",
 }
 
 

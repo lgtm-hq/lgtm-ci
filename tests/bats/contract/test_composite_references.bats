@@ -763,7 +763,7 @@ PY
 "
 	run _inlined_setup_python_check "$SETUP" "$PYTEST"
 	assert_equal "$status" 1
-	assert_output "step 14 (Run pytest): PYTHON_PACKAGE_MANAGER: expected '\${{ inputs.package-manager }}', got None"
+	assert_output "step 15 (Run pytest): PYTHON_PACKAGE_MANAGER: expected '\${{ inputs.package-manager }}', got None"
 }
 
 @test "composite actions: inlined-setup check flags the Node selector PACKAGE_MANAGER" {

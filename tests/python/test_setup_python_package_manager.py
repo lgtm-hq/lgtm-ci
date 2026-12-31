@@ -8,7 +8,8 @@ default uv path (a new input default, a reworded uv-v3 cache key, a dropped
 step) fails here. The only additions allowed on the uv path are listed in
 ``UV_ADDITIONS``: the validation step and the selector and interpreter
 variables the Pipenv path needs, which the uv scripts ignore (their own golden
-render pins that).
+render pins that). The steps that count the tests and judge the run were captured
+again when they began to write one record (#2123).
 """
 
 from __future__ import annotations

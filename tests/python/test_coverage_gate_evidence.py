@@ -693,41 +693,15 @@ def _python_gate(tmp_path: Path, report: str | None, **given: Any) -> int:
     return int(gate.returncode)
 
 
-def test_a_python_run_without_a_report_does_not_meet_a_line_threshold_of_zero(
-    tmp_path: Path,
-) -> None:
-    """No coverage file and no percentage is no measurement, even against 0."""
-    status = _python_gate(tmp_path, None, coverage_threshold_lines="0")
-    assert_that(status).is_equal_to(1)
-    outputs = wf.script_outputs("check-coverage-threshold.sh", tmp_path)
-    assert_that(outputs["passed"]).is_equal_to("false")
-    assert_that(outputs["message"]).contains("lines not measured (threshold 0%)")
 
 
-def test_a_python_run_measuring_zero_meets_a_line_threshold_of_zero(
-    tmp_path: Path,
-) -> None:
-    """A measured 0% is a measurement: it meets an explicit 0."""
-    status = _python_gate(tmp_path, "coverage-0.json", coverage_threshold_lines="0")
-    assert_that(status).is_equal_to(0)
-    outputs = wf.script_outputs("check-coverage-threshold.sh", tmp_path)
-    assert_that(outputs["passed"]).is_equal_to("true")
 
 
-def test_a_python_run_without_a_report_still_fails_the_single_threshold(
-    tmp_path: Path,
-) -> None:
-    """The single threshold keeps reading a missing percentage as 0, as before."""
-    status = _python_gate(tmp_path, None, coverage_threshold=80)
-    assert_that(status).is_equal_to(1)
-    outputs = wf.script_outputs("check-coverage-threshold.sh", tmp_path)
-    assert_that(outputs["message"]).is_equal_to("Coverage 0% is below threshold 80%")
 
 
 GATED = (
     "reusable-test-node.yml",
     "reusable-test-node-run.yml",
-    "reusable-test-python.yml",
     "reusable-rust-test.yml",
     "reusable-rust-test-run.yml",
 )

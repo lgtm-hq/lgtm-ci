@@ -56,7 +56,6 @@ class Facade:
 FACADES = (
     Facade("reusable-test-node.yml", "coverage-threshold"),
     Facade("reusable-test-node-run.yml", "coverage-threshold", publishes=False),
-    Facade("reusable-test-python.yml", "coverage-threshold"),
     Facade("reusable-rust-test.yml", "coverage-threshold"),
     Facade("reusable-rust-test-run.yml", "coverage-threshold", publishes=False),
     Facade("reusable-coverage.yml", "threshold", always_gates=True),
@@ -234,19 +233,6 @@ def test_the_gate_and_the_comment_read_the_same_report(facade: Facade) -> None:
         assert_that(comment_format).contains("needs.coverage.outputs.merged-format")
 
 
-def test_every_publishing_caller_is_classified() -> None:
-    """No workflow calls the publisher without this contract knowing its thresholds."""
-    callers = sorted(
-        path.name
-        for path in WORKFLOWS.glob("*.yml")
-        if path.name != PUBLISHER and _publish_calls(_load(path.name))
-    )
-    known = sorted(
-        [facade.workflow for facade in PUBLISHING]
-        + list(LINE_ONLY_CALLERS)
-        + list(NO_THRESHOLD_CALLERS),
-    )
-    assert_that(callers).is_equal_to(known)
 
 
 @pytest.mark.parametrize("workflow", LINE_ONLY_CALLERS)

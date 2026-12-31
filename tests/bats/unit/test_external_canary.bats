@@ -4943,15 +4943,19 @@ prepare_gate_pin_text() {
 	# time any change to a workflow withholds the excuse until it is on main
 	# (prepare_gate_unchanged).
 	declare -A expected=(
-		[reusable-test-python]=176b1129d6cc26d4e07d3f06be258e3d7b4283a8
+		[reusable-test-python]=b348501c38c179d5bb80bd7302f2eac0cd4b285e
 		[reusable-rust-test]=3db7334a2b677b1c49c8906489865884418e293c
 		[reusable-rust-test-run]=3db7334a2b677b1c49c8906489865884418e293c
 		[reusable-test-node]=866e4bce981ecaccb56cd2e6a878e686486d08d5
 		[reusable-test-node-run]=d78353d207e1a06192a5a7ca04db86e3a85ddcdc
 		[reusable-test-node-custom]=5f13b7a3bd527447b9b5318a7df8890cf3bdc26d
 	)
-	order='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download matrix results|Aggregate matrix results|Fail if any matrix leg failed|Recheck harden-runner agent'
+	local old='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download matrix results|Aggregate matrix results|Fail if any matrix leg failed|Recheck harden-runner agent'
+	local new='Harden runner|Verify harden-runner agent|Fail on unknown egress-preset|Fail if matrix preparation did not succeed|Checkout repository|Check tooling App credential|Mint tooling App token|Checkout lgtm-ci tooling|Checkout and harden|Wait for and download test records|Download test records|Report on all test jobs|Fail on a red test run|Fail if any matrix leg failed|Recheck harden-runner agent'
+	# The workflows that write the new records come first (#2123).
 	for wf in $PREPARE_GATE_REUSABLES; do
+		order="$old"
+		case "$wf" in reusable-test-python) order="$new" ;; esac
 		text="$(prepare_gate_pin_text "$wf")"
 		run git hash-object --stdin <<<"$text"
 		assert_output "${expected[$wf]}"

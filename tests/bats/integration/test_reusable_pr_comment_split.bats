@@ -228,20 +228,6 @@ _aggregate_requires_prepare_success() {
 	assert_success
 }
 
-@test "language test reusables: pass coverage-enabled from inputs.coverage" {
-	local workflow
-	for workflow in \
-		reusable-test-python.yml \
-		reusable-test-node.yml \
-		reusable-test-node-custom.yml \
-		reusable-rust-test.yml \
-		reusable-test-shell.yml; do
-		run grep -q 'coverage-enabled: \${{ inputs.coverage }}' \
-			"${PROJECT_ROOT}/.github/workflows/${workflow}"
-		assert_success
-	done
-}
-
 @test "reusable-publish-test-summary: tolerates missing coverage artifact" {
 	run grep -q 'id: download-coverage' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"

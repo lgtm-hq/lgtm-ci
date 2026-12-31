@@ -50,28 +50,24 @@ def _step(steps: list[dict[str, Any]], step_id: str) -> dict[str, Any]:
     [_action_steps, _workflow_steps],
     ids=["action", "reusable"],
 )
-def test_parse_step_reads_the_run_steps_junit_report(steps: Any) -> None:
-    """The parse step's JUNIT_FILE is the run step's junit-file output."""
+def test_the_record_reads_the_run_steps_junit_report(steps: Any) -> None:
+    """The record's JUNIT_FILE is the run step's junit-file output."""
     loaded = steps()
     run = _step(loaded, "run")
-    parse = _step(loaded, "parse")
+    written = [step for step in loaded if step.get("name") == "Write test record"]
+    assert_that(written).is_length(1)
     assert_that(run["env"]["STEP"]).is_equal_to("run")
     assert_that(run["run"]).contains("/scripts/ci/actions/run-pytest.sh")
-    assert_that(parse["env"]["STEP"]).is_equal_to("parse")
-    assert_that(parse["env"]["JUNIT_FILE"]).is_equal_to(JUNIT_OUTPUT)
+    assert_that(written[0]["env"]["JUNIT_FILE"]).is_equal_to(JUNIT_OUTPUT)
 
 
 @pytest.mark.parametrize(
     ("steps", "wanted"),
-    [(_action_steps, ["parse"]), (_workflow_steps, ["parse", "record"])],
+    [(_action_steps, ["test-record"]), (_workflow_steps, ["record"])],
     ids=["action", "reusable"],
 )
-def test_only_the_parse_step_reads_the_report(steps: Any, wanted: list[str]) -> None:
-    """No other step takes the report, so it is not uploaded or published.
-
-    The record of the preview (#2123) takes the same from it as the parse step: the
-    reasons of the expected failures.
-    """
+def test_only_the_record_reads_the_report(steps: Any, wanted: list[str]) -> None:
+    """No other step takes the report, so it is not uploaded or published."""
     readers = [step.get("id") for step in steps() if JUNIT_OUTPUT in _text(step)]
     assert_that(readers).is_equal_to(wanted)
 

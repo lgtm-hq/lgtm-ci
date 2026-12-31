@@ -220,120 +220,12 @@ def _python_context(
     return context, json.loads(prepare["needs.prepare.outputs.matrix"])
 
 
-@pytest.mark.parametrize(
-    ("test", "fixture", "expected"),
-    [
-        pytest.param(
-            "success",
-            "valid-minimal.json",
-            ("Status: ✅ PASSED", "| **Total** | **3** |"),
-            id="passed",
-        ),
-        pytest.param(
-            "failure",
-            "valid-full.json",
-            ("Status: ❌ FAILED", "| Failed | 2 |"),
-            id="tests-failed",
-        ),
-        pytest.param(
-            "failure",
-            "valid-error-no-tests.json",
-            ("Status: ❌ FAILED", "Test counts unavailable"),
-            id="failed-before-tests",
-        ),
-    ],
-)
-def test_python_single_runtime_through_preparation(
-    tmp_path: Path,
-    test: str,
-    fixture: str,
-    expected: tuple[str, ...],
-) -> None:
-    """Preparation's matrix names the one leg the comment downloads and counts."""
-    context, matrix = _python_context(
-        tmp_path, test, "success" if test == "success" else "failure"
-    )
-    assert_that(context["needs.prepare.outputs.matrix-count"]).is_equal_to("1")
-    artifacts = {
-        upload_name(
-            PYTHON,
-            "test",
-            "Upload matrix test summary",
-            context | {"matrix.python-version": leg["python-version"]},
-        ): _results(fixture)
-        for leg in matrix["include"]
-    }
-    assert_that(list(artifacts)).is_equal_to(["py-results-3.12"])
-    run = _ran(run_publisher(tmp_path / "publish", PYTHON, context, artifacts))
-    assert_that(run.failed).described_as(run.stderr).is_false()
-    assert_that(run.comment).contains(*expected)
 
 
-@pytest.mark.parametrize(
-    ("fixture", "error"),
-    [
-        pytest.param(
-            None, "::error title=test results missing::", id="missing-after-success"
-        ),
-        pytest.param(
-            "invalid-missing-required.json",
-            "$.counts: missing required property total",
-            id="malformed",
-        ),
-    ],
-)
-def test_python_single_runtime_fails_closed(
-    tmp_path: Path, fixture: str | None, error: str
-) -> None:
-    """A passed single-runtime call without a valid document posts nothing."""
-    context, _ = _python_context(tmp_path, "success", "success")
-    artifacts = {} if fixture is None else {"py-results-3.12": _results(fixture)}
-    _assert_no_post(
-        _ran(run_publisher(tmp_path / "publish", PYTHON, context, artifacts)), error
-    )
 
 
-def test_python_two_versions_cannot_publish(tmp_path: Path) -> None:
-    """Preparation rejects a comment for a version matrix, before any test runs."""
-    code, _, log = _python_prepare(tmp_path, "3.12,3.13")
-    assert_that(code).is_equal_to(1)
-    assert_that(log).contains("cannot be combined with publish-test-summary: true")
 
 
-@pytest.mark.parametrize(
-    ("legs", "error"),
-    [
-        pytest.param(
-            {"3.12": "valid-minimal.json"}, "expected 2 results.json legs", id="partial"
-        ),
-        pytest.param(
-            {"3.12": "valid-minimal.json", "3.13": "invalid-missing-required.json"},
-            "$.counts: missing required property total",
-            id="malformed-leg",
-        ),
-    ],
-)
-def test_python_two_version_fixture_fails_closed(
-    tmp_path: Path, legs: dict[str, str], error: str
-) -> None:
-    """The publisher alone, given two expected legs: partial or malformed fails."""
-    context = facade_context(
-        PYTHON,
-        {
-            "inputs.python-versions": "3.12,3.13",
-            "inputs.publish-test-summary": True,
-            "inputs.artifact-prefix": "py",
-            "needs.prepare.result": "success",
-            "needs.prepare.outputs.pipeline-skip": "false",
-            "needs.prepare.outputs.matrix-count": "2",
-            "needs.test.result": "failure",
-            "needs.aggregate.result": "failure",
-        },
-    )
-    artifacts = {
-        f"py-results-{version}": _results(fixture) for version, fixture in legs.items()
-    }
-    _assert_no_post(_ran(run_publisher(tmp_path, PYTHON, context, artifacts)), error)
 
 
 # Node with a rich coverage table (single version, coverage on).

@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: MIT
+"""Real runs of every test workflow, from the test job to the comment (#2123).
+
+``play`` runs the jobs of one workflow in their order with the files a real run of its
+tool left behind. The test tool and the set-up are stand-ins; every step that is about
+results is the workflow's own (see ``workflow_run``).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, NamedTuple
+
+import report_run
+from workflow_run import Done, Scene, Stand
+
+RUNNERS = report_run.samples.RUNNERS
+NODE = {"node-version": "v22.21.0"}
+
+
+class Language(NamedTuple):
+    """How one workflow is played."""
+
+    workflow: str
+    #: The jobs in their order; the first of two prepares the matrix.
+    test: str
+    tool: str
+    #: Where the tool leaves each file of a case.
+    files: Mapping[str, str]
+    #: The step that runs the tests, and whether it gives an exit code.
+    step: str
+    tells_code: bool = True
+    collect: str = ""
+    matrix: tuple[str, str] = ("", "")
+    inputs: Mapping[str, Any] = MappingProxyType({})
+    stands: Mapping[str, Stand] = MappingProxyType({})
+    #: The first set-up step the record names.
+    setup: str = ""
+    #: The output with the threshold of this workflow.
+    threshold: str = "coverage_threshold"
+
+
+LANGUAGES = {
+    "python": Language(
+        "reusable-test-python.yml",
+        "test",
+        "pytest",
+        {"pytest-report.json": "pytest-results.json", "coverage.json": "coverage.json"},
+        "Run pytest",
+        collect="aggregate",
+        matrix=("python-version", "Generate Python matrix"),
+        setup="Setup Python",
+    ),
+}
+WITH_COVERAGE = ("python",)
+
+
+@dataclass
+class Play:
+    """What a run left: its scene, each test job, and the job that collects."""
+
+    scene: Scene
+    tests: list[Done]
+    collected: Done | None
+    published: Done | None
+
+    @property
+    def last(self) -> Done:
+        """Return the job whose outputs are those of the workflow."""
+        return self.collected or self.tests[-1]
+
+
+def ran(own: Language, case: str) -> Stand:
+    """Return the step of the tests as a real run of the tool left it."""
+    folder = RUNNERS / own.tool / case
+    if not folder.is_dir():  # Playwright's green sample has a retry in it
+        folder = folder.with_name("flaky")
+    failed = json.loads((folder / "run.json").read_text("utf-8"))["exit_code"] != 0
+
+    def lay(workspace: Path) -> None:
+        """Copy the files of the case to where the workflow looks for them."""
+        for source, target in own.files.items():
+            if (folder / source).is_file():
+                (workspace / target).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(folder / source, workspace / target)
+
+    outputs = {"exit-code": str(int(failed))} if own.tells_code else {}
+    if (folder / "coverage.json").is_file() and own.tool == "pytest":
+        outputs["coverage-file"] = "coverage.json"
+    return Stand("failure" if failed else "success", outputs, lay)
+
+
+def _prepare(scene: Scene, own: Language, names: list[str]) -> None:
+    """Run the jobs that make the matrix, where a workflow has one."""
+    key, maker = own.matrix
+    if not key:
+        return
+    if own is LANGUAGES["python"]:
+        scene.job("validate-inputs", {})
+        scene.context["needs.validate-inputs.outputs.package-manager"] = "uv"
+    matrix = json.dumps({"include": [{key: name} for name in names]})
+    given = {"matrix": matrix, "matrix-count": str(len(names))}
+    scene.job("prepare", {maker: Stand(outputs=given)})
+
+
+def play(
+    root: Path,
+    language: str,
+    *cases: str,
+    stands: Mapping[str, Stand] | None = None,
+    **inputs: Any,
+) -> Play:
+    """Run a workflow with one test job for each case.
+
+    Args:
+        root: A folder for this run.
+        language: Which workflow.
+        cases: The states of the tool's real runs, one for each version.
+        stands: What other steps of the test jobs do.
+        inputs: Inputs of the caller, with underscores.
+
+    Returns:
+        Everything that ran.
+    """
+    own = LANGUAGES[language]
+    scene = Scene(root, own.workflow, **{**own.inputs, **inputs})
+    names = [f"3.{number}" for number in range(12, 12 + len(cases))]
+    _prepare(scene, own, names)
+    tests = []
+    for name, case in zip(names, cases, strict=True):
+        steps = {**own.stands, own.step: ran(own, case), **(stands or {})}
+        values = {own.matrix[0].replace("-", "_"): name} if own.matrix[0] else {}
+        done = scene.job(own.test, steps, **values)
+        if done:
+            tests.append(done)
+    collected = scene.job(own.collect) if own.collect else None
+    if language == "shell":
+        for name in ("shard-setup", "test-sharded", "aggregate"):
+            scene.job(name)
+    return Play(scene, tests, collected, scene.publish())

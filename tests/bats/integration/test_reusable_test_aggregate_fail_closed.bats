@@ -362,14 +362,6 @@ _with_mutated() {
 # Per-reusable contract
 # =============================================================================
 
-@test "reusable-test-python: aggregate fails closed (structure)" {
-	_assert_fail_closed reusable-test-python.yml
-}
-
-@test "reusable-test-python: aggregate fails closed (scenarios)" {
-	_assert_scenarios reusable-test-python.yml
-}
-
 @test "reusable-test-python: jobs needing aggregate still run when it fails" {
 	_assert_dependents_run_on_failure reusable-test-python.yml
 }
@@ -455,23 +447,6 @@ _with_mutated() {
 
 @test "reusable-test-node-custom: jobs needing aggregate-tests still run when it fails" {
 	_assert_dependents_run_on_failure reusable-test-node-custom.yml
-}
-
-# Since #1080 the aggregate reads this call's results.v1 documents for
-# single- and multi-version calls alike (the public outputs are derived from
-# them), so neither step may be gated on the multi-version input.
-@test "python/rust: single-version calls download and aggregate their results too" {
-	local wf step expected
-	for wf in reusable-test-python.yml reusable-rust-test.yml; do
-		expected=""
-		[[ "$wf" != reusable-test-python.yml ]] || expected="needs.prepare.outputs.pipeline-skip != 'true'"
-		for step in "Wait for and download matrix results" "Aggregate matrix results"; do
-			[[ "$(_step_if "$wf" aggregate "$step")" == "$expected" ]] || {
-				echo "${wf}: '${step}' must run unconditionally (got if: $(_step_if "$wf" aggregate "$step"))" >&2
-				return 1
-			}
-		done
-	done
 }
 
 # =============================================================================

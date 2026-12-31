@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: MIT
+"""Every test workflow from its test job to its comment, by its own steps (#2123)."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+import report_scenes as scenes
+from assertpy import assert_that
+from workflow_run import Stand
+
+ALL = tuple(scenes.LANGUAGES)
+MATRICES = ("python",)
+#: What the report of the failed run names in each language.
+FAILED = {
+    "python": ("test_add_wrong", "Lines and branches", "pytest · uv"),
+}
+
+
+def headline(report: str) -> str:
+    """Return the line of the coloured box."""
+    found = re.search(r"^> \[!\w+\]\n> (.*)$", report, re.MULTILINE)
+    return found[1] if found else ""
+
+
+def box(report: str) -> str:
+    """Return the kind of the coloured box."""
+    found = re.search(r"^> \[!(\w+)\]$", report, re.MULTILINE)
+    return found[1] if found else ""
+
+
+def agrees(played: scenes.Play, *, green: bool) -> None:
+    """Check that the jobs, the outputs and the comment say the same."""
+    results = [done.result for done in (*played.tests, played.last)]
+    assert_that("failure" not in results).is_equal_to(green)
+    assert_that(played.last.outputs["passed"]).is_equal_to(str(green).lower())
+    comment = played.scene.comment or ""
+    assert_that(box(comment) in ("TIP", "NOTE")).described_as(comment).is_equal_to(
+        green
+    )
+
+
+@pytest.mark.parametrize("language", ALL)
+def test_a_failed_run(tmp_path: Path, language: str) -> None:
+    """Every job is red, and the comment and the page name what failed."""
+    coverage = language in scenes.WITH_COVERAGE
+    played = scenes.play(tmp_path, language, "failed", coverage=coverage)
+    agrees(played, green=False)
+    comment = played.scene.comment
+    assert_that(comment).contains("1 test failed", "/job/", *FAILED[language])
+    assert_that(played.tests[0].page).contains("1 test failed", *FAILED[language])
+    assert_that(played.tests[0].log).contains("::error title=tests::1 test failed")
+    assert_that(played.scene.posted["HISTORY_SUMMARY"]).contains("1 test failed")
+
+
+@pytest.mark.parametrize("language", ALL)
+def test_a_green_run(tmp_path: Path, language: str) -> None:
+    """Every job is green, and the outputs hold the counts."""
+    played = scenes.play(tmp_path, language, "passed")
+    agrees(played, green=True)
+    said = headline(played.scene.comment or "")
+    assert_that(said).contains("passed")
+    if language not in ("site", "custom"):  # they never had these outputs
+        counted = int(played.last.outputs["tests-passed"])
+        assert_that(counted).is_greater_than(0)
+        assert_that(played.last.outputs["tests-failed"]).is_equal_to("0")
+
+
+@pytest.mark.parametrize("language", ALL)
+@pytest.mark.parametrize("choice", ["pass", "fail"])
+def test_a_test_that_passed_on_a_retry(
+    tmp_path: Path, language: str, choice: str
+) -> None:
+    """The same input decides in every workflow, where the tool tells retries."""
+    if language in ("shell", "custom"):
+        pytest.skip("its files do not tell a retry")
+    played = scenes.play(tmp_path, language, "flaky", flaky_tests=choice)
+    agrees(played, green=choice == "pass")
+    assert_that(played.scene.comment).contains("passed on a retry")
+
+
+@pytest.mark.parametrize("language", ALL)
+def test_a_tool_that_left_no_file(tmp_path: Path, language: str) -> None:
+    """That is red also when the step says success, with the path that is missing."""
+    own = scenes.LANGUAGES[language]
+    code = {"exit-code": "0"} if own.tells_code else {}
+    silent = {own.step: Stand("success", code)}
+    played = scenes.play(tmp_path, language, "passed", stands=silent)
+    agrees(played, green=False)
+    path = next(iter(own.files.values()))
+    assert_that(played.scene.comment).contains("There is no test report", path)
+    assert_that(played.scene.comment).contains("does not exist")
+
+
+@pytest.mark.parametrize("language", scenes.WITH_COVERAGE)
+@pytest.mark.parametrize("case", ["passed", "failed", "no results"])
+def test_coverage_never_stands_alone(tmp_path: Path, language: str, case: str) -> None:
+    """A run of tests shows its tests, or says that they are missing.
+
+    A comment with coverage and not a word about 31,728 tests is what this guards
+    against. The figure for lines and the one for lines and branches have their names.
+    """
+    own = scenes.LANGUAGES[language]
+    stand = scenes.ran(own, "passed")
+    results = next(iter(own.files.values()))
+
+    def without_results(workspace: Path) -> None:
+        """Leave the coverage alone."""
+        if stand.does:
+            stand.does(workspace)
+        (workspace / results).unlink()
+
+    lost = {own.step: Stand(stand.outcome, stand.outputs, without_results)}
+    given = {"stands": lost} if case == "no results" else {}
+    sample = "passed" if case == "no results" else case
+    played = scenes.play(tmp_path, language, sample, coverage=True, **given)
+    agrees(played, green=case == "passed")
+    comment = played.scene.comment
+    if case == "no results":
+        assert_that(comment).contains("There is no test report", results)
+    else:
+        assert_that(comment).contains("### 📊 Results", "| ✅ Passed |", "%")
+    assert_that(comment).does_not_contain("Coverage report generated")
+    if language == "python" and case != "no results":
+        assert_that(comment).contains("75.00%", "Lines and branches", "70.00%")
+
+
+def test_a_python_file_that_is_skipped_as_a_whole(tmp_path: Path) -> None:
+    """It is one skipped test, as in the last line that pytest prints."""
+    played = scenes.play(tmp_path, "python", "skipped-file")
+    agrees(played, green=True)
+    outputs = played.last.outputs
+    assert_that(outputs["tests-passed"]).is_equal_to("2")
+    assert_that(outputs["tests-total"]).is_equal_to("3")
+    assert_that(played.scene.comment).contains("| **2** | 0 | 1 | 3 |")
+    record = next(iter(played.scene.store.values())) / "results.v2.json"
+    skipped = json.loads(record.read_text("utf-8"))["tests"]["skipped"]["tests"]
+    assert_that(skipped[0]["id"]).is_equal_to("tests/test_skipped_file.py")
+    assert_that(skipped[0]["reason"]).contains("could not import 'a_module_nobody_has'")
+
+
+@pytest.mark.parametrize("language", ALL)
+def test_a_set_up_that_failed(tmp_path: Path, language: str) -> None:
+    """The report names the step, and no old file is taken for a result."""
+    own = scenes.LANGUAGES[language]
+    broken = {own.setup: Stand("failure")}
+    played = scenes.play(tmp_path, language, "passed", stands=broken)
+    agrees(played, green=False)
+    assert_that(played.scene.comment).contains("did not finish", own.setup)
+
+
+@pytest.mark.parametrize("language", ALL)
+def test_a_record_that_cannot_be_written(tmp_path: Path, language: str) -> None:
+    """A mistake of ours is red, and says that there is no record."""
+    broken = {"Write test record": Stand("failure")}
+    played = scenes.play(tmp_path, language, "passed", stands=broken)
+    agrees(played, green=False)
+    assert_that(played.tests[0].log).contains("no usable record")
+
+
+@pytest.mark.parametrize("language", ALL)
+def test_a_record_that_did_not_arrive(tmp_path: Path, language: str) -> None:
+    """Whoever collects or posts says so and is red."""
+    lost = {"Upload test record": Stand("success")}
+    played = scenes.play(tmp_path, language, "passed", stands=lost)
+    done = played.collected or played.published
+    assert_that(done.result if done else "").is_equal_to("failure")
+    assert_that(played.scene.comment).contains("no test report")
+
+
+@pytest.mark.parametrize("language", MATRICES)
+def test_a_version_whose_record_never_came(tmp_path: Path, language: str) -> None:
+    """The matrix names it, so it has a row; the others give no figure for it."""
+    coverage = language in scenes.WITH_COVERAGE
+    played = scenes.play(tmp_path, language, "passed", "passed", coverage=coverage)
+    name = next(name for name in played.scene.store if name.endswith("-3.13"))
+    del played.scene.store[name]
+    done = played.scene.job(scenes.LANGUAGES[language].collect)
+    played.scene.publish()
+    for text in (played.scene.comment, done.page if done else ""):
+        assert_that(text).contains("3.13** | ⚠️ No report", "1 of 2")
+    assert_that(done.result if done else "").is_equal_to("failure")
+    outputs = done.outputs if done else {}
+    assert_that(outputs["passed"]).is_equal_to("false")
+    assert_that(outputs.get("coverage-percent", "")).is_empty()
+
+
+@pytest.mark.parametrize("language", MATRICES)
+def test_a_matrix_with_one_red_version(tmp_path: Path, language: str) -> None:
+    """Each version has its row in the comment and on the page of the collecting job."""
+    played = scenes.play(tmp_path, language, "passed", "failed")
+    agrees(played, green=False)
+    for report in (played.scene.comment, played.last.page):
+        assert_that(report).contains("Tests failed on 1 of 2 ")
+        assert_that(report).contains("3.12** | ✅", "3.13** | ❌")
+
+
+@pytest.mark.parametrize("language", scenes.WITH_COVERAGE)
+@pytest.mark.parametrize(("least", "green"), [(10, True), (99, False)])
+def test_a_coverage_threshold(
+    tmp_path: Path, language: str, least: int, green: bool
+) -> None:
+    """The gate, the outputs and the comment judge one figure."""
+    if language == "custom":
+        pytest.skip("this workflow has no threshold")
+    given = {"coverage": True, "coverage_threshold": float(least)}
+    played = scenes.play(tmp_path, language, "passed", **given)
+    agrees(played, green=green)
+    assert_that(played.scene.comment).contains(f"{least}%")
+    assert_that(float(played.last.outputs["coverage-percent"])).is_between(11, 98)
+
+
+METRICS = ("lines", "branches", "functions", "statements")
+MEASURED = {"python": METRICS[:2]}
+
+
+@pytest.mark.parametrize("language", MEASURED)
+@pytest.mark.parametrize("metric", METRICS)
+def test_every_threshold_input_reaches_the_gate(
+    tmp_path: Path, language: str, metric: str
+) -> None:
+    """One that is not met, and one for a metric the file lacks, are both red."""
+    given = {"coverage": True, f"coverage_threshold_{metric}": "99.5"}
+    played = scenes.play(tmp_path, language, "passed", **given)
+    agrees(played, green=False)
+    measured = metric in MEASURED[language]
+    words = "below the threshold of 99.5%" if measured else "was not measured"
+    assert_that(played.scene.comment).contains(words)
+
+
+@pytest.mark.parametrize("least", ["-1", "101", "many"])
+def test_a_threshold_that_is_no_percentage(tmp_path: Path, least: str) -> None:
+    """The job is red and names the input; nothing is judged by a guess."""
+    given = {"coverage": True, "coverage_threshold_lines": least}
+    played = scenes.play(tmp_path, "python", "passed", **given)
+    assert_that(played.last.result).is_equal_to("failure")
+    assert_that(played.tests[0].log).contains("COVERAGE_THRESHOLD_LINES must be")
+
+
+def test_coverage_that_is_not_there_meets_no_threshold(tmp_path: Path) -> None:
+    """Not even one of 0: nothing was measured."""
+    given = {"coverage": True, "coverage_threshold_lines": "0"}
+    bare = {"coverage-file": ""}
+    stand = scenes.ran(scenes.LANGUAGES["python"], "passed")
+    step = Stand(stand.outcome, {**stand.outputs, **bare}, stand.does)
+    played = scenes.play(
+        tmp_path, "python", "passed", stands={"Run pytest": step}, **given
+    )
+    agrees(played, green=False)
+    assert_that(played.scene.comment).contains("was not measured (threshold 0%)")
+
+
+def test_two_calls_with_one_prefix_keep_their_own_results(tmp_path: Path) -> None:
+    """The names hold the id of the call, so no call reads or replaces another's."""
+    first = scenes.play(tmp_path / "a", "python", "failed")
+    second = scenes.play(tmp_path / "b", "python", "passed")
+    second.scene.context["needs.prepare.outputs.call-id"] = "4711"
+    names = {*first.scene.store, *second.scene.store}
+    assert_that(names).is_length(1)  # both runs start with the same job number
+    second.scene.store = dict(first.scene.store)
+    done = second.scene.job("aggregate")
+    assert_that(done.result if done else "").is_equal_to("failure")
+    assert_that(done.page if done else "").contains("no test report")
