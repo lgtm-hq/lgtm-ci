@@ -19,6 +19,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.134.0] - 2026-12-31
+
+### Added
+
+- **test-shell**: run several coverage processes on one machine (#2161) (6448b00)
+
+### Changed
+
+- **security**: say what leaves your repository (#2179) (4b4772b)
+- **ci**: retire the Python skip proof from pull request runs (#2169) (a336a9b)
+
+### Fixed
+
+- **test-shell**: fail when no coverage process leaves a report (#2187) (dca0c2f)
+- **security**: never publish Scorecard results of a repository that is not public
+  (#2180) (af59aa5)
+- **release**: correct the PyPI recovery advice in failure issues (#2167) (12850cf)
+- **deps**: update dependency lintro to 0.195.4 (patch) (#2166) (c318ce6)
+- **deps**: update ghcr.io/lgtm-hq/py-lintro:latest docker digest to 4485e16 (#2162)
+  (a9f3d1b)
+- **deps**: update dependency lintro to 0.195.3 (patch) (#2165) (ff9a177)
+- **ci**: settle the points left from the reviews of 30 December (#2159) (41a067c)
+
 ## [0.133.0] - 2026-12-30
 
 ### Added
@@ -4421,7 +4444,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.133.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...HEAD
+[0.134.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.133.0...v0.134.0
 [0.133.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.132.0...v0.133.0
 [0.132.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.1...v0.132.0
 [0.131.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.131.0...v0.131.1
