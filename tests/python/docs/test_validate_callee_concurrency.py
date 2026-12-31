@@ -361,7 +361,7 @@ def test_documented_inventory_names_every_allowlisted_group(
 
 def test_proof_python_skip_runs_never_replace_each_other() -> None:
     """Without pull request runs (#2088) nothing supersedes a proof run (#1352)."""
-    proof = yaml.safe_load(
+    proof: dict[Any, Any] = yaml.safe_load(
         (WORKFLOWS / "proof-python-skip.yml").read_text(encoding="utf-8")
     )
     assert_that(proof[True]).does_not_contain_key("pull_request")
