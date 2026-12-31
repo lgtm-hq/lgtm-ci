@@ -16,7 +16,7 @@
 - `node-version` (string, optional, default `"22"`) — Node.js version to use
 - `node-versions` (string, optional, default `""`) — Comma-separated Node.js versions for a test matrix
 - `test-path` (string, optional, default `"."`) — Path to test files or directory
-- `coverage` (boolean, optional, default `false`) — Whether to collect coverage
+- `coverage` (boolean, optional, default `false`) — Whether to collect coverage. Vitest writes the report to coverage/ in working-directory, whatever its configuration says. Your own folder counts when coverage-summary-file or extra-args names it, when post-test-command is set, or when coverage/ exists already
 - `coverage-format` (string, optional, default `"json"`) — Coverage output format: json, lcov, html
 - `coverage-threshold` (number, optional, default `0`) — Minimum line coverage percentage to pass (0: no line threshold from this input)
 - `coverage-threshold-lines` (string, optional, default `""`) — Minimum line coverage percentage to pass, as a string. Empty: not configured, and coverage-threshold applies. "0": a threshold of 0%, shown as 0% and met by any measured value. When set, it is the line threshold whatever coverage-threshold says. With any coverage-threshold-&lt;metric&gt; input set, the gate reads every metric from coverage-summary-file, the report the PR comment reads, and the comment states each threshold and whether it was met (#1775). A metric the report does not measure never meets its threshold. Anything but a number from 0 to 100 fails the gate
