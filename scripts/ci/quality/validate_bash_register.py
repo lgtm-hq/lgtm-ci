@@ -45,7 +45,9 @@ from collections.abc import Collection, Sequence
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "lib")]
+for _path in (HERE.parent / "lib", HERE):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 # pylint: disable=wrong-import-position
 from bash_files import is_bash  # noqa: E402
