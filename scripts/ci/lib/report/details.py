@@ -9,7 +9,8 @@ from typing import Any
 from .declare import MAX_LISTED, bounded
 from .given import Given, Misuse
 from .model import Record
-from .tested import NAMED
+from .readers.messages import in_one_line
+from .tested import NAMED, Test
 
 WITHHELD = (
     "The names and messages of the tests were not kept, because upload-report is "
@@ -27,6 +28,8 @@ KEPT: dict[str, dict[str, int]] = {
     },
     "none": {},
 }
+#: The lists a comment shows as a table, with one line of each message.
+TABLES = ("flaky", "expected_failures", "unexpected_passes")
 
 
 def reduced(given: Given, whole: Record) -> Record:
@@ -45,6 +48,8 @@ def reduced(given: Given, whole: Record) -> Record:
         if (one := getattr(whole.tests, name)) is not None:
             most = KEPT[level].get(name, 0)
             tests = one.tests[:most]
+            if name in TABLES:
+                tests = tuple(map(_as_shown, tests))
             lists[name] = replace(one, tests=tests, omitted=one.number - len(tests))
     tests, gone = whole.tests, any(one.number for one in lists.values())
     if gone and level == "none":
@@ -52,3 +57,12 @@ def reduced(given: Given, whole: Record) -> Record:
         lists["reason"] = bounded(why)[0]
     sent = tuple(one for one in whole.artifacts if one.url)
     return replace(whole, tests=replace(tests, **lists), artifacts=sent)
+
+
+def _as_shown(test: Test) -> Test:
+    """Return a test with the one line of its message that a table shows."""
+    line = in_one_line(test.message or "")
+    if line == (test.message or ""):
+        return test
+    cut = dict.fromkeys((*test.cut, "message"))
+    return replace(test, message=line or None, cut=tuple(cut))

@@ -53,9 +53,7 @@ def test_the_gate_never_passes_what_the_record_does_not() -> None:
     for name, record in every_record():
         result = results.decide([table.Fact(record=record)])
         broken = str(record.tests.state) in ("partial", "missing", "unreadable")
-        broken |= str(record.coverage.state) == "unreadable"
-        alone = str(record.tests.state) == "not-a-test-job"
-        broken |= alone and str(record.coverage.state) == "missing"
+        broken |= str(record.coverage.state) in ("unreadable", "missing")
         good = {"failed"} if result.box == "failed" else {"passed", "no-tests"}
         want = {"error"} if broken or result.state in STOPS else good
         if gate.status(record) not in want:

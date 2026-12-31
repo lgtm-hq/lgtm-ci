@@ -168,8 +168,7 @@ GAPS = (
     ),
     Row(
         "coverage-missing",
-        "a finished run of tests was asked for coverage and has none; only a threshold "
-        "blocks it then",
+        "a finished run of tests was asked for coverage and has none",
         Box.ATTENTION,
         "{tests}there is no coverage report",
         "there is no coverage report",
@@ -177,6 +176,7 @@ GAPS = (
         lambda c: c.coverage is CoverageState.MISSING
         and c.tests is not TestsState.NOT_A_TEST_JOB
         and not c.unfinished,
+        Status.ERROR,
     ),
     Row(
         "no-tests",

@@ -417,6 +417,20 @@ def test_no_text_of_a_test_leaves_a_matrix_without_reports(
     assert_that(played.last.result).is_equal_to("failure")
 
 
+def test_a_retried_test_leaves_only_what_the_comment_shows(tmp_path: Path) -> None:
+    """The comment has one line of its error, so the record has no value of it."""
+    played = scenes.play(tmp_path, "playwright", "flaky", upload_report=False)
+    line = "Error: expect(received).toBeGreaterThan(expected)"
+    (record,) = _records(played.scene, "playwright-results-*")
+    (test,) = record["tests"]["flaky"]["tests"]
+    assert_that(test["message"]).is_equal_to(line)
+    assert_that(test["cut"]).is_equal_to(["message"])
+    assert_that(played.scene.comment).contains(line)
+    for word in ("Expected:", "Received:"):
+        assert_that(played.scene.comment).does_not_contain(word)
+        assert_that(json.dumps(record)).does_not_contain(word)
+
+
 def test_a_comment_keeps_its_names_without_an_uploaded_report(tmp_path: Path) -> None:
     """What the comment shows is public already; the list of skipped tests is not."""
     played = scenes.play(tmp_path, "playwright", "failed", upload_report=False)

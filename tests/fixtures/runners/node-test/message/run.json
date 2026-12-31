@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0",
+  "command": "node --test $REPORTS tests/message.test.js",
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "f9ab2ba49b02b8f3d9450038aa7d388227e58fc9a406d68dddc653ad5b5661b3",
+    "results.tap": "9ee4bcb9011855a4c7da261832d78f93922ba6ec0a3a465f490b1581b59889b0",
+    "terminal.txt": "d721c2a36877e405dd6df8d9088774ee366570d2ba55fc4866b05bf55f05673f"
+  }
+}

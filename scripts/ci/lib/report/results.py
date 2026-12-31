@@ -296,11 +296,21 @@ def _among(row: Row, own: list[_View], total: int) -> str:
     return row.among.box
 
 
+GAPS = (
+    "unreadable",
+    "no-report",
+    "incomplete",
+    "coverage-unreadable",
+    "no-coverage",
+    "coverage-missing",
+)
+
+
 def _github(row: Row, own: list[_View]) -> str:
     """Say how GitHub shows the jobs of a sentence that it seems to contradict."""
     text = ""
     failure = row.box is Box.FAILED or row.state == "not-finished"
-    gap = row.state in ("unreadable", "no-report", "incomplete", "coverage-unreadable")
+    gap = row.state in GAPS
     for job, link, holds in (
         (Job.SUCCESS, "although", failure),
         (Job.FAILURE, "and", gap),

@@ -134,9 +134,9 @@ def joined(records: Sequence[Record], kind: str = "failed") -> tuple[Joined, ...
 
     Two entries are one only when id, message and reason are equal. In the message
     numbers of threads and processes, addresses and temporary paths do not count; the
-    text of the first job is shown as it is. An id or a reason that was cut cannot be
-    compared, so such an entry stays on its own. Of a message that was cut the first
-    2,000 characters are compared: they are all that either entry shows.
+    text of the first job is shown, marked as cut when that of any job was. An id or a
+    reason that was cut cannot be compared, so such an entry stays on its own. Of a cut
+    message the first 2,000 characters are compared: they are all that is shown.
 
     Args:
         records: Records of a matrix, from ``collect``.
@@ -158,7 +158,8 @@ def joined(records: Sequence[Record], kind: str = "failed") -> tuple[Joined, ...
             key = (*same, seen[same], alone)
             legs = found[key].legs if key in found else ()
             first = found[key].test if key in found else test
-            found[key] = Joined(test=first, legs=(*legs, leg))
+            cut = tuple(dict.fromkeys((*first.cut, *test.cut)))
+            found[key] = Joined(test=replace(first, cut=cut), legs=(*legs, leg))
     return tuple(found.values())
 
 

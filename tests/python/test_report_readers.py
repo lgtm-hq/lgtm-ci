@@ -86,7 +86,7 @@ def test_named_tests_are_the_truth(path: Path) -> None:
     for item, line in zip(wanted, lines, strict=True):
         title = item["id"].replace("::", " ").split()[-1].rpartition(".")[2]
         found = [test for test in listed if test.id.rstrip().endswith(title)]
-        if name.startswith("pytest/import-error"):
+        if name.startswith("pytest/import-"):
             found = listed
         assert_that(found).described_as(item["id"]).is_length(1)
         assert_that(found[0].line).described_as(item["id"]).is_equal_to(line)

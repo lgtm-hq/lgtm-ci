@@ -1,0 +1,126 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0
+rootdir: /work
+plugins: cov-7.1.0, json-report-1.5.0, metadata-3.1.1, rerunfailures-16.7
+collected 5 items
+
+tests/test_messages.py FFFEF                                             [100%]
+
+==================================== ERRORS ====================================
+________________________ ERROR at setup of test_set_up _________________________
+
+    @pytest.fixture
+    def broken() -> None:
+        """Fail before the test, with a long message."""
+>       raise ValueError("no stock, " * 60 + "says the store")
+E       ValueError: no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, says the store
+
+tests/test_messages.py:24: ValueError
+=================================== FAILURES ===================================
+_______________________________ test_time_of_day _______________________________
+
+    def test_time_of_day() -> None:
+        """A line of the message begins with "at"."""
+>       raise ValueError("the shop is closed\nat 09:00\nexpected: open\nactual: closed")
+E       ValueError: the shop is closed
+E       at 09:00
+E       expected: open
+E       actual: closed
+
+tests/test_messages.py:8: ValueError
+_______________________________ test_many_lines ________________________________
+
+    def test_many_lines() -> None:
+        """pytest keeps the first 500 characters in the JUnit attribute."""
+>       raise ValueError("\n".join(f"line {n} of the order is wrong" for n in range(1, 25)))
+E       ValueError: line 1 of the order is wrong
+E       line 2 of the order is wrong
+E       line 3 of the order is wrong
+E       line 4 of the order is wrong
+E       line 5 of the order is wrong
+E       line 6 of the order is wrong
+E       line 7 of the order is wrong
+E       line 8 of the order is wrong
+E       line 9 of the order is wrong
+E       line 10 of the order is wrong
+E       line 11 of the order is wrong
+E       line 12 of the order is wrong
+E       line 13 of the order is wrong
+E       line 14 of the order is wrong
+E       line 15 of the order is wrong
+E       line 16 of the order is wrong
+E       line 17 of the order is wrong
+E       line 18 of the order is wrong
+E       line 19 of the order is wrong
+E       line 20 of the order is wrong
+E       line 21 of the order is wrong
+E       line 22 of the order is wrong
+E       line 23 of the order is wrong
+E       line 24 of the order is wrong
+
+tests/test_messages.py:13: ValueError
+________________________________ test_long_line ________________________________
+
+    def test_long_line() -> None:
+        """It cuts a line that is longer than that."""
+>       raise ValueError("a wrong piece, " * 40 + "at the very end")
+E       ValueError: a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, at the very end
+
+tests/test_messages.py:18: ValueError
+_______________________________ test_two_errors ________________________________
+
+    def test_two_errors() -> None:
+        """The second error comes from the first."""
+        try:
+>           raise KeyError("the first error")
+E           KeyError: 'the first error'
+
+tests/test_messages.py:35: KeyError
+
+The above exception was the direct cause of the following exception:
+
+    def test_two_errors() -> None:
+        """The second error comes from the first."""
+        try:
+            raise KeyError("the first error")
+        except KeyError as error:
+>           raise ValueError("the second error, " * 40 + "the end") from error
+E           ValueError: the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the end
+
+tests/test_messages.py:37: ValueError
+--------------- generated xml file: /work/out/messages/junit.xml ---------------
+--------------------------------- JSON report ----------------------------------
+report saved to: /work/out/messages/pytest-report.json
+=========================== short test summary info ============================
+FAILED tests/test_messages.py::test_time_of_day - ValueError: the shop is closed
+at 09:00
+expected: open
+actual: closed
+FAILED tests/test_messages.py::test_many_lines - ValueError: line 1 of the order is wrong
+line 2 of the order is wrong
+line 3 of the order is wrong
+line 4 of the order is wrong
+line 5 of the order is wrong
+line 6 of the order is wrong
+line 7 of the order is wrong
+line 8 of the order is wrong
+line 9 of the order is wrong
+line 10 of the order is wrong
+line 11 of the order is wrong
+line 12 of the order is wrong
+line 13 of the order is wrong
+line 14 of the order is wrong
+line 15 of the order is wrong
+line 16 of the order is wrong
+line 17 of the order is wrong
+line 18 of the order is wrong
+line 19 of the order is wrong
+line 20 of the order is wrong
+line 21 of the order is wrong
+line 22 of the order is wrong
+line 23 of the order is wrong
+line 24 of the order is wrong
+FAILED tests/test_messages.py::test_long_line - ValueError: a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, a wrong piece, at the very end
+FAILED tests/test_messages.py::test_two_errors - ValueError: the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the second error, the end
+ERROR tests/test_messages.py::test_set_up - ValueError: no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, no stock, says the store
+========================== 4 failed, 1 error in 0.04s ==========================

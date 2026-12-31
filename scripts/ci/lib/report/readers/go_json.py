@@ -25,6 +25,7 @@ from ..declare import Clock, instant
 from ..model import Timing
 from ..tested import Test
 from .gather import About, Case, Found, Outcome, entry, settle
+from .messages import without_stack
 from .places import go_broken, go_log, go_said, where
 from .values import MAX_JSON_BYTES, Unreadable, load, may, need, number, timing, utc
 
@@ -157,7 +158,7 @@ def _order(time: str) -> tuple[str, str]:
 def _broken(found: Found, name: str, output: list[str], root: str | None) -> None:
     """Add a package or a build that failed outside a test."""
     place, message = go_broken("".join(output))
-    found.outside(id=name, message=message, **where(place, root))
+    found.outside(id=name, message=without_stack(message), **where(place, root))
 
 
 def _event(runs: list[_Package], event: dict[str, Any], action: str) -> bool:
@@ -230,7 +231,8 @@ def _case(
         errors = "".join(attempt.errors)
         marked = go_log(errors)
         said = (marked[0][0], errors) if marked else go_said(text)
-        place, texts["message"] = said or (None, "")
+        place, text = said or (None, "")
+        texts["message"] = without_stack(text)
     elif end is Outcome.SKIPPED:
         logged = go_log(text)
         place, texts["reason"] = logged[-1] if logged else (None, "")

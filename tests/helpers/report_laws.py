@@ -154,7 +154,14 @@ def facts_of_the_rest(record: Any, stopped: bool) -> dict[str, tuple[bool, str]]
 
 def explains(found: dict[str, str]) -> bool:
     """Tell whether facts of a job say why GitHub shows it as failed."""
-    gaps = {"unreadable", "unfinished", "no report", "partial", "no figures"}
+    gaps = {
+        "unreadable",
+        "unfinished",
+        "no report",
+        "partial",
+        "no figures",
+        "no coverage",
+    }
     return RED in found.values() or bool(gaps & set(found))
 
 
@@ -475,7 +482,7 @@ def wrong_github(
         said[word] = {"that job": 1, "them": count}.get(who) or int(who.split()[0])
     # One job that needs the word is enough to say it. The number is that of all
     # jobs of the sentence GitHub shows so.
-    gap = name in ("unreadable", "no report", "partial", "no figures")
+    gap = name in ("unreadable", "no report", "partial", "no figures", "no coverage")
     red = name == "unfinished" or any(facts(one).get(name) == RED for one in own)
     needed = {word for word in map(contradicted, own) if word}
     needed &= {"passed"} if red else {"failed"} if gap else set()

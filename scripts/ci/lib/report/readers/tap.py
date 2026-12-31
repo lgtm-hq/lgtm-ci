@@ -25,6 +25,7 @@ from ..declare import Clock
 from ..measured import Tool
 from ..tested import Plan
 from .gather import Found, Outcome
+from .messages import as_given, without_stack
 from .places import is_file, outside, spot, where
 from .tap_stream import Point, Stream
 from .values import Unreadable, agree, number, plain, timing, xml
@@ -260,7 +261,7 @@ def _failure(point: Point, root: str | None) -> dict[str, Any]:
     if place is None and location:
         place = (file, int(location.group(2)))
     message = point.said("error") or point.said("message")
-    return where(place, root) | {"message": message or f"{notes}\n"}
+    return where(place, root) | {"message": as_given(message) or without_stack(notes)}
 
 
 def _timed(text: str, *, words: bool) -> tuple[str, int | None]:

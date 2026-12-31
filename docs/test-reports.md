@@ -328,7 +328,7 @@ ModuleNotFoundError: No module named 'httpx'
 
 ---
 
-**`coverage-missing`**: a finished run of tests was asked for coverage and has none; only a threshold blocks it then
+**`coverage-missing`**: a finished run of tests was asked for coverage and has none
 
 ## 🧪 The coverage is missing
 

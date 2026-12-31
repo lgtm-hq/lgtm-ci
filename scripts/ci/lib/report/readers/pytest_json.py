@@ -25,7 +25,7 @@ from ..declare import Clock
 from ..tested import Tests
 from . import junit
 from .gather import About, Found, Outcome, tool
-from .messages import pytest_said
+from .messages import as_given, pytest_said
 from .values import (
     Unreadable,
     agree,
@@ -273,11 +273,12 @@ def _collector(found: Found, item: dict[str, Any], places: _Places) -> None:
         found.add(Outcome.SKIPPED, id=nodeid, file=places.path(file), reason=text)
         return
     whole = may(item, "longrepr", str) or ""
-    line = re.search(rf"^{re.escape(file)}:(\d{{1,9}}): ", whole, re.MULTILINE)
+    # The innermost call and the error of a chain that ended the import come last.
+    lines = re.findall(rf"^{re.escape(file)}:(\d{{1,9}}): ", whole, re.MULTILINE)
     found.outside(
         id=nodeid,
         file=places.path(file) if file else "",
-        line=int(line.group(1)) if line and file else None,
+        line=int(lines[-1]) if lines and file else None,
         message=text,
     )
 
@@ -291,7 +292,7 @@ def _message(stage: dict[str, Any]) -> str:
     crash = may(stage, "crash", dict) or {}
     message: str | None = may(crash, "message", str)
     if message is not None:
-        return message
+        return as_given(message)
     text = may(stage, "longrepr", str) or ""
     if text.startswith("(") and len(text) <= MAX_LITERAL:
         try:
@@ -300,7 +301,7 @@ def _message(stage: dict[str, Any]) -> str:
             parts = ()
         if isinstance(parts, tuple) and len(parts) == 3:
             return str(parts[2])
-    return pytest_said(text) or text
+    return pytest_said(text) or as_given(text)
 
 
 def _environment(about: About, data: dict[str, Any]) -> None:

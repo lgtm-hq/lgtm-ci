@@ -9,6 +9,8 @@
     "failed": ".venv/bin/python -m pytest tests/test_mixed.py $REPORTS $COVERAGE --cov-branch",
     "flaky": ".venv/bin/python -m pytest tests/test_flaky.py $REPORTS --reruns 1 -rR",
     "import-error": ".venv/bin/python -m pytest tests/test_import_error.py tests/test_passed.py $REPORTS",
+    "messages": ".venv/bin/python -m pytest tests/test_messages.py $REPORTS",
+    "import-chain": ".venv/bin/python -m pytest tests/test_import_chain.py tests/test_passed.py $REPORTS",
     "skipped-file": ".venv/bin/python -m pytest tests/test_skipped_file.py tests/test_passed.py $REPORTS -rs",
     "no-tests": ".venv/bin/python -m pytest tests/empty $REPORTS",
     "stopped": ".venv/bin/python -m pytest tests/test_stopped.py $REPORTS"

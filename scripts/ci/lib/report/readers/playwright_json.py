@@ -22,6 +22,7 @@ from typing import Any
 
 from ..declare import SHORT, Clock
 from .gather import About, Found, Outcome, tool
+from .messages import without_stack
 from .places import spot
 from .values import (
     Unreadable,
@@ -191,7 +192,7 @@ def _line(
 def _message(result: dict[str, Any]) -> str:
     """Return the first error of an attempt."""
     errors = objects(result, "errors") or [may(result, "error", dict) or {}]
-    return _said(errors[0])
+    return without_stack(_said(errors[0]))
 
 
 def _said(error: dict[str, Any]) -> str:
@@ -222,5 +223,5 @@ def _errors(found: Found, errors: list[dict[str, Any]], places: _Places) -> None
             id=places.shown(file) if file else first,
             file=places.path(file) if file else None,
             line=may(location, "line", int),
-            message=text,
+            message=without_stack(text),
         )

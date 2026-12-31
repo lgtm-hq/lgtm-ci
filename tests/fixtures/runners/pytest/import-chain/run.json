@@ -1,0 +1,10 @@
+{
+  "versions": "Python 3.13.18\npytest 9.2.0\nCoverage.py, version 7.18.1 with C extension",
+  "command": ".venv/bin/python -m pytest tests/test_import_chain.py tests/test_passed.py $REPORTS",
+  "exit_code": 2,
+  "files": {
+    "junit.xml": "f465712880b06767de086139e8fe4534fe34bb1923f4c2facf6a89d248029791",
+    "pytest-report.json": "bfdd130fb12b5269145230d3b7414920e55653c88256cb46b7c630349b3f6a0c",
+    "terminal.txt": "de17c7ae43cbf9b9cd4e209c83e98067acb386dae2d4925109a3877db83ab34c"
+  }
+}

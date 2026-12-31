@@ -192,7 +192,7 @@ class Case:
     @property
     def unexplained(self) -> bool:
         """Tell whether nothing in the record says why GitHub shows a failure."""
-        lost = self.coverage is CoverageState.UNREADABLE
+        lost = self.coverage in (CoverageState.UNREADABLE, CoverageState.MISSING)
         gap = self.dark or lost or self.tests is TestsState.PARTIAL
         return not (gap or self.bad or self.blocked or self.below or self.outside)
 
