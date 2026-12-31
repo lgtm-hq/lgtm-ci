@@ -1,7 +1,7 @@
 {
   "run-pytest": {
     "outputs": {
-      "coverage-file": "coverage.json",
+      "coverage-file": null,
       "coverage-percent": null,
       "exit-code": "1",
       "tests-failed": null,
@@ -14,7 +14,7 @@
     "scenarios": {
       "{\"coverage\": \"false\", \"platform\": \"\"}": {
         "outputs": {
-          "coverage-file": "coverage.json",
+          "coverage-file": null,
           "coverage-percent": null,
           "exit-code": "1",
           "tests-failed": null,
@@ -113,6 +113,7 @@
               "COMMENT_TITLE": "pytest",
               "COVERAGE": "${{ inputs.coverage == 'true' }}",
               "COVERAGE_FILES": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
+              "COVERAGE_FROM": "${{ inputs.working-directory }}",
               "EXIT_CODE": "${{ steps.run.outputs.exit-code }}",
               "FLAKY_TESTS": "${{ inputs.flaky-tests }}",
               "INSTALLER": "${{ inputs.package-manager || 'uv' }}",
@@ -147,7 +148,7 @@
       },
       "{\"coverage\": \"false\", \"platform\": \"Linux-X64-ubuntu24\"}": {
         "outputs": {
-          "coverage-file": "coverage.json",
+          "coverage-file": null,
           "coverage-percent": null,
           "exit-code": "1",
           "tests-failed": null,
@@ -265,6 +266,7 @@
               "COMMENT_TITLE": "pytest",
               "COVERAGE": "${{ inputs.coverage == 'true' }}",
               "COVERAGE_FILES": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
+              "COVERAGE_FROM": "${{ inputs.working-directory }}",
               "EXIT_CODE": "${{ steps.run.outputs.exit-code }}",
               "FLAKY_TESTS": "${{ inputs.flaky-tests }}",
               "INSTALLER": "${{ inputs.package-manager || 'uv' }}",
@@ -299,7 +301,7 @@
       },
       "{\"coverage\": \"true\", \"platform\": \"\"}": {
         "outputs": {
-          "coverage-file": "coverage.json",
+          "coverage-file": null,
           "coverage-percent": null,
           "exit-code": "1",
           "tests-failed": null,
@@ -398,6 +400,7 @@
               "COMMENT_TITLE": "pytest",
               "COVERAGE": "${{ inputs.coverage == 'true' }}",
               "COVERAGE_FILES": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
+              "COVERAGE_FROM": "${{ inputs.working-directory }}",
               "EXIT_CODE": "${{ steps.run.outputs.exit-code }}",
               "FLAKY_TESTS": "${{ inputs.flaky-tests }}",
               "INSTALLER": "${{ inputs.package-manager || 'uv' }}",
@@ -432,7 +435,7 @@
       },
       "{\"coverage\": \"true\", \"platform\": \"Linux-X64-ubuntu24\"}": {
         "outputs": {
-          "coverage-file": "coverage.json",
+          "coverage-file": null,
           "coverage-percent": null,
           "exit-code": "1",
           "tests-failed": null,
@@ -550,6 +553,7 @@
               "COMMENT_TITLE": "pytest",
               "COVERAGE": "${{ inputs.coverage == 'true' }}",
               "COVERAGE_FILES": "${{ steps.run.outputs.coverage-file != '' && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}",
+              "COVERAGE_FROM": "${{ inputs.working-directory }}",
               "EXIT_CODE": "${{ steps.run.outputs.exit-code }}",
               "FLAKY_TESTS": "${{ inputs.flaky-tests }}",
               "INSTALLER": "${{ inputs.package-manager || 'uv' }}",

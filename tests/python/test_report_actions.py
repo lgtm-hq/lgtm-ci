@@ -742,6 +742,7 @@ def test_the_badge_of_a_report_that_measured_nothing(scene: Scene) -> None:
     assert_that(done.outputs["badge-color"]).is_equal_to("lightgrey")
     badge = (done.workspace / done.outputs["badge-file"]).read_text("utf-8")
     assert_that(badge).contains("coverage: unknown")
+    assert_that(done.page).contains("Coverage: **unknown**").does_not_contain("0%")
 
 
 #: What the reader finds in the files of ``tests/fixtures``: the main figure, then

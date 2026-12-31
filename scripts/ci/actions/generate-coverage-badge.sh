@@ -93,14 +93,14 @@ generate)
 	;;
 
 summary)
-	: "${COVERAGE_PERCENT:=0}"
+	: "${COVERAGE_PERCENT:=}"
 	: "${BADGE_FILE:=}"
 	: "${BADGE_URL:=}"
 
 	add_github_summary "## Coverage Badge"
 	add_github_summary ""
 
-	# A percentage that is not a number is unknown, never "invalid%" (#1692).
+	# A percentage that is missing or no number is unknown, never 0% or "invalid%" (#1692).
 	COVERAGE_TEXT="${COVERAGE_PERCENT}%"
 	_badge_is_percent "$COVERAGE_PERCENT" || COVERAGE_TEXT="unknown"
 
