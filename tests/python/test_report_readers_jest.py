@@ -219,19 +219,21 @@ def test_the_older_ways_of_vitest_to_count(
     version: int, statuses: tuple[str, ...], given: dict[str, int], read: bool
 ) -> None:
     """As Vitest 1.6.1 and 2.1.9 write them; what contradicts itself is refused."""
-    none: list[str] = []
-    groups = {1: [["", "g"], [""]], 2: [["g"], none], 3: [[""], [""]]}[version]
+    groups: dict[int, list[list[str]]]
+    groups = {1: [["", "g"], [""]], 2: [["g"], []], 3: [[""], [""]]}
     tests = [
         {"ancestorTitles": titles, "title": "t", "status": status}
-        for titles, status in zip(groups, statuses, strict=True)
+        for titles, status in zip(groups[version], statuses, strict=True)
     ]
     data = {"numTotalTests": 2, "numPassedTests": 2, "numFailedTests": 0}
     data |= {"numPendingTests": 0, "numTodoTests": 0, "numTotalTestSuites": 2}
     data |= {"numFailedTestSuites": 0, "numPassedTestSuites": 2} | given
-    data |= {"snapshot": {}} if version == 3 else {}
+    later = {"snapshot": {"added": 0}} if version == 3 else {}
     status = "failed" if "failed" in statuses else "passed"
     file = {"name": "/work/a.test.ts", "status": status, "assertionResults": tests}
-    found = samples.text("jest-json", data | {"testResults": [file]}, "/work").tests
+    found = samples.text(
+        "jest-json", data | later | {"testResults": [file]}, "/work"
+    ).tests
     counts = found.counts and (found.counts.passed, found.counts.failed)
     right = (statuses.count("passed"), statuses.count("failed"))
     assert_that(counts).is_equal_to(right if read else None)
