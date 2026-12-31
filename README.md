@@ -51,6 +51,10 @@ Open a pull request and check the **Quality** run in the Actions tab.
 The [setup guide](docs/onboarding.md) covers language-specific tests, release
 credentials and network access.
 
+Setting this up in a private repository? Read
+[what leaves your repository](docs/what-leaves-your-repository.md) first: it lists every
+workflow that can publish something or send data to an outside service.
+
 ## Stable components
 
 Call a `reusable-*` workflow from a job, or add a `run-*` action to a job's steps.

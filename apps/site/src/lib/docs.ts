@@ -36,7 +36,12 @@ export interface DocInfo {
 }
 
 /** Top-level documents that make up Get started, in reading order. */
-const START = ["README.md", "getting-started.md", "onboarding.md"];
+const START = [
+  "README.md",
+  "getting-started.md",
+  "onboarding.md",
+  "what-leaves-your-repository.md",
+];
 
 /** Top-level task guides, in nav order. docs/guides/** joins them automatically. */
 const GUIDES = [
