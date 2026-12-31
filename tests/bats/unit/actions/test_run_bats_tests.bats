@@ -159,6 +159,19 @@ run_coverage() {
 }
 
 @test "run-coverage: PARALLEL starts that many kcov processes, never bats --jobs (#1431)" {
+	# kcov leaves a report in the folder it gets last; without any the run fails.
+	cat >"${BATS_TEST_TMPDIR}/bin/kcov" <<'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 && "$1" != "bats" ]]; do
+	out="$1"
+	shift
+done
+mkdir -p "$out"
+printf '%s' '<coverage line-rate="1" branch-rate="1" lines-covered="1" lines-valid="1">' \
+	'<sources><source>/src/</source></sources><class filename="lib.sh">' \
+	'<lines><line number="1" hits="1"/></lines></class></coverage>' >"$out/cov.xml"
+exec "$@"
+EOF
 	run run_coverage \
 		STEP=run-coverage \
 		TEST_PATH=tests \
