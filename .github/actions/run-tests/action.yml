@@ -81,8 +81,8 @@ outputs:
     description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
     value: ${{ steps.test-record.outputs.tests-xpassed }}
   coverage-file:
-    description: "Path to coverage file"
-    value: ${{ steps.run.outputs.coverage-file }}
+    description: "Coverage report of this run in the chosen format, from working-directory; empty without one"
+    value: ${{ steps.test-record.outputs.coverage-file }}
   passed:
     description: "Whether the run is green, by the rule of every report of this library"
     value: ${{ steps.test-record.outputs.passed }}
@@ -158,8 +158,12 @@ runs:
         COVERAGE: ${{ inputs.coverage == 'true' }}
         # Vitest's configuration chooses the folder, and every run with coverage asks for
         # the summary; the HTML report has no figures to read.
-        COVERAGE_BELOW: ${{ steps.run.outputs.runner == 'vitest' && inputs.working-directory || '' }}
-        COVERAGE_NAME: ${{ inputs.coverage-format == 'lcov' && 'lcov.info' || 'coverage-summary.json' }}
+        COVERAGE_FROM: ${{ inputs.working-directory }}
+        COVERAGE_NAME: >-
+          ${{ steps.run.outputs.runner == 'vitest'
+          && (inputs.coverage-format == 'lcov' && 'lcov.info' || 'coverage-summary.json') || '' }}
+        COVERAGE_PAGE: >-
+          ${{ steps.run.outputs.runner == 'vitest' && inputs.coverage-format == 'html' && 'index.html' || '' }}
         COVERAGE_FILES: >-
           ${{ steps.run.outputs.coverage-file != ''
           && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}

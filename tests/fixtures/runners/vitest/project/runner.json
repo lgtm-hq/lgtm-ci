@@ -7,6 +7,7 @@
     "passed": "npx vitest run tests/passed.test.js $REPORTS $COVERAGE",
     "failed": "npx vitest run tests/mixed.test.js $REPORTS $COVERAGE",
     "flaky": "npx vitest run tests/flaky.test.js $REPORTS",
-    "no-tests": "npx vitest run tests/none $REPORTS"
+    "no-tests": "npx vitest run tests/none $REPORTS",
+    "soft": "npx vitest run tests/soft.test.js $REPORTS"
   }
 }

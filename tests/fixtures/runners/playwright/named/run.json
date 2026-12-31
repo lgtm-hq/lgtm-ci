@@ -1,0 +1,10 @@
+{
+  "versions": "v26.14.0\nVersion 1.66.1",
+  "command": "npx playwright test --config named.config.js",
+  "exit_code": 1,
+  "files": {
+    "junit.xml": "ffbe98606a69920dde4c62a6215dde0ff40613fe35274bee977662761f577f73",
+    "playwright-report.json": "d4caabef72fce308dc471e8b5ad9256762f6bc855eb4a5c756985da983842170",
+    "terminal.txt": "e049f46911b6018a92ae229b15aa3e7c7f0ecd396341935254764a3a594faa4b"
+  }
+}

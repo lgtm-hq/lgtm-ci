@@ -195,7 +195,7 @@ uv run python scripts/ci/lib/report/generate.py --check
   A JUnit file can have a short form in `message` and the full text in the element. The text is
   taken when it begins with all words of the short form and has more lines, above the stack or below
   it; the two are never put together. A message that pytest shortened for JUnit is taken from the
-  element. For Go
+  element. A test with several failures has them all, in order, and one that is repeated once. For Go
   it is everything the test logged. A table with one line for each test shows the first line that
   does not end in a colon.
 - `cut` names each text that is not complete, for whatever reason.
@@ -206,6 +206,8 @@ uv run python scripts/ci/lib/report/generate.py --check
 - **A message is never claimed for a job it is not from.** Something was taken out of the messages
   before they were compared, so only one thing is certain: the test failed in all these jobs. Where
   a message is shown for several jobs, the report names its job, such as "Message from Python 3.11".
+  The same holds for the place and the number of attempts: one that differs is shown by job, such
+  as "2 on east, 3 on west".
 - `reason` is why a test was skipped or was expected to fail, as a whole.
 - `Coverage.judged` gives the verdicts on the thresholds. No other code judges.
 

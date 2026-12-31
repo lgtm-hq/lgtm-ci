@@ -84,8 +84,8 @@ outputs:
     description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
     value: ${{ steps.test-record.outputs.tests-xpassed }}
   coverage-file:
-    description: "Path to coverage file"
-    value: ${{ steps.run.outputs.coverage-file }}
+    description: "Coverage report of this run in the chosen format, from working-directory; empty without one"
+    value: ${{ steps.test-record.outputs.coverage-file }}
   coverage-percent:
     description: "Coverage percentage"
     value: ${{ steps.test-record.outputs.coverage-percent }}
@@ -181,8 +181,9 @@ runs:
         COVERAGE: ${{ inputs.coverage == 'true' }}
         # The project's configuration chooses the folder. The HTML report is for people;
         # the figures are in the summary that every run with coverage asks for.
-        COVERAGE_BELOW: ${{ inputs.working-directory }}
+        COVERAGE_FROM: ${{ inputs.working-directory }}
         COVERAGE_NAME: ${{ inputs.coverage-format == 'lcov' && 'lcov.info' || 'coverage-summary.json' }}
+        COVERAGE_PAGE: ${{ inputs.coverage-format == 'html' && 'index.html' || '' }}
       run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
 
     - name: Check test result

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="2" failures="2" errors="0" time="0.007155106">
+    <testsuite name="tests/soft.test.js" timestamp="2026-12-31T17:07:37.358Z" hostname="host" tests="2" failures="2" errors="0" skipped="0" time="0.007155106">
+        <testcase classname="tests/soft.test.js" name="says all that is wrong" time="0.005621479">
+            <failure message="expected 403 to be 200 // Object.is equality" type="AssertionError">
+AssertionError: expected 403 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 403
+
+ ❯ tests/soft.test.js:6:20
+            </failure>
+            <failure message="expected &apos;denied&apos; to be &apos;granted&apos; // Object.is equality" type="AssertionError">
+AssertionError: expected &apos;denied&apos; to be &apos;granted&apos; // Object.is equality
+
+Expected: &quot;granted&quot;
+Received: &quot;denied&quot;
+
+ ❯ tests/soft.test.js:7:25
+            </failure>
+        </testcase>
+        <testcase classname="tests/soft.test.js" name="fails in another way each time" time="0.000765459">
+            <failure message="expected 1 to be +0 // Object.is equality" type="AssertionError">
+AssertionError: expected 1 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 1
+
+ ❯ tests/soft.test.js:12:16
+            </failure>
+            <failure message="expected 2 to be +0 // Object.is equality" type="AssertionError">
+AssertionError: expected 2 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 2
+
+ ❯ tests/soft.test.js:12:16
+            </failure>
+        </testcase>
+    </testsuite>
+</testsuites>

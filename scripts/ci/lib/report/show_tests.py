@@ -8,6 +8,15 @@ from collections.abc import Sequence
 from . import figures, merge
 from .case import Case, Fact
 from .declare import Clock, CoverageState, TestsState, Verdict
+from .joint import (
+    all_of,
+    attempts_of,
+    few,
+    jobs_of,
+    places_of,
+    same_everywhere,
+    source,
+)
 from .markup import (
     CENTRE,
     LEFT,
@@ -216,8 +225,8 @@ def left_out(view: View, listed: Listed, shown: int, noun: str) -> list[Safe]:
             Safe(f"{text(view.label(name), NAME_LIMIT)} ({left} more)")
             for name, left in listed.unnamed[:MOST_NAMES]
         ]
-        few = _few(names, len(listed.unnamed))
-        parts.append(Safe(f"**Not named in the record:** {few}"))
+        unnamed = few(names, len(listed.unnamed))
+        parts.append(Safe(f"**Not named in the record:** {unnamed}"))
     return [*parts, view.log()] if any(parts) else []
 
 
@@ -233,16 +242,16 @@ def _failure(index: int, test: Named) -> Safe:
     return fold(joined(parts), body)
 
 
-def _evidence(test: Named, *, named: bool = False, source: Safe = NOTHING) -> Safe:
+def _evidence(test: Named, *, named: bool = False, origin: Safe = NOTHING) -> Safe:
     """Return the id, ready to paste, and what the record has of the error, as written.
 
     A name in a line may be changed, by us so that it cannot act or by GitHub; this
     id never is. It is left out only when the line shows it exactly as it is.
-    ``source`` names the job of the message, when it stands for several.
+    ``origin`` names the job of the message, when it stands for several.
     """
     parts = [] if named and test.message else [code(test.id)]
     if test.message:
-        parts += [block(test.message), source]
+        parts += [block(test.message), origin]
     if test.cut:
         parts.append(Safe(f"✂️ Not complete here: {text(', '.join(test.cut))}"))
     if test.hidden:
@@ -257,7 +266,7 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
     same = same_everywhere(view, listed)
     kept = listed.found[:most]
     evidence = [
-        Safe(f"**{index}.** {_evidence(item.test, source=_source(view, item))}")
+        Safe(f"**{index}.** {_evidence(item.test, origin=source(view, item))}")
         for index, item in enumerate(kept, 1)
     ]
     ids = Safe("Test ids and what each error says")
@@ -266,27 +275,9 @@ def _failed_among(view: View, kind: str, title: str, noun: str, most: int) -> Sa
         fold(ids, joined(evidence, "\n\n")),
         *left_out(view, listed, len(kept), noun),
     ]
-    where = f", {_all_of(view)}" if same else ""
+    where = f", {all_of(view)}" if same else ""
     heading = f"{title} ({how_many(view, listed)}{where})"
     return section(heading, joined(parts, "\n\n"))
-
-
-def _source(view: View, item: merge.Joined) -> Safe:
-    """Name the job a message is from, when it is shown for several jobs.
-
-    The messages were compared without what changes from run to run, so nobody can
-    say that they are the same. That the test failed in all these jobs is certain.
-    """
-    if len(item.legs) < 2:
-        return NOTHING
-    return Safe(f"Message from {text(view.label(item.legs[0]), NAME_LIMIT)}")
-
-
-def _few(names: Sequence[Safe], number: int) -> Safe:
-    """Return the names that are shown, and how many more there are."""
-    left = number - len(names)
-    more = [Safe(f"and {left} more")] if left else []
-    return joined([*names, *more], ", ")
 
 
 def folded(view: View, room: Room, kinds: Sequence[str]) -> list[Safe]:
@@ -330,22 +321,23 @@ def _table(
     rows: list[dict[str, Safe]] = []
     names, places = [0], [0]
     for item in found:
-        test, place = item.test, place_of(item.test)
+        test, place = item.test, places_of(view, item)
         short = short_name(test)
         row = {"test": bold(text(short)) if short else cell_code(test.id)}
         names.append(len(short or test.id))
-        places.append(len(place))
+        places.append(max(len(place_of(one)) for one in (item.each or (test,))))
         if place:
-            row["where"] = cell_code(place)
+            row["where"] = place
         if spread:
             row["on"] = jobs_of(view, item)
         if test.message and errors:
-            line = cell_code(in_one_line(test.message))
-            row["message"] = joined([line, _source(view, item)], "<br>")
+            row["message"] = joined(
+                [cell_code(in_one_line(test.message)), source(view, item)], "<br>"
+            )
         if isinstance(test, Test) and shows(test.reason):
             row["reason"] = text(test.reason or "")
-        if isinstance(test, Test) and test.attempts:
-            row["attempts"] = Safe(str(test.attempts))
+        if attempts := attempts_of(view, item):
+            row["attempts"] = attempts
         rows.append(row)
     others = len({key for row in rows for key in row} - {"test", "where"})
     if not _fits(max(names), max(places), others):
@@ -363,29 +355,3 @@ def _fits(name: int, place: int, others: int) -> bool:
     one of code 7.3, the edges of two cells 62 and another column at least 110.
     """
     return 9 * name + 7.3 * place + 62 + 110 * others <= PAGE_WIDTH
-
-
-def jobs_of(view: View, item: merge.Joined) -> Safe:
-    """Name the jobs of a test, or say that it is all of them."""
-    if everywhere(view, item):
-        return Safe(_all_of(view))
-    few = item.legs[:MOST_NAMES]
-    return _few([text(view.label(leg), NAME_LIMIT) for leg in few], len(item.legs))
-
-
-def everywhere(view: View, item: merge.Joined) -> bool:
-    """Tell whether a test ended this way in every job."""
-    return len(item.legs) == len(view.entries)
-
-
-def same_everywhere(view: View, listed: Listed) -> bool:
-    """Tell whether every counted test ended this way in every job.
-
-    One that is cut or not named may belong to one job alone.
-    """
-    return listed.exact and all(everywhere(view, item) for item in listed.found)
-
-
-def _all_of(view: View) -> str:
-    """Say that something is so in every job."""
-    return f"{'in' if view.kind == 'job' else 'on'} every {view.kind}"

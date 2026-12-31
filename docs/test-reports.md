@@ -5,8 +5,7 @@
 # Test reports
 
 This page shows how lgtm-ci reports a test run on a pull request and in the job
-summary: one layout for every language and test tool. The runs are made up. No
-workflow writes these reports yet; that is a later step of #2123.
+summary: one layout for every language and test tool. The runs are made up.
 
 - **The coloured box says the result in words.** Red and green come only from the
   test tool or from a threshold you set. Blue means that nothing was judged.

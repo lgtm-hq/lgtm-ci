@@ -5,7 +5,7 @@
 A reader turns a tool's own result file into the tests of
 [the record of a test run](results-v2.md). It counts the test cases itself and uses the
 file's own totals only as a check. A file that contradicts itself is refused with its name and
-the reason. No workflow uses the readers yet.
+the reason.
 
 They live in `scripts/ci/lib/report/readers/` and read the JSON reports of pytest, Jest, Vitest
 and Playwright, `go test -json`, TAP from BATS and node:test, and JUnit XML from any tool. The
@@ -108,7 +108,7 @@ stand beside the result only when the exit code is not known. The colour of the 
 ## Coverage files
 
 A coverage reader turns a tool's own coverage file into the coverage of the record. It lives in
-the same folder (`coverage_read.py`), and no workflow uses it yet.
+the same folder (`coverage_read.py`).
 
 - **The content tells the format, never the name.** A caller may name the format too; a file of
   another format is then refused.

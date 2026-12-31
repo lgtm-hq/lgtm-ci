@@ -4,7 +4,7 @@
 
 These rules turn [the record of a test run](results-v2.md) into the result a
 report shows. They live in one place, `scripts/ci/lib/report/`, so every report
-says the same. No report uses them yet.
+says the same.
 
 ## The laws
 

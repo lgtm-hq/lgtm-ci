@@ -215,10 +215,7 @@ def raw_files(given: Given) -> evidence.Found:
     """
     if not given.flag("COVERAGE"):
         return evidence.Found()
-    if given.text("COVERAGE_BELOW"):
-        found = search.find(given)
-    else:
-        found = evidence.find(given, "COVERAGE_FILES", *evidence.began(given))
+    found = search.find(given)
     here = Folders(given).workspaces()
     files = tuple((name, relocated(raw, here)) for name, raw in found.files)
     return replace(found, files=files)

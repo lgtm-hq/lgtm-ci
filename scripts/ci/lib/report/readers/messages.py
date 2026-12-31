@@ -13,6 +13,7 @@ A JUnit file often has a short form in ``message`` and the full text in the elem
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from textwrap import dedent
 
 from .forms import PYTHON, Forms, edged, without_stack
@@ -46,6 +47,14 @@ _GO_PLACE = re.compile(r"^\s+[^\s:]+\.go:\d+: ")
 def as_given(text: str) -> str:
     """Return a message that a tool gives in a field of its own, without colours."""
     return edged(plain(text).replace("\r\n", "\n"))
+
+
+def together(messages: Iterable[str]) -> str:
+    """Return several errors of one test in their order, each once.
+
+    A test can go on after an error, and a tool can repeat that of an earlier attempt.
+    """
+    return "\n\n".join(dict.fromkeys(filter(None, messages)))
 
 
 def fuller(message: str, text: str, forms: Forms) -> str:

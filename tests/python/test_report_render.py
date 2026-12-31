@@ -172,6 +172,56 @@ def test_a_table_names_the_job_of_an_error_too() -> None:
     assert_that(faults(broken)).is_length(1)
 
 
+def retried(*runs: tuple[str, int, int | None]) -> list[Any]:
+    """Return jobs in which one test passed on a retry: job, line and attempts."""
+    names = tuple(name for name, *_ in runs)
+    jobs = []
+    for name, line, attempts in runs:
+        test = tested.Test(id="t", name="t", file="a.py", line=line, attempts=attempts)
+        named = tested.Named(tests=(test,), omitted=0)
+        counted = replace(sample.counted(1, flaky=1), flaky=named)
+        jobs.append(sample.leg(name, names, counted))
+    return jobs
+
+
+@pytest.mark.parametrize(
+    ("runs", "place", "attempts"),
+    [
+        ((("east", 3, 2), ("west", 3, 2)), "`a.py:3`", "2"),
+        ((("east", 3, 2), ("west", 3, 3)), "`a.py:3`", "2 on east, 3 on west"),
+        ((("west", 3, 3), ("east", 3, 2)), "`a.py:3`", "3 on west, 2 on east"),
+        (
+            (("east", 3, 2), ("west", 3, None)),
+            "`a.py:3`",
+            "2 on east, not known on west",
+        ),
+        ((("a", 3, 2), ("b", 3, 4), ("c", 3, 3), ("d", 3, 2)), "`a.py:3`", "2 to 4"),
+        (
+            (("a", 3, 2), ("b", 3, 4), ("c", 3, None), ("d", 3, 2)),
+            "`a.py:3`",
+            "2 to 4, where known",
+        ),
+        ((("east", 3, 2), ("west", 4, 2)), "`a.py:3` on east<br>`a.py:4` on west", "2"),
+        (
+            (("a", 1, 2), ("b", 2, 2), ("c", 3, 2), ("d", 4, 2)),
+            "`a.py:1` on a<br>`a.py:2` on b<br>`a.py:3` on c<br>and 1 more place",
+            "2",
+        ),
+    ],
+)
+def test_a_value_of_one_job_is_not_said_of_another(
+    runs: tuple[tuple[str, int, int | None], ...], place: str, attempts: str
+) -> None:
+    """What was not compared is shown once only when it is equal in all jobs."""
+    report = render.render(view.line_up(retried(*runs)))
+    assert_that(faults(report)).is_empty()
+    (row,) = [line for line in report.splitlines() if line.startswith("| **t** |")]
+    kind = " on " if " on " in row else " in "
+    assert_that(row.replace(kind, " on ")).is_equal_to(
+        f"| **t** | {place} | {attempts} |"
+    )
+
+
 def all_tests() -> dict[str, Any]:
     """Return tests in every state, named and unnamed."""
     return {

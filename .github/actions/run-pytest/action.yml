@@ -97,8 +97,8 @@ outputs:
     description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
     value: ${{ steps.test-record.outputs.tests-xpassed }}
   coverage-file:
-    description: "Path to coverage file"
-    value: ${{ steps.run.outputs.coverage-file }}
+    description: "Coverage report of this run in the chosen format, from working-directory; empty without one"
+    value: ${{ steps.test-record.outputs.coverage-file }}
   coverage-percent:
     description: "Coverage percentage"
     value: ${{ steps.test-record.outputs.coverage-percent }}
@@ -306,6 +306,7 @@ runs:
         JUNIT_FILE: ${{ steps.run.outputs.junit-file }}
         STEPS: tests | Run pytest | ${{ steps.run.outcome }}
         COVERAGE: ${{ inputs.coverage == 'true' }}
+        COVERAGE_FROM: ${{ inputs.working-directory }}
         COVERAGE_FILES: >-
           ${{ steps.run.outputs.coverage-file != ''
           && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}

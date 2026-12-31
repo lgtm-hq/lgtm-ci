@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .figures import number
+from .joint import everywhere, jobs_of, places_of
 from .markup import (
     LEFT,
     NOTHING,
@@ -24,14 +25,7 @@ from .markup import (
     text,
 )
 from .merge import Joined
-from .names import place_of
-from .show_tests import (
-    REASON_LIMIT,
-    everywhere,
-    how_many,
-    jobs_of,
-    left_out,
-)
+from .show_tests import REASON_LIMIT, how_many, left_out
 from .view import SKIPPED, Room, View
 
 MOST_REASONS = 50
@@ -92,10 +86,9 @@ def _tests(
     """Return the tests of one reason, to be opened when there are several."""
     lines = []
     for item in tests[:most]:
-        place = place_of(item.test)
         parts = [code(item.test.id)]
-        if place and (item.test.file or "") not in item.test.id:
-            parts.append(code(place))
+        if (item.test.file or "") not in item.test.id:
+            parts += filter(None, [places_of(view, item)])
         if view.several and not everywhere(view, item):
             parts.append(jobs_of(view, item))
         lines.append(Safe(f"- {joined(parts)}"))

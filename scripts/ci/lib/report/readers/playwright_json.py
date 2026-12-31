@@ -23,7 +23,7 @@ from typing import Any
 from ..declare import SHORT, Clock
 from .forms import PLAYWRIGHT, without_stack
 from .gather import About, Found, Outcome, tool
-from .messages import as_given
+from .messages import as_given, together
 from .places import spot
 from .values import (
     Unreadable,
@@ -191,17 +191,19 @@ def _line(
 
 
 def _message(result: dict[str, Any]) -> str:
-    """Return the first error of an attempt.
+    """Return all errors of an attempt; ``expect.soft`` goes on after the first.
 
-    ``error`` has the message alone; in ``errors`` excerpt and place follow it, and
-    the error that caused it.
+    ``error`` has the message of the first alone; in ``errors`` excerpt and place
+    follow it, and the error that caused it.
     """
     error = may(result, "error", dict) or {}
     alone = _said(error)
-    first = _said(next(iter(objects(result, "errors")), {}))
+    first, *more = [_said(one) for one in objects(result, "errors")] or [""]
     if alone and (not first or (first.startswith(alone) and not error.get("cause"))):
-        return as_given(alone)
-    return without_stack(first, PLAYWRIGHT)
+        first = as_given(alone)
+    else:
+        first = without_stack(first, PLAYWRIGHT)
+    return together([first, *(without_stack(one, PLAYWRIGHT) for one in more)])
 
 
 def _said(error: dict[str, Any]) -> str:

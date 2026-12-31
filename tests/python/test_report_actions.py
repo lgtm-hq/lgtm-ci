@@ -345,20 +345,106 @@ def test_the_report_is_found_where_the_project_puts_it(
         for folder in folders:
             (app / folder).mkdir(parents=True)
             shutil.copy(sample / "coverage" / kept, app / folder / kept)
+            (app / folder / "index.html").write_text("a page", "utf-8")
 
-    outputs = {"exit-code": "0", "runner": "vitest", "coverage-file": ""}
+    ran = Stand(outputs={"exit-code": "0", "runner": "vitest"}, does=lay)
     given = {**inputs, "coverage_format": form, "coverage": "true"}
-    done = scene.action(
-        action,
-        {step: Stand(outputs=outputs, does=lay)},
-        **given,
-        working_directory="packages/my app",
-    )
+    given["working_directory"] = "packages/my app"
+    done = scene.action(action, {step: ran}, **given)
     assert_that(done.outputs["passed"]).is_equal_to(str(not words).lower())
+    kept = "index.html" if form == "html" else kept
+    wanted = "" if words else f"{folders[0]}/{kept}"
+    assert_that(done.outputs["coverage-file"]).is_equal_to(wanted)
     if words:
         assert_that(done.page).contains(words, "coverage.reportsDirectory=coverage")
     else:
         assert_that(done.page).contains("### 📈 Coverage")
+
+
+#: An old report lies in ``coverage/``; where the new one is, and the output then.
+OLD = {"nothing new": "", "a new one elsewhere": "reports/my coverage"}
+
+
+@pytest.mark.parametrize("name", OLD)
+@pytest.mark.parametrize("form", ["json", "html", "lcov"])
+@pytest.mark.parametrize("action", ["run-vitest", "run-tests"])
+def test_the_output_never_names_an_older_report(
+    scene: Scene, action: str, form: str, name: str
+) -> None:
+    """The output is the file the figures are from, and nothing else."""
+    step, _, inputs = RUNS[action]
+    kept = "lcov.info" if form == "lcov" else "coverage-summary.json"
+    sample = scenes.RUNNERS / "vitest/passed"
+
+    def lay(workspace: Path) -> None:
+        """Leave an old report in the usual folder and maybe a new one."""
+        shutil.copy(sample / "vitest-report.json", workspace / "vitest-results.json")
+        for folder in filter(None, ["coverage", OLD[name]]):
+            (workspace / folder).mkdir(parents=True)
+            shutil.copy(sample / "coverage" / kept, workspace / folder / kept)
+            (workspace / folder / "index.html").write_text("a page", "utf-8")
+        for file in (workspace / "coverage").iterdir():
+            os.utime(file, (1, 1))
+
+    # The script of the action still tells of any file in the usual folder.
+    outputs = {
+        "exit-code": "0",
+        "runner": "vitest",
+        "coverage-file": f"coverage/{kept}",
+    }
+    given = {**inputs, "coverage_format": form, "coverage": "true"}
+    done = scene.action(action, {step: Stand(outputs=outputs, does=lay)}, **given)
+    page = "index.html" if form == "html" else kept
+    wanted = f"{OLD[name]}/{page}" if OLD[name] else ""
+    assert_that(done.outputs["coverage-file"]).is_equal_to(wanted)
+    assert_that(done.outputs["passed"]).is_equal_to(str(bool(wanted)).lower())
+
+
+@pytest.mark.parametrize("action", ["run-pytest", "run-tests"])
+def test_the_output_of_pytest_is_of_this_run_too(scene: Scene, action: str) -> None:
+    """Relative to the working directory, and empty for a file of an earlier run."""
+    step, _, inputs = RUNS[action]
+    ages = iter((None, 1))
+
+    def lay(workspace: Path) -> None:
+        """Leave the results in a folder with a space, the coverage new or old."""
+        app = workspace / "my app"
+        app.mkdir()
+        shutil.copy(PYTEST / "passed/pytest-report.json", app / "pytest-results.json")
+        shutil.copy(COVERAGE, app / "coverage.json")
+        if age := next(ages):
+            os.utime(app / "coverage.json", (age, age))
+
+    outputs = {"exit-code": "0", "runner": "pytest", "coverage-file": "coverage.json"}
+    stand = {step: Stand(outputs=outputs, does=lay)}
+    given = {**inputs, "coverage": "true", "working_directory": "my app"}
+    told = [scene.action(action, stand, **given).outputs for _ in range(2)]
+    files = [one["coverage-file"] for one in told]
+    assert_that(files).is_equal_to(["coverage.json", ""])
+    assert_that([one["passed"] for one in told]).is_equal_to(["true", "false"])
+
+
+@pytest.mark.parametrize("action", ["run-vitest", "run-tests"])
+def test_the_usual_folder_can_be_a_link(scene: Scene, action: str) -> None:
+    """The report in it is looked at itself; no other link is followed."""
+    step, _, inputs = RUNS[action]
+    sample = scenes.RUNNERS / "vitest/passed"
+
+    def lay(workspace: Path) -> None:
+        """Link the folder of the reports to another one of the workspace."""
+        app = workspace / "packages/my app"
+        app.mkdir(parents=True)
+        shutil.copy(sample / "vitest-report.json", app / "vitest-results.json")
+        (workspace / "output").mkdir()
+        shutil.copy(sample / "coverage/coverage-summary.json", workspace / "output")
+        (app / "coverage").symlink_to(workspace / "output")
+
+    ran = Stand(outputs={"exit-code": "0", "runner": "vitest"}, does=lay)
+    given = {**inputs, "coverage": "true", "working_directory": "packages/my app"}
+    done = scene.action(action, {step: ran}, **given)
+    assert_that(done.outputs["passed"]).described_as(done.page).is_equal_to("true")
+    file = "coverage/coverage-summary.json"
+    assert_that(done.outputs["coverage-file"]).is_equal_to(file)
 
 
 def test_a_report_from_before_the_run_is_not_found(scene: Scene) -> None:

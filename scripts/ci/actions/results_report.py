@@ -36,6 +36,7 @@ again: Any = import_module("report.again")
 codec: Any = import_module("report.codec")
 details: Any = import_module("report.details")
 evidence: Any = import_module("report.evidence")
+search: Any = import_module("report.search")
 fresh: Any = import_module("report.fresh")
 gate: Any = import_module("report.gate")
 given_values: Any = import_module("report.given")
@@ -133,6 +134,7 @@ def write_record(given: Any) -> None:
     entry = view.Entry(record, ended, record.leg.leg_id)
     verdict = gate.judge([entry])
     more = {"results-json": place, "result-name": given.text("RESULT_NAME")}
+    more |= search.output(given)
     if given.flag("STRICT") and strict.usable(record.tests, record.coverage):
         # A run that broke off is a red result, and none that cannot be used.
         verdict = replace(verdict, status=verdict.status.replace("error", "failed"))

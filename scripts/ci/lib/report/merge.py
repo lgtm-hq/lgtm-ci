@@ -47,10 +47,11 @@ class Jobs:
 
 @dataclass(frozen=True)
 class Joined:
-    """One test and every job in which it ended the same way."""
+    """One test, the jobs in which it ended the same way, and how each has it."""
 
     test: Entry
     legs: tuple[str, ...]
+    each: tuple[Entry, ...] = ()
 
 
 def collect(records: Sequence[Record], *, expected: Run | None = None) -> Jobs:
@@ -156,10 +157,10 @@ def joined(records: Sequence[Record], kind: str = "failed") -> tuple[Joined, ...
             seen[same] = seen.get(same, 0) + 1
             alone = leg if {"id", "reason"} & set(test.cut) else None
             key = (*same, seen[same], alone)
-            legs = found[key].legs if key in found else ()
-            first = found[key].test if key in found else test
-            cut = tuple(dict.fromkeys((*first.cut, *test.cut)))
-            found[key] = Joined(test=replace(first, cut=cut), legs=(*legs, leg))
+            known = found.get(key, Joined(test=test, legs=()))
+            cut = dict.fromkeys((*known.test.cut, *test.cut))
+            shown = replace(known.test, cut=tuple(cut))
+            found[key] = Joined(shown, (*known.legs, leg), (*known.each, test))
     return tuple(found.values())
 
 

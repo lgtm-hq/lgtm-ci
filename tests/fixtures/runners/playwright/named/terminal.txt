@@ -1,0 +1,108 @@
+
+Running 4 tests using 1 worker
+
+(node:290) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 [desktop chrome] › tests/account tests/messages.spec.js:3:1 › loads the settings (3ms)
+(node:302) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  2 [desktop chrome] › tests/account tests/messages.spec.js:9:3 › closed accounts › are refused (8ms)
+(node:314) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  3 [desktop chrome] › tests/account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have (17ms)
+(node:326) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  4 [desktop chrome] › tests/account tests/soft.spec.js:3:1 › [beta] says all that is wrong (11ms)
+
+
+  1) [desktop chrome] › tests/account tests/messages.spec.js:3:1 › loads the settings ──────────────
+
+    Error: could not load
+
+      3 | test("loads the settings", () => {
+      4 |   const why = new Error("missing key", { cause: new Error("empty file") });
+    > 5 |   throw new Error("could not load", { cause: why });
+        |         ^
+      6 | });
+      7 |
+      8 | test.describe("closed accounts", () => {
+        at /work/tests/account tests/messages.spec.js:5:9
+    [cause]: Error: missing key
+        at /work/tests/account tests/messages.spec.js:4:15
+    [cause]: Error: empty file
+        at /work/tests/account tests/messages.spec.js:4:49
+
+    Error Context: test-results/messages-loads-the-settings-desktop-chrome/error-context.md
+
+  2) [desktop chrome] › tests/account tests/messages.spec.js:9:3 › closed accounts › are refused ───
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 403
+
+       9 |   test("are refused", () => {
+      10 |     const status = 403;
+    > 11 |     expect(status).toBe(200);
+         |                    ^
+      12 |   });
+      13 |
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+        at /work/tests/account tests/messages.spec.js:11:20
+
+    Error Context: test-results/messages-closed-accounts-are-refused-desktop-chrome/error-context.md
+
+  3) [desktop chrome] › tests/account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 404
+
+      14 |   test("an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have", () => {
+      15 |     const status = 404;
+    > 16 |     expect(status).toBe(200);
+         |                    ^
+      17 |   });
+      18 | });
+      19 |
+        at /work/tests/account tests/messages.spec.js:16:20
+
+    Error Context: test-results/messages-closed-accounts-a-d6190-r-role-that-person-may-have-desktop-chrome/error-context.md
+
+  4) [desktop chrome] › tests/account tests/soft.spec.js:3:1 › [beta] says all that is wrong ───────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 200
+    Received: 403
+
+      2 |
+      3 | test("[beta] says all that is wrong", () => {
+    > 4 |   expect.soft(403).toBe(200);
+        |                    ^
+      5 |   expect.soft("denied").toBe("granted");
+      6 | });
+      7 |
+        at /work/tests/account tests/soft.spec.js:4:20
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "granted"
+    Received: "denied"
+
+      3 | test("[beta] says all that is wrong", () => {
+      4 |   expect.soft(403).toBe(200);
+    > 5 |   expect.soft("denied").toBe("granted");
+        |                         ^
+      6 | });
+      7 |
+        at /work/tests/account tests/soft.spec.js:5:25
+
+    Error Context: test-results/soft--beta-says-all-that-is-wrong-desktop-chrome/error-context.md
+
+  4 failed
+    [desktop chrome] › tests/account tests/messages.spec.js:3:1 › loads the settings ───────────────
+    [desktop chrome] › tests/account tests/messages.spec.js:9:3 › closed accounts › are refused ────
+    [desktop chrome] › tests/account tests/messages.spec.js:14:3 › closed accounts › an account that was closed by its owner cannot be opened again by anybody else, whatever role that person may have 
+    [desktop chrome] › tests/account tests/soft.spec.js:3:1 › [beta] says all that is wrong ────────

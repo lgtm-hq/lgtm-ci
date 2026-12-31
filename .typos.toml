@@ -3,7 +3,13 @@ extend-exclude = ["CHANGELOG.md"]
 
 [default]
 # Limit false positives to the exact regex and prose fragments that trigger them.
-extend-ignore-re = ["\\(ba\\)\\?sh", "mis-ordered", "retrie\\[s\\]"]
+extend-ignore-re = [
+  "\\(ba\\)\\?sh",
+  "mis-ordered",
+  "retrie\\[s\\]",
+  # The id that Playwright gives a test is no word.
+  "\\b[0-9a-f]{20}-[0-9a-f]{20}\\b",
+]
 
 [default.extend-words]
 # Valid project/domain terms.

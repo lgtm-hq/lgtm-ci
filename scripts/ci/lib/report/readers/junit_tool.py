@@ -130,7 +130,10 @@ def untitled(text: str, case: TestCase) -> str | None:
     file and the names, so any path and any title can be told from a message.
     """
     head, _, rest = text.lstrip().partition("\n")
-    names = rf"{re.escape(case.classname)}:\d+:\d+ › {re.escape(case.name)}"
     line = plain(head).rstrip("─ \t\r")
+    # With includeProjectInTestName the case has the project before its name as well.
+    project = line.partition("] › ")[0] + "] " if line.startswith("[") else ""
+    name = re.escape(case.name.removeprefix(project))
+    names = rf"{re.escape(case.classname)}:\d+:\d+ › {name}"
     known = case.classname and re.search(rf"(?:^|[ /]){names}(?: @\S+)*$", line)
     return rest if known else None

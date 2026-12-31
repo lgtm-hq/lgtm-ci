@@ -1,0 +1,90 @@
+
+ RUN  v5.1.2 /work
+
+ ❯ tests/soft.test.js (2 tests | 2 failed) 7ms
+   × says all that is wrong 6ms
+   × fails in another way each time 1ms (retry x1)
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/soft.test.js > says all that is wrong
+AssertionError: expected 403 to be 200 // Object.is equality
+
+- Expected
++ Received
+
+- 200
++ 403
+
+ ❯ tests/soft.test.js:6:20
+      4|
+      5| test("says all that is wrong", () => {
+      6|   expect.soft(403).toBe(200);
+       |                    ^
+      7|   expect.soft("denied").toBe("granted");
+      8| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  tests/soft.test.js > says all that is wrong
+AssertionError: expected 'denied' to be 'granted' // Object.is equality
+
+Expected: "granted"
+Received: "denied"
+
+ ❯ tests/soft.test.js:7:25
+      5| test("says all that is wrong", () => {
+      6|   expect.soft(403).toBe(200);
+      7|   expect.soft("denied").toBe("granted");
+       |                         ^
+      8| });
+      9|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  tests/soft.test.js > fails in another way each time (initial run)
+AssertionError: expected 1 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 1
+
+ ❯ tests/soft.test.js:12:16
+     10| test("fails in another way each time", { retry: 1 }, () => {
+     11|   runs += 1;
+     12|   expect(runs).toBe(0);
+       |                ^
+     13| });
+     14|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  tests/soft.test.js > fails in another way each time (1st retry)
+AssertionError: expected 2 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 2
+
+ ❯ tests/soft.test.js:12:16
+     10| test("fails in another way each time", { retry: 1 }, () => {
+     11|   runs += 1;
+     12|   expect(runs).toBe(0);
+       |                ^
+     13| });
+     14|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  17:07:37
+   Duration  178ms (transform 55%, import 23%, tests 14%, worker 7%)
+
+JSON report written to /work/out/soft/vitest-report.json
+JUNIT report written to /work/out/soft/junit.xml

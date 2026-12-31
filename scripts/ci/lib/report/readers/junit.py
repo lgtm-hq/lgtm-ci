@@ -54,7 +54,7 @@ from .junit_tree import (
     TestCase,
     parse,
 )
-from .messages import fuller, pytest_said, unshortened
+from .messages import fuller, pytest_said, together, unshortened
 from .places import (
     go_broken,
     go_log,
@@ -224,11 +224,9 @@ class _Suite:
         kind, results = _outcome(case)
         place, texts, short = None, _reasons(case, kind, self.forms), False
         if failed(case) or (results and "reason" not in texts):
-            result, forms = results[0], forms_of(results[0], self.forms, case)
-            if forms is PLAYWRIGHT and (below := untitled(result.text, case)):
-                result = Result(result.kind, result.attrs, [below])
-            message, short = unshortened(result.message, result.text)
-            place, texts["message"] = _failure(result, message, forms, case, suite)
+            told = [_failure(one, self.forms, case, suite) for one in results]
+            place, short = told[0][0], any(cut for *_, cut in told)
+            texts["message"] = together(said for _, said, _ in told)
         named = _file(case, suite)
         if place is None and named and "line" in case.attrs:
             place = (named, int(number(case.attrs["line"]) or 0))
@@ -290,6 +288,27 @@ def _outcome(case: TestCase) -> tuple[Outcome, list[Result]]:
 
 
 def _failure(
+    result: Result, around: Forms, case: TestCase, suite: Suite
+) -> tuple[tuple[str, int] | None, str, bool]:
+    """Return one of the failures of a test, for a test can have several.
+
+    Args:
+        result: The failure.
+        around: The forms of its suite.
+        case: Its test case.
+        suite: Its suite.
+
+    Returns:
+        Where the test failed, what it said, and whether a part of that is missing.
+    """
+    forms = forms_of(result, around, case)
+    if forms is PLAYWRIGHT and (below := untitled(result.text, case)):
+        result = Result(result.kind, result.attrs, [below])
+    message, short = unshortened(result.message, result.text)
+    return *_said(result, message, forms, case, suite), short
+
+
+def _said(
     result: Result, message: str, forms: Forms, case: TestCase, suite: Suite
 ) -> tuple[tuple[str, int] | None, str]:
     """Return where a test failed and what it said, from its whole ``message``."""

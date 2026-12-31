@@ -24,6 +24,7 @@ from typing import Any
 from ..declare import Clock
 from .forms import JAVASCRIPT, JEST, without_stack
 from .gather import Found, Outcome
+from .messages import together
 from .values import (
     Unreadable,
     agree,
@@ -179,7 +180,7 @@ def _test(found: Found, test: dict[str, Any], path: str, root: str | None) -> No
         name=may(test, "title", str),
         file=inside(path, root),
         line=lines[0] if lines else may(location, "line", int),
-        message=without_stack(texts[0], JAVASCRIPT) if texts else None,
+        message=together(without_stack(text, JAVASCRIPT) for text in texts),
         reason=reason,
         attempts=runs if kind in (Outcome.FLAKY, Outcome.FAILED) else None,
     )

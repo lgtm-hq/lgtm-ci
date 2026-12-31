@@ -318,6 +318,50 @@ def test_playwright_keeps_causes_and_values(name: str) -> None:
     )
 
 
+SOFT = "Error: expect(received).toBe(expected) // Object.is equality\n\n"
+
+
+@pytest.mark.parametrize("name", ["junit.xml", "playwright-report.json"])
+def test_playwright_with_the_project_in_every_name(name: str) -> None:
+    """The case has the project before the name, the title before the file."""
+    path = samples.RUNNERS / "playwright/named" / name
+    causes, *values, soft = samples.read(path).tests.failed.tests
+    assert_that(causes.message).contains("[cause]: Error: missing key")
+    for test, status in zip(values, (403, 404), strict=True):
+        assert_that(test.message).contains(f"Received: {status}")
+    # Two soft failures of one attempt; a title of its own can begin with a bracket.
+    lines = [line.strip() for line in soft.message.splitlines() if line.strip()]
+    assert_that("\n".join(lines)).is_equal_to(
+        f"{SOFT}Expected: 200\nReceived: 403\n{SOFT}"
+        'Expected: "granted"\nReceived: "denied"'.replace("\n\n", "\n")
+    )
+    assert_that(soft.cut).is_empty()
+
+
+@pytest.mark.parametrize("name", ["junit.xml", "vitest-report.json"])
+def test_vitest_shows_every_failure_of_a_test(name: str) -> None:
+    """Soft assertions of one attempt, and attempts that failed in another way."""
+    path = samples.RUNNERS / "vitest/soft" / name
+    soft, again = samples.read(path).tests.failed.tests
+    assert_that(soft.message).contains("expected 403 to be 200", "expected 'denied'")
+    assert_that(again.message).contains("expected 1 to be +0", "expected 2 to be +0")
+    assert_that(soft.message + again.message).does_not_contain("soft.test.js")
+
+
+def test_all_failures_together_have_one_limit() -> None:
+    """What does not fit is cut, and the entry says so."""
+    path = samples.RUNNERS / "vitest/soft/vitest-report.json"
+    data = json.loads(path.read_text("utf-8"))
+    test = data["testResults"][0]["assertionResults"][0]
+    test["failureMessages"] = ["Error: " + letter * 1500 for letter in "ab"]
+    found = samples.text("jest-json", data).tests.failed.tests[0]
+    assert_that(found.message).is_length(2000).contains("a" * 1500 + "\n\nError: bbb")
+    assert_that(found.cut).is_equal_to(("message",))
+    test["failureMessages"] = ["Error: boom\n    at /a.js:1:2"] * 3
+    found = samples.text("jest-json", data).tests.failed.tests[0]
+    assert_that(found.message).is_equal_to("Error: boom")
+
+
 @pytest.mark.parametrize("root", ["bun test", "my tests"])
 def test_a_line_that_begins_like_go_stays(root: str) -> None:
     """Only a file that says it is Go, or a whole output of a Go test, is read so."""
