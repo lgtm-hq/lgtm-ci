@@ -44,17 +44,15 @@ def merge_reports(folders: list[Path], target: Path) -> bool:
 
     Args:
         folders: The kcov output directory of each process.
-        target: The ``cov.xml`` to write. It is left out when no process wrote
-            a report, as after one kcov that wrote none.
+        target: The ``cov.xml`` to write.
 
     Returns:
-        False when some reports are missing or unreadable, so that a part of
-        the coverage would be lost without a word.
+        False when a report is missing or unreadable, so that a part of the
+        coverage, or all of it, would be lost without a word. kcov writes one
+        also when its tests ran none of the measured scripts.
     """
     target.unlink(missing_ok=True)
     found = [report for folder in folders if (report := find_cobertura(folder))]
-    if not found:
-        return True
     if missing := len(folders) - len(found):
         print(f"coverage not merged: {missing} of {len(folders)} reports are missing")
         return False
@@ -71,8 +69,13 @@ def merge_reports(folders: list[Path], target: Path) -> bool:
     except ValueError as error:
         print(f"coverage not merged: {error}")
         return False
+    # kcov names an only file by its full path. A shard with one process does, so
+    # this one has to: shards are joined by name.
+    only = len(merged) == 1
     merger.write_cobertura(
-        merged={os.path.relpath(k, folder): v for k, v in merged.items()},
+        merged={
+            k if only else os.path.relpath(k, folder): v for k, v in merged.items()
+        },
         output_path=target,
         source=os.path.join(folder, ""),
     )
@@ -118,7 +121,10 @@ def save_tap_report(reports: list[Path], target: Path) -> None:
     """
     try:
         taps = [(report / "report.tap").read_bytes() for report in reports]
-    except OSError:
+    except OSError as error:
+        print(f"test report not joined: {error}; the console output is counted")
         return
     if joined := join_taps(taps):
         (target / "report.tap").write_bytes(joined)
+    else:
+        print("test report not joined: one has no plan; the console output is counted")
