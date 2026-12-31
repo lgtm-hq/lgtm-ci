@@ -17,7 +17,8 @@
 # This script polls the listing until it shows at least EXPECTED_COUNT names that
 # fit, or the wait budget expires. The retry is deliberately narrow:
 #
-#   - retried:     listing under-counts; a name that is there twice after a re-run,
+#   - retried:     listing under-counts; a list that changes while its pages are read,
+#                  or after the download; a name that is there twice after a re-run,
 #                  because a result that was just replaced can still be listed; HTTP
 #                  404 on a concrete artifact id during download; a listing or
 #                  download that answers a transient server error (HTTP 500, 502, 503
@@ -40,8 +41,9 @@
 #
 #   EXPECTED_COUNT  Positive integer: names that must fit. Empty: any number, or that
 #                   of the matrix.
-#   PATTERN         A caller's own glob, with *, ?, [...], {a,b} and !(a|b), such as
-#                   "python-results-*" (#1091). Or, with MATRIX_KEY or LITERAL, a
+#   PATTERN         A caller's own glob, with *, ?, [abc], {a,b} and, at its end,
+#                   !(a|b), such as "python-results-*" (#1091). Any other syntax is
+#                   refused: the download action would read it in another way. Or, with MATRIX_KEY or LITERAL, a
 #                   name: each * in it is a value of the matrix, and everything else
 #                   is what it is, also a bracket.
 #
@@ -83,7 +85,6 @@
 #                       `elapsed-seconds` when set.
 
 set -euo pipefail
-shopt -s extglob
 
 # shellcheck source=../lib/annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
@@ -208,49 +209,41 @@ expected_names() {
 	' <<<"$MATRIX_JSON"
 }
 
-# PATTERN as bash reads it: {a,b} of the download action is @(a|b) here.
-bash_glob() {
-	local char depth=0 index glob=""
-	for ((index = 0; index < ${#PATTERN}; index++)); do
-		char="${PATTERN:index:1}"
-		case "$char" in
-		"{") depth=$((depth + 1)) char="@(" ;;
-		"}") ((depth == 0)) || { depth=$((depth - 1)) char=")"; } ;;
-		",") ((depth == 0)) || char="|" ;;
-		esac
-		glob+="$char"
+# PATTERN as a regular expression. Fails on everything beyond the few forms that are
+# translated here, such as {1..3} or a "!" in front: the download action knows more.
+as_regex() {
+	local plain='[^][{}()|$\\,]' rest="$PATTERN" dots='(?!\.)'
+	local list="\\{(($plain)*(,($plain)*)+)\\}"
+	while [[ "$rest" =~ $list ]]; do # a list in a list: from the inside out
+		rest="${rest/"${BASH_REMATCH[0]}"/x}"
 	done
-	printf '%s' "$glob"
-}
-
-# Whether an artifact is asked for: by its exact name, or by the caller's glob.
-is_wanted() {
-	local expected
-	if [[ "$BY_NAME" != true ]]; then
-		# shellcheck disable=SC2053 # a glob by contract
-		[[ "$1" == $GLOB ]]
-		return
-	fi
-	for expected in ${EXPECTED_NAMES[@]+"${EXPECTED_NAMES[@]}"}; do
-		[[ "$1" != "$expected" ]] || return 0
-	done
-	return 1
+	local known="^($plain|\\[[!^]?[A-Za-z0-9._-]+\\])*(!\\([A-Za-z0-9._|*-]+\\))?\$"
+	[[ "$PATTERN" != [#!]* && "$rest" =~ $known ]] || return 1
+	# A name with a dot in front has to be asked for by one.
+	[[ ! "$PATTERN" =~ (^|[{,])\. ]] || dots=""
+	jq -rn --arg dots "$dots" --arg pattern "$PATTERN" '"^" + $dots + ($pattern
+		| gsub("(?<c>[.+^])"; "\\" + .c) | gsub("\\[(!|\\\\\\^)"; "[^")
+		| gsub("\\*"; ".*") | gsub("\\?"; ".") | sub("!\\((?<no>.*)\\)$"; "(?!(?:" + .no + ")$).*")
+		| gsub("\\{"; "(?:") | gsub("\\}"; ")") | gsub(","; "|")) + "$"'
 }
 
 # Lines of "<id>\t<name>\t<digest>" for every artifact of the run that is asked for,
-# also when several have one name. Exits non-zero when the listing call itself fails;
-# the caller treats that as an unrelated error.
+# also when several have one name. Exits CHANGING when an upload shifted the pages while
+# they were read: then an artifact is missing, or there twice. Any other exit status is
+# that of the listing call, which the caller treats as an unrelated error.
+readonly CHANGING=65
 list_matching() {
 	local listing
 	# `--paginate` so a run with >100 artifacts (large sibling fan-outs) cannot
 	# hide a leg on a later page; `--slurp` folds the pages into one array.
 	listing="$(gh_bounded api -X GET --paginate --slurp "${ARTIFACTS_ENDPOINT}?per_page=100" \
 		2>"$STDERR_FILE")" || return $?
-	jq -r '[.[].artifacts[] | select(.expired != true)] | sort_by(.name, .id)
-		| .[] | "\(.id)\t\(.name)\t\(.digest // "")"' <<<"$listing" |
-		while IFS=$'\t' read -r id name digest; do
-			! is_wanted "$name" || printf '%s\t%s\t%s\n' "$id" "$name" "$digest"
-		done
+	jq -r --argjson changing "$CHANGING" --arg regex "$REGEX" \
+		'$ARGS.positional as $names | (map(.artifacts[]) | unique_by(.id)) as $every
+		| if (map(.total_count) | unique) != [$every | length] then "" | halt_error($changing) else $every end
+		| map(select(.expired != true and (.name | if $regex == "" then IN($names[]) else test($regex) end)))
+		| sort_by(.name, .id)[] | "\(.id)\t\(.name)\t\(.digest // "")"' \
+		--args ${EXPECTED_NAMES[@]+"${EXPECTED_NAMES[@]}"} <<<"$listing"
 }
 
 # sha256 of a file as "sha256:<hex>", matching the listing's `digest` field.
@@ -358,13 +351,21 @@ elapsed() {
 	fi
 }
 
+# Wait for the next try and say why, or fail when the budget is spent.
+pause() {
+	local attempt="$1" budget="$2" why="$3" now delay
+	now="$(elapsed)"
+	delay="$(next_delay "$attempt" "$now" "$budget")" || return 1
+	log_info "${why} retrying in ${delay}s ($((budget - now))s of budget left)"
+	sleep "$delay"
+	slept=$((slept + delay))
+}
+
 # Expected names are resolved once. The parser's exit status must reach this shell,
 # so a partial list can never pass as whole.
 EXPECTED_NAMES=()
-BY_NAME=false
-GLOB=""
+REGEX="" # empty: only the exact names
 if [[ -n "$MATRIX_KEY" || "$LITERAL" == true ]]; then
-	BY_NAME=true
 	if ! expected_output="$(expected_names 2>"$STDERR_FILE")"; then
 		github_annotation "::error::The names of the artifacts are not known: $(tr '\n' ' ' <"$STDERR_FILE")"
 		exit 1
@@ -378,112 +379,12 @@ if [[ -n "$MATRIX_KEY" || "$LITERAL" == true ]]; then
 		exit 1
 	fi
 else
-	GLOB="$(bash_glob)"
-fi
-: "${EXPECTED_COUNT:=0}"
-
-log_info "Waiting for ${EXPECTED_COUNT} artifact(s) matching '${PATTERN}' on run ${GITHUB_RUN_ID} (budget ${short_budget}s, backoff ${BACKOFF[*]}s)"
-
-[[ -z "$RESULTS_LIST" ]] || rm -f "$RESULTS_LIST"
-polls=0
-matched=""
-listing_answers=()
-failed=false
-while :; do
-	polls=$((polls + 1))
-	status=0
-	matched="$(list_matching)" || status=$?
-	if ((status != 0)); then
-		if ((status == 124 || status == 137)); then
-			github_annotation "::error::Artifact listing timed out after ${GH_CMD_TIMEOUT}s (poll ${polls}, exit ${status}); not retrying — only under-counts and transient server errors are retried"
-		elif grep -q 'HTTP 403' "$STDERR_FILE"; then
-			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(request_detail <"$STDERR_FILE"). The job that calls this reusable workflow must have 'actions: read' under 'permissions:', beside what it has (#803, #2123)."
-		elif answer="$(retryable_answer listing)"; then
-			# A transient server error on the listing waits like an
-			# under-count, within the same budget (#1606).
-			listing_answers+=("$answer")
-			now="$(elapsed)"
-			if delay="$(next_delay "$polls" "$now" "$short_budget")"; then
-				log_info "Poll ${polls}: artifact listing answered HTTP ${answer} (transient server error); retrying in ${delay}s ($((short_budget - now))s of budget left)"
-				sleep "$delay"
-				slept=$((slept + delay))
-				continue
-			fi
-			github_annotation "::error::Artifact listing still answered HTTP ${answer} after ${polls} polls over ${now}s (answers seen: $(answers_seen "${listing_answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
-		else
-			github_annotation "::error::Artifact listing failed (poll ${polls}, exit ${status}): $(request_detail <"$STDERR_FILE")"
-		fi
+	if ! REGEX="$(as_regex)"; then
+		github_annotation "::error::The pattern '${PATTERN}' has more than *, ?, [abc], {a,b} and, at its end, !(a|b), so it could be read in two ways. Write the names as a plain list, such as {api,ui1,ui2}-results-*"
 		exit 1
 	fi
-
-	found_names=()
-	twice=()
-	while IFS=$'\t' read -r _ name _; do
-		[[ -n "$name" ]] || continue
-		# Artifact names are used as directory names below. GitHub rejects
-		# path separators at upload time; refuse them here too so a listing
-		# can never steer a download outside DOWNLOAD_DIR.
-		if [[ "$name" == */* || "$name" == *\\* || "$name" == . || "$name" == .. ]]; then
-			github_annotation "::error::Artifact name '${name}' is not a safe directory name; refusing to download"
-			exit 1
-		fi
-		# Sorted by name, so the same name comes right after its first.
-		if ((${#found_names[@]} > 0)) && [[ "$name" == "${found_names[${#found_names[@]} - 1]}" ]]; then
-			twice+=("$name")
-		else
-			found_names+=("$name")
-		fi
-	done <<<"$matched"
-	count=${#found_names[@]}
-	found_list="none"
-	if ((count > 0)); then
-		found_list="$(join_names "${found_names[@]}")"
-	fi
-
-	# In the first attempt nothing was replaced, so two of a name are two uploads.
-	settled=true
-	if ((${#twice[@]} > 0 && GITHUB_RUN_ATTEMPT > 1)); then
-		settled=false
-	fi
-	if ((count >= EXPECTED_COUNT)) && [[ "$settled" == true ]]; then
-		log_success "Found ${count}/${EXPECTED_COUNT} artifacts matching '${PATTERN}' on poll ${polls} after $(elapsed)s: ${found_list}"
-		break
-	fi
-
-	now="$(elapsed)"
-	if delay="$(next_delay "$polls" "$now" "$short_budget")"; then
-		log_info "Poll ${polls}: found ${count}/${EXPECTED_COUNT} artifacts matching '${PATTERN}' (${found_list}); listing may lag uploads, retrying in ${delay}s ($((short_budget - now))s of budget left)"
-		sleep "$delay"
-		slept=$((slept + delay))
-		continue
-	fi
-
-	if ((count >= EXPECTED_COUNT)); then
-		break
-	fi
-	missing=()
-	for expected in ${EXPECTED_NAMES[@]+"${EXPECTED_NAMES[@]}"}; do
-		present=false
-		for name in ${found_names[@]+"${found_names[@]}"}; do
-			if [[ "$name" == "$expected" ]]; then
-				present=true
-				break
-			fi
-		done
-		[[ "$present" == true ]] || missing+=("$expected")
-	done
-
-	detail="found: ${found_list}"
-	if ((${#missing[@]} > 0)); then
-		detail="missing: $(join_names "${missing[@]}"); ${detail}"
-	fi
-	github_annotation "::${MISSING_LEVEL}::Expected ${EXPECTED_COUNT} artifacts matching '${PATTERN}', found ${count} after ${polls} polls over ${now}s (${detail}). A leg that never uploaded stays missing; an upload that succeeded but is still unlisted after the budget is a GitHub incident (#803)."
-	failed=true
-	break
-done
-if ((${#twice[@]} > 0)); then
-	log_info "There more than once, so none of them is taken: $(join_names "${twice[@]}")"
 fi
+: "${EXPECTED_COUNT:=0}"
 
 is_twice() {
 	local other
@@ -492,11 +393,6 @@ is_twice() {
 	done
 	return 1
 }
-
-if [[ -n "$RESULTS_LIST" ]]; then
-	jq -Rn '[inputs | select(. != "") | split("\t") | {id: (.[0] | tonumber), name: .[1]}]' \
-		<<<"$matched" >"$RESULTS_LIST"
-fi
 
 # The zip endpoint answers 302 to blob storage; the CLI follows it and
 # streams the archive to stdout. The `>` redirection truncates the archive
@@ -512,7 +408,7 @@ download_one() {
 fetch() {
 	local id="$1" name="$2" digest="$3"
 	local dest="${DOWNLOAD_DIR}/${name}" zip="${WORK_DIR}/artifact-${id}.zip"
-	local attempt=0 answers=() answer budget reason now delay status actual entries details
+	local attempt=0 answers=() answer budget reason now status actual entries details
 	while :; do
 		attempt=$((attempt + 1))
 		download_attempts=$((download_attempts + 1))
@@ -546,13 +442,10 @@ fetch() {
 		# from an empty file, and the integrity checks below only ever see
 		# the archive of the attempt that succeeded.
 		rm -f "$zip"
-		now="$(elapsed)"
-		if delay="$(next_delay "$attempt" "$now" "$budget")"; then
-			log_info "Artifact ${name} (id ${id}) ${reason}; retrying in ${delay}s ($((budget - now))s of budget left)"
-			sleep "$delay"
-			slept=$((slept + delay))
+		if pause "$attempt" "$budget" "Artifact ${name} (id ${id}) ${reason};"; then
 			continue
 		fi
+		now="$(elapsed)"
 		if ((answer == 404)); then
 			github_annotation "::error::Artifact ${name} (id ${id}) was uploaded but still not downloadable after ${now} seconds (HTTP 404, ${attempt} download attempts, #803). Answers seen: $(answers_seen "${answers[@]}")"
 		else
@@ -595,6 +488,7 @@ fetch() {
 		github_annotation "::error::Artifact ${name} (id ${id}) contains symlink entries; not retrying"
 		return 1
 	fi
+	rm -rf "$dest"
 	mkdir -p "$dest"
 	if ! unzip -oq "$zip" -d "$dest"; then
 		rm -rf "$dest" # half an artifact is none
@@ -605,10 +499,15 @@ fetch() {
 	log_info "Downloaded ${name} (id ${id}) to ${dest}${digest:+ (digest verified)}"
 }
 
-downloaded=0
-if [[ -n "$DOWNLOAD_DIR" ]]; then
-	mkdir -p "$DOWNLOAD_DIR"
+# Download every artifact of "matched", instead of what an earlier round took.
+download_all() {
+	local downloaded=0 id name digest
+	while IFS=$'\t' read -r _ name _; do
+		[[ -z "$name" ]] || rm -rf "${DOWNLOAD_DIR:?}/${name}"
+	done <<<"${taken#-}"
+	failed=false
 	download_attempts=0
+	mkdir -p "$DOWNLOAD_DIR"
 	while IFS=$'\t' read -r id name digest; do
 		if [[ -z "$id" ]] || is_twice "$name"; then
 			continue
@@ -620,6 +519,121 @@ if [[ -n "$DOWNLOAD_DIR" ]]; then
 		fi
 	done <<<"$matched"
 	log_success "Downloaded ${downloaded} artifact(s) to ${DOWNLOAD_DIR} in ${download_attempts} request(s)"
+}
+
+log_info "Waiting for ${EXPECTED_COUNT} artifact(s) matching '${PATTERN}' on run ${GITHUB_RUN_ID} (budget ${short_budget}s, backoff ${BACKOFF[*]}s)"
+
+[[ -z "$RESULTS_LIST" ]] || rm -f "$RESULTS_LIST"
+polls=0
+matched=""
+listing_answers=()
+failed=false
+taken=- # the lines of "matched" that were downloaded
+while :; do
+	polls=$((polls + 1))
+	status=0
+	matched="$(list_matching)" || status=$?
+	if ((status != 0)); then
+		if ((status == 124 || status == 137)); then
+			github_annotation "::error::Artifact listing timed out after ${GH_CMD_TIMEOUT}s (poll ${polls}, exit ${status}); not retrying — only under-counts and transient server errors are retried"
+		elif ((status == CHANGING)); then
+			if pause "$polls" "$short_budget" "Poll ${polls}: the list changed while it was read;"; then
+				continue
+			fi
+			github_annotation "::error::The list of this run's artifacts kept changing while it was read (${polls} polls over $(elapsed)s), so nobody knows which results there are. Run this job again when the jobs that upload have ended."
+		elif grep -q 'HTTP 403' "$STDERR_FILE"; then
+			github_annotation "::error::Artifact listing was forbidden (poll ${polls}): $(request_detail <"$STDERR_FILE"). The job that calls this reusable workflow must have 'actions: read' under 'permissions:', beside what it has (#803, #2123)."
+		elif answer="$(retryable_answer listing)"; then
+			# A transient server error on the listing waits like an
+			# under-count, within the same budget (#1606).
+			listing_answers+=("$answer")
+			if pause "$polls" "$short_budget" "Poll ${polls}: artifact listing answered HTTP ${answer} (transient server error);"; then
+				continue
+			fi
+			github_annotation "::error::Artifact listing still answered HTTP ${answer} after ${polls} polls over $(elapsed)s (answers seen: $(answers_seen "${listing_answers[@]}")); a transient GitHub server error outlasted the wait budget (#1606)"
+		else
+			github_annotation "::error::Artifact listing failed (poll ${polls}, exit ${status}): $(request_detail <"$STDERR_FILE")"
+		fi
+		exit 1
+	fi
+
+	found_names=()
+	twice=()
+	while IFS=$'\t' read -r _ name _; do
+		[[ -n "$name" ]] || continue
+		# Artifact names are used as directory names below. GitHub rejects
+		# path separators at upload time; refuse them here too so a listing
+		# can never steer a download outside DOWNLOAD_DIR.
+		if [[ "$name" == */* || "$name" == *\\* || "$name" == . || "$name" == .. ]]; then
+			github_annotation "::error::Artifact name '${name}' is not a safe directory name; refusing to download"
+			exit 1
+		fi
+		# Sorted by name, so the same name comes right after its first.
+		if ((${#found_names[@]} > 0)) && [[ "$name" == "${found_names[${#found_names[@]} - 1]}" ]]; then
+			twice+=("$name")
+		else
+			found_names+=("$name")
+		fi
+	done <<<"$matched"
+	count=${#found_names[@]}
+	found_list="none"
+	if ((count > 0)); then
+		found_list="$(join_names "${found_names[@]}")"
+	fi
+
+	# In the first attempt nothing was replaced, so two of a name are two uploads.
+	settled=true
+	if ((${#twice[@]} > 0 && GITHUB_RUN_ATTEMPT > 1)); then
+		settled=false
+	fi
+	if ((count < EXPECTED_COUNT)) || [[ "$settled" == false ]]; then
+		if pause "$polls" "$short_budget" "Poll ${polls}: found ${count}/${EXPECTED_COUNT} artifacts matching '${PATTERN}' (${found_list}); listing may lag uploads,"; then
+			continue
+		fi
+	fi
+	# This is what the last round took, so nothing came or went meanwhile.
+	[[ "$matched" != "$taken" ]] || break
+	if [[ "$taken" != - ]]; then
+		if (($(elapsed) >= short_budget)); then
+			github_annotation "::error::The artifacts of this run kept changing while they were downloaded (${polls} polls over $(elapsed)s), so nobody knows which results there are. Run this job again when the jobs that upload have ended."
+			exit 1
+		fi
+		log_info "Poll ${polls}: the list changed since the download, which starts again"
+	fi
+	if ((count >= EXPECTED_COUNT)); then
+		log_success "Found ${count}/${EXPECTED_COUNT} artifacts matching '${PATTERN}' on poll ${polls} after $(elapsed)s: ${found_list}"
+	fi
+	[[ -n "$DOWNLOAD_DIR" ]] || break
+	download_all
+	taken="$matched"
+done
+if ((count < EXPECTED_COUNT)); then
+	missing=()
+	for expected in ${EXPECTED_NAMES[@]+"${EXPECTED_NAMES[@]}"}; do
+		present=false
+		for name in ${found_names[@]+"${found_names[@]}"}; do
+			if [[ "$name" == "$expected" ]]; then
+				present=true
+				break
+			fi
+		done
+		[[ "$present" == true ]] || missing+=("$expected")
+	done
+
+	detail="found: ${found_list}"
+	if ((${#missing[@]} > 0)); then
+		detail="missing: $(join_names "${missing[@]}"); ${detail}"
+	fi
+	github_annotation "::${MISSING_LEVEL}::Expected ${EXPECTED_COUNT} artifacts matching '${PATTERN}', found ${count} after ${polls} polls over $(elapsed)s (${detail}). A leg that never uploaded stays missing; an upload that succeeded but is still unlisted after the budget is a GitHub incident (#803)."
+	failed=true
+fi
+if ((${#twice[@]} > 0)); then
+	log_info "There more than once, so none of them is taken: $(join_names "${twice[@]}")"
+fi
+
+if [[ -n "$RESULTS_LIST" ]]; then
+	jq -Rn '[inputs | select(. != "") | split("\t") | {id: (.[0] | tonumber), name: .[1]}]' \
+		<<<"$matched" >"$RESULTS_LIST"
 fi
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then

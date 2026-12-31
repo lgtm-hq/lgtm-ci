@@ -227,6 +227,30 @@ def test_only_a_result_of_an_earlier_attempt_is_replaced(
     )
 
 
+def test_the_joined_record_is_of_the_attempt_that_joined_it(tmp_path: Path) -> None:
+    """Only the collecting job runs again; then nobody else may replace its result."""
+    scene = scenes.shards(tmp_path, "passed", "passed").scene
+    for attempt in ("1", "2", "3"):
+        if attempt != "1":
+            scene.context["github.run_attempt"] = attempt
+            done = scene.job("aggregate")
+            assert_that(done and done.result).is_equal_to("success")
+        own = json.loads(
+            (scene.store["shell-results-tests"] / "results.v2.json").read_text("utf-8")
+        )
+        assert_that(own["run"]["attempt"]).is_equal_to(int(attempt))
+        shard, _ = _records(scene, "shell-shard-record-*")
+        assert_that(shard["run"]["attempt"]).is_equal_to(1)
+    # A call without shards and with the same name writes in the same attempt.
+    other = Scene(tmp_path / "other", "reusable-test-shell.yml", test_path="tests")
+    other.store = scene.store
+    other.context["github.run_attempt"] = "3"
+    shell = scenes.LANGUAGES["shell"]
+    other.job("test", {**shell.stands, shell.step: scenes.ran(shell, "passed")})
+    assert_that(scene.store.named("shell-results-tests")).is_equal_to(2)
+    assert_that(required(scene, "shell-results-*").result).is_equal_to("failure")
+
+
 def test_results_that_cannot_be_listed_are_red_everywhere(tmp_path: Path) -> None:
     """Without the permission nobody knows how many there are; the log names it."""
     scene = scenes.play(tmp_path, "python", "passed").scene

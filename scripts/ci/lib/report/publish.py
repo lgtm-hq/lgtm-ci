@@ -160,6 +160,10 @@ def _shards(
         artifact = given.artifact() or None
         leg = Leg(leg_id=call.name, group_name=call.name, artifact=artifact)
         found = replace(found, leg=leg, tests=_with_reasons(found.tests, call.refused))
+        if artifact and found.run and nothing.run:
+            # It is a result of this job, also when no shard ran again.
+            now = replace(found.run, attempt=nothing.run.attempt)
+            found = replace(found, run=now)
     return Entry(found, overall, call.name)
 
 

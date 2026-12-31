@@ -31,8 +31,11 @@ GitHub takes a second upload of a name without an error, whatever the page of th
 says, and a download by name then takes one of the two without a word. "Re-run all jobs" removes every
 artifact of the run first; "Re-run failed jobs" removes none.
 
-Two calls with one name are only certain to be found when both leave a result in the same attempt.
-Give each call its own name, or set `results-expected-count`.
+Two calls with one name are only certain to be found when both leave a result in the first attempt.
+When both run again at the same moment, one can replace the other's new result, because each looked
+before the other wrote. And the list is read again after the download, but a result that GitHub shows
+only after that is not seen. Give each call its own name, or set `results-expected-count`, which finds
+all of these.
 
 ## The cases
 
@@ -92,8 +95,9 @@ A matrix of your own around one of these workflows needs another name for each o
 
 A name that GitHub refuses stops the job before its tests: one with `"`, `:`, `<`, `>`, `|`, `*`, `?`,
 `\\` or `/`, with more than 200 characters, or with a blank at an end or two in a row. Every other name
-is compared letter by letter. In a pattern of your own `*`, `?`, `[...]`, `{a,b}` and `!(a|b)` are
-special, as in `actions/download-artifact`.
+is compared letter by letter. In a pattern of your own `*`, `?`, `[abc]`, `{a,b}` and, at its end,
+`!(a|b)` are special, as in `actions/download-artifact`. Anything else, such as `{1..3}`, is refused:
+write a plain list, such as `{api,ui1,ui2}-results-*`.
 
 ## The results document of an audit
 

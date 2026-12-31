@@ -27,7 +27,8 @@ if "/runs/" in address:
         sys.exit("gh: Resource not accessible by integration (HTTP 403)")
     # Two pages: what is on the second one counts too.
     pages = [there[:1], there[1:]]
-    print(json.dumps([{"artifacts": page} for page in pages]))
+    total = {"total_count": len(there)}
+    print(json.dumps([total | {"artifacts": page} for page in pages]))
 else:
     number = int(address.split("/artifacts/")[1].split("/")[0])
     folder = Path(next(one["path"] for one in there if one["id"] == number))

@@ -650,6 +650,7 @@ _path_without_timeout() {
 	done <<-'EOF'
 		{py,go}-results-*|go-results-1 py-results-1 py-results-1-raw py-results-[1]
 		py-results-1{,-raw}|py-results-1 py-results-1-raw
+		py-results-*{,-raw}|py-results-1 py-results-1-raw py-results-[1]
 		{p{x,y},js}-results-?|js-results-1 py-results-1
 		??-results-[0-9]|go-results-1 js-results-1 py-results-1
 		none-*|
@@ -980,6 +981,94 @@ EOF
 # =============================================================================
 # Name-based check when the matrix is known
 # =============================================================================
+
+@test "wait-for-artifacts: a pattern that could be read in two ways is refused before any request" {
+	_mock_gh
+	local pattern
+	for pattern in '{api,ui{1..2}}-results-*' 'ui{1..2}' '{ui}-*' '{a,b' 'a}' '!ui-*' '#ui' 'ui-@(a|b)' \
+		'ui-!(a)-x' 'ui-[[:digit:]]' 'ui-[a' 'a,b' 'ui\*' 'ui-(a)' 'ui-\${a,b}'; do
+		run_wait "" "$pattern"
+		assert_failure 1
+		assert_output --partial "The pattern '${pattern}' has more than"
+		assert_output --partial "plain list, such as {api,ui1,ui2}-results-*"
+	done
+	[[ ! -s "$GH_CALLS" ]]
+	# A name of ours is no pattern, whatever is in it.
+	_list_sequence "$(_listing 1:ui-1..2)"
+	LITERAL=true run_wait "" 'ui{1..2}'
+	refute_output --partial "The pattern"
+}
+
+# Two pages of a list that an upload moved while they were read.
+_pages() {
+	local total="$1" first="$2" second="$3"
+	printf '[%s,%s]' "$(_listing $first | jq -c --argjson n "${total%/*}" '.[0] | .total_count = $n')" \
+		"$(_listing $second | jq -c --argjson n "${total#*/}" '.[0] | .total_count = $n')"
+}
+
+@test "wait-for-artifacts: a list that changes while it is read is read again" {
+	_mock_gh
+	export RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+	local moved
+	# An id on both pages, two totals, and a page that is short.
+	for moved in "$(_pages 2/3 '1:py-results-1 2:other' '2:other')" \
+		"$(_pages 1/2 '1:py-results-1' '1:py-results-1')" \
+		"$(_pages 3/3 '1:py-results-1' '2:other')"; do
+		: >"$SLEEP_CALLS"
+		_list_sequence "$moved" "$(_listing 1:py-results-1 3:py-results-1)"
+		run_wait 1 'py-results-*'
+		assert_success
+		assert_output --partial "Poll 1: the list changed while it was read; retrying in 2s"
+		[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[1,3]" ]]
+
+		_list_sequence "$moved"
+		run_wait 1 'py-results-*'
+		assert_failure 1
+		assert_output --partial "::error::The list of this run's artifacts kept changing"
+		[[ ! -e "$RESULTS_LIST" ]]
+	done
+}
+
+@test "wait-for-artifacts: a second upload that shows up during the download is found" {
+	_require_zip_tools
+	_mock_gh
+	_list_sequence \
+		"$(_listing '1:ui[1]-tests')" \
+		"$(_listing '1:ui[1]-tests' '2:ui[1]-tests')"
+	_download_sequence 1 "zip:$(_zip_for one)"
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+
+	LITERAL=true run_wait 1 'ui[1]-tests'
+	assert_success
+	assert_output --partial "the list changed since the download, which starts again"
+	assert_output --partial "none of them is taken: ui[1]-tests"
+	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[1,2]" ]]
+	[[ ! -e "${DOWNLOAD_DIR}/ui[1]-tests" ]]
+	[[ "$(_count_calls "$GH_CALLS" "runs/${GITHUB_RUN_ID}/artifacts")" == "3" ]]
+}
+
+@test "wait-for-artifacts: a result that is replaced during the download is taken anew" {
+	_require_zip_tools
+	_mock_gh
+	_list_sequence "$(_listing 1:py-results-1 5:py-results-2)" "$(_listing 7:py-results-1)"
+	_download_sequence 1 "zip:$(_zip_for old)"
+	_download_sequence 5 "zip:$(_zip_for gone)"
+	_download_sequence 7 "zip:$(_zip_for new)"
+	export DOWNLOAD_DIR="${BATS_TEST_TMPDIR}/records" RESULTS_LIST="${BATS_TEST_TMPDIR}/list.json"
+
+	run_wait "" 'py-results-*'
+	assert_success
+	[[ "$(jq -r .matrix.value "${DOWNLOAD_DIR}/py-results-1/results.json")" == new ]]
+	[[ ! -e "${DOWNLOAD_DIR}/py-results-2" ]]
+	[[ "$(jq -c 'map(.id)' "$RESULTS_LIST")" == "[7]" ]]
+
+	# Without time left nobody knows, and that is red.
+	_list_sequence "$(_listing 1:py-results-1)" "$(_listing 7:py-results-1)"
+	WAIT_BUDGET_SECONDS=0 run_wait "" 'py-results-*'
+	assert_failure 1
+	assert_output --partial "kept changing while they were downloaded"
+	[[ ! -e "$RESULTS_LIST" ]]
+}
 
 @test "wait-for-artifacts: another call's artifact never stands in for a missing leg" {
 	_require_zip_tools

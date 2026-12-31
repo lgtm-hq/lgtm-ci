@@ -102,8 +102,8 @@ jobs:
 
 Two calls that keep the same prefix share names. For the test records that is an error: both
 results stay, and every job that collects them finds two with one name and is red, also after a re-run
-([which results count](../contract/results-v2-accepted.md)). Two calls with one name are only certain
-to be found when both leave a result in the same attempt. Give each call its own name, or set
+([which results count](../contract/results-v2-accepted.md), also for the few cases in which nobody
+can see it). Give each call its own name, or set
 `results-expected-count`. The other artifacts are replaced without a word: isolation
 is only as good as the prefixes the caller passes. `pages-coverage-artifact-name`
 is not derived from the prefix (its default is a published Pages contract, see
