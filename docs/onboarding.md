@@ -4,6 +4,11 @@ Task-ordered guide from an empty `.github/workflows/` directory to a first
 green build on lgtm-ci reusable workflows. Read top to bottom; each step
 builds on the previous one.
 
+**Private or internal repository?** Read
+[What leaves your repository](what-leaves-your-repository.md) first. Some
+workflows can publish or send data elsewhere, and most do not yet check
+whether the repository is private.
+
 Reference material lives in [workflow-contract.md](workflow-contract.md)
 (inputs, permissions, egress presets) and
 [reusable-workflows.md](reusable-workflows.md) (per-workflow details). This
