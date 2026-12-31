@@ -250,6 +250,15 @@ def _hangs(*_: object, **__: object) -> None:
     signal.raise_signal(signal.SIGALRM)
 
 
+def test_a_console_that_knows_few_letters_is_no_failure() -> None:
+    """As on Windows: a job can have a name that its console cannot show."""
+    command = [sys.executable, "-I", "-X", "utf8=0", run.command.__file__, "gate"]
+    env = {"LC_ALL": "C", "PASSED": "true", "RESULT": "Всё ✅"}
+    done = subprocess.run(command, env=env, capture_output=True, check=False)
+    assert_that(done.returncode).described_as(done.stdout).is_equal_to(0)
+    assert_that(done.stdout.decode("utf-8")).contains("Всё ✅")
+
+
 def test_a_system_without_that_signal_has_no_time_limit(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

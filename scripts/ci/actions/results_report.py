@@ -16,6 +16,7 @@ They exit 2 when the workflow called them wrongly and ``gate`` 1 for a red run.
 
 from __future__ import annotations
 
+import io
 import os
 import secrets
 import signal
@@ -394,4 +395,7 @@ def main(arguments: list[str], env: Mapping[str, str]) -> int:
 
 
 if __name__ == "__main__":
+    # A console of Windows may know few letters, and -I ignores the variables for it.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main(sys.argv[1:], os.environ))
