@@ -133,27 +133,27 @@ def _junit(given: Given, folder: Path) -> Found:
             env |= {"MATRIX_KEY": "artifact", "MATRIX_VALUE": name}
             env["MATRIX_JSON"] = json.dumps(members)
         if name in names:
-            files = _files(folder / name, pattern)
-            env |= {"TESTS_FORMAT": "junit", "TESTS_FILES": files}
+            env["TESTS_FORMAT"] = "junit"
+            env["TESTS_FILES"] = _files(folder / name, pattern)
         record = _measured(given, write.record(_with(given, **env)))
         found.append(Entry(record, None if several else job, name))
     return tuple(found), job if several else None, []
 
 
-def _artifacts(folder: Path, sentinel: str) -> list[str]:
+def _artifacts(folder: Path, own: str) -> list[str]:
     """Return the names of the artifacts that were downloaded.
 
     The action lays a single match down without a folder, and then nobody knows its
     name. So the workflow adds a sentinel, an artifact of its own, and downloads both.
-    That of another call in the same run can be among them.
+    That of another call in the same run can be among them; ``own`` is the name of ours.
     """
-    if sentinel and not SENTINEL.fullmatch(sentinel):
+    if own and not SENTINEL.fullmatch(own):
         raise Misuse("JUNIT_SENTINEL is no name that the workflow gives")
     found = sorted(folder.iterdir()) if folder.is_dir() else []
-    if sentinel and _holds(folder, found, sentinel):
+    if own and _holds(folder, found, own):
         return []  # nothing but the sentinel matched, so it has no folder
     loose = [path for path in found if not path.is_dir()]
-    if sentinel and (loose or not (folder / sentinel).is_dir()):
+    if own and (loose or not (folder / own).is_dir()):
         raise Misuse("the download is not one folder for each artifact")
     return [path.name for path in found if path.is_dir() and not _is_sentinel(path)]
 
@@ -164,11 +164,11 @@ def _is_sentinel(folder: Path) -> bool:
     return named and _holds(folder, list(folder.iterdir()), folder.name)
 
 
-def _holds(folder: Path, files: list[Path], sentinel: str) -> bool:
-    """Tell whether a folder holds the one file of a sentinel and nothing else."""
+def _holds(folder: Path, files: list[Path], name: str) -> bool:
+    """Tell whether a folder holds the one file of sentinel ``name`` and no more."""
     place = folder / MARK
     alone = files == [place] and place.is_file() and not place.is_symlink()
-    return alone and place.read_bytes() == f"{sentinel}\n".encode()
+    return alone and place.read_bytes() == f"{name}\n".encode()
 
 
 def _pattern(given: Given) -> str:
@@ -252,12 +252,12 @@ def coverage_alone(given: Given) -> Record:
     tests = Tests(state=TestsState.NOT_A_TEST_JOB)
     if _has_coverage(given) and record.coverage.state is not CoverageState.MISSING:
         return replace(record, tests=tests)
-    lost = Coverage(state=CoverageState.MISSING, reason="There is no coverage")
-    judged = lost.judged(minimums(given, lost))
+    missing = Coverage(state=CoverageState.MISSING, reason="There is no coverage")
+    judged = missing.judged(minimums(given, missing))
     if judged.thresholds:
         return replace(record, tests=tests, coverage=judged)
-    nothing = Coverage(state=CoverageState.NOT_REQUESTED)
-    return replace(record, tests=Tests(state=TestsState.UNTOLD), coverage=nothing)
+    unasked = Coverage(state=CoverageState.NOT_REQUESTED)
+    return replace(record, tests=Tests(state=TestsState.UNTOLD), coverage=unasked)
 
 
 def _counted(numbers: Mapping[str, int | None]) -> Tests:

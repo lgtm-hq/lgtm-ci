@@ -31,18 +31,8 @@ def together(
         The names of the runs in the order of the matrix, and the record of each run
         of which any shard reported.
     """
-    keys = [part.strip() for part in given.text("MATRIX_KEY").split(",")]
-    shard = given.need("SHARD_KEY", "the key of the matrix that numbers the shards")
-    if shard not in keys or len(keys) < 2:
-        raise Misuse("SHARD_KEY must be one of several keys in MATRIX_KEY")
-    place = keys.index(shard)
-    names, _ = given.matrix(", ".join(keys))
-    others = [key for key in keys if key != shard]
-    runs, telling = given.matrix(", ".join(others))
-    order = tuple(dict.fromkeys(runs.values()))
-    parts: dict[str, dict[str, str]] = {name: {} for name in order}
-    for row, job in names.items():
-        parts[runs[row[:place] + row[place + 1 :]]][row[place]] = job
+    telling, parts = _shards_of(given)
+    order = tuple(parts)
     found = {}
     for name in order:
         leg = Leg(
@@ -58,6 +48,25 @@ def together(
         if own:
             found[name] = replace(_added(own, tuple(parts[name]), jobs), leg=leg)
     return order, found
+
+
+def _shards_of(given: Given) -> tuple[str, dict[str, dict[str, str]]]:
+    """Return the keys that tell the runs apart, and the job of each shard by run.
+
+    The runs are in the order of the matrix.
+    """
+    keys = [part.strip() for part in given.text("MATRIX_KEY").split(",")]
+    shard = given.need("SHARD_KEY", "the key of the matrix that numbers the shards")
+    if shard not in keys or len(keys) < 2:
+        raise Misuse("SHARD_KEY must be one of several keys in MATRIX_KEY")
+    place = keys.index(shard)
+    names, _ = given.matrix(", ".join(keys))
+    others = [key for key in keys if key != shard]
+    runs, telling = given.matrix(", ".join(others))
+    parts: dict[str, dict[str, str]] = {name: {} for name in runs.values()}
+    for row, job in names.items():
+        parts[runs[row[:place] + row[place + 1 :]]][row[place]] = job
+    return telling, parts
 
 
 def _added(own: Mapping[str, Record], members: tuple[str, ...], jobs: Leg) -> Record:

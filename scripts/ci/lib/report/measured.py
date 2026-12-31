@@ -93,8 +93,8 @@ class RawFile:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Coverage:
-    """The coverage: a state, the figures and the thresholds."""
+class Measurement:
+    """What is known about the coverage, before anyone asks for a threshold."""
 
     state: Annotated[CoverageState, Say("What is known about the coverage")]
     reason: Annotated[str | None, Say("Why there is no figure", max=LONG)] = None
@@ -114,19 +114,9 @@ class Coverage:
             items=len(MetricName),
         ),
     ] = ()
-    thresholds: Annotated[
-        tuple[Threshold, ...], Say("Judged thresholds", items=len(MetricName))
-    ] = ()
-    raw_files: Annotated[
-        tuple[RawFile, ...],
-        Say(
-            "All files a shard's part is in; the job that adds them up needs each",
-            items=MAX_FILES,
-        ),
-    ] = ()
 
     def __post_init__(self) -> None:
-        """Check the state against the figures, and each verdict against its figure."""
+        """Check the state against the figures."""
         values = [self.figure(name) for name in MetricName]
         state = self.state
         refuse(
@@ -144,14 +134,6 @@ class Coverage:
             any(self.figure(name) for name in self.left_out),
             "a metric that is left out has no figure",
         )
-        names = [threshold.metric for threshold in self.thresholds]
-        refuse(len(set(names)) < len(names), "two thresholds for one metric")
-        for threshold in self.thresholds:
-            verdict = self.verdict(threshold.metric, threshold.minimum)
-            refuse(
-                verdict is not threshold.verdict,
-                f"the verdict on {threshold.metric} contradicts its figure",
-            )
 
     def figure(self, name: MetricName) -> Metric | None:
         """Return the figure of a metric, if the file holds it."""
@@ -178,6 +160,34 @@ class Coverage:
         if nothing and self.on_empty is OnEmpty.NOT_APPLICABLE:
             return Verdict.SKIPPED
         return figures.judge(self.figure(name), minimum)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Coverage(Measurement):
+    """The coverage: a state, the figures and the thresholds."""
+
+    thresholds: Annotated[
+        tuple[Threshold, ...], Say("Judged thresholds", items=len(MetricName))
+    ] = ()
+    raw_files: Annotated[
+        tuple[RawFile, ...],
+        Say(
+            "All files a shard's part is in; the job that adds them up needs each",
+            items=MAX_FILES,
+        ),
+    ] = ()
+
+    def __post_init__(self) -> None:
+        """Check each verdict against its figure too."""
+        super().__post_init__()
+        names = [threshold.metric for threshold in self.thresholds]
+        refuse(len(set(names)) < len(names), "two thresholds for one metric")
+        for threshold in self.thresholds:
+            verdict = self.verdict(threshold.metric, threshold.minimum)
+            refuse(
+                verdict is not threshold.verdict,
+                f"the verdict on {threshold.metric} contradicts its figure",
+            )
 
     def judged(self, minimums: Mapping[MetricName, str]) -> Coverage:
         """Return this coverage with a verdict on each of the caller's thresholds."""

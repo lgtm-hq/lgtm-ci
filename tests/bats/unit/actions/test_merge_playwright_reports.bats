@@ -11,6 +11,7 @@ SHARD_2="${PROJECT_ROOT}/tests/fixtures/playwright/reports/json-matrix-shard-2of
 
 setup() {
 	setup_temp_dir
+	scrub_ci_step_env
 	export INPUT_DIR="${BATS_TEST_TMPDIR}/reports"
 	export OUTPUT_DIR="${BATS_TEST_TMPDIR}/merged"
 	mkdir -p "$INPUT_DIR"

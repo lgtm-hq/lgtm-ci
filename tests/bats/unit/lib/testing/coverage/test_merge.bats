@@ -9,6 +9,7 @@ load "../../../../../helpers/coverage_reader"
 setup() {
 	[[ -n "$LIB_DIR" ]] || { echo "LIB_DIR is not set; cannot source library files" >&2; return 1; }
 	setup_temp_dir
+	scrub_ci_step_env
 	save_path
 	export LIB_DIR
 	export BATS_TEST_TMPDIR

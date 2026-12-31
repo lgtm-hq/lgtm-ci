@@ -102,15 +102,15 @@ def file_counts(records: Mapping[str, Record]) -> str:
 
 def coverage_percent(records: Sequence[Record]) -> str:
     """Return the lowest coverage in digits, or nothing where one is missing."""
-    figures = []
+    found = []
     for record in records:
         if record.coverage.state in UNCOVERED:
             continue
         metric = main_figure(record)
         if metric is None:
             return ""
-        figures.append(metric)
-    return digits(min(figures, key=exact)) if figures else ""
+        found.append(metric)
+    return digits(min(found, key=exact)) if found else ""
 
 
 def figures(record: Record) -> dict[str, str]:

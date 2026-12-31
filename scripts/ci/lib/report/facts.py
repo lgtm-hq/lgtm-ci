@@ -46,14 +46,13 @@ class Among:
 
 
 @dataclass(frozen=True)
-class Row:
-    """One fact.
+class Wording:
+    """How a fact is said.
 
     ``headline`` are its words when it leads, ``beside`` when another one does, and
     ``among`` those for several jobs, where ``{where}`` is their number. A row
     without a state never leads and changes no box; one without words for a place
     is not said there. Rows with the same words for several jobs are one fact.
-    ``gate`` is what the fact means for the gate; None leaves it to the others.
     """
 
     state: str
@@ -62,5 +61,14 @@ class Row:
     headline: str
     beside: str
     among: Among
+
+
+@dataclass(frozen=True)
+class Row(Wording):
+    """One fact: how it is said, when it is true, and what the gate makes of it.
+
+    ``gate`` is what the fact means for the gate; None leaves it to the others.
+    """
+
     fits: Callable[[Case], bool]
     gate: Status | None = None

@@ -370,11 +370,10 @@ def test_coverage_is_judged_outside_github_too(tmp_path: Path) -> None:
     """The scripts that merge reports work on a developer's machine."""
     shutil.copy(COVERAGE, tmp_path / "cov.json")
     script = base.PROJECT_ROOT / "scripts/ci/actions/results_report.py"
-    env = {"COVERAGE_FILES": "cov.json", "COVERAGE_THRESHOLD": "70"}
     done = subprocess.run(
         [sys.executable, "-I", str(script), "coverage"],
         cwd=tmp_path,
-        env=env,
+        env={"COVERAGE_FILES": "cov.json", "COVERAGE_THRESHOLD": "70"},
         capture_output=True,
         text=True,
         check=False,

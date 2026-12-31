@@ -101,10 +101,8 @@ def shown(given: Any, path: Path | None, title: str, result: str, draw: Any) -> 
         append(Path(own), text)
 
 
-def write_record(given: Any) -> None:
-    """Write the record, the outputs and the report of this job."""
-    place = given.need("RESULTS_V2_OUTPUT", "where to write the record")
-    path = given.root / place
+def _save_record(given: Any, path: Path) -> Any:
+    """Write the record and the raw coverage beside it; return the record."""
     record = write.record(given)
     write.save(path, codec.dumps(record))
     covered = write.raw_files(given)
@@ -114,6 +112,14 @@ def write_record(given: Any) -> None:
         beside = path.parent / publish.RAW / name
         beside.parent.mkdir(exist_ok=True)
         beside.write_bytes(raw)
+    return record
+
+
+def write_record(given: Any) -> None:
+    """Write the record, the outputs and the report of this job."""
+    place = given.need("RESULTS_V2_OUTPUT", "where to write the record")
+    path = given.root / place
+    record = _save_record(given, path)
     # "success" is no news yet: the gate comes after this step.
     status = given.text("JOB_STATUS")
     ended = view.Job(status) if status in ("failure", "cancelled") else None
@@ -150,24 +156,18 @@ def _options(given: Any, leg: Any) -> Any:
     return view.Options(**{**options.__dict__, "title": title})
 
 
-def write_report(given: Any) -> None:
-    """Write the report of all jobs, its line for the history and the verdict."""
-    wanted = given.text("COMMENT_OUTPUT")
-    path = given.root / wanted if wanted else None
-    try:
-        entries, overall, refused = publish.entries(given)
-    except given_values.Misuse:
-        raise
-    except evidence.UNFORESEEN as error:
-        _write_failure(given, path, type(error).__name__)
-        return
+def _warn_refused(refused: list[str]) -> None:
+    """Say which records are not used, and why."""
     for number, why in enumerate(refused):
         # GitHub shows ten of a step's warnings; the log has every one.
         kind = "warning" if number < MOST_WARNINGS else "debug"
         say(kind, "test record not used", why)
-    records = [entry.record for entry in entries if entry.record]
-    used = [record for record in records if record.source != publish.STAND_IN]
-    verdict = gate.judge(entries, overall)
+
+
+def _put_results(
+    given: Any, entries: Any, overall: Any, used: list[Any], verdict: Any
+) -> None:
+    """Set the outputs of a call: its verdict, counts, coverage and history line."""
     line = renderer.history_line(entries, overall)
     # A figure of the jobs that arrived would hide the one that did not.
     whole = len(used) == len(entries)
@@ -180,6 +180,24 @@ def write_report(given: Any) -> None:
     if not whole:
         more["coverage-percent"] = ""
     put(given, gate.outputs(used, verdict) | more)
+
+
+def write_report(given: Any) -> None:
+    """Write the report of all jobs, its line for the history and the verdict."""
+    wanted = given.text("COMMENT_OUTPUT")
+    path = given.root / wanted if wanted else None
+    try:
+        entries, overall, refused = publish.entries(given)
+    except given_values.Misuse:
+        raise
+    except evidence.UNFORESEEN as error:
+        _write_failure(given, path, type(error).__name__)
+        return
+    _warn_refused(refused)
+    records = [entry.record for entry in entries if entry.record]
+    used = [record for record in records if record.source != publish.STAND_IN]
+    verdict = gate.judge(entries, overall)
+    _put_results(given, entries, overall, used, verdict)
     if place := given.text("RESULTS_V2_OUTPUT"):
         _keep_whole(given, place, records)
     options, where = publish.options(given), github.address(given)
@@ -324,25 +342,21 @@ def main(arguments: list[str], env: Mapping[str, str]) -> int:
     try:
         with limited(MOST_SECONDS):
             COMMANDS[arguments[0]](given_values.Given(env))
+        return 0
     except Red:
         return 1
     except given_values.Misuse as error:
-        say("error", f"test report ({arguments[0]})", str(error))
-        return 2
+        why = str(error)
     except TimeoutError as error:
-        say("error", f"test report ({arguments[0]})", str(error.strerror))
-        return 2
+        why = str(error.strerror)
     except OSError as error:
         why = f"a file of this command cannot be written: {error.strerror}"
-        say("error", f"test report ({arguments[0]})", why)
-        return 2
     except evidence.UNFORESEEN as error:
         last = traceback.extract_tb(error.__traceback__)[-1]
         place = f"{Path(last.filename).name}, line {last.lineno}"
         why = f"a mistake in this command: {type(error).__name__} in {place}"
-        say("error", f"test report ({arguments[0]})", why)
-        return 2
-    return 0
+    say("error", f"test report ({arguments[0]})", why)
+    return 2
 
 
 if __name__ == "__main__":

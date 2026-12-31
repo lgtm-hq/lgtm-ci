@@ -17,6 +17,7 @@ SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/collect-coverage.sh"
 
 setup() {
 	setup_temp_dir
+	scrub_ci_step_env
 	setup_github_env
 	save_path
 	export WORK="${BATS_TEST_TMPDIR}/work"
