@@ -741,7 +741,7 @@ $marker
 
 ## Summary
 
-$(release_failure_summary_sentence "$tag") This issue keeps the partial release visible with the per-channel state needed to act. Recovery tiers are defined in [docs/release-security-policy.md](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-security-policy.md); the recovery runbook is tracked in lgtm-hq/lgtm-ci#966.
+$(release_failure_summary_sentence "$tag") This issue keeps the partial release visible with the per-channel state needed to act. Recovery tiers are defined in [docs/release-security-policy.md](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-security-policy.md); the [recovery guide](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md) shows how to finish the release.
 
 ## Failure Context
 
@@ -765,8 +765,9 @@ $(failed_step_summary)
 ## Suggested Next Action
 
 - **Tier 1 (transient infra):** re-run the failed jobs — the known flake signatures are already covered by the automatic re-run safety net.
-- **Tier 2 (resume):** run the release recovery workflow against this tag and the original attested artifacts once available (lgtm-hq/lgtm-ci#966); it publishes only the missing channels.
-- **Tier 3 (new patch version):** required when any published bytes differ from the attested artifacts, or when PyPI uploaded partially — a PyPI version is burned on first upload and can never be resumed.
+- **Tier 2 (resume):** files are missing, and everything already published matches the attested files. Run your [release recovery workflow](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md#running-a-recovery) for this tag. It verifies the tag, the original run and the attestations, then publishes only what is missing, from the original files.
+- **PyPI is part of tier 2:** a version that lacks files can still be completed, so upload only the missing files. The upload runs in your own trusted-publishing job, and recovery checks PyPI again afterwards. Never upload a filename that PyPI already has. See [Resuming PyPI](https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/release-recovery.md#resuming-pypi).
+- **Tier 3 (new patch version):** only when a published file differs from the attested file or was never attested, when a needed PyPI filename was uploaded and then deleted, or when the original files cannot be recovered or verified.
 
 ---
 **Tracking key:** \`${tracking_key}\`
