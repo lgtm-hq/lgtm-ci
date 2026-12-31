@@ -94,17 +94,6 @@ run_coverage() {
 	assert_output --partial "--bash-parse-files-in-dir=${REPO}/scripts/ci/lib "
 }
 
-
-@test "run-coverage: warns on a missing entry when another exists" {
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		"COVERAGE_INCLUDE_PATHS=nope/lib,scripts/ci/lib"
-
-	assert_success
-	assert_output --partial "::warning::coverage-include-path entry not found in the checkout, skipped: nope/lib"
-	run cat "$KCOV_CALLS"
-	refute_output --partial "nope/lib"
-}
-
 @test "run-coverage: fails with ::error:: naming the paths when none exists" {
 	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
 		"COVERAGE_INCLUDE_PATHS=nope/lib,other/lib"
@@ -113,20 +102,6 @@ run_coverage() {
 	assert_output --partial "::error::None of the coverage-include-path entries exist in the checkout (nope/lib other/lib)"
 	assert_output --partial "coverage-include-path input"
 	[[ ! -s "$KCOV_CALLS" ]]
-}
-
-@test "run-coverage: rejects a '..' path segment but accepts names that contain two dots" {
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		COVERAGE_INCLUDE_PATHS="scripts/ci/lib,../outside"
-	assert_failure
-	assert_output --partial "without '..' segments, got: ../outside"
-
-	# A name that merely contains two dots passes the traversal check; it then
-	# falls through to the existence check like any other missing path.
-	run run_coverage STEP=run-coverage TEST_PATH=tests COVERAGE_DIR=coverage-report \
-		COVERAGE_INCLUDE_PATHS="lib/foo..bar"
-	refute_output --partial "without '..' segments"
-	assert_output --partial "entry not found in the checkout, skipped: lib/foo..bar"
 }
 
 @test "run-coverage: rejects an invalid COVERAGE_ON_EMPTY" {

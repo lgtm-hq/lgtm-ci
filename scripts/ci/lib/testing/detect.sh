@@ -109,9 +109,8 @@ _head_matches() {
 }
 
 # Classify a JSON coverage report by its shape: the one place the JSON
-# layouts are told apart (#1776). detect_coverage_format, the readers in
-# coverage/extract.sh and the merge step all ask here, so a report is never
-# one layout to the merge and another to the summary.
+# layouts are told apart (#1776). detect_coverage_format and the merge step
+# both ask here, so a report is never one layout to one and another to the other.
 # Usage: coverage_json_layout "coverage-summary.json"
 # Output: one of
 #   istanbul-summary  Istanbul's json-summary reporter (Vitest's

@@ -101,25 +101,6 @@ _read_reports() {
 	assert_file_not_exists "${OUTPUT_DIR}/merged-results.json"
 }
 
-@test "merge-playwright-reports parse-merged: malformed merged file reports zero tests" {
-	install_fixture "playwright/reports/json-malformed.json" "${BATS_TEST_TMPDIR}/merged-results.json"
-
-	run env STEP=parse-merged MERGED_PATH="${BATS_TEST_TMPDIR}/merged-results.json" bash "$SCRIPT"
-	assert_success
-	assert_output --partial "not valid JSON"
-	assert_equal "0" "$(_github_output_value total-passed)"
-}
-
-@test "merge-playwright-reports parse-merged: reads a merge-reports JSON" {
-	install_fixture "playwright/reports/json-merged.json" "${BATS_TEST_TMPDIR}/merged-results.json"
-
-	run env STEP=parse-merged MERGED_PATH="${BATS_TEST_TMPDIR}/merged-results.json" bash "$SCRIPT"
-	assert_success
-	assert_equal "1" "$(_github_output_value total-passed)"
-	assert_equal "2" "$(_github_output_value total-failed)"
-	assert_equal "1" "$(_github_output_value total-skipped)"
-}
-
 # --- merged totals equal the sum of the shards (#1474) ----------------------
 #
 # The e2e-matrix merge job downloads one directory per shard artifact
@@ -763,31 +744,6 @@ _install_shard2_body() {
 	assert_output "4"
 	run jq -c '.[0] | [.passed, .xfailed]' <<<"$(_github_output_value shard-counts)"
 	assert_output "[1,2]"
-
-	# The same report through the results.v1 path gives the same split.
-	run bash -c 'source "$1/scripts/ci/lib/testing.sh"; playwright_results_v1 "$2" | jq -c "[.counts.passed, .counts.xfailed]"' \
-		_ "$PROJECT_ROOT" "${INPUT_DIR}/a/playwright-results.json"
-	assert_output "[1,2]"
-}
-
-@test "merge-playwright-reports summary: an Expected failures row and a total that includes it" {
-	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary.md"
-	: >"$GITHUB_STEP_SUMMARY"
-
-	run env STEP=summary TOTAL_PASSED=3 TOTAL_FAILED=0 TOTAL_SKIPPED=1 TOTAL_XFAILED=2 REPORT_COUNT=1 \
-		UNPARSEABLE_COUNT=0 bash "$SCRIPT"
-	assert_success
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Expected failures | 2 |"
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Total | 6 |"
-
-	# Without one (or with a value that is not a count) there is no row.
-	: >"$GITHUB_STEP_SUMMARY"
-	run env STEP=summary TOTAL_PASSED=3 TOTAL_FAILED=0 TOTAL_SKIPPED=1 TOTAL_XFAILED=x REPORT_COUNT=1 \
-		UNPARSEABLE_COUNT=0 bash "$SCRIPT"
-	assert_success
-	run grep -c "Expected failures" "$GITHUB_STEP_SUMMARY"
-	assert_output "0"
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Total | 4 |"
 }
 
 @test "collect prints literal input paths on two log lines under xpg_echo" {

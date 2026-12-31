@@ -75,13 +75,6 @@ osv_results_v1() {
 		parse_status="invalid"
 	fi
 
-	TESTS_PASSED=0
-	TESTS_FAILED="$OSV_ISSUES"
-	TESTS_SKIPPED=0
-	TESTS_TOTAL="$OSV_ISSUES"
-	COVERAGE_LINES=""
-	COVERAGE_BRANCHES=""
-	COVERAGE_FUNCTIONS=""
 	# A finding is the failure signal; the scanner's own exit code must not
 	# turn a clean scan into "failed" (EXIT_CODE is consumed above), and a
 	# clean scan is passed, not no-tests.
@@ -90,7 +83,7 @@ osv_results_v1() {
 		status="failed"
 	fi
 	RESULTS_TOOL="osv-scanner" RESULTS_RUNNER="${RESULTS_RUNNER:-run-lintro-audit}" \
-		RESULTS_PARSE_STATUS="$parse_status" RESULTS_STATUS="$status" EXIT_CODE="" results_v1_build
+		RESULTS_PARSE_STATUS="$parse_status" RESULTS_STATUS="$status" RESULTS_FINDINGS="$OSV_ISSUES" results_v1_build
 }
 
 # Export functions

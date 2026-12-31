@@ -26,44 +26,6 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 source "$SCRIPT_DIR/../lib/testing.sh"
 
 case "$STEP" in
-calculate)
-	: "${COVERAGE_FILE:=}"
-	: "${COVERAGE_PERCENT:=}"
-	: "${WORKING_DIRECTORY:=.}"
-
-	cd "$WORKING_DIRECTORY"
-
-	# Get coverage percentage from file or use provided value
-	if [[ -n "$COVERAGE_FILE" ]] && [[ -f "$COVERAGE_FILE" ]]; then
-		# A report whose percentage is unreadable (#1692) ends the step like a
-		# missing value does, with the unknown state in the outputs: never a
-		# percentage or a colour from a threshold.
-		if ! coverage=$(extract_coverage_percent "$COVERAGE_FILE"); then
-			log_error "The coverage report's line coverage is not a number: $COVERAGE_FILE"
-			set_github_output "coverage-percent" "${COVERAGE_INVALID:-invalid}"
-			set_github_output "badge-color" "lightgrey"
-			exit 1
-		fi
-		log_info "Extracted coverage from $COVERAGE_FILE: ${coverage}%"
-	elif [[ -n "$COVERAGE_PERCENT" ]]; then
-		coverage="$COVERAGE_PERCENT"
-		log_info "Using provided coverage: ${coverage}%"
-	else
-		log_error "Either COVERAGE_FILE or COVERAGE_PERCENT must be provided"
-		exit 1
-	fi
-
-	set_github_output "coverage-percent" "$coverage"
-
-	# Determine color
-	: "${RED_THRESHOLD:=50}"
-	: "${YELLOW_THRESHOLD:=80}"
-	color=$(get_badge_color "$coverage" "$RED_THRESHOLD" "$YELLOW_THRESHOLD")
-	set_github_output "badge-color" "$color"
-
-	log_info "Badge color: $color"
-	;;
-
 generate)
 	: "${COVERAGE_PERCENT:=}"
 	: "${FORMAT:=svg}"

@@ -3,15 +3,15 @@
 # Purpose: Generic test runner that delegates to language-specific runners
 #
 # Required environment variables:
-#   STEP - Which step to run: validate, detect, run, parse, summary
+#   STEP - Which step to run: validate, detect, run
 #
 # Optional environment variables:
 #   RUNNER - Test runner to use: pytest, vitest, playwright, auto (default: auto)
 #   CONFIG_FILE - Path to test config file
 #   COVERAGE - Whether to collect coverage (true/false)
 #   EXTRA_ARGS - Additional arguments to pass to the runner
-#   WORKING_DIRECTORY - Directory to run tests in. The run and parse steps
-#                       enter it once and hand the runner "." so it is not
+#   WORKING_DIRECTORY - Directory to run tests in. The run step
+#                       enters it once and hands the runner "." so it is not
 #                       entered twice.
 #   PACKAGE_MANAGER - Node package manager, for vitest and playwright
 #   PYTHON_PACKAGE_MANAGER - Python package manager for pytest: uv (default;
@@ -116,93 +116,6 @@ run)
 	set_github_output "runner" "$RUNNER"
 
 	exit "$exit_code"
-	;;
-
-parse)
-	: "${RUNNER:=auto}"
-	: "${WORKING_DIRECTORY:=.}"
-
-	cd "$WORKING_DIRECTORY"
-	# The runners enter WORKING_DIRECTORY themselves; they start in it now.
-	export WORKING_DIRECTORY=.
-
-	# Auto-detect runner if needed
-	if [[ "$RUNNER" == "auto" ]]; then
-		if ! RUNNER=$(detect_test_runner "."); then
-			RUNNER="unknown"
-		fi
-		RUNNER="${RUNNER:-unknown}"
-	fi
-
-	# Delegate to the appropriate runner's parse step
-	case "$RUNNER" in
-	pytest)
-		export STEP="parse"
-		"$SCRIPT_DIR/run-pytest.sh"
-		;;
-	vitest)
-		export STEP="parse"
-		"$SCRIPT_DIR/run-vitest.sh"
-		;;
-	playwright)
-		export STEP="parse"
-		"$SCRIPT_DIR/run-playwright.sh"
-		;;
-	*)
-		log_warn "Unknown runner for parsing: $RUNNER"
-		set_github_output "tests-passed" "0"
-		set_github_output "tests-failed" "0"
-		set_github_output "tests-skipped" "0"
-		set_github_output "tests-xfailed" "0"
-		set_github_output "tests-xpassed" "0"
-		set_github_output "tests-total" "0"
-		;;
-	esac
-	;;
-
-summary)
-	: "${RUNNER:=auto}"
-	: "${TESTS_PASSED:=0}"
-	: "${TESTS_FAILED:=0}"
-	: "${TESTS_SKIPPED:=0}"
-	: "${TESTS_TOTAL:=0}"
-	: "${TESTS_XFAILED:=0}"
-	: "${TESTS_XPASSED:=0}"
-	: "${EXIT_CODE:=0}"
-	# Written by the parse step (#1702); anything else counts 0.
-	[[ "$TESTS_XFAILED" =~ ^[0-9]{1,9}$ ]] || TESTS_XFAILED=0
-	[[ "$TESTS_XPASSED" =~ ^[0-9]{1,9}$ ]] || TESTS_XPASSED=0
-
-	add_github_summary "## Test Results"
-	add_github_summary ""
-
-	if [[ "$TESTS_TOTAL" -eq 0 ]]; then
-		add_github_summary "> No tests were found or executed."
-	else
-		status_icon=""
-		if [[ "$EXIT_CODE" -eq 0 ]]; then
-			status_icon=":white_check_mark:"
-		else
-			status_icon=":x:"
-		fi
-
-		add_github_summary "| Metric | Value |"
-		add_github_summary "|--------|-------|"
-		add_github_summary "| **Status** | $status_icon |"
-		add_github_summary "| **Runner** | \`$RUNNER\` |"
-		add_github_summary "| **Passed** | $TESTS_PASSED |"
-		add_github_summary "| **Failed** | $TESTS_FAILED |"
-		add_github_summary "| **Skipped** | $TESTS_SKIPPED |"
-		if [[ "$TESTS_XFAILED" -gt 0 ]]; then
-			add_github_summary "| **Expected failures** | $TESTS_XFAILED |"
-		fi
-		if [[ "$TESTS_XPASSED" -gt 0 ]]; then
-			add_github_summary "| **Unexpected passes** | $TESTS_XPASSED ⚠️ |"
-		fi
-		add_github_summary "| **Total** | $TESTS_TOTAL |"
-	fi
-
-	add_github_summary ""
 	;;
 
 *)

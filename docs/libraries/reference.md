@@ -201,18 +201,12 @@ The manager is never inferred from lockfiles (#181); see
 - `get_badge_color` / `get_badge_hex_color` / `get_shields_url` (testing/badge.sh) - Badge color/URL helpers
 - `escape_xml` (testing/badge.sh) - Escape special XML characters to prevent injection
 - `generate_badge_svg` / `generate_badge_json` / `generate_test_badge` (testing/badge.sh) - Badge generators
-- `extract_coverage_percent` / `extract_coverage_details` (testing/coverage/extract.sh) - Coverage extraction
 - `merge_lcov_files` / `merge_istanbul_files` / `convert_coverage` (testing/coverage/merge.sh) - Coverage merge/convert
-- `check_coverage_threshold` / `get_coverage_delta` (testing/coverage/threshold.sh) - Coverage threshold checks
 - `detect_test_runner` / `detect_all_runners` (testing/detect.sh) - Test runner detection
 - `detect_coverage_format` / `detect_coverage_source` (testing/detect.sh) - Coverage format/source detection
-- `format_test_summary` / `get_test_status` (testing/parse/common.sh) - Shared result formatting
-- `parse_junit_xml` (testing/parse/junit.sh) - Parse JUnit XML report and extract test counts
 - `parse_lighthouse_json` / `parse_lighthouse_manifest` (testing/parse/lighthouse.sh) - Lighthouse report parsing
+- `osv_results_v1` / `parse_osv_json` (testing/parse/osv.sh) - Findings of osv-scanner as results.v1
 - `check_lighthouse_thresholds` / `format_lighthouse_summary` (testing/parse/lighthouse.sh) - Lighthouse thresholds/summary
-- `parse_playwright_json` (testing/parse/playwright.sh) - Parse Playwright JSON report and extract test counts
-- `parse_pytest_json` / `parse_pytest_coverage` (testing/parse/pytest.sh) - Pytest report/coverage parsing
-- `parse_vitest_json` / `parse_vitest_coverage` (testing/parse/vitest.sh) - Vitest report/coverage parsing
 
 ## Pages bundle manifest (Model B)
 

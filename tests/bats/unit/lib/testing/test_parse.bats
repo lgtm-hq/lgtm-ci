@@ -18,38 +18,14 @@ teardown() {
 # Aggregator loading tests
 # =============================================================================
 
-@test "parse.sh: sources parse/common.sh" {
-	run bash -c 'source "$LIB_DIR/testing/parse.sh" && declare -f format_test_summary >/dev/null && echo "loaded"'
-	assert_success
-	assert_output "loaded"
-}
-
-@test "parse.sh: sources parse/pytest.sh" {
-	run bash -c 'source "$LIB_DIR/testing/parse.sh" && declare -f parse_pytest_json >/dev/null && echo "loaded"'
-	assert_success
-	assert_output "loaded"
-}
-
-@test "parse.sh: sources parse/vitest.sh" {
-	run bash -c 'source "$LIB_DIR/testing/parse.sh" && declare -f parse_vitest_json >/dev/null && echo "loaded"'
-	assert_success
-	assert_output "loaded"
-}
-
-@test "parse.sh: sources parse/junit.sh" {
-	run bash -c 'source "$LIB_DIR/testing/parse.sh" && declare -f parse_junit_xml >/dev/null && echo "loaded"'
-	assert_success
-	assert_output "loaded"
-}
-
-@test "parse.sh: sources parse/playwright.sh" {
-	run bash -c 'source "$LIB_DIR/testing/parse.sh" && declare -f parse_playwright_json >/dev/null && echo "loaded"'
-	assert_success
-	assert_output "loaded"
-}
-
 @test "parse.sh: sources parse/lighthouse.sh" {
 	run bash -c 'source "$LIB_DIR/testing/parse.sh" && declare -f parse_lighthouse_json >/dev/null && echo "loaded"'
+	assert_success
+	assert_output "loaded"
+}
+
+@test "parse.sh: sources parse/osv.sh" {
+	run bash -c 'source "$LIB_DIR/testing/parse.sh" && declare -f osv_results_v1 >/dev/null && echo "loaded"'
 	assert_success
 	assert_output "loaded"
 }
@@ -62,7 +38,7 @@ teardown() {
 	run bash -c '
 		source "$LIB_DIR/testing/parse.sh"
 		source "$LIB_DIR/testing/parse.sh"
-		declare -f parse_junit_xml >/dev/null && echo "ok"
+		declare -f osv_results_v1 >/dev/null && echo "ok"
 	'
 	assert_success
 	assert_output "ok"

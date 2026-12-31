@@ -45,14 +45,6 @@
 #              exit 124 on expiry. Kept below the coverage-run step timeout (45).
 #   EXPECTED_SHARDS - Optional positive integer (merge-coverage). It refuses to merge
 #              unless every shard wrote a completion manifest (#1531).
-#   SHARD_MANIFEST_DIR - Optional (aggregate-results, with EXPECTED_SHARDS):
-#              directory of the downloaded shard coverage artifacts. A shard
-#              with no shard-complete.json there marks the results document
-#              incomplete (#1531).
-#   SHARD_ARTIFACTS_DOWNLOAD_OUTCOME / SHARD_ARTIFACTS_PATTERN - Optional
-#              (aggregate-results, #1562): final outcome of the shard TAP
-#              download after its retries, and the pattern it fetched. Any
-#              outcome but success fails the step as a download failure.
 #   SHARD_COVERAGE_DOWNLOAD_OUTCOME / SHARD_COVERAGE_PATTERN - Optional
 #              (merge-coverage, #1562): final outcome of the shard coverage
 #              download after its retries, and the pattern it fetched. A failure
@@ -111,25 +103,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 : "${GITHUB_OUTPUT:=/dev/null}"
 : "${GITHUB_STEP_SUMMARY:=/dev/null}"
 
-# results.v1 contract (#1080): parse-results / aggregate-results write the
-# document and derive their outputs from it.
-_RUN_BATS_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
-# shellcheck source=../lib/testing/results.sh
-source "$_RUN_BATS_SCRIPT_DIR/../lib/testing/results.sh"
-# shellcheck source=../lib/testing/parse/tap.sh
-source "$_RUN_BATS_SCRIPT_DIR/../lib/testing/parse/tap.sh"
-
 # Wall-clock duration of a run, kept next to its TAP so the sharded
 # aggregate can sum it (bats itself reports none in TAP).
 write_bats_duration() {
 	local start="$1" end="$2"
 	printf '%s\n' "$(((end - start) * 1000))" >bats-duration-ms.txt
-}
-
-# Sum every bats-duration-ms.txt under a directory (0 when none).
-sum_bats_durations() {
-	find "$1" -type f -name 'bats-duration-ms.txt' -exec cat {} + 2>/dev/null |
-		awk '{ s += $1 } END { printf "%d\n", s }'
 }
 
 # #1531: a shard proves it finished by writing shard-complete.json into its
@@ -180,60 +158,6 @@ mark_coverage_interrupted() {
 	fi
 	COVERAGE_INTERRUPTED="$1"
 	github_annotation "::warning::run-coverage received SIG$1; this shard records no completion manifest" >&2
-}
-
-# Step summary table for a bats results.v1 document. Only the sharded
-# aggregate can mark a document incomplete (#1531: a shard with no completion
-# manifest); it then gets the partial-counts warning and partial row labels.
-# Single-job documents never carry "incomplete" and render as before.
-# A document with "tap_plan" (#1539: counted results differ from the summed
-# 1..N plans) labels its totals approximate; the status is unchanged.
-# Usage: write_bats_step_summary <results-file>
-write_bats_step_summary() {
-	local file="$1" total passed failed has_plan incomplete label=""
-	IFS=$'\t' read -r total passed failed has_plan < <(
-		jq -r '[.counts.total, .counts.passed, .counts.failed, has("tap_plan")] | @tsv' "$file"
-	)
-	if [[ "$has_plan" == "true" ]]; then
-		label=" (approximate)"
-	fi
-	# The reason can quote file and element names of a shard report (#1720).
-	incomplete="$(results_v1_incomplete_reason "$file")"
-	incomplete="$(printf '%s' "$incomplete" | comment_sanitize text)"
-	{
-		echo "### Test Results"
-		echo ""
-		if [[ -n "$incomplete" && "$total" -eq 0 ]]; then
-			printf '%s\n' "No test results were recorded before the run stopped (${incomplete})"
-		else
-			if [[ -n "$incomplete" ]]; then
-				results_v1_partial_notice "$incomplete"
-				echo ""
-				label=" (partial)"
-			fi
-			echo "| Metric | Count |"
-			echo "|--------|-------|"
-			printf '%s\n' "| Total${label} | $total |"
-			printf '%s\n' "| Passed${label} | $passed |"
-			printf '%s\n' "| Failed${label} | $failed |"
-			if [[ "$has_plan" == "true" && -z "$incomplete" ]]; then
-				echo ""
-				jq -r '"Totals are approximate: \(.tap_plan.reported) result lines against \(.tap_plan.planned) planned tests."' "$file"
-			fi
-		fi
-	} >>"$GITHUB_STEP_SUMMARY"
-}
-
-# Write the results.v1 document for a TAP set and publish the public
-# outputs from it. Usage: write_bats_results <output-path> <tap-file>...
-write_bats_results() {
-	local output="$1"
-	shift
-	mkdir -p "$(dirname "$output")"
-	RESULTS_TOOL=bats RESULTS_RUNNER=run-bats-tests tap_results_v1 "$@" >"$output"
-	results_v1_validate "$output"
-	results_v1_github_outputs "$output"
-	set_github_output results-json "$output"
 }
 
 # #856 Part 3: fixture `::error::` / `::warning::` / `::notice::` lines must
@@ -328,24 +252,6 @@ save_bats_report() {
 		echo "::warning::bats wrote no report file; test counts come from the console TAP"
 	fi
 	rm -rf "$BATS_REPORT_DIR"
-}
-
-# Print the TAP file to count in <dir>: bats-report.tap when present, else
-# bats-output.tap, else nothing. Prints the bare name for ".".
-# Usage: bats_result_tap <dir>
-bats_result_tap() {
-	local dir="$1" name
-	for name in "$BATS_REPORT_FILE" bats-output.tap; do
-		if [[ -f "$dir/$name" ]]; then
-			if [[ "$dir" == "." ]]; then
-				printf '%s\n' "$name"
-			else
-				printf '%s\n' "$dir/$name"
-			fi
-			return 0
-		fi
-	done
-	return 0
 }
 
 # =============================================================================
@@ -796,11 +702,6 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	# Never pass --jobs: parallel bats inside one kcov process hangs. The files
 	# run in several kcov processes instead (bats_coverage.py, #1431).
 
-	REPO_ROOT="$(pwd)"
-
-	# #1373: every existing COVERAGE_INCLUDE_PATHS entry is instrumented. kcov
-	# keeps only the last --include-path / --bash-parse-files-in-dir it is
-	# given, so the entries go in one comma-separated list per option (#1450).
 	COVERAGE_ON_EMPTY="${COVERAGE_ON_EMPTY:-fail}"
 	if [[ "$COVERAGE_ON_EMPTY" != "fail" && "$COVERAGE_ON_EMPTY" != "not-applicable" ]]; then
 		github_annotation "::error::coverage-on-empty must be 'fail' or 'not-applicable', got: ${COVERAGE_ON_EMPTY}"
@@ -815,9 +716,6 @@ if [[ "$STEP" == "run-coverage" ]]; then
 	start_ts="$(date +%s)"
 
 	# Note: kcov instruments bash scripts via PS4/DEBUG trap
-	# --bash-parse-files-in-dir / --include-path: each takes the comma list of
-	# COVERAGE_INCLUDE_PATHS entries (pre-parse and restrict the report)
-	# --exclude-pattern: Skip test infrastructure files
 	# --kill-after: if bats/kcov ignore SIGTERM, SIGKILL after grace so timeout(1)
 	# itself cannot hang waiting on an uninterruptible child (#556 / Greptile).
 	begin_bats_output_guard
@@ -869,232 +767,6 @@ if [[ "$STEP" == "shard-manifest" ]]; then
 		exit 0
 	fi
 	write_shard_manifest "$EXIT_CODE"
-	exit 0
-fi
-
-# =============================================================================
-# Step: parse-results - Parse TAP output from test run
-# =============================================================================
-if [[ "$STEP" == "parse-results" ]]; then
-	# TAP -> results.v1 (#1080); the outputs below come from the document.
-	# A "# skip" directive counts as skipped (bats prints it as ok), so
-	# tests-passed excludes skipped tests and tests-skipped reports them.
-	: "${RESULTS_OUTPUT:=$(results_v1_path bats "${MATRIX_VALUE:-default}")}"
-	TESTS_RAN="false"
-	# The run step wrote this next to the TAP; never scan the tree for it.
-	TESTS_DURATION_MS=0
-	if [[ -f bats-duration-ms.txt ]]; then
-		TESTS_DURATION_MS="$(tr -dc '0-9' <bats-duration-ms.txt)"
-		: "${TESTS_DURATION_MS:=0}"
-	fi
-	TAP_FILE="$(bats_result_tap .)"
-	if [[ -n "$TAP_FILE" ]]; then
-		RESULTS_ARTIFACTS="tap=${TAP_FILE}"$'\n' \
-			EXIT_CODE="${EXIT_CODE:-}" TESTS_DURATION_MS="$TESTS_DURATION_MS" \
-			write_bats_results "$RESULTS_OUTPUT" "$TAP_FILE"
-	else
-		EXIT_CODE="${EXIT_CODE:-}" write_bats_results "$RESULTS_OUTPUT"
-	fi
-	TOTAL="$(jq -r '.counts.total' "$RESULTS_OUTPUT")"
-	if [[ "$TOTAL" -gt 0 ]]; then
-		TESTS_RAN="true"
-	fi
-	set_github_output tests-ran "$TESTS_RAN"
-	write_bats_step_summary "$RESULTS_OUTPUT"
-	exit 0
-fi
-
-# =============================================================================
-# Step: parse-coverage - Parse coverage results from kcov
-# =============================================================================
-
-if [[ "$STEP" == "parse-coverage" ]]; then
-	COVERAGE_DIR="${COVERAGE_DIR:-coverage-report}"
-	COVERAGE_PERCENT=""
-	read -r line_rate _branch_rate lines_valid _lines_covered <<<"$(kcov_report "$COVERAGE_DIR")"
-
-	# A nested report covers one part of the run at most. It can show that
-	# nothing was instrumented or that a report is broken, never a percentage.
-	if [[ ! -f "$COVERAGE_DIR/cov.xml" && ! -f "$COVERAGE_DIR/cobertura.xml" &&
-		"$line_rate" != invalid && "$lines_valid" != "0" ]]; then
-		line_rate=""
-	fi
-
-	# A legacy page can supply a percentage only without a top-level XML.
-	if [[ "$line_rate" == invalid ]]; then
-		COVERAGE_PERCENT="invalid"
-	elif [[ "$lines_valid" == "0" ]]; then
-		COVERAGE_PERCENT="0"
-		if [[ "${COVERAGE_ON_EMPTY:-fail}" == "not-applicable" ]]; then
-			COVERAGE_PERCENT="n/a"
-		fi
-	elif [[ -z "$line_rate" && -f "$COVERAGE_DIR/index.html" ]]; then
-		COVERAGE_PERCENT=$(sed -n 's/.*covered">\([0-9.]*\).*/\1/p' \
-			"$COVERAGE_DIR/index.html" 2>/dev/null | head -n1)
-		# What the page shows must be a percentage (#1692).
-		if [[ -n "$COVERAGE_PERCENT" ]] && ! { [[ "$COVERAGE_PERCENT" =~ ^[0-9]{1,3}(\.[0-9]{1,6})?$ ]] &&
-			awk -v p="$COVERAGE_PERCENT" 'BEGIN { exit !(p <= 100) }'; }; then
-			COVERAGE_PERCENT="invalid"
-		fi
-	fi
-	if [[ -z "$COVERAGE_PERCENT" && -n "$line_rate" ]]; then
-		# Keep kcov's original rate and the existing whole-percent rounding.
-		COVERAGE_PERCENT=$(awk -v r="$line_rate" 'BEGIN { printf "%.0f", r * 100 }')
-	fi
-	if [[ "$COVERAGE_PERCENT" == invalid ]]; then
-		github_annotation "::warning::The kcov coverage report is unreadable: the line rate is not a number in range, or the XML, branch rate or counts are invalid. The threshold check fails."
-	fi
-
-	# Mark as N/A if no coverage data found (avoid false 0%)
-	if [[ -z "$COVERAGE_PERCENT" ]]; then
-		github_annotation "::warning::Coverage data not found in ${COVERAGE_DIR}"
-		COVERAGE_PERCENT="N/A"
-	fi
-
-	set_github_output coverage-percent "$COVERAGE_PERCENT"
-
-	{
-		echo ""
-		echo "### Coverage"
-		echo ""
-		if [[ "$COVERAGE_PERCENT" == "invalid" ]]; then
-			echo "Coverage: unreadable"
-		elif [[ "$COVERAGE_PERCENT" == "n/a" ]]; then
-			echo "Coverage: n/a (no instrumented lines)"
-		elif [[ "$COVERAGE_PERCENT" == "N/A" ]]; then
-			echo "Coverage: N/A"
-		else
-			printf '%s\n' "Coverage: ${COVERAGE_PERCENT}%"
-		fi
-	} >>"$GITHUB_STEP_SUMMARY"
-	exit 0
-fi
-
-# =============================================================================
-# Step: check-threshold - Check if coverage meets threshold
-# =============================================================================
-if [[ "$STEP" == "check-threshold" ]]; then
-	COVERAGE="${COVERAGE_PERCENT:-0}"
-	THRESHOLD="${COVERAGE_THRESHOLD:-0}"
-
-	if [[ "$COVERAGE" == "n/a" ]]; then
-		echo "::notice::Coverage threshold skipped: not applicable (no instrumented lines, coverage-on-empty=not-applicable)"
-		exit 0
-	fi
-
-	if [[ -z "$COVERAGE" || "$COVERAGE" == "N/A" ]]; then
-		echo "::error::Coverage data not found (kcov output missing)."
-		exit 1
-	fi
-
-	# Strip trailing '%' if present and validate numeric format
-	COVERAGE="${COVERAGE%\%}"
-	THRESHOLD="${THRESHOLD%\%}"
-
-	# Validate COVERAGE is numeric (integer or decimal)
-	if ! [[ "$COVERAGE" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-		github_annotation "::error::Invalid COVERAGE value: '$COVERAGE' (expected numeric)"
-		exit 1
-	fi
-
-	# Validate THRESHOLD is numeric (integer or decimal)
-	if ! [[ "$THRESHOLD" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-		github_annotation "::error::Invalid COVERAGE_THRESHOLD value: '$THRESHOLD' (expected numeric)"
-		exit 1
-	fi
-
-	echo "Coverage: ${COVERAGE}%"
-	echo "Threshold: ${THRESHOLD}%"
-
-	# Use awk for float comparison (POSIX-compatible, no bc dependency)
-	# awk exits 1 if coverage is below threshold, 0 otherwise
-	if ! awk -v cov="$COVERAGE" -v thresh="$THRESHOLD" 'BEGIN { exit (cov < thresh) }'; then
-		github_annotation "::error::Coverage ${COVERAGE}% is below threshold ${THRESHOLD}%"
-		exit 1
-	fi
-
-	echo "Coverage ${COVERAGE}% meets threshold ${THRESHOLD}%"
-	exit 0
-fi
-
-# =============================================================================
-# Step: aggregate-results - Sum TAP totals across coverage shards
-# =============================================================================
-if [[ "$STEP" == "aggregate-results" ]]; then
-	: "${SHARD_ARTIFACTS_DIR:?SHARD_ARTIFACTS_DIR is required}"
-
-	if [[ ! -d "$SHARD_ARTIFACTS_DIR" ]]; then
-		github_annotation "::warning::SHARD_ARTIFACTS_DIR is missing: ${SHARD_ARTIFACTS_DIR}"
-		mkdir -p "$SHARD_ARTIFACTS_DIR"
-	fi
-
-	TESTS_RAN="false"
-	TAP_COUNT=0
-	TAP_FILES=()
-
-	# One TAP per shard directory (#1539): its bats-report.tap when present,
-	# else its bats-output.tap, so a shard is never counted from both.
-	while IFS= read -r shard_dir; do
-		tap_file="$(bats_result_tap "$shard_dir")"
-		TAP_COUNT=$((TAP_COUNT + 1))
-		TAP_FILES+=("$tap_file")
-		parse_tap_file "$tap_file" || true
-		echo "aggregate-tap file=${tap_file} total=${TESTS_TOTAL} passed=${TESTS_PASSED} failed=${TESTS_FAILED} skipped=${TESTS_SKIPPED}"
-	done < <(find "$SHARD_ARTIFACTS_DIR" -type f \( -name 'bats-output.tap' -o -name "$BATS_REPORT_FILE" \) |
-		sed 's|/[^/]*$||' | LC_ALL=C sort -u)
-
-	if [[ -n "${EXPECTED_SHARDS:-}" ]]; then
-		if ! [[ "$EXPECTED_SHARDS" =~ ^[1-9][0-9]*$ ]]; then
-			github_annotation "::error::EXPECTED_SHARDS must be a positive integer, got: ${EXPECTED_SHARDS}"
-			exit 1
-		fi
-		# #1562: a failed download (after the workflow's retries) explains a
-		# missing TAP better than the count does, and a partial download is
-		# never aggregated even when the count happens to match.
-		tap_outcome="${SHARD_ARTIFACTS_DOWNLOAD_OUTCOME:-}"
-		if [[ -n "$tap_outcome" && "$tap_outcome" != "success" ]]; then
-			tap_target="${SHARD_ARTIFACTS_PATTERN:-the shard TAP artifacts}"
-			tap_detail="download outcome '${tap_outcome}' after retries"
-			tap_detail+="; the error is in the download step logs"
-			github_annotation "::error::artifact download failed for ${tap_target} (${tap_detail});" \
-				"found ${TAP_COUNT} of ${EXPECTED_SHARDS} shard TAP files"
-			exit 1
-		fi
-		if [[ "$TAP_COUNT" -ne "$EXPECTED_SHARDS" ]]; then
-			github_annotation "::error::Expected ${EXPECTED_SHARDS} shard TAP files, found ${TAP_COUNT}"
-			exit 1
-		fi
-	fi
-
-	# #1531: a shard without a completion manifest (from this run and commit)
-	# did not finish, so its TAP counts only part of its tests. The document still records
-	# the partial counts, marked incomplete (status error), for diagnosis.
-	RESULTS_INCOMPLETE=""
-	if [[ -n "${SHARD_MANIFEST_DIR:-}" && -n "${EXPECTED_SHARDS:-}" ]]; then
-		RESULTS_INCOMPLETE="$(shard_incomplete_reason "$SHARD_MANIFEST_DIR" "$EXPECTED_SHARDS" \
-			"${SHARD_COVERAGE_DOWNLOAD_OUTCOME:-}" "${SHARD_COVERAGE_PATTERN:-}")"
-		if [[ -n "$RESULTS_INCOMPLETE" ]]; then
-			github_annotation "::error::${RESULTS_INCOMPLETE}"
-		fi
-	fi
-	export RESULTS_INCOMPLETE
-
-	# Shard TAPs -> one results.v1 document (#1080); outputs come from it.
-	: "${RESULTS_OUTPUT:=$(results_v1_path bats "${MATRIX_VALUE:-default}")}"
-	TESTS_DURATION_MS="$(sum_bats_durations "$SHARD_ARTIFACTS_DIR")"
-	if [[ "${#TAP_FILES[@]}" -gt 0 ]]; then
-		RESULTS_ARTIFACTS="$(printf 'tap=%s\n' "${TAP_FILES[@]}")" \
-			EXIT_CODE="${EXIT_CODE:-}" TESTS_DURATION_MS="$TESTS_DURATION_MS" \
-			write_bats_results "$RESULTS_OUTPUT" "${TAP_FILES[@]}"
-	else
-		EXIT_CODE="${EXIT_CODE:-}" write_bats_results "$RESULTS_OUTPUT"
-	fi
-	TOTAL="$(jq -r '.counts.total' "$RESULTS_OUTPUT")"
-	if [[ "$TOTAL" -gt 0 ]]; then
-		TESTS_RAN="true"
-	fi
-	set_github_output tests-ran "$TESTS_RAN"
-	write_bats_step_summary "$RESULTS_OUTPUT"
 	exit 0
 fi
 

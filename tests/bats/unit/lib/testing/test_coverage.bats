@@ -18,20 +18,8 @@ teardown() {
 # Aggregator loading tests
 # =============================================================================
 
-@test "coverage.sh: sources coverage/extract.sh" {
-	run bash -c 'source "$LIB_DIR/testing/coverage.sh" && declare -f extract_coverage_percent >/dev/null && echo "loaded"'
-	assert_success
-	assert_output "loaded"
-}
-
 @test "coverage.sh: sources coverage/merge.sh" {
 	run bash -c 'source "$LIB_DIR/testing/coverage.sh" && declare -f merge_lcov_files >/dev/null && echo "loaded"'
-	assert_success
-	assert_output "loaded"
-}
-
-@test "coverage.sh: sources coverage/threshold.sh" {
-	run bash -c 'source "$LIB_DIR/testing/coverage.sh" && declare -f check_coverage_threshold >/dev/null && echo "loaded"'
 	assert_success
 	assert_output "loaded"
 }
@@ -44,7 +32,7 @@ teardown() {
 	run bash -c '
 		source "$LIB_DIR/testing/coverage.sh"
 		source "$LIB_DIR/testing/coverage.sh"
-		declare -f check_coverage_threshold >/dev/null && echo "ok"
+		declare -f merge_lcov_files >/dev/null && echo "ok"
 	'
 	assert_success
 	assert_output "ok"

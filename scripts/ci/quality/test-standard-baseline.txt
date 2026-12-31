@@ -44,7 +44,6 @@ tests/helpers/duplication_scan_support.py bare-assert 2
 tests/helpers/duplication_scan_support.py unittest-class 1
 tests/helpers/duplication_scan_transport_checks.py unittest-class 1
 tests/helpers/duplication_scan_yaml_checks.py unittest-class 1
-tests/helpers/python_skip_workflow.py bare-assert 41
 tests/python/catalog/governance_helpers.py bare-assert 2
 tests/python/test_ai_review_credential_boundary.py bare-assert 64
 tests/python/test_ai_review_invocation_lifecycle.py bare-assert 28
