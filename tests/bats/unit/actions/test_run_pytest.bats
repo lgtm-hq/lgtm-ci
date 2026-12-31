@@ -197,11 +197,6 @@ _no_junit_output() {
 	assert_output "run --frozen pytest tests --json-report --json-report-file=pytest-results.json"
 	run cat "$GITHUB_OUTPUT"
 	assert_output "$(printf 'exit-code=0\nresults-file=pytest-results.json')"
-	# The parse step then reads the JSON report's reasons.
-	run bash -c "cd '$WORK_DIR' && STEP=parse EXIT_CODE=0 bash '$SCRIPT'"
-	assert_success
-	run jq -c '[.expected_failures.tests[].reason]' "$RESULTS_OUTPUT"
-	assert_output '["ValueError: boom","assert 1 == 0","assert 2 == 0"]'
 }
 
 @test "run-pytest run: junit-reasons false still reads the caller's own plain report" {
@@ -437,22 +432,13 @@ _no_junit_output() {
 	assert_output "2"
 }
 
-@test "run-pytest run then parse: the added report gives the marker reasons, the JSON report is unchanged" {
+@test "run-pytest run: the added report leaves the JSON report and the exit code alone" {
 	_mock_uv_pytest
 	export MOCK_JSON="${FIXTURES_DIR}/pytest/junit-pair.json" MOCK_PYTEST_EXIT=1
 	run bash -c "STEP=run TEST_PATH=tests bash '$SCRIPT'"
 	assert_failure 1
 	run cmp "$MOCK_JSON" "${WORK_DIR}/pytest-results.json"
 	assert_success
-	local junit
-	junit="$(_output junit-file)"
-	run bash -c "cd '$WORK_DIR' && STEP=parse JUNIT_FILE='$junit' EXIT_CODE=1 bash '$SCRIPT'"
-	assert_success
-	run jq -c '[.expected_failures.tests[].reason]' "$RESULTS_OUTPUT"
-	assert_output '["TICKET-12 @org/team #1 <img src=x> [x](javascript:y) <!-- lgtm-ci:history:start -->","param reason","param reason"]'
-	# Without the report the reasons are the exceptions the tests raised.
-	run bash -c "cd '$WORK_DIR' && STEP=parse EXIT_CODE=1 bash '$SCRIPT'"
-	assert_success
-	run jq -c '[.expected_failures.tests[].reason]' "$RESULTS_OUTPUT"
-	assert_output '["ValueError: boom","assert 1 == 0","assert 2 == 0"]'
+	# What the record makes of both is in tests/python/test_report_commands.py.
+	assert_file_exists "$(_output junit-file)"
 }

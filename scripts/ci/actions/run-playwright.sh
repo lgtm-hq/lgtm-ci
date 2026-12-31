@@ -3,7 +3,7 @@
 # Purpose: Run E2E tests using Playwright
 #
 # Required environment variables:
-#   STEP - Which step to run: cache-key, setup, run, parse, summary
+#   STEP - Which step to run: cache-key, setup, run
 #   PACKAGE_MANAGER - bun, npm, or pnpm (setup and run steps; never inferred
 #                     from lockfiles, see lib/node/pm.sh)
 #
@@ -12,7 +12,7 @@
 #   PLAYWRIGHT_BROWSER - Browser to use: chromium, firefox, webkit, all (default: chromium).
 #     Not BROWSER: programs run that variable as a command (#1624).
 #   REPORTER - Reporter to use: json, html, junit (default: json); case and
-#              whitespace ignored, any other value runs and parses as json
+#              whitespace ignored, any other value runs as json
 #   SHARD - Shard configuration (e.g., "1/3" for shard 1 of 3)
 #   EXTRA_ARGS - Additional arguments to pass to playwright
 #   WORKING_DIRECTORY - Directory to run tests in
@@ -215,128 +215,6 @@ run)
 	set_github_output "exit-code" "$exit_code"
 
 	exit "$exit_code"
-	;;
-
-parse)
-	: "${REPORT_PATH:=playwright-results.json}"
-	: "${REPORTER:=json}"
-
-	# Parse test results based on reporter type
-	case "$REPORTER" in
-	json | html)
-		# For HTML reporter, use the JSON sidecar for metrics
-		# Honor REPORT_PATH if it exists, otherwise fallback to default
-		json_file="$REPORT_PATH"
-		if [[ "$REPORTER" == "html" ]] && [[ ! -f "$json_file" ]]; then
-			json_file="playwright-results.json"
-		fi
-
-		if [[ -f "$json_file" ]]; then
-			if parse_playwright_json "$json_file"; then
-				log_info "Test results: $(format_test_summary)"
-			else
-				log_warn "Results file is not valid JSON; reporting zero tests: $json_file"
-			fi
-
-			# parse_playwright_json moves test.fail() tests that failed as
-			# declared out of passed (#1702), as the results.v1 path does.
-			set_github_output "tests-passed" "$TESTS_PASSED"
-			set_github_output "tests-failed" "$TESTS_FAILED"
-			set_github_output "tests-skipped" "$TESTS_SKIPPED"
-			set_github_output "tests-xfailed" "$TESTS_XFAILED"
-			set_github_output "tests-xpassed" "0"
-			set_github_output "tests-total" "$TESTS_TOTAL"
-		else
-			log_warn "Results file not found: $json_file"
-			set_github_output "tests-passed" "0"
-			set_github_output "tests-failed" "0"
-			set_github_output "tests-skipped" "0"
-			set_github_output "tests-xfailed" "0"
-			set_github_output "tests-xpassed" "0"
-			set_github_output "tests-total" "0"
-		fi
-		;;
-	junit)
-		if [[ -f "$REPORT_PATH" ]]; then
-			parse_junit_xml "$REPORT_PATH"
-			# pytest.xfail elements leave skipped, as junit_results_v1 does
-			# (#1702); Playwright's JUnit reporter writes none.
-			TESTS_SKIPPED=$((TESTS_SKIPPED - TESTS_XFAILED))
-
-			set_github_output "tests-passed" "$TESTS_PASSED"
-			set_github_output "tests-failed" "$TESTS_FAILED"
-			set_github_output "tests-skipped" "$TESTS_SKIPPED"
-			set_github_output "tests-xfailed" "$TESTS_XFAILED"
-			set_github_output "tests-xpassed" "0"
-			set_github_output "tests-total" "$TESTS_TOTAL"
-
-			log_info "Test results: $(format_test_summary)"
-		else
-			log_warn "Results file not found: $REPORT_PATH"
-			set_github_output "tests-passed" "0"
-			set_github_output "tests-failed" "0"
-			set_github_output "tests-skipped" "0"
-			set_github_output "tests-xfailed" "0"
-			set_github_output "tests-xpassed" "0"
-			set_github_output "tests-total" "0"
-		fi
-		;;
-	*)
-		log_warn "Cannot parse results for reporter: $REPORTER"
-		set_github_output "tests-passed" "0"
-		set_github_output "tests-failed" "0"
-		set_github_output "tests-skipped" "0"
-		set_github_output "tests-xfailed" "0"
-		set_github_output "tests-xpassed" "0"
-		set_github_output "tests-total" "0"
-		;;
-	esac
-	;;
-
-summary)
-	: "${TESTS_PASSED:=0}"
-	: "${TESTS_FAILED:=0}"
-	: "${TESTS_SKIPPED:=0}"
-	: "${TESTS_TOTAL:=0}"
-	: "${TESTS_XFAILED:=0}"
-	# Written by the parse step; anything else counts 0.
-	[[ "$TESTS_XFAILED" =~ ^[0-9]{1,9}$ ]] || TESTS_XFAILED=0
-	: "${PLAYWRIGHT_BROWSER:=chromium}"
-	: "${SHARD:=}"
-	: "${EXIT_CODE:=0}"
-
-	add_github_summary "## Playwright E2E Results"
-	add_github_summary ""
-
-	status_icon=""
-	if [[ "$EXIT_CODE" -eq 0 ]]; then
-		status_icon=":white_check_mark: Passed"
-	else
-		status_icon=":x: Failed"
-	fi
-
-	add_github_summary "**Status:** $status_icon"
-	add_github_summary ""
-
-	if [[ "$TESTS_TOTAL" -gt 0 ]]; then
-		add_github_summary "| Metric | Value |"
-		add_github_summary "|--------|-------|"
-		add_github_summary "| Browser | $PLAYWRIGHT_BROWSER |"
-		if [[ -n "$SHARD" ]]; then
-			add_github_summary "| Shard | $SHARD |"
-		fi
-		add_github_summary "| Passed | $TESTS_PASSED |"
-		add_github_summary "| Failed | $TESTS_FAILED |"
-		add_github_summary "| Skipped | $TESTS_SKIPPED |"
-		if [[ "$TESTS_XFAILED" -gt 0 ]]; then
-			add_github_summary "| Expected failures | $TESTS_XFAILED |"
-		fi
-		add_github_summary "| Total | $TESTS_TOTAL |"
-	else
-		add_github_summary "> No tests were found."
-	fi
-
-	add_github_summary ""
 	;;
 
 *)

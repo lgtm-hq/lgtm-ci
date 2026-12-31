@@ -164,19 +164,6 @@ EOF
 	assert_success
 }
 
-@test "run-playwright parse: reporters the run maps to JSON parse the JSON report" {
-	local reporter
-	for reporter in "html,junit" " HTML " "Blob" "list"; do
-		: >"$GITHUB_OUTPUT"
-		run env STEP=parse REPORTER="$reporter" \
-			REPORT_PATH="${FIXTURES_DIR}/playwright/reports/json-passing.json" bash "$SCRIPT"
-		assert_success
-		refute_output --partial "Cannot parse results"
-		assert_equal "$(_github_output_value tests-passed)" "1"
-		assert_equal "$(_github_output_value tests-skipped)" "1"
-	done
-}
-
 @test "run-playwright run bun: executes bun x --no-install playwright" {
 	run env STEP=run PACKAGE_MANAGER=bun PROJECT=desktop WORKING_DIRECTORY="$WORK_DIR" bash "$SCRIPT"
 	assert_success
@@ -231,35 +218,6 @@ EOF
 	assert_failure 1
 	assert_output --partial "Playwright HTML report missing"
 	assert_equal "$(_github_output_value exit-code)" "1"
-}
-
-@test "run-playwright parse REPORTER=json: malformed report warns and reports zero tests" {
-	run env STEP=parse REPORTER=json REPORT_PATH="${FIXTURES_DIR}/playwright/reports/json-malformed.json" bash "$SCRIPT"
-	assert_success
-	assert_output --partial "Results file is not valid JSON"
-	assert_equal "$(_github_output_value tests-passed)" "0"
-	assert_equal "$(_github_output_value tests-failed)" "0"
-	assert_equal "$(_github_output_value tests-skipped)" "0"
-	assert_equal "$(_github_output_value tests-total)" "0"
-}
-
-@test "run-playwright parse REPORTER=html: reads the JSON sidecar next to the report" {
-	cp -R "${FIXTURES_DIR}/playwright/reports/html-sidecar/." "$WORK_DIR/"
-	cd "$WORK_DIR"
-	run env STEP=parse REPORTER=html REPORT_PATH="playwright-report" bash "$SCRIPT"
-	assert_success
-	assert_equal "$(_github_output_value tests-passed)" "1"
-	assert_equal "$(_github_output_value tests-skipped)" "1"
-	assert_equal "$(_github_output_value tests-total)" "2"
-}
-
-@test "run-playwright parse REPORTER=junit: reads Playwright's junit reporter output" {
-	run env STEP=parse REPORTER=junit REPORT_PATH="${FIXTURES_DIR}/playwright/reports/junit-mixed.xml" bash "$SCRIPT"
-	assert_success
-	assert_equal "$(_github_output_value tests-passed)" "2"
-	assert_equal "$(_github_output_value tests-failed)" "1"
-	assert_equal "$(_github_output_value tests-skipped)" "1"
-	assert_equal "$(_github_output_value tests-total)" "4"
 }
 
 @test "run-playwright run: empty PACKAGE_MANAGER fails before running anything" {
@@ -529,47 +487,4 @@ _cache_entry_env() {
 	assert_output --partial "is not empty before the install"
 	assert_equal "$(_github_output_value browsers-ready)" "false"
 	[[ -d "${dir}/keep" ]]
-}
-
-@test "run-playwright parse: test.fail() tests are tests-xfailed, out of tests-passed (#1702)" {
-	run env STEP=parse REPORTER=json \
-		REPORT_PATH="${FIXTURES_DIR}/playwright/reports/json-expected-failures.json" bash "$SCRIPT"
-	assert_success
-	assert_equal "$(_github_output_value tests-passed)" "1"
-	assert_equal "$(_github_output_value tests-failed)" "1"
-	assert_equal "$(_github_output_value tests-skipped)" "1"
-	assert_equal "$(_github_output_value tests-xfailed)" "2"
-	assert_equal "$(_github_output_value tests-xpassed)" "0"
-	assert_equal "$(_github_output_value tests-total)" "5"
-
-	# A missing report writes zeros for the new outputs too.
-	: >"$GITHUB_OUTPUT"
-	run env STEP=parse REPORTER=json REPORT_PATH="${BATS_TEST_TMPDIR}/absent.json" bash "$SCRIPT"
-	assert_success
-	assert_equal "$(_github_output_value tests-xfailed)" "0"
-	assert_equal "$(_github_output_value tests-xpassed)" "0"
-}
-
-@test "run-playwright summary: an Expected failures row when above 0 (#1702)" {
-	export GITHUB_STEP_SUMMARY="${BATS_TEST_TMPDIR}/summary.md"
-	: >"$GITHUB_STEP_SUMMARY"
-	run env STEP=summary TESTS_PASSED=1 TESTS_FAILED=1 TESTS_SKIPPED=1 TESTS_XFAILED=2 TESTS_TOTAL=5 \
-		bash "$SCRIPT"
-	assert_success
-	assert_file_contains_literal "$GITHUB_STEP_SUMMARY" "| Expected failures | 2 |"
-
-	: >"$GITHUB_STEP_SUMMARY"
-	run env STEP=summary TESTS_PASSED=1 TESTS_TOTAL=1 bash "$SCRIPT"
-	assert_success
-	run grep -c "Expected failures" "$GITHUB_STEP_SUMMARY"
-	assert_output "0"
-}
-
-@test "parse shows missing JSON and JUnit paths literally under xpg_echo" {
-	local reporter
-	for reporter in json junit; do
-		run env STEP=parse REPORTER="$reporter" REPORT_PATH=$'bad\\n::error::x\r\nnext' bash -O xpg_echo "$SCRIPT"
-		assert_success
-		assert_output $'\033[1;33m[WARN]\033[0m Results file not found: bad\\n::error::x\\r\\nnext'
-	done
 }

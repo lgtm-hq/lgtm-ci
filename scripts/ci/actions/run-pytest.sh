@@ -3,7 +3,7 @@
 # Purpose: Run Python tests using pytest with optional coverage
 #
 # Required environment variables:
-#   STEP - Which step to run: setup, run, parse, summary
+#   STEP - Which step to run: setup, run
 #
 # Optional environment variables:
 #   TEST_PATH - Path to test files (default: tests)
@@ -25,14 +25,6 @@
 #                            for this project. COVERAGE must then be true or
 #                            false (unset means false); any other value,
 #                            empty included, exits 2 in both steps.
-#   EXIT_CODE - pytest exit code (parse step; feeds results.v1 status)
-#   MATRIX_KEY / MATRIX_VALUE - matrix coordinate recorded in results.v1
-#   RESULTS_OUTPUT - results.v1 path (default results/pytest/<matrix-value|default>/results.json)
-#   RESULTS_FILE - summary step: results.v1 document to render
-#   JUNIT_FILE - parse step (optional): pytest JUnit report of the same run;
-#                its marker reasons replace the JSON report's for expected
-#                failures (#1686). The action and the reusable pass the run
-#                step's junit-file output (#1833).
 #
 # Outputs of the run step: exit-code, results-file, coverage-file and
 # junit-file, the JUnit report this run wrote: a file under RUNNER_TEMP the
@@ -331,58 +323,6 @@ run)
 	fi
 
 	exit "$exit_code"
-	;;
-
-parse)
-	: "${RESULTS_FILE:=pytest-results.json}"
-	: "${COVERAGE_FILE:=}"
-	: "${JUNIT_FILE:=}"
-	: "${EXIT_CODE:=}"
-	: "${MATRIX_KEY:=}"
-	: "${MATRIX_VALUE:=}"
-	: "${RESULTS_OUTPUT:=$(results_v1_path pytest "${MATRIX_VALUE:-default}")}"
-
-	# Native report (+ coverage file) -> results.v1 (#1080). Every public
-	# output below is read back from that document, never from parser state.
-	artifacts=""
-	if [[ -f "$RESULTS_FILE" ]]; then
-		artifacts+="report=${RESULTS_FILE}"$'\n'
-	else
-		log_warn "Results file not found: $RESULTS_FILE"
-	fi
-	if [[ -n "$COVERAGE_FILE" ]]; then
-		if [[ -f "$COVERAGE_FILE" ]]; then
-			artifacts+="coverage=${COVERAGE_FILE}"$'\n'
-		else
-			log_warn "Coverage file not found: $COVERAGE_FILE"
-		fi
-	fi
-
-	mkdir -p "$(dirname "$RESULTS_OUTPUT")"
-	RESULTS_ARTIFACTS="$artifacts" pytest_results_v1 "$RESULTS_FILE" "$COVERAGE_FILE" "$JUNIT_FILE" >"$RESULTS_OUTPUT"
-	results_v1_validate "$RESULTS_OUTPUT"
-	results_v1_github_outputs "$RESULTS_OUTPUT"
-	set_github_output "results-json" "$RESULTS_OUTPUT"
-
-	log_info "Test results: $(format_test_summary)"
-	if [[ -n "$COVERAGE_LINES" ]]; then
-		log_info "Coverage: ${COVERAGE_LINES}%"
-	fi
-	log_info "results.v1 written: ${RESULTS_OUTPUT}"
-	;;
-
-summary)
-	# Pure renderer over the contract document. The legacy TESTS_* /
-	# COVERAGE_PERCENT / EXIT_CODE inputs are still accepted: without
-	# RESULTS_FILE they are folded into a temporary document first.
-	: "${RESULTS_FILE:=}"
-	if [[ -z "$RESULTS_FILE" || ! -f "$RESULTS_FILE" ]]; then
-		RESULTS_FILE="$(mktemp)"
-		COVERAGE_LINES="${COVERAGE_PERCENT:-}" RESULTS_TOOL=pytest RESULTS_RUNNER=run-pytest \
-			EXIT_CODE="${EXIT_CODE:-0}" results_v1_build >"$RESULTS_FILE"
-	fi
-	TITLE="pytest Results" RESULTS_FILE="$RESULTS_FILE" \
-		bash "$SCRIPT_DIR/render-step-summary.sh"
 	;;
 
 *)

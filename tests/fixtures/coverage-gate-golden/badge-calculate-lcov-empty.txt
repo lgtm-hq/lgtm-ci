@@ -1,4 +1,0 @@
-exit=0
---- outputs
-coverage-percent=0
-badge-color=red

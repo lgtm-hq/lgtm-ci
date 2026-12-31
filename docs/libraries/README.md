@@ -32,16 +32,16 @@ same-named subdirectory, so callers can pick one file for a whole domain:
 
 <!-- markdownlint-disable MD013 -- aggregator table; module lists exceed line length -->
 
-| Aggregator     | Sources                                                                                                                              | Domain                                                                  |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `github.sh`    | `github/env.sh`, `format.sh`, `output.sh`, `summary.sh`                                                                              | GitHub Actions env, output, and step-summary helpers                    |
-| `network.sh`   | `network/checksum.sh`, `download.sh`, `port.sh`                                                                                      | Hardened downloads, checksums, port waits                               |
-| `installer.sh` | `installer/args.sh`, `binary.sh`, `core.sh`, `fallbacks.sh`, `version.sh`                                                            | Generic tool-install framework with fallback chains                     |
-| `docker.sh`    | `docker/core.sh`, `registry.sh`, `tags.sh`                                                                                           | Docker build, registry login, tag generation                            |
-| `publish.sh`   | `publish/registry.sh`, `validate.sh`, `version.sh`                                                                                   | PyPI/npm/gem availability, validation, version extraction               |
-| `release.sh`   | `release/analyze.sh`, `assets.sh`, `changelog.sh`, `changelog_merge.sh`, `conventional.sh`, `extract.sh`, `fileops.sh`, `version.sh` | Conventional-commit analysis, changelog, semver                         |
-| `sbom.sh`      | `sbom/format.sh`, `severity.sh`, `target.sh`                                                                                         | SBOM format/severity helpers                                            |
-| `testing.sh`   | `testing/badge.sh`, `detect.sh`, `coverage/*`, `parse/*`                                                                             | Test-runner detection, coverage merge/threshold, result parsing, badges |
+| Aggregator     | Sources                                                                                                                              | Domain                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `github.sh`    | `github/env.sh`, `format.sh`, `output.sh`, `summary.sh`                                                                              | GitHub Actions env, output, and step-summary helpers                        |
+| `network.sh`   | `network/checksum.sh`, `download.sh`, `port.sh`                                                                                      | Hardened downloads, checksums, port waits                                   |
+| `installer.sh` | `installer/args.sh`, `binary.sh`, `core.sh`, `fallbacks.sh`, `version.sh`                                                            | Generic tool-install framework with fallback chains                         |
+| `docker.sh`    | `docker/core.sh`, `registry.sh`, `tags.sh`                                                                                           | Docker build, registry login, tag generation                                |
+| `publish.sh`   | `publish/registry.sh`, `validate.sh`, `version.sh`                                                                                   | PyPI/npm/gem availability, validation, version extraction                   |
+| `release.sh`   | `release/analyze.sh`, `assets.sh`, `changelog.sh`, `changelog_merge.sh`, `conventional.sh`, `extract.sh`, `fileops.sh`, `version.sh` | Conventional-commit analysis, changelog, semver                             |
+| `sbom.sh`      | `sbom/format.sh`, `severity.sh`, `target.sh`                                                                                         | SBOM format/severity helpers                                                |
+| `testing.sh`   | `testing/badge.sh`, `detect.sh`, `coverage/*`, `parse/*`                                                                             | Test-runner detection, coverage merge, audit and Lighthouse reports, badges |
 
 <!-- markdownlint-enable MD013 -->
 

@@ -28,13 +28,13 @@ teardown() {
 }
 
 @test "testing.sh: sources testing/parse.sh" {
-	run bash -c 'source "$LIB_DIR/testing.sh" && declare -f parse_junit_xml >/dev/null && echo "loaded"'
+	run bash -c 'source "$LIB_DIR/testing.sh" && declare -f osv_results_v1 >/dev/null && echo "loaded"'
 	assert_success
 	assert_output "loaded"
 }
 
 @test "testing.sh: sources testing/coverage.sh" {
-	run bash -c 'source "$LIB_DIR/testing.sh" && declare -f check_coverage_threshold >/dev/null && echo "loaded"'
+	run bash -c 'source "$LIB_DIR/testing.sh" && declare -f merge_lcov_files >/dev/null && echo "loaded"'
 	assert_success
 	assert_output "loaded"
 }

@@ -1,78 +1,26 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: results.v1 contract helpers (#1080): build, validate, write and read
-#          the normalized results.json every runner emits.
+# Purpose: results.v1 contract helpers (#1080): build and validate the results.json
+#          of the audits. Test workflows write results.v2 instead (#2123,
+#          scripts/ci/actions/results_report.py).
 #
 # Usage:
 #   source "scripts/ci/lib/testing/results.sh"
-#   results_v1_build >results.json          # from the RESULTS_* / TESTS_* env below
+#   results_v1_build >results.json          # from the environment below
 #   results_v1_validate results.json        # schema check (jq, schemas/results.v1.json)
-#   results_v1_write results/pytest/3.12/results.json
-#   results_v1_github_outputs results.json  # tests-passed=... etc. to GITHUB_OUTPUT
 #
 # Builder inputs (environment):
-#   RESULTS_TOOL            (required) native tool: pytest, vitest, playwright, ...
-#   RESULTS_RUNNER          (required) lgtm-ci runner id: run-pytest, run-vitest, ...
+#   RESULTS_TOOL            (required) the audit's tool, such as osv-scanner
+#   RESULTS_RUNNER          (required) lgtm-ci runner id, such as run-lintro-audit
 #   RESULTS_SOURCE_VERSION  tooling revision (default: LGTM_CI_TOOLING_SHA or "unknown")
-#   RESULTS_PARSE_STATUS    ok (default) | missing | invalid | incomplete -
-#                           native report state (incomplete: a sharded run
-#                           lost a shard to a cancel or timeout, #1531)
-#   RESULTS_INCOMPLETE      reason the counts and coverage are partial (optional;
-#                           written as the document's "incomplete" property)
-#   RESULTS_TAP_PLANNED, RESULTS_TAP_REPORTED  informational TAP plan
-#                           mismatch (optional; both or neither; written as
-#                           "tap_plan" when the counted results differ from
-#                           the summed plans; never changes the status)
-#   RESULTS_STATUS         explicit status; overrides the rule below (audits
-#                           report a clean scan as passed, not no-tests)
-#   TESTS_PASSED, TESTS_FAILED, TESTS_SKIPPED, TESTS_TOTAL  counts (default 0)
-#   TESTS_XFAILED, TESTS_XPASSED  expected failures and unexpected passes
-#                           (optional, #1685; written as counts.xfailed and
-#                           counts.xpassed only when set; total includes them)
-#   RESULTS_EXPECTED_FAILURES_FILE  JSON file (or readable stream, such as a
-#                           process substitution) holding an array of
-#                           {"id": ..., "reason": ...} in report order
-#                           (optional, #1685). It reaches jq as a file,
-#                           never as an argument (one argument is limited to
-#                           128 KiB on Linux). The builder bounds it into
-#                           "expected_failures": the first 50 entries with a
-#                           non-empty string id, id and reason cut to 500
-#                           characters, and the count of the rest in omitted.
-#                           A file that is missing, not such an array or
-#                           without one usable entry is ignored.
-#   RESULTS_EXPECTED_FAILURES_OMITTED  entries the producer already left out
-#                           of that file (optional, digits; #1686); added to
-#                           omitted.
-#   RESULTS_UNEXPECTED_PASSES_FILE  JSON file (or readable stream) holding an
-#                           array of {"id": ...}: the tests counted in
-#                           TESTS_XPASSED, in report order (optional, #1831).
-#                           Bounded into "unexpected_passes" as the expected
-#                           failures are: the first 50 entries with a
-#                           non-empty string id, the id cut to 500
-#                           characters, the rest counted in omitted. A file
-#                           that is missing, empty, not such an array or
-#                           without one usable entry writes no property, so
-#                           a producer that knows only the count stays
-#                           count-only.
-#   TESTS_DURATION_MS       whole milliseconds (default 0)
-#   EXIT_CODE               native tool exit code (optional; feeds status)
-#   COVERAGE_LINES, COVERAGE_BRANCHES, COVERAGE_FUNCTIONS
-#                           percentages; a value that is empty, "n/a" or not a
-#                           number from 0 to 100 is omitted (#1692: 500 is no
-#                           percentage, and pytest/vitest pass raw values). No lines => no
-#                           coverage object.
+#   RESULTS_PARSE_STATUS    ok (default) | missing | invalid - native report state
+#   RESULTS_STATUS          (required) passed or failed; a clean scan is passed
+#   RESULTS_FINDINGS        number of findings, the failed and total counts (default 0)
 #   RESULTS_ARTIFACTS       newline-separated "kind=path" entries (optional)
-#   MATRIX_KEY, MATRIX_VALUE  matrix coordinate (optional; both or neither)
 #
-# Status rule (documented in docs/workflow-contract.md, Results contract):
-#   error     RESULTS_PARSE_STATUS is missing, invalid or incomplete, or a count is not a
-#             whole number of at most nine digits (a native report with
-#             failed: -1 is not a passing one, and a longer number is never
-#             read through bash's 64-bit arithmetic, which wraps 2^64 to 0;
-#             TESTS_XFAILED and TESTS_XPASSED count when set)
-#   failed    TESTS_FAILED > 0, or EXIT_CODE set and non-zero
-#   no-tests  TESTS_TOTAL == 0
-#   passed    otherwise
+# The status is error when the native report is missing or invalid, or when the
+# number of findings is no whole number of at most nine digits: a longer number is
+# never read through bash's 64-bit arithmetic, which wraps 2^64 to 0 (#1702).
 
 # Prevent multiple sourcing
 [[ -n "${_LGTM_CI_TESTING_RESULTS_LOADED:-}" ]] && return 0
@@ -113,118 +61,6 @@ results_v1_schema() {
 	printf '%s' "$schema"
 }
 
-# Internal: derive the status from the builder inputs.
-_results_v1_status() {
-	local parse_status="${RESULTS_PARSE_STATUS:-ok}"
-	local failed="${TESTS_FAILED:-0}"
-	local total="${TESTS_TOTAL:-0}"
-	local exit_code="${EXIT_CODE:-}"
-
-	case "$parse_status" in
-	missing | invalid | incomplete)
-		echo "error"
-		return 0
-		;;
-	esac
-	# Nine digits at most, checked as text before any arithmetic below: bash
-	# integers are 64-bit and wrap (2^64 reads as 0), so a longer count could
-	# otherwise turn a failed run into a pass (#1702). The same bound as the
-	# comment's comment_read_count.
-	local count
-	for count in "${TESTS_PASSED:-0}" "${TESTS_FAILED:-0}" "${TESTS_SKIPPED:-0}" "${TESTS_TOTAL:-0}" \
-		"${TESTS_XFAILED:-0}" "${TESTS_XPASSED:-0}"; do
-		if [[ ! "$count" =~ ^[0-9]{1,9}$ ]]; then
-			echo "error"
-			return 0
-		fi
-	done
-	if [[ -n "${RESULTS_STATUS:-}" ]]; then
-		echo "$RESULTS_STATUS"
-		return 0
-	fi
-	if [[ "$failed" =~ ^[0-9]{1,9}$ && "$((10#$failed))" -gt 0 ]]; then
-		echo "failed"
-	elif [[ -n "$exit_code" && "$exit_code" != "0" ]]; then
-		echo "failed"
-	elif [[ ! "$total" =~ ^[0-9]{1,9}$ || "$((10#$total))" -eq 0 ]]; then
-		echo "no-tests"
-	else
-		echo "passed"
-	fi
-}
-
-# Internal: print a coverage percentage as a JSON number, or null when it is
-# not a number from 0 to 100 (#1692).
-_results_v1_percent_or_null() {
-	local value="${1:-}"
-	if [[ "$value" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v p="$value" 'BEGIN { exit !(p <= 100) }'; then
-		printf '%s' "$value"
-	else
-		printf 'null'
-	fi
-}
-
-# Internal: print a value as a JSON number or null (non-numeric => null).
-_results_v1_num_or_null() {
-	local value="${1:-}"
-	if [[ "$value" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
-		printf '%s' "$value"
-	else
-		printf 'null'
-	fi
-}
-
-# Internal: print a non-negative integer or 0 (anything else => 0).
-_results_v1_uint() {
-	local value="${1:-}"
-	if [[ "$value" =~ ^[0-9]+$ ]]; then
-		printf '%s' "$value"
-	else
-		printf '0'
-	fi
-}
-
-# Internal: tell whether a coverage value was given but is no percentage:
-# "invalid" (the shared readers' verdict) or a number outside 0 to 100. Such a
-# value is unreadable (#1692), never "not measured": a gate reading the
-# document must not pass on what is left. Empty, "n/a" and istanbul's
-# "Unknown" are not measured, as before: the whole-report check
-# (coverage_report_readable) lets "Unknown" through only as istanbul's blank
-# metric (a total and a covered count of 0, an empty coverage map).
-_results_v1_coverage_value_unreadable() {
-	local value="${1:-}"
-	[[ "$value" == invalid ]] && return 0
-	[[ "$value" =~ ^[-+0-9.eE]+$ ]] && [[ "$(_results_v1_percent_or_null "$value")" == null ]]
-}
-
-# Internal: tell whether any COVERAGE_* value is unreadable (see above).
-_results_v1_coverage_unreadable() {
-	local value
-	for value in "${COVERAGE_LINES:-}" "${COVERAGE_BRANCHES:-}" "${COVERAGE_FUNCTIONS:-}"; do
-		_results_v1_coverage_value_unreadable "$value" && return 0
-	done
-	return 1
-}
-
-# Internal: coverage object as JSON, or null when no lines value was given.
-_results_v1_coverage_json() {
-	local lines branches functions
-	lines="$(_results_v1_percent_or_null "${COVERAGE_LINES:-}")"
-	branches="$(_results_v1_percent_or_null "${COVERAGE_BRANCHES:-}")"
-	functions="$(_results_v1_percent_or_null "${COVERAGE_FUNCTIONS:-}")"
-	if [[ "$lines" == "null" ]]; then
-		printf 'null'
-		return 0
-	fi
-	jq -cn \
-		--argjson lines "$lines" \
-		--argjson branches "$branches" \
-		--argjson functions "$functions" \
-		'{lines: $lines}
-		+ (if $branches == null then {} else {branches: $branches} end)
-		+ (if $functions == null then {} else {functions: $functions} end)'
-}
-
 # Internal: artifacts array as JSON from RESULTS_ARTIFACTS ("kind=path" lines).
 _results_v1_artifacts_json() {
 	local line kind path
@@ -239,165 +75,36 @@ _results_v1_artifacts_json() {
 	printf '%s' "$entries"
 }
 
-# Most expected failures a document lists, and the most characters of a test
-# id or reason (#1685). The schema states the same limits.
-RESULTS_V1_XFAIL_MAX_TESTS=50
-RESULTS_V1_XFAIL_MAX_CHARS=500
-export RESULTS_V1_XFAIL_MAX_TESTS RESULTS_V1_XFAIL_MAX_CHARS
-
-# jq program: bound a raw array of {id, reason} entries into the
-# expected_failures object. Entries without a non-empty string id are
-# dropped (not counted); a reason that is not a string becomes "". A string
-# longer than $chars keeps $chars - 1 characters and an ellipsis.
-# shellcheck disable=SC2016 # jq program, not shell expansion
-read -r -d '' _RESULTS_V1_JQ_XFAIL_BOUND <<'JQ' || true
-def cut($n): if length > $n then .[0:($n - 1)] + "\u2026" else . end;
-if type != "array" then null
-else
-  [ .[] | objects
-    | select((.id | type) == "string" and (.id | length) > 0)
-    | {id: (.id | cut($chars)),
-       reason: (if (.reason | type) == "string" then .reason | cut($chars) else "" end)} ]
-  | if length == 0 then null
-    else {tests: .[0:$max], omitted: (([length - $max, 0] | max) + $extra)} end
-end
-JQ
-export _RESULTS_V1_JQ_XFAIL_BOUND
-
-# Internal: expected_failures object as JSON from RESULTS_EXPECTED_FAILURES_FILE,
-# or null (no file, not an array). Usage: _results_v1_xfail_json
-_results_v1_xfail_json() {
-	local file="${RESULTS_EXPECTED_FAILURES_FILE:-}"
-	if [[ -z "$file" || -d "$file" || ! -r "$file" ]]; then
-		printf 'null'
-		return 0
-	fi
-	local extra="${RESULTS_EXPECTED_FAILURES_OMITTED:-0}"
-	[[ "$extra" =~ ^[0-9]{1,9}$ ]] || extra=0
-	jq -c --argjson max "$RESULTS_V1_XFAIL_MAX_TESTS" --argjson chars "$RESULTS_V1_XFAIL_MAX_CHARS" \
-		--argjson extra "$((10#$extra))" \
-		"$_RESULTS_V1_JQ_XFAIL_BOUND" "$file" 2>/dev/null || printf 'null'
-}
-
-# jq program: bound a raw array of {id} entries into the unexpected_passes
-# object (#1831), by the rules of _RESULTS_V1_JQ_XFAIL_BOUND.
-# shellcheck disable=SC2016 # jq program, not shell expansion
-read -r -d '' _RESULTS_V1_JQ_XPASS_BOUND <<'JQ' || true
-def cut($n): if length > $n then .[0:($n - 1)] + "\u2026" else . end;
-if type != "array" then null
-else
-  [ .[] | objects
-    | select((.id | type) == "string" and (.id | length) > 0)
-    | {id: (.id | cut($chars))} ]
-  | if length == 0 then null
-    else {tests: .[0:$max], omitted: ([length - $max, 0] | max)} end
-end
-JQ
-export _RESULTS_V1_JQ_XPASS_BOUND
-
-# Internal: unexpected_passes object as JSON from RESULTS_UNEXPECTED_PASSES_FILE,
-# or null (no file, empty, not an array). Usage: _results_v1_xpass_json
-_results_v1_xpass_json() {
-	local file="${RESULTS_UNEXPECTED_PASSES_FILE:-}"
-	if [[ -z "$file" || -d "$file" || ! -r "$file" ]]; then
-		printf 'null'
-		return 0
-	fi
-	local doc
-	doc="$(jq -c --argjson max "$RESULTS_V1_XFAIL_MAX_TESTS" --argjson chars "$RESULTS_V1_XFAIL_MAX_CHARS" \
-		"$_RESULTS_V1_JQ_XPASS_BOUND" "$file" 2>/dev/null)" || doc=""
-	printf '%s' "${doc:-null}"
-}
-
-# Internal: a count as JSON when it was given as a whole number of at most
-# nine digits, or null (unset, empty, malformed or longer: the status is
-# error then, see above). Checked as text first, so 10#$value never wraps.
-_results_v1_opt_uint() {
-	local value="${1:-}"
-	if [[ "$value" =~ ^[0-9]{1,9}$ ]]; then
-		printf '%s' "$((10#$value))"
-	else
-		printf 'null'
-	fi
-}
-
 # Build a results.v1 document on stdout from the environment (see header).
 results_v1_build() {
 	local tool="${RESULTS_TOOL:?RESULTS_TOOL is required}"
 	local runner="${RESULTS_RUNNER:?RESULTS_RUNNER is required}"
 	local version="${RESULTS_SOURCE_VERSION:-${LGTM_CI_TOOLING_SHA:-unknown}}"
-	[[ -z "$version" ]] && version="unknown"
-	local status coverage artifacts exit_code matrix coverage_unreadable=false
-	status="$(_results_v1_status)"
-	coverage="$(_results_v1_coverage_json)"
-	# Coverage given but unreadable (#1692): the document says error and has
-	# no coverage object, and the builder fails, so no parse step publishes
-	# a coverage-percent a gate could pass on.
-	if _results_v1_coverage_unreadable; then
-		coverage_unreadable=true
+	local status="${RESULTS_STATUS:?RESULTS_STATUS is required}"
+	local findings="${RESULTS_FINDINGS:-0}" artifacts
+	if [[ "${RESULTS_PARSE_STATUS:-ok}" != ok ]]; then
 		status="error"
-		coverage="null"
-		echo "::error::The coverage report is unreadable (a metric is not a percentage from 0 to 100); no coverage is recorded" >&2
+	fi
+	if [[ ! "$findings" =~ ^[0-9]{1,9}$ ]]; then
+		status="error"
+		findings=0
 	fi
 	artifacts="$(_results_v1_artifacts_json)"
-	exit_code="$(_results_v1_num_or_null "${EXIT_CODE:-}")"
-	if [[ "$exit_code" != "null" && ! "$exit_code" =~ ^[0-9]+$ ]]; then
-		exit_code="null"
-	fi
-	matrix="null"
-	if [[ -n "${MATRIX_KEY:-}" && -n "${MATRIX_VALUE:-}" ]]; then
-		matrix="$(jq -cn --arg key "$MATRIX_KEY" --arg value "$MATRIX_VALUE" '{key: $key, value: $value}')"
-	fi
-
 	jq -n \
 		--arg tool "$tool" \
 		--arg status "$status" \
-		--argjson passed "$(_results_v1_uint "${TESTS_PASSED:-0}")" \
-		--argjson failed "$(_results_v1_uint "${TESTS_FAILED:-0}")" \
-		--argjson skipped "$(_results_v1_uint "${TESTS_SKIPPED:-0}")" \
-		--argjson total "$(_results_v1_uint "${TESTS_TOTAL:-0}")" \
-		--argjson duration "$(_results_v1_uint "${TESTS_DURATION_MS:-0}")" \
-		--argjson coverage "$coverage" \
+		--argjson findings "$((10#$findings))" \
 		--argjson artifacts "$artifacts" \
 		--arg runner "$runner" \
 		--arg version "$version" \
-		--argjson matrix "$matrix" \
-		--argjson exit_code "$exit_code" \
-		--arg incomplete "${RESULTS_INCOMPLETE:-}" \
-		--argjson tap_plan "$(_results_v1_tap_plan_json)" \
-		--argjson xfailed "$(_results_v1_opt_uint "${TESTS_XFAILED:-}")" \
-		--argjson xpassed "$(_results_v1_opt_uint "${TESTS_XPASSED:-}")" \
-		--slurpfile xfail_doc <(_results_v1_xfail_json) \
-		--slurpfile xpass_doc <(_results_v1_xpass_json) \
-		'($xfail_doc[0] // null) as $xfail
-		| ($xpass_doc[0] // null) as $xpass
-		| {
+		'{
 			tool: $tool,
 			status: $status,
-			counts: ({passed: $passed, failed: $failed, skipped: $skipped, total: $total}
-				+ (if $xfailed == null then {} else {xfailed: $xfailed} end)
-				+ (if $xpassed == null then {} else {xpassed: $xpassed} end)),
-			duration_ms: $duration
-		}
-		+ (if $coverage == null then {} else {coverage: $coverage} end)
-		+ {artifacts: $artifacts, source: {runner: $runner, version: $version}}
-		+ (if $matrix == null then {} else {matrix: $matrix} end)
-		+ (if $exit_code == null then {} else {exit_code: $exit_code} end)
-		+ (if $incomplete == "" then {} else {incomplete: $incomplete} end)
-		+ (if $tap_plan == null then {} else {tap_plan: $tap_plan} end)
-		+ (if $xfail == null then {} else {expected_failures: $xfail} end)
-		+ (if $xpass == null then {} else {unexpected_passes: $xpass} end)' || return 1
-	[[ "$coverage_unreadable" == false ]]
-}
-
-# Internal: informational TAP plan mismatch as JSON, or null (#1531, #1539).
-_results_v1_tap_plan_json() {
-	local planned="${RESULTS_TAP_PLANNED:-}" reported="${RESULTS_TAP_REPORTED:-}"
-	if [[ "$planned" =~ ^[0-9]+$ && "$reported" =~ ^[0-9]+$ ]]; then
-		printf '{"planned":%s,"reported":%s}' "$planned" "$reported"
-	else
-		printf 'null'
-	fi
+			counts: {passed: 0, failed: $findings, skipped: 0, total: $findings},
+			duration_ms: 0,
+			artifacts: $artifacts,
+			source: {runner: $runner, version: $version}
+		}'
 }
 
 # jq program: a deliberately small JSON Schema interpreter driven by the
@@ -587,125 +294,6 @@ results_v1_validate() {
 	return 0
 }
 
-# Build, validate and write the document (creates parent directories).
-# Usage: results_v1_write <path>
-results_v1_write() {
-	local path="${1:?path is required}"
-	local doc
-	doc="$(results_v1_build)" || return 1
-	mkdir -p "$(dirname "$path")"
-	printf '%s\n' "$doc" >"$path"
-	results_v1_validate "$path"
-}
-
-# Internal: rewrite a document in place through a jq filter and revalidate.
-_results_v1_rewrite() {
-	local file="$1" filter="$2"
-	shift 2
-	local tmp
-	tmp="$(mktemp)"
-	# The new document replaces the old one only once it is valid (#1692):
-	# a rejected rewrite leaves the previous, valid document in place.
-	if ! jq "$@" "$filter" "$file" >"$tmp" || ! results_v1_validate "$tmp"; then
-		rm -f "$tmp"
-		return 1
-	fi
-	mv "$tmp" "$file"
-}
-
-# Override the status of an existing document (a later gate, such as a
-# coverage threshold, failed the leg after the parser wrote it).
-# Usage: results_v1_set_status <file> <passed|failed|no-tests|error>
-results_v1_set_status() {
-	local file="${1:?file is required}" status="${2:?status is required}"
-	# shellcheck disable=SC2016 # jq filter, $status is a jq variable
-	_results_v1_rewrite "$file" '.status = $status' --arg status "$status"
-}
-
-# Attach or replace the coverage lines percentage of an existing document
-# (runners whose coverage is parsed in a later step, e.g. kcov). A value that
-# is not a number (empty, N/A) leaves the document untouched; an unreadable
-# one ("invalid", or a number outside 0 to 100) sets its status to error
-# instead (#1692).
-# Usage: results_v1_set_coverage <file> <lines> [branches] [functions]
-results_v1_set_coverage() {
-	local file="${1:?file is required}"
-	local lines branches functions value
-	for value in "${2:-}" "${3:-}" "${4:-}"; do
-		if _results_v1_coverage_value_unreadable "$value"; then
-			echo "::error::The coverage report is unreadable; the results document says error" >&2
-			# One rewrite (#1692): coverage, an optional object, is removed and
-			# the status set together, so no step between can leave the
-			# document saying passed.
-			_results_v1_rewrite "$file" 'del(.coverage) | .status = "error"'
-			return
-		fi
-	done
-	lines="$(_results_v1_percent_or_null "${2:-}")"
-	branches="$(_results_v1_percent_or_null "${3:-}")"
-	functions="$(_results_v1_percent_or_null "${4:-}")"
-	if [[ "$lines" == "null" ]]; then
-		return 0
-	fi
-	# shellcheck disable=SC2016 # jq filter, $lines etc. are jq variables
-	_results_v1_rewrite "$file" \
-		'.coverage = ({lines: $lines}
-			+ (if $branches == null then {} else {branches: $branches} end)
-			+ (if $functions == null then {} else {functions: $functions} end))' \
-		--argjson lines "$lines" --argjson branches "$branches" --argjson functions "$functions"
-}
-
-# Publish the public step outputs from a results document, so every
-# tests-*/coverage-percent value a workflow exposes is read back from the
-# contract rather than from parser variables.
-# Usage: results_v1_github_outputs <file>
-# Outputs: tests-passed, tests-failed, tests-skipped, tests-total,
-#          tests-xfailed, tests-xpassed (0 when the document has none, #1702),
-#          status, duration-ms; coverage-percent (lines) only when coverage is
-#          present.
-results_v1_github_outputs() {
-	local file="${1:?file is required}"
-	local passed failed skipped total status duration coverage xfailed xpassed
-	IFS=$'\t' read -r passed failed skipped total status duration coverage xfailed xpassed < <(
-		jq -r '[.counts.passed, .counts.failed, .counts.skipped, .counts.total,
-			.status, .duration_ms, (.coverage.lines // "-"),
-			(.counts.xfailed // 0), (.counts.xpassed // 0)] | @tsv' "$file"
-	)
-	# "-" marks an absent coverage: bash collapses adjacent tab separators.
-	[[ "$coverage" == "-" ]] && coverage=""
-	set_github_output "tests-passed" "$passed"
-	set_github_output "tests-failed" "$failed"
-	set_github_output "tests-skipped" "$skipped"
-	set_github_output "tests-total" "$total"
-	set_github_output "tests-xfailed" "$xfailed"
-	set_github_output "tests-xpassed" "$xpassed"
-	set_github_output "status" "$status"
-	set_github_output "duration-ms" "$duration"
-	if [[ -n "$coverage" ]]; then
-		set_github_output "coverage-percent" "$coverage"
-	fi
-}
-
-# Print a document's "incomplete" reason (#1531), or nothing.
-# Usage: results_v1_incomplete_reason <file>
-results_v1_incomplete_reason() {
-	jq -r '.incomplete // ""' "${1:?file is required}"
-}
-
-# The one warning every step summary prints above the partial counts of an
-# incomplete run (#1531), so the sharded and single-job paths read the same.
-# Usage: results_v1_partial_notice <reason>
-results_v1_partial_notice() {
-	echo "> [!WARNING]"
-	echo "> Incomplete run, partial counts only (not a full total): ${1}"
-}
-
 # Export functions
-export -f results_v1_incomplete_reason results_v1_partial_notice
-export -f results_v1_path results_v1_schema results_v1_schema_preflight results_v1_build results_v1_validate
-export -f results_v1_write results_v1_github_outputs results_v1_set_status results_v1_set_coverage
-export -f _results_v1_rewrite
-export -f _results_v1_status _results_v1_num_or_null _results_v1_uint _results_v1_percent_or_null
-export -f _results_v1_coverage_value_unreadable _results_v1_coverage_unreadable
-export -f _results_v1_xfail_json _results_v1_xpass_json _results_v1_opt_uint
-export -f _results_v1_tap_plan_json _results_v1_coverage_json _results_v1_artifacts_json
+export -f results_v1_path results_v1_schema results_v1_build
+export -f results_v1_schema_preflight results_v1_validate
