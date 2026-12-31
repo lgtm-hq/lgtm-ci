@@ -36,13 +36,12 @@ jobs:
     uses: ./.github/workflows/reusable-quality-lint.yml
     with:
       job-name: "🛠️ Lintro Code Quality"
-      # On Dec 17-18, 7 of 36 cold mypy checks hit the 180s cutoff, so
-      # their completion times are unknown. The 240s fallback uses pylint's
-      # 206s peak on those runs as a proxy, plus about 15% headroom. Revisit
-      # once we have uncapped cold mypy timings after cache misses (#1955).
+      # Without a cache, as after each new image, mypy checks everything and
+      # needs about 240s beside the other tools; two runs in a row were cut off
+      # there on 31 December. The limit is for a tool that hangs (#1955).
       # Semgrep's default 5s per rule times out on the largest test files on a
       # busy runner, and an incomplete scan fails the check.
-      lintro-tool-options: mypy:timeout=240,black:timeout=120,semgrep:timeout=600,semgrep:rule_timeout=30,semgrep:jobs=2
+      lintro-tool-options: mypy:timeout=480,black:timeout=120,semgrep:timeout=600,semgrep:rule_timeout=30,semgrep:jobs=2
     permissions:
       contents: read
       packages: read
