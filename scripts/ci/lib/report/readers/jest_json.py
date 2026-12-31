@@ -43,6 +43,7 @@ from .values import (
 SKIPPED = ("pending", "skipped", "disabled")
 #: How a file without a failure can end.
 FINE = ("passed", *SKIPPED, "todo", "focused", None)
+PARTS = ("Passed", "Failed", "Pending")
 TOTALS = {
     "numPassedTests": ("passed",),
     "numFailedTests": ("failed",),
@@ -67,13 +68,13 @@ def read(raw: bytes, root: str | None = None) -> Found:
     files = objects(data, "testResults")
     seen: Counter[str] = Counter()
     found = Found()
+    first = _of_vitest_1(data, files)
     names = [need(file, "name", str) for file in files]
     for file in files:
         seen.update(_file(found, file, root, names))
     agree("numTotalTests", count(data, "numTotalTests"), sum(seen.values()))
-    for name, statuses in TOTALS.items():
-        agree(name, count(data, name), sum(seen[status] for status in statuses))
-    _suites(found, data, files)
+    _tests(data, seen, first=first)
+    _suites(found, data, files, first=first)
     if may(data, "wasInterrupted", bool):
         found.missing("the run was interrupted")
     failed = may(data, "success", bool) is False
@@ -92,8 +93,43 @@ def read(raw: bytes, root: str | None = None) -> Found:
     return found
 
 
-def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> None:
-    """Compare the totals of the suites with the files, and add unnamed errors."""
+def _of_vitest_1(data: dict[str, Any], files: list[dict[str, Any]]) -> bool:
+    """Tell whether Vitest 1 wrote the report, and take its group of each file away.
+
+    It puts the tests of a file in a group without a name, which stands for the file.
+    """
+    tests = [test for file in files for test in objects(file, "assertionResults")]
+    named = [test for test in tests if may(test, "ancestorTitles", list)]
+    if "numRuntimeErrorTestSuites" in data or len(named) < len(tests):
+        return False  # Jest, or a test in no group
+    old = [test for test in named if test["ancestorTitles"][0] == ""]
+    for test in old:
+        test["ancestorTitles"] = test["ancestorTitles"][1:]
+    return bool(old)
+
+
+def _tests(data: dict[str, Any], seen: Counter[str], *, first: bool) -> None:
+    """Compare the totals of the tests with the files; ``first`` stands for Vitest 1."""
+    jest = "numRuntimeErrorTestSuites" in data
+    for name, statuses in TOTALS.items():
+        given, here = count(data, name), sum(seen[status] for status in statuses)
+        if name == "numPassedTests" and first:  # it means all that did not fail
+            here = sum(seen.values()) - seen["failed"]
+        # Vitest 1 and 2 leave out the tests of a group that is still to do.
+        less = first or (not jest and given == here - seen["pending"])
+        if name == "numPendingTests" and less:
+            continue
+        agree(name, given, here)
+
+
+def _suites(
+    found: Found, data: dict[str, Any], files: list[dict[str, Any]], *, first: bool
+) -> None:
+    """Compare the totals of the suites with the files, and add unnamed errors.
+
+    ``first`` says that Vitest 1 wrote them: it does not count a suite as failed for a
+    test that failed in it.
+    """
     total, broken = count(data, "numTotalTestSuites"), count(
         data, "numFailedTestSuites"
     )
@@ -107,14 +143,14 @@ def _suites(found: Found, data: dict[str, Any], files: list[dict[str, Any]]) -> 
             agree("numRuntimeErrorTestSuites", errors, named)
         found.unnamed_errors = errors - named
         return
-    passed = count(data, "numPassedTestSuites") or 0
-    if total is not None and passed + (broken or 0) > total:
-        agree("numTotalTestSuites", total, passed + (broken or 0))
+    parts = [count(data, f"num{part}TestSuites") or 0 for part in PARTS]
+    if total is not None and sum(parts) > total:
+        agree("numTotalTestSuites", total, sum(parts))
     groups, grouped = _groups(files)
     # Two groups with one name look like one, so with groups there may be more.
     if total is not None and (total < len(files) + len(groups) or not grouped):
         agree("numTotalTestSuites", total, len(files) + len(groups))
-    if broken is not None and (broken < failed or not grouped):
+    if broken is not None and not first and (broken < failed or not grouped):
         agree("numFailedTestSuites", broken, failed)
     if broken:
         found.must_fail(f"{broken} suite(s) failed and none of them is in the file")
