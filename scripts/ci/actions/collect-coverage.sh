@@ -80,6 +80,13 @@ refuse_unreadable_coverage() {
 	exit 1
 }
 
+# Stop with an error of this title.
+# Usage: refuse TITLE TEXT
+refuse() {
+	github_annotation "::error title=$1::$2"
+	exit 1
+}
+
 # Put the files that a name or glob finds into found_files; fail without one.
 # Usage: find_files ENTRY
 find_files() {
@@ -92,7 +99,7 @@ find_files() {
 	found_files=()
 	# No match: a name with a bracket can still be a file.
 	for file in "${expanded[@]:-$entry}"; do
-		[[ ! -f "$file" ]] || found_files+=("$file")
+		[[ ! -f "$file" ]] || found_files+=("${file/#-/./-}")
 	done
 	[[ ${#found_files[@]} -gt 0 ]]
 }
@@ -103,8 +110,9 @@ find_files() {
 publish_report() {
 	local finished="$1" output="$2" input aside
 	shift 2
+	[[ ! -d "$output" ]] || refuse "coverage output" "The output file $output is a folder"
 	for input in "$@"; do
-		[[ ! "$output" -ef "$input" ]] || { github_annotation "::error title=coverage output::The output file $output is the same file as the input $input. Name another output file" && exit 1; }
+		[[ ! "$output" -ef "$input" ]] || refuse "coverage output" "The output file $output is the same file as the input $input. Name another output file"
 	done
 	aside=$(mktemp "$(dirname "$output")/.lgtm-ci-coverage-XXXXXX")
 	cp "$finished" "$aside" && mv -f "$aside" "$output" && return
@@ -208,19 +216,23 @@ merge)
 		pattern="${pattern%"${pattern##*[![:space:]]}"}"
 		[[ -z "$pattern" ]] && continue
 
-		# A blank can be a part of a name. Only when no file has the whole name is it
-		# a list with blanks, such as YAML makes of lines after `>-`, and then every
-		# word has to find a file: `a b` never stands for the file `a` alone.
-		words=("$pattern")
-		find_files "$pattern" || read -ra words <<<"$pattern"
-		for word in "${words[@]}"; do
-			# The coverage of the others alone would be that of a part (#2123).
-			if ! find_files "$word"; then
-				github_annotation "::error title=coverage file missing::No file matches the coverage-files entry $word"
-				exit 1
-			fi
-			existing_files+=("${found_files[@]}")
-		done
+		# A blank can be a part of a name, or stand between names, such as YAML puts
+		# there for lines after `>-`. Then every word has to find a file: `a b` never
+		# stands for the file `a` alone (#2123). When both can be meant, nobody guesses.
+		whole=() listed=() missing=""
+		find_files "$pattern" && whole=("${found_files[@]}")
+		if [[ "$pattern" == *[[:space:]]* && ! -f "$pattern" ]]; then
+			read -ra words <<<"$pattern"
+			for word in "${words[@]}"; do
+				find_files "$word" && listed+=("${found_files[@]}") || missing="${missing:-$word}"
+			done
+			[[ -z "$missing" ]] || listed=()
+		fi
+		[[ ${#whole[@]} -eq 0 || ${#listed[@]} -eq 0 ]] ||
+			refuse "coverage files" "The coverage-files entry $pattern can be one name or several. Separate entries with commas or line breaks"
+		[[ ${#whole[@]} -gt 0 || ${#listed[@]} -gt 0 ]] ||
+			refuse "coverage file missing" "No file matches the coverage-files entry ${missing:-$pattern}"
+		existing_files+=("${whole[@]}" "${listed[@]}")
 	done
 
 	if [[ ${#existing_files[@]} -eq 0 ]]; then
@@ -420,10 +432,7 @@ merge)
 			# A converter that cannot read this report layout may still exit 0
 			# with a header-only file; hold it to the same content check as
 			# an input before it becomes the report
-			if ! validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT"; then
-				log_error "Conversion produced no usable $OUTPUT_FORMAT report from $MERGED_FORMAT input"
-				exit 1
-			fi
+			validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT" || die "Conversion produced no usable $OUTPUT_FORMAT report from $MERGED_FORMAT input"
 			publish_report "$temp_converted" "$OUTPUT_FILE" "${existing_files[@]}"
 			log_info "Conversion successful"
 		else
@@ -502,19 +511,10 @@ convert)
 	# OUTPUT_FILE on failure
 	temp_converted=$(mktemp)
 	trap 'rm -f "$temp_converted"' EXIT
-	if ! convert_coverage "$INPUT_FILE" "$temp_converted" "$INPUT_FORMAT" "$OUTPUT_FORMAT"; then
-		log_error "Failed to convert coverage"
-		exit 1
-	fi
-	if ! validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT"; then
-		log_error "Conversion produced no usable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
-		exit 1
-	fi
+	convert_coverage "$INPUT_FILE" "$temp_converted" "$INPUT_FORMAT" "$OUTPUT_FORMAT" || die "Failed to convert coverage"
+	validate_coverage_file "$temp_converted" "$OUTPUT_FORMAT" || die "Conversion produced no usable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
 	# What every later reader will make of the converted file (#1692).
-	if ! coverage_readable "$temp_converted"; then
-		log_error "Conversion produced an unreadable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
-		exit 1
-	fi
+	coverage_readable "$temp_converted" || die "Conversion produced an unreadable $OUTPUT_FORMAT report from $INPUT_FORMAT input"
 	publish_report "$temp_converted" "$OUTPUT_FILE" "$INPUT_FILE"
 	log_success "Converted coverage written to: $OUTPUT_FILE"
 	set_github_output "converted-file" "$OUTPUT_FILE"

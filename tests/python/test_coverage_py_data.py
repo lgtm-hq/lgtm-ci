@@ -201,6 +201,7 @@ def test_a_name_is_taken_as_it_is(project: Path, collect: Collect, name: str) ->
         ("\n .coverage.one,\n .coverage.two\n", ""),
         (".coverage.one .coverage.two", ""),  # as YAML folds lines after `>-`
         (".coverage.one  .coverage.tw*", ""),
+        ("*/.coverage.one .coverage.two", "*/.coverage.one"),
         (".coverage.one two", "two"),  # a file that is gone: not the one beside it
         (".coverage.one .coverage.gone", ".coverage.gone"),
     ],
@@ -216,6 +217,35 @@ def test_a_list_with_blanks_is_whole_or_an_error(
         return
     totals = json.loads((project / "joined.json").read_text("utf-8"))["totals"]
     assert_that(totals["covered_lines"]).is_equal_to(6)
+
+
+def test_nobody_guesses_what_a_blank_means(project: Path, collect: Collect) -> None:
+    """Two globs, or one: `.coverage.two .coverage.three` is a file as well."""
+    shutil.copy(project / ".coverage.two", project / ".coverage.two .coverage.three")
+    done = collect("merge", COVERAGE_FILES=".coverage.t* .coverage.th*")
+    assert_that(done.returncode).is_equal_to(1)
+    assert_that(done.stdout).contains("Separate entries with commas or line breaks")
+
+
+def test_a_glob_that_finds_a_folder_with_a_dash(
+    project: Path, collect: Collect
+) -> None:
+    """No tool takes the name for one of its options."""
+    (project / "-a").mkdir()
+    (project / ".coverage.two").rename(project / "-a" / ".coverage")
+    done = collect("merge", COVERAGE_FILES="*a/.coverage", OUTPUT_FILE="joined.json")
+    assert_that(done.returncode).described_as(done.stderr).is_equal_to(0)
+
+
+@pytest.mark.parametrize("step", ["merge", "convert"])
+def test_a_folder_is_no_output(project: Path, collect: Collect, step: str) -> None:
+    """Nothing is put into it."""
+    (project / "out").mkdir()
+    given = {"COVERAGE_FILES": ".coverage.one", "INPUT_FILE": ".coverage.one"}
+    done = collect(step, **given, OUTPUT_FILE="out")
+    assert_that(done.returncode).is_equal_to(1)
+    assert_that(done.stdout).contains("The output file out is a folder")
+    assert_that(list((project / "out").iterdir())).is_empty()
 
 
 @pytest.mark.parametrize("link", ["", "symbolic", "hard"])

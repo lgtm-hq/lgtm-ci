@@ -29,8 +29,8 @@ the files you name count, and they stay as they are: the action works on copies,
 beside them and whatever `data_file` or `parallel` say in the project's configuration. Every named
 file is in the result: when coverage.py cannot read one, the action fails and names it.
 
-Separate the entries of `coverage-files` with commas or line breaks. A blank is a part of the name when
-a file has that name. Otherwise the words are entries of their own, and each has to find a file. The
+Separate the entries of `coverage-files` with commas or line breaks. A blank can be a part of a
+name. A list with blanks works too when every word finds a file and no single name can be meant. The
 output file must not be one of the inputs, also not through a link.
 
 Format integrity (#1078): a detected format is checked against the file's

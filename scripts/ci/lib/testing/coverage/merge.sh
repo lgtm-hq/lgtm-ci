@@ -267,7 +267,7 @@ convert_coverage() {
 				log_warn "JSON/XML reports cannot be converted without the original .coverage file"
 			fi
 			# On a copy: coverage.py joins and deletes what lies beside its data file.
-			python3 -I "$_LGTM_CI_TESTING_COV_MERGE_DIR/coverage_py_data.py" lcov "$output" "$input" 2>/dev/null || {
+			python3 -I "$_LGTM_CI_TESTING_COV_MERGE_DIR/coverage_py_data.py" lcov "$output" "$input" || {
 				log_warn "coverage lcov failed - may need .coverage file instead of JSON"
 				return 1
 			}
