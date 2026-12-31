@@ -9,8 +9,8 @@ release. Nothing was measured on a live run, unless a row says so. Where a row d
 how another service behaves, it says "not tried".
 
 Today most of these steps do not check whether your repository is private. Only the SBOM
-and Scorecard workflows do. Automatic stops for the other steps are planned (#2172). Until then, the last
-column tells you how to switch each one off.
+and Scorecard workflows do. Automatic stops for the other steps are planned (#2172).
+Until then, the last column tells you how to switch each one off.
 
 "Public" on github.com means anyone on the internet. On GitHub Enterprise Server, a public
 repository or release is visible to everyone on that server. Services outside your server,
