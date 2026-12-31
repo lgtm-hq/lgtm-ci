@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from assertpy import assert_that
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = PROJECT_ROOT / "tests/fixtures/python-skip-proof"
@@ -39,14 +40,14 @@ def delivered(total: str = "0", result: str = "success") -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("event", ["pull_request", "push", "merge_group"])
+@pytest.mark.parametrize("event", ["push", "merge_group"])
 def test_positive_routes(observer: ModuleType, event: str) -> None:
-    """Baseline and PR skips work; non-PR zero counts are rejected."""
-    metadata = {"case": "positive", "event": event, "draft": "false"}
+    """Full counts pass; the zero counts of a skip are rejected."""
+    metadata = {"case": "positive", "event": event}
     needs = {key: delivered(str(count)) for key, count in observer.COUNTS.items()}
-    assert observer.errors_for(needs, metadata) == []
+    assert_that(observer.errors_for(needs, metadata)).is_empty()
     needs = {key: delivered() for key in observer.COUNTS}
-    assert bool(observer.errors_for(needs, metadata)) == (event != "pull_request")
+    assert_that(observer.errors_for(needs, metadata)).is_not_empty()
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
@@ -88,15 +89,17 @@ def test_pytest_failure_requires_executed_control(
     assert bool(errors) == (field is not None)
 
 
-def test_draft_and_string_contract(observer: ModuleType) -> None:
-    """Draft skips cannot claim true; boolean outputs are invalid."""
-    metadata = {"case": "positive", "event": "pull_request", "draft": "true"}
+def test_skipped_and_string_contract(observer: ModuleType) -> None:
+    """Skipped calls are never accepted; boolean outputs are invalid."""
+    metadata = {"case": "positive", "event": "push"}
     needs: dict[str, Any] = {}
     for key in observer.COUNTS:
         needs[key] = {"result": "skipped", "outputs": {}}
-    assert not observer.errors_for(needs, metadata)
+    assert_that(observer.errors_for(needs, metadata)).is_not_empty()
+    needs = {key: delivered(str(count)) for key, count in observer.COUNTS.items()}
+    assert_that(observer.errors_for(needs, metadata)).is_empty()
     needs["single"]["outputs"]["passed"] = True
-    assert observer.errors_for(needs, metadata)
+    assert_that(observer.errors_for(needs, metadata)).is_not_empty()
 
 
 def test_failed_observation_retains_raw(tmp_path: Path) -> None:
@@ -163,7 +166,9 @@ def test_workflow_and_fixture_contracts(observer: ModuleType) -> None:
     positive = yaml.safe_load((workflows / "proof-python-skip.yml").read_text())
     negative_path = workflows / "proof-python-skip-negative.yml"
     negative = yaml.safe_load(negative_path.read_text())
-    assert set(positive[True]) == {"pull_request", "push", "merge_group"}
+    assert_that(positive[True]).is_equal_to(
+        {"push": {"branches": ["main"]}, "merge_group": None},
+    )
     assert set(negative[True]) == {"workflow_dispatch"}
     calls = {key: positive["jobs"][key] for key in observer.COUNTS}
     for key, call in calls.items():
