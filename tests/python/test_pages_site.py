@@ -34,7 +34,7 @@ KNOWN = json.loads(Path(__file__).with_name("answers.json").read_text("utf-8"))
 
 def answer(self, request, *args, **options):
     path = request.full_url.removeprefix("https://api.github.com/repos/octo-org/octo-repo")
-    status, body = KNOWN.get(path.partition("?")[0], [0, None])
+    status, body = KNOWN.get(path, KNOWN.get(path.partition("?")[0], [0, None]))
     if not status or request.get_header("Authorization") != "Bearer of-the-job":
         raise OSError("no answer")
     if status != 200:
@@ -206,6 +206,7 @@ def test_the_comment_finds_the_pull_request_that_was_merged(tmp_path: Path) -> N
         ((200, [one | {"merged_at": None}]), ""),
         ((200, []), ""),
         ((200, {"message": "odd"}), ""),
+        ((200, "not-json"), ""),
         ((500, None), ""),
     ]
     for index, (answer, number) in enumerate(cases):
@@ -681,4 +682,39 @@ def test_the_example_for_a_private_project_has_everything() -> None:
     assert_that(calls[0]["permissions"]["pull-requests"]).is_equal_to("write")
     assert_that(calls[0]["with"]["site-facts"]).contains("outputs.site-facts")
     assert_that(jobs["build"]["permissions"].values()).does_not_contain("write")
+
+
+def test_merged_pull_request_lookup_paginates_and_declines_truncated(
+    tmp_path: Path,
+) -> None:
+    """Pagination finds matches past 100 PRs and refuses an incomplete list."""
+    scene = _scene(tmp_path, "push", confirm_public="pages")
+    sha = "c" * 40
+    scene.context |= {"github.sha": sha}
+    match = {"number": 201, "merged_at": "2026-12-31", "merge_commit_sha": sha}
+    noise = [
+        {"number": i, "merged_at": "2026-12-31", "merge_commit_sha": "b" * 40}
+        for i in range(1, 101)
+    ]
+    base = f"/commits/{sha}/pulls?per_page=100"
+    _say(
+        "private",
+        (200, PUBLIC_SITE),
+        more={base: (200, noise), f"{base}&page=2": (200, [match])},
+    )
+    _run(scene)
+    done, text = _posted(scene, None)
+    done = _there(done)
+    assert_that(done.context.get("steps.comment.outputs.number", "")).is_equal_to("201")
+    assert_that(text).contains("✅ Published")
+
+    # Ten full pages remain incomplete: decline even if page 1 had one match.
+    full = [match, *noise[1:]]
+    _say("private", (200, PUBLIC_SITE), more={f"/commits/{sha}/pulls": (200, full)})
+    scene.root = tmp_path / "truncated"
+    done2, text2 = _posted(scene, None)
+    done2 = _there(done2)
+    assert_that(done2.context.get("steps.comment.outputs.number", "")).is_equal_to("")
+    assert_that((text2, done2.steps[POST])).is_equal_to(("", "skipped"))
+    assert_that(done2.page).contains("No comment", "too many pull requests")
     assert_that(re.findall(r"^\s+if:.*push", text, re.MULTILINE)).is_empty()

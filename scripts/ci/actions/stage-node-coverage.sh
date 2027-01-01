@@ -12,8 +12,9 @@ set -euo pipefail
 
 target_dir="node-coverage-${NODE_VERSION}"
 dest_dir="${target_dir}/${WORKING_DIRECTORY}"
+rm -rf "$target_dir"
 mkdir -p "$dest_dir"
 
-if [[ -d "${WORKING_DIRECTORY}/coverage" ]]; then
+if [[ "${COVERAGE_SUMMARY_FILE-coverage/coverage-summary.json}" == "coverage/coverage-summary.json" && -f "${WORKING_DIRECTORY}/coverage/coverage-summary.json" ]]; then
 	cp -R "${WORKING_DIRECTORY}/coverage" "$dest_dir/"
 fi

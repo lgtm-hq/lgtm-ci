@@ -99,7 +99,9 @@ outputs:
     description: "Number of unexpected passes (tests marked to fail that passed without a strict marker)"
     value: ${{ steps.test-record.outputs.tests-xpassed }}
   coverage-file:
-    description: "Coverage report of this run in the chosen format, from working-directory; empty without one"
+    description: >-
+      Coverage data file of this run from working-directory (coverage.json when
+      coverage-format is html); empty without one
     value: ${{ steps.test-record.outputs.coverage-file }}
   coverage-percent:
     description: "Coverage percentage"

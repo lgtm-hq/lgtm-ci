@@ -252,7 +252,9 @@ Prepare and upload content for GitHub Pages deployment using OIDC.
 ```
 
 **Outputs:** `artifact-id`, `file-count`. Automatic `.nojekyll` creation and
-content validation. Requires `pages: write`, `id-token: write`.
+content validation. Only builds and uploads the Pages artifact (`contents: read`
+when checking out the repo); grant `pages: write` and `id-token: write` on the
+deployment job calling `reusable-deploy-pages.yml`.
 
 ## bundle-workflow-artifacts
 

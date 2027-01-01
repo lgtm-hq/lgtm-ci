@@ -143,7 +143,7 @@ Run Python tests with pytest and optional coverage.
     python-version: "3.12" # optional
     test-path: "tests" # optional
     coverage: "true" # optional
-    coverage-format: "json" # 'xml', 'json', 'lcov'
+    coverage-format: "json" # 'xml', 'json', 'lcov', 'html' (pages, and json for the figures)
     markers: "not slow" # optional
     junit-reasons: "true" # optional, default "true"
     package-manager: "uv" # optional, uv (default), pipenv or poetry

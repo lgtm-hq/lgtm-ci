@@ -30,25 +30,53 @@ SHOWN = 3
 
 
 def twice(manifest: object) -> list[str]:
-    """Return a sentence for each folder that two reports of a manifest want."""
+    """Return a sentence for each invalid or duplicated folder in a manifest."""
     entries = manifest.get("bundles") if isinstance(manifest, dict) else None
     wanted: dict[str, list[str]] = {}
+    bad: list[str] = []
     for index, entry in enumerate(entries if isinstance(entries, list) else []):
-        folder = entry.get("dest") if isinstance(entry, dict) else None
-        if isinstance(folder, str) and folder:
-            name = str(entry.get("id") or f"bundle-{index}")
-            wanted.setdefault(posixpath.normpath(folder), []).append(name)
-    return [
+        if not isinstance(entry, dict):
+            continue
+        folder = entry.get("dest")
+        name = str(entry.get("id") or f"bundle-{index}")
+        if "dest" not in entry or folder == "":
+            continue
+        if not isinstance(folder, str) or "\n" in folder or "\r" in folder:
+            bad.append(f"{name} has a non-string or multiline dest")
+            continue
+        wanted.setdefault(posixpath.normpath(folder), []).append(name)
+    dupes = [
         f"{' and '.join(names)} both go into {folder}"
         for folder, names in wanted.items()
         if len(names) > 1
     ]
+    return [*bad, *dupes]
 
 
-def replaced(report: Path, target: Path) -> list[str]:
-    """Return the files of a report that are in the folder of the site already."""
-    files = (path.relative_to(report) for path in report.rglob("*") if path.is_file())
-    return sorted(path.as_posix() for path in files if (target / path).exists())
+def replaced(report: Path, target: Path, site: Path | None = None) -> list[str]:
+    """Return paths in a report that conflict with files or folders in the site."""
+    if site is not None:
+        current = site
+        for part in target.relative_to(site).parts:
+            current = current / part
+            if current.exists() and not current.is_dir():
+                return [current.relative_to(site).as_posix()]
+    elif target.exists() and not target.is_dir():
+        return [target.name]
+    hits: set[str] = set()
+    for path in report.rglob("*"):
+        rel = path.relative_to(report)
+        dest = target / rel
+        if dest.exists() and (path.is_file() or (path.is_dir() and not dest.is_dir())):
+            hits.add(rel.as_posix())
+        else:
+            for ancestor in rel.parents:
+                if ancestor == Path():
+                    continue
+                node = target / ancestor
+                if node.exists() and not node.is_dir():
+                    hits.add(ancestor.as_posix())
+    return sorted(hits)
 
 
 def _stop(result: str, step: str) -> int:
@@ -66,7 +94,8 @@ def main(arguments: list[str]) -> int:
         say = "Two reports would be in one folder"
         step = "Give each report a dest of its own in the bundle manifest."
     elif len(arguments) == 4 and arguments[0] == "files":
-        found = replaced(Path(arguments[1]), Path(arguments[2]) / arguments[3])
+        site = Path(arguments[2])
+        found = replaced(Path(arguments[1]), site / arguments[3], site)
         say = f"The report for {arguments[3]} would replace files of the site"
         step = "Give the report a dest that the site does not use."
     else:

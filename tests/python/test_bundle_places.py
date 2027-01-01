@@ -65,7 +65,7 @@ class Run:
                 archive.writestr(path.replace("_", "."), text)
         self.store.append({"id": number, "run": run, "name": name})
 
-    def bundle(self, *entries: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    def bundle(self, *entries: dict[str, object]) -> subprocess.CompletedProcess[str]:
         """Run the step of the action as run 9."""
         (self.tools / "store.json").write_text(json.dumps(self.store))
         env = {
@@ -199,3 +199,64 @@ def test_python_coverage_can_be_pages(tmp_path: Path) -> None:
     said = (tmp_path / "out").read_text().splitlines()
     assert_that(said).contains("coverage-file=coverage.json", "coverage-report=htmlcov")
     assert_that((project / "htmlcov/index.html").is_file()).is_true()
+
+
+@pytest.mark.parametrize(
+    "bad_dest",
+    [42, None, "coverage\n"],
+)
+def test_non_string_or_multiline_dest_is_rejected_before_download(
+    run: Run, bad_dest: object
+) -> None:
+    """Manifest dest types must match what shell extraction expects."""
+    run.upload("a", 9, index_html="a")
+    done = run.bundle(
+        {"id": "one", "artifact": "a", "dest": bad_dest},
+        {"id": "two", "artifact": "a", "dest": "42"},
+    )
+    assert_that(done.returncode).is_equal_to(1)
+    assert_that((run.tools / "asked").exists()).is_false()
+
+
+def test_file_and_directory_collisions_are_rejected(run: Run) -> None:
+    """A report folder cannot collide with an existing site file."""
+    run.site.mkdir(parents=True)
+    (run.site / "coverage").write_text("not a folder")
+    run.upload("a", 9, index_html="a")
+    done = run.bundle({"artifact": "a", "dest": "coverage/sub"})
+    assert_that(done.returncode).is_equal_to(1)
+    assert_that(done.stdout).contains("would replace files of the site")
+    assert_that((run.site / "coverage").read_text()).is_equal_to("not a folder")
+
+
+def test_python_html_coverage_clears_stale_dir_and_requires_index(
+    tmp_path: Path,
+) -> None:
+    """Stale htmlcov/ files are wiped and missing index.html does not fall back."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    uv = tools / "uv"
+    uv.write_text("#!/bin/bash\necho '{}' > coverage.json\n")
+    uv.chmod(0o755)
+    project = tmp_path / "project"
+    (project / "htmlcov").mkdir(parents=True)
+    (project / "htmlcov/stale.html").write_text("old secret")
+    env = {
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "STEP": "run",
+        "COVERAGE": "true",
+        "COVERAGE_FORMAT": "html",
+        "WORKING_DIRECTORY": str(project),
+    }
+    done = subprocess.run(
+        ["bash", str(PYTEST)], env=env, check=False, capture_output=True, text=True
+    )
+    assert_that(done.returncode).described_as(done.stdout + done.stderr).is_zero()
+    assert_that((project / "htmlcov").exists()).is_false()
+    said = (tmp_path / "out").read_text().splitlines()
+    assert_that(said).contains("coverage-file=coverage.json")
+    report_lines = [line for line in said if line.startswith("coverage-report=")]
+    assert_that(report_lines).is_empty()

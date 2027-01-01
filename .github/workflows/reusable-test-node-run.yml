@@ -1701,15 +1701,17 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/run-command.sh
       - name: Stage coverage report
+        id: stage-coverage
         if: always() && inputs.upload-coverage && inputs.coverage
         shell: bash
         env:
           NODE_VERSION: ${{ matrix.node-version }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          COVERAGE_SUMMARY_FILE: ${{ inputs.coverage-summary-file }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/stage-node-coverage.sh
       - name: Upload coverage report
         id: upload-coverage
-        if: always() && inputs.upload-coverage && inputs.coverage
+        if: always() && inputs.upload-coverage && inputs.coverage && steps.stage-coverage.outcome == 'success'
         # Pinned to SHA for supply chain security
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

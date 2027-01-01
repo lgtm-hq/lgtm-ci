@@ -175,7 +175,7 @@ def test_the_tip_is_published_and_nothing_else_is_asked(github: GitHub) -> None:
         (MIDDLE, OLD, "overtaken"),
         (MIDDLE, MIDDLE, "publish"),
         (OLD, MIDDLE, "publish"),
-        ("d" * 40, MIDDLE, "publish"),
+        ("d" * 40, MIDDLE, "unclear"),
         ("", MIDDLE, "publish"),
         (None, MIDDLE, "unclear"),
     ],

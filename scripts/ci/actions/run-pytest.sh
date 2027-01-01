@@ -249,6 +249,7 @@ run)
 			PYTEST_ARGS+=("--cov-report=lcov:coverage.lcov")
 			;;
 		html)
+			rm -rf htmlcov
 			PYTEST_ARGS+=("--cov-report=json:coverage.json" "--cov-report=html:htmlcov")
 			;;
 		*)
@@ -323,8 +324,8 @@ run)
 		esac
 		if [[ -f "$coverage_file" ]]; then
 			set_github_output "coverage-file" "$coverage_file"
-			[[ "$COVERAGE_FORMAT" != "html" || ! -d htmlcov ]] || coverage_file="htmlcov"
-			set_github_output "coverage-report" "$coverage_file"
+			[[ "$COVERAGE_FORMAT" == "html" ]] || set_github_output "coverage-report" "$coverage_file"
+			[[ "$COVERAGE_FORMAT" != "html" || ! -f htmlcov/index.html ]] || set_github_output "coverage-report" "htmlcov"
 		fi
 	fi
 
