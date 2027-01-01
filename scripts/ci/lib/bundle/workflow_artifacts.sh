@@ -313,7 +313,8 @@ bundle_run_manifest() {
 		workflow=$(jq -r ".bundles[$index].workflow" <<<"$BUNDLE_MANIFEST_JSON")
 		artifact=$(jq -r ".bundles[$index].artifact" <<<"$BUNDLE_MANIFEST_JSON")
 		dest=$(jq -r ".bundles[$index].dest" <<<"$BUNDLE_MANIFEST_JSON")
-		require_success=$(jq -r '.bundles['"$index"'].require_success // true' <<<"$BUNDLE_MANIFEST_JSON")
+		# Not "// true": for jq a false is as good as missing there.
+		require_success=$(jq -r '.bundles['"$index"'].require_success | if . == null then true else . end' <<<"$BUNDLE_MANIFEST_JSON")
 
 		if [[ -z "$workflow" || "$workflow" == "null" ]]; then
 			log_error "Bundle ${bundle_id}: workflow is required"
