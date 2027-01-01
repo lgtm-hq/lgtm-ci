@@ -25,7 +25,7 @@ source "$SCRIPT_DIR/../../lib/actions.sh"
 # shellcheck source=../../lib/docker.sh
 source "$SCRIPT_DIR/../../lib/docker.sh"
 
-: "${LGTM_CI_REGISTRY=${REGISTRY:-ghcr.io}}"
+: "${REGISTRY:=ghcr.io}"
 : "${IMAGE_NAME:=}"
 : "${TAGS:=}"
 : "${PLATFORMS:=}"
@@ -37,7 +37,7 @@ source "$SCRIPT_DIR/../../lib/docker.sh"
 : "${LGTM_CI_MATRIX=${MATRIX:-}}"
 : "${LGTM_CI_HEALTH_CHECK_ENABLED=${HEALTH_CHECK_ENABLED:-false}}"
 
-full_image="${LGTM_CI_REGISTRY}/${IMAGE_NAME}"
+full_image="${REGISTRY}/${IMAGE_NAME}"
 
 add_github_summary "## Docker Build Results"
 add_github_summary ""

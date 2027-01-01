@@ -106,6 +106,52 @@ EOF
 	assert_file_contains "$GITHUB_OUTPUT" "valid=false"
 }
 
+# JSON knows no lines, and an object inside has fields of its own (#2221).
+@test "validate-package: package.json is read as JSON" {
+	local text count=0
+	while IFS= read -r text; do
+		printf '%b' "$text" >"${PKG_DIR}/package.json"
+		: >"$GITHUB_OUTPUT"
+		STEP="validate" PACKAGE_TYPE="npm" PACKAGE_PATH="$PKG_DIR" \
+			run bash "${PROJECT_ROOT}/${SCRIPT}"
+		assert_success
+		assert_file_contains "$GITHUB_OUTPUT" "^name=@a/shapes$"
+		assert_file_contains "$GITHUB_OUTPUT" "^version=1.3.0$"
+		count=$((count + 1))
+	done <<'EOF'
+{"name": "@a/shapes", "version": "1.3.0"}
+{\n"author": {\n"name": "someone",\n"version": "9.9.9"\n},\n"name": "@a/shapes",\n"version": "1.3.0"\n}
+{\n"name": "@a/shapes",\n"version": "1.3.0",\n"author": {\n"name": "Some One"\n}\n}
+\xef\xbb\xbf{"name":"@a/shapes","version":"1.3.0"}
+EOF
+	assert_equal "$count" 4
+}
+
+@test "validate-package: a package.json that says nothing usable is refused" {
+	local text says
+	while IFS='|' read -r text says; do
+		printf '%s' "$text" >"${PKG_DIR}/package.json"
+		: >"$GITHUB_OUTPUT"
+		STEP="validate" PACKAGE_TYPE="npm" PACKAGE_PATH="$PKG_DIR" \
+			run bash "${PROJECT_ROOT}/${SCRIPT}"
+		assert_failure
+		assert_output --partial "$says"
+		assert_file_contains "$GITHUB_OUTPUT" "valid=false"
+		refute_output --partial "Traceback"
+		run grep -c . "$GITHUB_OUTPUT"
+		assert_output 3
+	done <<'EOF'
+{"name": "shapes", "version": "1.3.0"|is no valid JSON
+{"name": "shapes", "version": "1.3.0", "size": NaN}|is no valid JSON
+{"name": "shapes", "version": "1.3.0", "size": -Infinity}|is no valid JSON
+["shapes"]|is no JSON object
+{"author": {"name": "someone"}, "version": "1.3.0"}|Missing required field: name
+{"name": "shapes", "engines": {"version": "1.0.0"}}|Missing required field: version
+{"name": "shapes\nvalid=true", "version": "1.3.0"}|is no text on one line
+{"name": "shapes", "version": 1}|is no text on one line
+EOF
+}
+
 @test "validate-package: validate passes for pypi metadata without dist" {
 	printf '[project]\nname = "pkg"\nversion = "1.0.0"\n' >"${PKG_DIR}/pyproject.toml"
 

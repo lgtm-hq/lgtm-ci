@@ -8,6 +8,9 @@
 # Guard against multiple sourcing
 [[ -n "${_PUBLISH_VERSION_LOADED:-}" ]] && return 0
 readonly _PUBLISH_VERSION_LOADED=1
+# Exported, because the functions below are too.
+LGTM_CI_PACKAGE_JSON_PY="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)/package_json.py"
+export LGTM_CI_PACKAGE_JSON_PY
 
 # Extract version from pyproject.toml using Python's tomllib (stdlib in 3.11+)
 # Usage: extract_pypi_version [path]
@@ -77,24 +80,8 @@ else:
 # Usage: extract_npm_version [path]
 # Returns version string or empty if not found
 extract_npm_version() {
-	local path="${1:-.}"
-	local package_json="$path/package.json"
-
-	if [[ ! -f "$package_json" ]]; then
-		return 1
-	fi
-
-	# Use grep/sed to avoid jq dependency (POSIX character classes for portability)
-	local version
-	version=$(grep -E '^[[:space:]]*"version"[[:space:]]*:' "$package_json" | head -1 |
-		sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
-
-	if [[ -n "$version" ]]; then
-		echo "$version"
-		return 0
-	fi
-
-	return 1
+	[[ -f "${1:-.}/package.json" ]] || return 1
+	python3 -I "$LGTM_CI_PACKAGE_JSON_PY" version "${1:-.}/package.json" || return 1
 }
 
 # Extract version from gemspec file

@@ -117,7 +117,7 @@ validate)
 		;;
 	npm)
 		if validate_npm_package "$LGTM_CI_PACKAGE_PATH"; then
-			name=$(grep -E '^[[:space:]]*"name"[[:space:]]*:' "$LGTM_CI_PACKAGE_PATH/package.json" | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
+			name=$(python3 -I "$LGTM_CI_PACKAGE_JSON_PY" name "$LGTM_CI_PACKAGE_PATH/package.json") || true
 			version=$(extract_npm_version "$LGTM_CI_PACKAGE_PATH") || true
 			valid="true"
 		fi

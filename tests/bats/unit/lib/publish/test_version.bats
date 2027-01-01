@@ -193,6 +193,20 @@ EOF
 	assert_failure
 }
 
+@test "extract_npm_version: reads one line, also in a child shell" {
+	echo '{"engines": {"version": "9"}, "version": "2.1.0"}' >"$PKG_DIR/package.json"
+	run bash -c "source \"\$LIB_DIR/publish/version.sh\" && bash -uc 'extract_npm_version \"$PKG_DIR\"'"
+	assert_success
+	assert_output "2.1.0"
+}
+
+@test "extract_npm_version: returns 1 for a damaged file" {
+	echo '{"version": "2.1.0"' >"$PKG_DIR/package.json"
+	run bash -c "source \"\$LIB_DIR/publish/version.sh\" && extract_npm_version \"$PKG_DIR\""
+	assert_failure 1
+	assert_output --partial "is no valid JSON"
+}
+
 @test "extract_npm_version: handles prerelease version" {
 	cat >"$PKG_DIR/package.json" <<'EOF'
 {

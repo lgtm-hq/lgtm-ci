@@ -13,7 +13,7 @@
 ## Inputs
 
 - `registry` (string, optional, default `"ghcr.io"`) — Container registry URL
-- `image-name` (string, optional, default `""`) — Image name (default: github.repository)
+- `image-name` (string, optional, default `""`) — Image name, used in lower case (default: github.repository)
 - `digest` (string, required) — Immutable image digest to validate (sha256:...). The image is pulled by digest to avoid TOCTOU against floating tags.
 - `platform` (string, optional, default `"linux/amd64"`) — Target platform to validate (e.g. linux/amd64)
 - `smoke-test` (string, optional, default `""`) — Shorthand command + args run as `docker run --rm --platform <p> <image@digest> <smoke-test>`. Word-split. Mutually exclusive with smoke-test-script.

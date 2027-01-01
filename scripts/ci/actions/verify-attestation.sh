@@ -6,7 +6,8 @@
 #   STEP - Which step to run: verify, parse, summary
 #   TARGET - Target to verify (file path or image reference)
 #   TARGET_TYPE - Type of target (file, image, container)
-#   OWNER - Repository owner for attestation lookup
+#   OWNER - Who has to have signed it (default: GITHUB_REPOSITORY_OWNER)
+#   REPO - owner/name of the one repository that has to have signed it (optional)
 
 set -euo pipefail
 
@@ -23,46 +24,32 @@ case "$STEP" in
 verify)
 	: "${TARGET:?TARGET is required}"
 	: "${TARGET_TYPE:=file}"
-	: "${OWNER:=${GITHUB_REPOSITORY_OWNER:-}}"
+	: "${OWNER:=}"
 	: "${REPO:=}"
 	: "${LGTM_CI_VERIFICATION_OUTPUT=${VERIFICATION_OUTPUT:-${RUNNER_TEMP:-/tmp}/attestation-verification.json}}"
 
-	if [[ -z "$OWNER" ]]; then
-		log_error "OWNER is required (set OWNER or GITHUB_REPOSITORY_OWNER)"
-		exit 1
-	fi
-
-	# Build gh attestation verify command
-	GH_ARGS=(attestation verify)
-
-	case "$TARGET_TYPE" in
-	file)
-		if [[ ! -f "$TARGET" ]]; then
-			log_error "File not found: $TARGET"
-			exit 1
-		fi
-		GH_ARGS+=("$TARGET")
-		;;
-	image | container)
-		GH_ARGS+=("$TARGET")
-		;;
-	*)
-		log_error "Unsupported target type: $TARGET_TYPE"
-		exit 1
-		;;
-	esac
-
-	GH_ARGS+=(--owner "$OWNER")
-
+	# gh takes an owner or a repository, never both. A repository names its owner.
 	if [[ -n "$REPO" ]]; then
 		"$SCRIPT_DIR/../lib/github/check-input" repository REPO "$REPO"
-		GH_ARGS+=(--repo "$REPO")
+		[[ "$REPO" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] || die "repo has to be owner/name, got: $REPO"
+		(shopt -s nocasematch && [[ -z "$OWNER" || "$OWNER" == "${REPO%%/*}" ]]) ||
+			die "owner is $OWNER, but repo is $REPO: leave owner out, or name the same one"
+		signer=(--repo "$REPO")
+	else
+		: "${OWNER:=${GITHUB_REPOSITORY_OWNER:-}}"
+		[[ -n "$OWNER" ]] || die "OWNER is required (set OWNER or GITHUB_REPOSITORY_OWNER)"
+		signer=(--owner "$OWNER")
 	fi
 
-	GH_ARGS+=(--format json)
+	case "$TARGET_TYPE" in
+	file) [[ -f "$TARGET" ]] || die "File not found: $TARGET" ;;
+	image | container) ;;
+	*) die "Unsupported target type: $TARGET_TYPE" ;;
+	esac
+	GH_ARGS=(attestation verify "$TARGET" "${signer[@]}" --format json)
 
 	log_info "Verifying attestation for: $TARGET"
-	log_info "Owner: $OWNER"
+	log_info "Signed for ${signer[0]#--}: ${signer[1]}"
 
 	# Run verification (separate stdout JSON from stderr errors)
 	verify_exit_code=0
