@@ -795,13 +795,13 @@ Deploy Site With Reports Workflow
 - **Path:** [`.github/workflows/reusable-deploy-site-with-reports.yml`](../.github/workflows/reusable-deploy-site-with-reports.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`deploy-pages`](#deploy-pages), which is `no` there
+- **On Enterprise Server:** uses `concurrency.queue` ([source](https://docs.github.com/en/enterprise-server@3.23/actions/reference/workflows-and-actions/workflow-syntax#concurrency)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); may call [`deploy-pages`](#deploy-pages), which is `no` there; may call [`reusable-deploy-pages`](#reusable-deploy-pages), which is `no` there
 - **Outside test:** not yet
-- **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
+- **Permissions:** `actions: read`, `contents: read`, `id-token: write`, `pages: write`
 - **Runners:** `ubuntu-26.04`
 - **Package managers:** `bun`, `npm`, `pnpm`
-- **Check names:** `Build site and bundle reports`, `Deploy to GitHub Pages`
-- **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
+- **Check names:** `Build site and bundle reports`, `Publish / Check the site`, `Publish / Deploy to GitHub Pages`
+- **Deprecated:** [input `deploy-job-name`](#deprecation-site-with-reports-deploy-job-name), [input `tooling-ref`](#deprecation-tooling-ref)
 
 #### `reusable-docker`
 
@@ -2748,6 +2748,13 @@ exception naming the approving issue is recorded
 - **Deprecated since:** v0.62.0 (#770)
 - **Replacement:** Call `reusable-sbom-release-upload` from its own caller job
 - **Entries (1):** [`reusable-sbom`](#reusable-sbom)
+
+### Deprecation `site-with-reports-deploy-job-name`
+
+- **Retires:** input `deploy-job-name`
+- **Deprecated since:** v0.136.0 (#2203)
+- **Replacement:** Remove it; the check is called `Publish / Deploy to GitHub Pages`
+- **Entries (1):** [`reusable-deploy-site-with-reports`](#reusable-deploy-site-with-reports)
 
 ### Deprecation `tooling-ref`
 

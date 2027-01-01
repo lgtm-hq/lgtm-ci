@@ -78,13 +78,13 @@ BLOCKS: dict[str, Block] = {
             "Trivy's checksums"
         ),
     ),
-    # The "Refuse an untrusted deploy trigger" step of the build and deploy
-    # jobs of reusable-deploy-site-with-reports.yml and of the deploy job of
+    # The "Refuse an untrusted deploy trigger" step of the build job of
+    # reusable-deploy-site-with-reports.yml and of the deploy job of
     # reusable-deploy-pages.yml, right before each job's caller checkout
     # (#1739, #2203).
     "refuse-untrusted-deploy-trigger": Block(
         script="scripts/ci/bootstrap/refuse-untrusted-deploy-trigger.sh",
-        copies=3,
+        copies=2,
         reason=(
             "it runs before any checkout and must not be loaded from the "
             "commit it judges"
@@ -159,12 +159,12 @@ BLOCKS: dict[str, Block] = {
     # publishing reusables (26).
     "tooling-app-flags": Block(
         script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=117,
+        copies=116,
         reason=("job env: entries cannot call a script"),
     ),
     "tooling-app-mint": Block(
         script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=117,
+        copies=116,
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard
@@ -173,7 +173,7 @@ BLOCKS: dict[str, Block] = {
     # and the exemption.
     "verify-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=141,
+        copies=140,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
@@ -182,7 +182,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=183,
+        copies=181,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

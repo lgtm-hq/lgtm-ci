@@ -525,7 +525,6 @@ def test_a_wrong_word_is_told_and_nothing_goes_out(tmp_path: Path) -> None:
 #: removes them or sends them through the one publisher in its last step; nobody may
 #: add one.
 LATER = {
-    "workflows/reusable-deploy-site-with-reports": "will call the publisher",
     "actions/publish-test-results": "goes",
     "workflows/reusable-publish-test-results-pages": "goes",
     "workflows/reusable-test-node-publish": "goes",
@@ -619,7 +618,8 @@ def test_a_safeguard_that_is_switched_off_is_none(change: dict[str, Any]) -> Non
     documents["workflows/newer"] = {"jobs": {"a": other}}
     guarded, unguarded = _ways(documents)
     assert_that(guarded).is_empty()
-    added = {name, "workflows/deploy-pages", "workflows/new", "workflows/newer"}
+    added = {name, "workflows/new", "workflows/newer", "workflows/deploy-pages"}
+    added.add("workflows/reusable-deploy-site-with-reports")
     assert_that(unguarded).is_equal_to(set(LATER) | added)
 
 

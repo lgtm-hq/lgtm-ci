@@ -25,7 +25,8 @@
 - `working-directory` (string, optional, default `"."`) — Working directory for dependency installation
 - `frozen-lockfile` (boolean, optional, default `true`) — Use lockfile enforcement during dependency installation
 - `environment` (string, optional, default `"github-pages"`) — GitHub environment name for deployment
-- `artifact-name` (string, optional, default `"github-pages"`) — Name for the pages artifact
+- `artifact-name` (string, optional, default `"github-pages"`) — Name for the pages artifact; each attempt of a run adds its number, so none has to delete that of an earlier one
+- `confirm-public` (string, optional, default `""`) — "pages" confirms that the site of a repository that is not public may be read by anyone. Needed only then, once; a site that only people with access to the repository can read needs nothing (#2175)
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
@@ -34,9 +35,9 @@
 - `allowed-endpoints-build` (string, optional, default `""`) — allowed-endpoints for the build job only (same replace/append semantics against egress-build-preset). Falls back to allowed-endpoints when empty.
 - `allowed-endpoints-deploy` (string, optional, default `""`) — allowed-endpoints for the deploy job only (same replace/append semantics against egress-deploy-preset). Falls back to allowed-endpoints when empty.
 - `egress-build-preset` (string, optional, default `"playwright"`) — Named baseline allowlist for the build job from scripts/ci/lib/egress/presets.sh (default playwright: npm build and artifact download). Accepted presets: github-pages, playwright. Any other name fails (#1623). Enforced at job start (#913).
-- `egress-deploy-preset` (string, optional, default `"github-pages"`) — Named baseline allowlist for the deploy job from scripts/ci/lib/egress/presets.sh (default github-pages: GitHub Pages OIDC deploy). Accepted presets: github-pages, playwright. Any other name fails (#1623). Enforced at job start (#913).
+- `egress-deploy-preset` (string, optional, default `"github-pages"`) — Named baseline allowlist for the deploy job from scripts/ci/lib/egress/presets.sh (default github-pages: GitHub Pages OIDC deploy). Accepted presets: github-pages, playwright. Any other name fails (#1623). Both give the hosts of github-pages, which is all the publisher needs (#2203). Enforced at job start (#913).
 - `build-job-name` (string, optional, default `"Build site and bundle reports"`) — GitHub check name for the build job
-- `deploy-job-name` (string, optional, default `"Deploy to GitHub Pages"`) — GitHub check name for the deploy job
+- `deploy-job-name` (string, optional, default `"Deploy to GitHub Pages"`) — Deprecated and without effect: the publisher is a workflow of its own, and a job of it that can be skipped needs a fixed name (#2203)
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `timeout-minutes` (number, optional, default `10`) — Job timeout in minutes
 
@@ -49,3 +50,4 @@
 ## Outputs
 
 - `page-url` — URL of the deployed GitHub Pages site
+- `site-facts` — What is known about the site, for the input of the same name of reusable-publish-site-comment. Empty when there is nothing to post, as in a public repository (#2203).

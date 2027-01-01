@@ -743,11 +743,11 @@ source <(sed -n '/^_allowed_endpoints_violations()/,/^}/p' "${PROJECT_ROOT}/scri
 		run grep -oF "|| format('{0} {1}', fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs." <<<"$blocks"
 		assert_success
 	done
-	# deploy-site: build and deploy jobs select their own preset inputs.
-	# Two harden-runner selectors plus their two unknown-preset guards.
+	# deploy-site: the build job selects its own preset input, and both inputs have
+	# their unknown-preset guard there. The publisher it calls has the other selector.
 	run grep -oE "\[inputs\.egress-(build|deploy)-preset \|\| '(playwright|github-pages)'\]" "$WORKFLOWS_DIR/reusable-deploy-site-with-reports.yml"
 	assert_success
-	[[ "$(wc -l <<<"$output" | tr -d ' ')" -eq 4 ]]
+	[[ "$(wc -l <<<"$output" | tr -d ' ')" -eq 3 ]]
 	# site-quality test job: test-egress-preset falls back to egress-preset.
 	run grep -F "[inputs.test-egress-preset || inputs.egress-preset || 'github-tooling']" "$WORKFLOWS_DIR/reusable-site-quality.yml"
 	assert_success

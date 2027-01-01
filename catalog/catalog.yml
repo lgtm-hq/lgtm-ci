@@ -276,7 +276,7 @@ entries:
     tier: preview
     reason: "No external-fixture run yet; Pages deployment needs a Pages-enabled fixture"
     permissions:
-      actions: write
+      actions: read
       contents: read
       id-token: write
       pages: write
@@ -288,7 +288,8 @@ entries:
     limitations: []
     check-names:
       - "Build site and bundle reports"
-      - "Deploy to GitHub Pages"
+      - "Publish / Check the site"
+      - "Publish / Deploy to GitHub Pages"
 
   - id: reusable-docker
     kind: reusable-workflow
@@ -2615,6 +2616,14 @@ deprecations:
     issue: 770
     replacement: "Call `reusable-sbom-release-upload` from its own caller job"
     entries: [reusable-sbom]
+
+  - id: site-with-reports-deploy-job-name
+    kind: input
+    name: deploy-job-name
+    since: "0.136.0"
+    issue: 2203
+    replacement: "Remove it; the check is called `Publish / Deploy to GitHub Pages`"
+    entries: [reusable-deploy-site-with-reports]
 
   # Consumer evidence (#1368): an external consumer pinned the reusable at
   # v0.87.0 while a stale tooling-ref checked out older scripts, so the new

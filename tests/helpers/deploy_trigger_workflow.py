@@ -113,6 +113,8 @@ def placement(workflow: dict[str, Any]) -> list[str]:
     """
     lines: list[str] = []
     for job_id, job in workflow["jobs"].items():
+        if "uses" in job:  # the publisher judges the trigger itself (#2203)
+            continue
         steps: list[Step] = job["steps"]
         index = trigger_index(job_id, steps)
         step = steps[index]
@@ -302,6 +304,8 @@ def run_job(job_id: str, job: Job, context: Context) -> tuple[str, list[str]]:
     Returns:
         The job's result (`success` or `failure`) and its report lines.
     """
+    if "uses" in job:
+        return "success", [f"{job_id} job: reached"]
     steps: list[Step] = job["steps"]
     index = trigger_index(job_id, steps)
     status, output, written = run_trigger_step(steps[index], context)
