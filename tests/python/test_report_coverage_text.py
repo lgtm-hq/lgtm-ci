@@ -93,6 +93,11 @@ UNREADABLE = [
         lines("SF:a.c", *ONE, "FNF:1", "FNH:1", END, "SF:a.c", *TWINS, *BOTH, END),
         "a.c: its functions are named by line here and by name there",
     ),
+    # bun writes the order of llvm-cov and a TN, also with a strange line below it.
+    (
+        lines("TN:", "Bail out!", "SF:a.js", *BOTH, "DA:1,1", "LF:2", "LH:1", END),
+        "a.js: the record counts 1 of 2 lines and holds 1 of 1",
+    ),
     # Only names of rustc prove llvm-cov: with other names nothing is let through.
     (
         lines("SF:a.js", *TWINS, "FN:1,h", "FNDA:1,h", "FNF:2", "FNH:2", END),

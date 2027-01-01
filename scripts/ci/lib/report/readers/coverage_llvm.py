@@ -64,7 +64,8 @@ def ends(rows: list[str]) -> set[int]:
     for number, row in enumerate(rows, start=1):
         tag = row.strip().partition(":")[0]
         if tag == "SF" and order != " TN":
-            order = ""
+            # A line between them that nobody knows does not hide the TN.
+            order = " TN SF" if order.startswith(" TN ") else ""
         elif tag == "end_of_record":
             if order.startswith(" TN SF"):
                 geninfo = GENINFO.fullmatch(order.strip()) is not None
