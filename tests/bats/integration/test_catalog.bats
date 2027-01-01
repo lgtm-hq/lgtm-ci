@@ -107,6 +107,7 @@ entries:
       run: https://github.com/example/consumer-fixture/actions/runs/123
     permissions: { contents: read, pull-requests: write }
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
+    outside-test: demo.yml
     runners: [ubuntu-24.04]
     package-managers: [uv]
     prerequisites: ["Commit a uv.lock"]
@@ -118,6 +119,7 @@ entries:
     reason: "No external-fixture run yet"
     permissions: { contents: read }
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
+    outside-test: not-yet
     runners: []
     package-managers: []
     prerequisites: []
@@ -128,6 +130,7 @@ entries:
     reason: "Used by the demo only"
     permissions: { contents: read, pull-requests: read }
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
+    outside-test: not-yet
     runners: []
     package-managers: []
     prerequisites: []
@@ -542,6 +545,7 @@ data['entries'].insert(1, {
     'id': 'reusable-demo-wrapper', 'kind': 'reusable-workflow', 'tier': 'preview',
     'reason': 'Wrapper', 'permissions': {'contents': 'read', 'pull-requests': 'write'},
     'platforms': dict(data['entries'][0]['platforms']),
+    'outside-test': 'not-yet',
     'runners': ${runners}, 'package-managers': [], 'prerequisites': [],
     'limitations': [], 'check-names': ['Fallback Gate', 'Call / Wrapped'],
 })"
@@ -644,12 +648,28 @@ data['entries'].insert(1, {
     'id': 'reusable-flags', 'kind': 'reusable-workflow', 'tier': 'preview',
     'reason': 'Flags', 'permissions': {}, 'runners': ['ubuntu-24.04'],
     'platforms': dict(data['entries'][0]['platforms']),
+    'outside-test': 'not-yet',
     'package-managers': [], 'prerequisites': [], 'limitations': [],
     'check-names': ['Lenient', 'Check matrix.md for 1', 'Leg \${{ matrix.leg }}/\${{ inputs.shards }}'],
 })"
 	"${PY}" "${RENDER}" --write --repo-root "${root}" >/dev/null
 	run "${PY}" "${VALIDATE}" --repo-root "${root}" --main-ref main
 	assert_success
+}
+
+@test "catalog: every entry says whether the test project runs it" {
+	local root
+	root="$(_fixture_root)"
+	_edit_catalog "${root}" 'del entries["demo-action"]["outside-test"]'
+	run "${PY}" "${VALIDATE}" --repo-root "${root}" --main-ref main
+	assert_failure
+	assert_output --partial "demo-action: \`outside-test\` is missing or malformed"
+	_edit_catalog "${root}" 'entries["demo-action"]["outside-test"] = {"publishes": "Our tests."}'
+	"${PY}" "${RENDER}" --write --repo-root "${root}" >/dev/null
+	run "${PY}" "${VALIDATE}" --repo-root "${root}" --main-ref main
+	assert_success
+	run cat "${root}/docs/catalog.md"
+	assert_output --partial "left out, because it publishes to a public place. Our tests."
 }
 
 @test "catalog: an optional results field must be one line and is rendered" {

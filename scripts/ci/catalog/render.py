@@ -27,6 +27,7 @@ from typing import Any
 # catalog_lib lives next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import catalog_lib  # noqa: E402  # pylint: disable=wrong-import-position
+import outside_test  # noqa: E402  # pylint: disable=wrong-import-position
 import platforms  # noqa: E402  # pylint: disable=wrong-import-position
 from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
     Kind,
@@ -265,8 +266,8 @@ def fact_lines(
     """Return the bulleted facts of one entry.
 
     Args:
-        entry: Catalog entry, with the ``platform-facts`` bullets that
-            ``render_doc`` adds.
+        entry: Catalog entry, with the ``platform-facts`` bullets (platforms
+            and outside test) that ``render_doc`` adds.
         fixture_repository: ``owner/name`` of the external fixture.
         deprecations: Deprecation records naming this entry.
 
@@ -505,8 +506,13 @@ def render_doc(
         repo_root=repo_root,
         entries=catalog["entries"],
     )
+    tests, test_section = outside_test.page_parts(
+        entries=catalog["entries"],
+        fixture=catalog["fixture-repository"],
+    )
     entries: list[dict[str, Any]] = [
-        entry | {"platform-facts": facts[entry["id"]]} for entry in catalog["entries"]
+        entry | {"platform-facts": facts[entry["id"]] + tests[entry["id"]]}
+        for entry in catalog["entries"]
     ]
     records: list[dict[str, Any]] = catalog.get("deprecations", [])
     fixture = catalog["fixture-repository"]
@@ -534,6 +540,7 @@ def render_doc(
         "",
         *summary_table(entries=entries),
         *platform_section,
+        *test_section,
     ]
     for kind in Kind:
         lines += kind_section(

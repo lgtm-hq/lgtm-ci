@@ -207,6 +207,16 @@ const permissionText = (permissions: Record<string, string>) =>
       </p>
     </section>
 
+    <section class="prose" aria-labelledby="outside-tests">
+      <h2 id="outside-tests">Outside tests</h2>
+      <p>
+        A test project outside the organisation runs lgtm-ci as a caller does. Which of its
+        workflows runs each entry, what is not tried there yet and what is left out on purpose is
+        in{' '}
+        <a href={`${REPO_URL}/blob/main/docs/catalog.md#outside-tests`} rel="noopener">docs/catalog.md</a>.
+      </p>
+    </section>
+
     <section class="prose" aria-labelledby="deprecations">
       <h2 id="deprecations">Deprecations</h2>
       {

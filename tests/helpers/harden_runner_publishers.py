@@ -150,6 +150,11 @@ _DUPLICATION = (
 )
 ALLOWED_UNGUARDED: dict[StepKey, str] = {
     (
+        "external-consumer-canary.yml",
+        "decide",
+        "Compare the catalog's outside tests with the fixture",
+    ): "one read-only GraphQL question about the workflows of the fixture, no write",
+    (
         "duplication-scan.yml",
         "prerequisites",
         "Check source App and allowlist readiness",

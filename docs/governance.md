@@ -174,6 +174,29 @@ change to either file run it, then `sync-readonly-variants.sh` and
 `render.py --write`. When the number of steps changes, correct `copies` of
 `stop-on-enterprise-server` in `inline_block_registry.py`.
 
+### Outside tests
+
+Every entry also says whether the
+[test project](contract/external-verification.md#the-fixture) outside the org
+runs it (#2206), in one `outside-test` line:
+
+- `outside-test: python.yml`: this workflow of the test project runs it. A
+  stable entry always names one;
+- `outside-test: not-yet`: no run there is recorded;
+- `outside-test: {publishes: "what covers it instead"}`: it is left out.
+  The word is `publishes`, `public-log`, `pull-request-only` or
+  `changes-the-project`.
+
+The catalog validator fails when the line is missing, so a new workflow or
+action cannot arrive without it. The first job of the external consumer canary
+reads the test project and fails when a named workflow is missing, is meant to
+fail, or does not use the entry, directly or through another entry. When a
+workflow there calls an entry that names none, it prints a notice.
+
+A file does not show whether a run reaches the call: a job with an `if:` may be
+skipped every time. Look at the jobs of a real run before you name a workflow.
+[catalog.md](catalog.md#outside-tests) lists what is not tried yet.
+
 A copy with entries of its own adds the line "On Enterprise Server" to each of
 them; the validator and the renderer print the expected line with the entry's name. When a new server
 version appears, re-read the sources and update `checked`, `server-version`

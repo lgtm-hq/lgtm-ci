@@ -48,6 +48,10 @@
 #      examples/**, read from the PR as it is now rather than a `paths:` filter.
 #      It skips when an older run is already doing this work on the same commit.
 #
+# The decide job also holds the `outside-test` names of catalog/catalog.yml to
+# the fixture's workflows (#2206, scripts/ci/canary/outside_tests.py). A name that
+# is not true fails it, in every run, and the canary does not start.
+#
 # Labels: `needs-external-canary` forces the full set on any PR.
 # `canary-informational` (owner-only by convention) reports gate failures as
 # warnings. It starts nothing: the canary reads it when it ends, and after a red
@@ -510,7 +514,11 @@ jobs:
       - name: Checkout canary scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            .github/actions
+            .github/workflows
+            catalog
+            scripts/ci
           persist-credentials: false
 
       - name: Decide full or skip
@@ -523,6 +531,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_UPDATED_AT: ${{ github.event.pull_request.updated_at }}
         run: python3 -I scripts/ci/canary/run_mode.py
+
+      # In this job, so that a pull request that changes only the catalog is
+      # checked too, and a wrong name stops the canary before it starts (#2206).
+      - name: Compare the catalog's outside tests with the fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/canary/outside_tests.py
 
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
