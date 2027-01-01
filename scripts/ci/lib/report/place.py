@@ -73,7 +73,9 @@ class Room:
     code: int | None = None
 
 
-def send(message: Message, env: Mapping[str, str], *, red: bool) -> None:
+def send(
+    message: Message, env: Mapping[str, str], *, red: bool, aside: str = ""
+) -> None:
     """Write the message to every place of a step.
 
     Args:
@@ -82,15 +84,28 @@ def send(message: Message, env: Mapping[str, str], *, red: bool) -> None:
             ``MESSAGE_FILE`` the file a later step posts as the comment. The poster
             drops the line break at the end of it; all other bytes are the same.
         red: Whether the step fails, which gives an error line.
+        aside: A sentence about the comment itself, for the page alone.
     """
     whole = body(message)
-    for name in (SUMMARY, "MESSAGE_FILE"):
-        if target := env.get(name):
-            with Path(target).open("a", encoding="utf-8") as file:
-                file.write(whole)
+    _add(env, "MESSAGE_FILE", whole)
+    _add(env, SUMMARY, f"{whole}\n{text(aside)}\n" if aside else whole)
     print(log(message), end="")
     if red:
         print(error_line(message))
+
+
+def send_line(message: Message, env: Mapping[str, str]) -> None:
+    """Write a message without news as one line on the page, and into the log."""
+    _add(env, SUMMARY, one_line(message))
+    print(log(message), end="")
+
+
+def _add(env: Mapping[str, str], name: str, words: str) -> None:
+    """Add to the file a variable names, and make its folder."""
+    if target := env.get(name):
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        with Path(target).open("a", encoding="utf-8") as file:
+            file.write(words)
 
 
 def body(message: Message, limit: int = LIMIT) -> str:
@@ -144,6 +159,19 @@ def log(message: Message) -> str:
     lines += [f"- {label}: {value.text or value.url}" for label, value in message.facts]
     lines += [f"→ {_step_line(step)}" for step in message.steps]
     return "".join(f"{_line(line)}\n" for line in lines)
+
+
+def one_line(message: Message) -> str:
+    """Return a message without news as one line: result, sentence and first link."""
+    links = [value for _, value in message.facts if value.url][:1]
+    parts = [
+        bold(put(message.title, At.START)),
+        put(f"{ICONS[message.box]} {message.result}", At.INSIDE),
+        *([put(message.said, At.INSIDE)] if message.said else []),
+        *(put(link, At.INSIDE) for link in links),
+    ]
+    whole = f"{joined(parts)}\n"
+    return whole if inert(whole) else _as_code(message, LIMIT)
 
 
 def heading(title: str, icon: str, otherwise: str) -> Safe:
