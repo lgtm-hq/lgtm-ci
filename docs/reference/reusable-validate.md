@@ -19,7 +19,7 @@
 - `job-name` (string, optional, default `"Validation"`) — Display name for the validation check
 - `working-directory` (string, optional, default `"."`) — Working directory for resolving the script path
 - `setup-commands` (string, optional, default `""`) — Commands to run before the validation script
-- `publish-validation-report` (boolean, optional, default `false`) — Publish validation failure report on the pull request
+- `publish-validation-report` (boolean, optional, default `false`) — Publish a comment on the pull request when the validation fails, and settle it when a later run passes (#2241). In a private repository each pass costs a short extra job, which looks for that comment
 - `comment-marker` (string, optional, default `"validation-report"`) — Upsert marker for the validation report comment
 - `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the validation report comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
@@ -44,3 +44,4 @@
 
 - `exit-code` — Exit code from the validation script
 - `status` — Validation status: passed or failed
+- `report-artifact` — Name of the artifact with the report of a failed validation; empty when none was uploaded (#2241)

@@ -69,6 +69,7 @@ longer holds (#2241). They edit it, and where there is none they make none:
 | Comment         | When                                 | It then says                             |
 | --------------- | ------------------------------------ | ---------------------------------------- |
 | Title           | The title is right                   | "The title is right"                     |
+| Validation      | Its script and its whole job pass    | "The check passes now"                   |
 | Preview         | There is no address                  | "No preview was published for this run"  |
 | Preview         | The address is not plain `https://`  | "The preview of this run is not linked"  |
 | Artifact report | The report is missing or empty       | "No report was published for this run"   |
@@ -79,6 +80,20 @@ while it still has the commit of the run; for a title, also only while it still 
 that title. When GitHub does not answer, the comment stays as it is and the run has a
 warning. The setup of the job, its security checks and a refused file still turn it red,
 and so does a report that cannot be posted.
+
+**After a pass** a validation changes only a comment whose newest heading is
+`<name> Failed`, with its own name (`job-name`). A failure under an earlier name stays.
+After a failure the marker alone decides which comment is replaced, so each validation
+needs a `comment-marker` of its own.
+
+It looks for its failure before any command of the caller runs, and after a pass the job
+that posts does not start when there is none. **In a private repository** the first job,
+which has `contents: read` alone, may not read the comments. The job that posts has the
+right and looks itself. So there, with `publish-validation-report: true` (off by
+default), each validation that passes costs one short extra job. In a public repository
+only one that settles a failure does, or one for which GitHub did not answer the first
+job. On GitHub Enterprise Server the job that posts cannot run, so it is not started
+after a pass.
 
 Somebody who uses the `post-pr-comment` action directly can still ask for a
 deletion with `delete-on-empty`, or for a new comment with `mode: create`.

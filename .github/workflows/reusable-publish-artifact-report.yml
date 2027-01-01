@@ -8,6 +8,14 @@ on:
         description: "Artifact name to download"
         required: true
         type: string
+      artifact-id:
+        description: >-
+          ID of the artifact, the output `artifact-id` of its upload, instead of the
+          newest one with that name (#2241). "none" says that the upload gave no ID:
+          nothing is downloaded, and the comment says that there is no report to read
+        required: false
+        type: string
+        default: ""
       report-file:
         description: "Path to report markdown file inside the downloaded artifact"
         required: true
@@ -703,14 +711,15 @@ jobs:
             scripts/ci/
       - name: Download report artifact
         id: download
-        if: ${{ !inputs.resolved }}
+        if: ${{ !inputs.resolved && inputs.artifact-id != 'none' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
-          name: ${{ inputs.artifact-name }}
+          name: ${{ inputs.artifact-id == '' && inputs.artifact-name || '' }}
+          artifact-ids: ${{ inputs.artifact-id }}
           path: ${{ inputs.artifact-path }}
       - name: Warn on missing artifact
-        if: steps.download.outcome == 'failure'
+        if: ${{ !inputs.resolved && steps.download.outcome != 'success' }}
         shell: bash
         env:
           MISSING_ARTIFACT_WARNING: ${{ inputs.missing-artifact-warning }}
