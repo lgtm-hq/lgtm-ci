@@ -141,7 +141,11 @@ runs:
         STARTED_AT: job
         COVERAGE: ${{ inputs.coverage != '' }}
         COVERAGE_FILES: ${{ inputs.coverage }}
-      run: python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" write
+      run: >-
+        python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" write
+        --inputs "STRICT REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER
+        RESULTS_SOURCE_VERSION COMMENT_TITLE PAGE ACTION_KEY ACTION_VALUE TOOL TESTS_FORMAT
+        TESTS_FILES JUNIT_FILE EXIT_CODE FLAKY_TESTS STARTED_AT COVERAGE COVERAGE_FILES"
 
     - name: Verify results
       if: steps.record.outputs.status == 'error'
@@ -153,7 +157,7 @@ runs:
           ${{ steps.record.outputs.reason != ''
           && format('{0}: {1}', steps.record.outputs.result, steps.record.outputs.reason)
           || steps.record.outputs.result }}
-      run: python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" gate
+      run: python3 -I "$SCRIPTS_DIR/ci/actions/results_report.py" gate --inputs "PASSED RESULT"
 branding:
   icon: "check-circle"
   color: "yellow"

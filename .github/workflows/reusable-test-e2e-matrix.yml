@@ -1409,7 +1409,9 @@ jobs:
           RESULT_NAME: >-
             ${{ inputs.artifact-prefix }}-results-${{ matrix.suite }}-${{
             matrix.browser }}-${{ matrix.shard }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+          --inputs "RESULT_NAME"
       - name: Run Playwright
         id: test
         uses: ./.lgtm-ci-tooling/.github/actions/run-playwright
@@ -1487,7 +1489,12 @@ jobs:
           ARTIFACTS: >-
             report | ${{ inputs.artifact-prefix }}-report-${{ matrix.suite }}-${{ matrix.browser }}-${{ matrix.shard }}
             | ${{ steps.upload-report.outputs.artifact-url }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+          --inputs "RESULT_NAME RESULTS_V2_OUTPUT COMMENT_TITLE RESULTS_SOURCE_VERSION STARTED_AT
+          JOB_STATUS JOB_CHECK_RUN_ID REPORT_CALL TOOL MATRIX_KEY MATRIX_JSON MATRIX_VALUE
+          RESULTS_RUNNER INSTALLER TESTS_FORMAT TESTS_FILES FLAKY_TESTS DETAILS EXIT_CODE STEPS
+          ARTIFACTS"
       - name: Upload test record
         # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
@@ -1505,7 +1512,9 @@ jobs:
           RESULT: ${{ steps.test-record.outputs.result }}
           # A step after the record can have failed: the page then says so.
           JOB_STATUS: ${{ job.status }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT JOB_STATUS"
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -2182,7 +2191,10 @@ jobs:
           ARTIFACTS: >-
             report | ${{ inputs.artifact-prefix }}-merged-report
             | ${{ steps.upload-merged-report.outputs.artifact-url }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+          --inputs "REPORT_CALL TOOL MATRIX_KEY SHARD_KEY MATRIX_JSON JOB_RESULT RESULTS_DIR
+          RESULTS_LIST COMMENT_TITLE ARTIFACTS"
       - name: Fail on a red test run
         # The one gate of this job (#2123): it judges the record the report is made of.
         if: always() && steps.egress.outcome == 'success'
@@ -2191,7 +2203,9 @@ jobs:
         env:
           PASSED: ${{ steps.report.outputs.passed }}
           RESULT: ${{ steps.report.outputs.result }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT"
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

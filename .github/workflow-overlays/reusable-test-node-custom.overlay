@@ -138,7 +138,9 @@ name: Reusable Node.js Custom Test Workflow
         env:
           # GitHub may refuse it, and nobody wants to know that after the tests.
           RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.node-version }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+          --inputs "RESULT_NAME"
       - name: Run custom test command
         id: custom-run
         shell: bash
@@ -187,7 +189,12 @@ name: Reusable Node.js Custom Test Workflow
           COVERAGE: ${{ inputs.coverage }}
           COVERAGE_FILES: ${{ inputs.coverage-summary-file }}
           COVERAGE_FORMAT: istanbul
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+          --inputs "RESULT_NAME RESULTS_V2_OUTPUT COMMENT_TITLE FLAKY_TESTS RESULTS_SOURCE_VERSION
+          STARTED_AT JOB_STATUS JOB_CHECK_RUN_ID REPORT_CALL COMMENT_FIELDS MATRIX_KEY MATRIX_JSON
+          MATRIX_VALUE RESULTS_RUNNER TOOL RUNTIME RUNTIME_VERSION INSTALLER TESTS_FORMAT
+          FILES_FROM TESTS_FILES EXIT_CODE STEPS COVERAGE COVERAGE_FILES COVERAGE_FORMAT"
 
 @@ pages-status-condition
     if: >-
@@ -227,7 +234,10 @@ name: Reusable Node.js Custom Test Workflow
           RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
           RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           COMMENT_TITLE: ${{ inputs.job-name }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+          --inputs "REPORT_CALL COMMENT_FIELDS TOOL MATRIX_KEY MATRIX_JSON JOB_RESULT RESULTS_DIR
+          RESULTS_LIST COMMENT_TITLE"
 
 @@ aggregate-fail-condition
         if: >-

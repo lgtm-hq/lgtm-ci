@@ -61,6 +61,7 @@
 #   bounded_run 30 10 gh api ... </dev/null
 #
 # Environment:
+#   LGTM_CI_TIMEOUT_BIN (optional) read before TIMEOUT_BIN, also when empty.
 #   TIMEOUT_BIN        (optional) `timeout` binary. When set it must be on
 #                      PATH; when unset, `timeout`, then `gtimeout`, then the
 #                      perl watchdog is used.

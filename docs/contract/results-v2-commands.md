@@ -24,16 +24,46 @@ python3 -I scripts/ci/actions/results_report.py gate
 
 Three more serve the actions and the workflows that check results:
 
-- **`coverage`** judges a coverage file, or a percentage, without tests and without a report.
+- **`coverage`** judges a coverage file, or a percentage, without tests and without a report. With
+  `FAIL_ON_ERROR` set to `false` a missed threshold does not fail the step.
 - **`require`** fails unless every result in a folder is green. `reusable-required-check.yml` uses it.
   [Which results count](results-v2-accepted.md) is the same for it, for `report` and for `page`.
-- **`page`** writes a web page of a run for GitHub Pages: counts and names of jobs. The records are
-  not put beside it, because they name tests, files and messages.
+- **`page`** writes a web page of a run for GitHub Pages into the folder `OUTPUT_DIR`, with `TITLE`:
+  counts and names of jobs. The records are not put beside it, because they name tests, files and
+  messages.
 
 They need Python 3.10 and nothing else: no package, no network, no token. They read only
 environment variables, so no text of a caller reaches a shell. They exit 2 with a message when
 the workflow called them wrongly. `gate`, `coverage` and `require` exit 1 for a red result, the
 others 0 whatever the tests did. A missing, damaged or old file is a result with its reason.
+
+## Name the inputs of a step
+
+GitHub hands the variables of a job to each step in it. A job with `STRICT` or `TESTS_ROOT` for its
+own use would change what the report says. So name the inputs that your step sets:
+
+```yaml
+- name: Judge the coverage
+  env:
+    COVERAGE_FILES: coverage.xml
+    COVERAGE_THRESHOLD: "80"
+  run: >-
+    python3 -I scripts/ci/actions/results_report.py coverage
+    --inputs "COVERAGE_FILES COVERAGE_THRESHOLD"
+```
+
+- **List every input that you mean to give.** With `TESTS_PASSED` and `TESTS_FAILED` in `env` and only
+  the first one on the list, the report says that all tests passed. The log then has a line that
+  `TESTS_FAILED` is set and not used, without its value.
+- **Set every input that you list.** A name that nobody sets is an error. But when the step forgets
+  it and the job has a variable of that name, the one of the job counts. An empty value is a value.
+- A step without inputs has an empty list: `--inputs ""`.
+- What the runner itself says, such as `GITHUB_OUTPUT`, always counts. So do two variables of the
+  system that a job can set, `HOME` and `TMPDIR`: they only hide these folders in texts.
+- **Without `--inputs`** every variable counts, also one of the job. With `TESTS_ROOT` in the job, a
+  missed threshold can be met.
+
+Every step of our workflows and actions has its list.
 
 ## Whether a run is red
 
@@ -86,6 +116,9 @@ does not depend on it.
   the rest would be a part. `||` stands between names of which the first with such a file counts.
   An old file under an unused alternative only warns. If a selected glob or separate lines
   mix old and current files, the report names both and stops. Clean the folder before the run.
+- `COVERAGE_NAME`, for `write`: the file name of a coverage report whose folder the tool chooses.
+  It is looked for below `COVERAGE_FROM`, first in `coverage/`. `COVERAGE_PAGE` names the report
+  beside it that the output `coverage-file` gives.
 - `COVERAGE_ON_EMPTY`: `fail` or `not-applicable`.
 - `COVERAGE_THRESHOLD`: for the figure the tool calls its coverage. That is coverage.py's
   combined figure where its file has one, else the lines. 0 means that there is none. A
@@ -145,6 +178,8 @@ fell has nothing to measure.
   the action `merge-playwright-reports` puts together.
 - `STRICT`: `true` for the action `pytest-results`, which refuses a report that contradicts
   itself or its exit code.
+- `ACTION_KEY` and `ACTION_VALUE`: for a matrix of the caller that this library does not know, the
+  key and the value of this job.
 
 `TESTS_FORMAT` is `none` when tests ran and nobody names their report. The report has no counts
 then and says so; the exit code still decides.
@@ -205,7 +240,8 @@ Without `REPORT_CALL` the report is made of one of these, the first that is give
 - `RESULTS_DIR`: the records of one call, which name all jobs of that call. Records of several
   calls are refused with their names. `EXPECTED_COUNT` is the number of artifacts with one.
 - `JUNIT_DIR`, `JUNIT_PATH`, `EXPECTED_COUNT` and `JUNIT_SENTINEL`:
-  [JUnit reports](../junit-artifact.md), one job for each artifact.
+  [JUnit reports](../junit-artifact.md), one job for each artifact. `JUNIT_ARTIFACT` is the name
+  that the message has when there is none.
 - `TESTS_PASSED`, `TESTS_FAILED`, `TESTS_SKIPPED`, `TESTS_XFAILED`, `TESTS_XPASSED` and
   `TESTS_TOTAL`: numbers alone.
 - `COVERAGE_FILES` or `COVERAGE_PERCENT`: the coverage beside the JUnit reports or the numbers,

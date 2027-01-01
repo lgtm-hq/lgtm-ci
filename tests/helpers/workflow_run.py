@@ -31,9 +31,12 @@ from typing import Any
 import publisher_run as base
 import yaml
 from artifact_store import Store
+from report_run import command
 
 TOOLING = ".lgtm-ci-tooling"
 COMMANDS = "results_report.py"
+#: Every name that a report can read.
+NAMES = frozenset({*command.PLACES}.union(*command.inputs.KNOWN.values()))
 WAIT = "wait-for-artifacts.sh"
 POSTER = "post-pr-comment.sh"
 COMMENT = "Publish test summary from file"
@@ -105,6 +108,9 @@ class Done:
 
 class Scene:
     """One workflow run with the artifacts all its jobs share."""
+
+    #: The variables of the caller's job.
+    callers: Mapping[str, str] = dict.fromkeys(NAMES, "of the caller's job")
 
     def __init__(self, root: Path, workflow: str, **inputs: Any) -> None:
         self.root = root
@@ -380,9 +386,11 @@ class Scene:
         if WAIT in run:
             path = self.store.install(temp / "bin") + path
         given = env | base.github_environment(done.workspace, output)
+        if COMMANDS in run:
+            given = {**self.callers, **given}  # what the step sets wins (#2207)
         given |= {
             "PATH": path,
-            "HOME": str(temp),
+            "HOME": self.callers.get("HOME", str(temp)),
             "RUNNER_TEMP": str(temp),
             SHORT: str(temp / "page.md"),
             "SCRIPTS_DIR": str(base.PROJECT_ROOT / "scripts"),

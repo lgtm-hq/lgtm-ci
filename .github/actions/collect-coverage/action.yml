@@ -113,7 +113,9 @@ runs:
         COVERAGE_FILES: ${{ steps.merge.outputs.merged-coverage-file }}
         COMMENT_TITLE: Coverage
         PAGE: ${{ inputs.job-summary }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
+        --inputs "FILES_FROM COVERAGE_FILES COMMENT_TITLE PAGE"
 branding:
   icon: "pie-chart"
   color: "blue"

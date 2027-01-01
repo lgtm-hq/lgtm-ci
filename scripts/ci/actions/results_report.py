@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """The commands between a test tool, its report and its gate (#2123).
 
-Usage: python3 -I results_report.py start|write|again|report|coverage|gate|require|page
+Usage: python3 -I results_report.py COMMAND [--inputs "NAME NAME ..."]
+
+The commands are start, write, again, report, coverage, gate, require and page.
 
 ``write`` runs in the test job right after the tests, also when they failed: it
 writes the record of the job and its report on the page of the run. ``report`` reads
@@ -11,6 +13,7 @@ give the counts and the verdict as outputs, and ``gate`` fails the job by them.
 ``coverage`` judges a coverage file or a percentage alone, ``require`` every record in
 a folder, and ``page`` makes a web page of them. All
 read environment variables only; the list is in docs/contract/results-v2-commands.md.
+With ``--inputs`` only the variables that are named there count, and none of the job.
 They exit 2 when the workflow called them wrongly and ``gate`` 1 for a red run.
 """
 
@@ -41,6 +44,7 @@ fresh: Any = import_module("report.fresh")
 gate: Any = import_module("report.gate")
 given_values: Any = import_module("report.given")
 github: Any = import_module("report.github")
+inputs: Any = import_module("report.inputs")
 page: Any = import_module("report.page")
 publish: Any = import_module("report.publish")
 renderer: Any = import_module("report.render")
@@ -49,6 +53,8 @@ strict: Any = import_module("report.strict")
 view: Any = import_module("report.view")
 write: Any = import_module("report.write")
 escape: Any = import_module("workflow_command").escape_command_data
+#: Where the text of a report goes: only ``report`` reads them, and only here.
+PLACES = ("BODY_OUTPUT", "COMMENT_OUTPUT")
 MOST_WARNINGS = 10
 LATE = (
     "\n> [!CAUTION]\n> **❌ This job failed after its report was written.** "
@@ -348,12 +354,16 @@ COMMANDS = {
 
 def main(arguments: list[str], env: Mapping[str, str]) -> int:
     """Run one command."""
-    if len(arguments) != 1 or arguments[0] not in COMMANDS:
-        say("error", "test report", f"name one command: {' or '.join(COMMANDS)}")
+    command, *rest = arguments or [""]
+    listed = rest[1] if len(rest) == 2 and rest[0] == "--inputs" else None
+    if command not in COMMANDS or (rest and listed is None):
+        known = f"name one command: {' or '.join(COMMANDS)}"
+        say("error", "test report", f"{known}. Only --inputs and a list may follow")
         return 2
+    more = PLACES if command == "report" else ()
     try:
         with alarm.limited(MOST_SECONDS):
-            COMMANDS[arguments[0]](given_values.Given(env))
+            COMMANDS[command](inputs.read(command, env, listed, more))
         return 0
     except Red:
         return 1
@@ -367,7 +377,7 @@ def main(arguments: list[str], env: Mapping[str, str]) -> int:
         last = traceback.extract_tb(error.__traceback__)[-1]
         place = f"{Path(last.filename).name}, line {last.lineno}"
         why = f"a mistake in this command: {type(error).__name__} in {place}"
-    say("error", f"test report ({arguments[0]})", why)
+    say("error", f"test report ({command})", why)
     return 2
 
 

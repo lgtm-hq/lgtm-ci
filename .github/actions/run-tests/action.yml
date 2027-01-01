@@ -114,7 +114,9 @@ runs:
     - name: Note when the tests begin
       id: tests-start
       shell: bash
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+        --inputs ""
 
     - name: Run tests
       id: run
@@ -178,7 +180,12 @@ runs:
         COVERAGE_FILES: >-
           ${{ steps.run.outputs.coverage-file != ''
           && format('{0}/{1}', inputs.working-directory, steps.run.outputs.coverage-file) || '' }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+        --inputs "REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER
+        RESULTS_SOURCE_VERSION TOOL STARTED_AT EXIT_CODE FLAKY_TESTS PAGE COMMENT_TITLE
+        TESTS_FORMAT TESTS_FILES STEPS COVERAGE COVERAGE_FROM COVERAGE_NAME COVERAGE_PAGE
+        COVERAGE_FILES"
 
     - name: Check test result
       if: always()
@@ -186,7 +193,9 @@ runs:
       env:
         PASSED: ${{ steps.test-record.outputs.passed }}
         RESULT: ${{ steps.test-record.outputs.result }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+        --inputs "PASSED RESULT"
 
 branding:
   icon: "check-circle"

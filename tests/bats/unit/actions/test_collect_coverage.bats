@@ -444,6 +444,23 @@ readable=0"
 	done
 }
 
+@test "collect-coverage merge: no variable of the job changes which report is read (#2207)" {
+	printf 'TN:\nSF:a\nDA:1,1\nLF:10\nLH:10\nend_of_record\nSF:b\nDA:1,0\nLF:oops\nLH:0\nend_of_record\n' \
+		>"$WORK/bad.info"
+	printf 'TN:\nSF:c\nDA:1,1\nLF:1\nLH:1\nend_of_record\n' >"$WORK/good.info"
+	local job
+	for job in COVERAGE_NAME=good.info COVERAGE_FORMAT=json COVERAGE_THRESHOLD=80 COVERAGE_PERCENT=x \
+		TESTS_ROOT=/other TESTS_FAILED=1; do
+		: >"$GITHUB_OUTPUT"
+		run_step merge "$job" COVERAGE_FILES="good.info bad.info" INPUT_FORMAT=lcov OUTPUT_FORMAT=lcov OUTPUT_FILE=merged.info
+		assert_failure 1
+		assert_output --partial "::error::The coverage report cannot be read"
+		refute_github_output_key "merged-coverage-file"
+		run_step merge "$job" COVERAGE_FILES="good.info" INPUT_FORMAT=lcov OUTPUT_FORMAT=lcov OUTPUT_FILE=merged.info
+		assert_success
+	done
+}
+
 @test "collect-coverage merge: a Cobertura report read from a nested element is refused (#1692)" {
 	printf '<?xml version="1.0"?>\n<report><coverage line-rate="1" branch-rate="1"/></report>\n' >"$WORK/coverage.xml"
 	run_step merge COVERAGE_FILES=coverage.xml INPUT_FORMAT=cobertura OUTPUT_FORMAT=

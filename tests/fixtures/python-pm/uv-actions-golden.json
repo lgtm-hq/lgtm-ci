@@ -88,7 +88,7 @@
           {
             "id": "tests-start",
             "name": "Note when the tests begin",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start --inputs \"\"",
             "shell": "bash"
           },
           {
@@ -132,7 +132,7 @@
             },
             "id": "test-record",
             "name": "Write test record",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write --inputs \"REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL STARTED_AT EXIT_CODE FLAKY_TESTS PAGE COMMENT_TITLE INSTALLER TESTS_FORMAT TESTS_FILES JUNIT_FILE STEPS COVERAGE COVERAGE_FROM COVERAGE_FILES\"",
             "shell": "bash"
           },
           {
@@ -141,7 +141,7 @@
               "RESULT": "${{ steps.test-record.outputs.result }}"
             },
             "name": "Check test result",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate --inputs \"PASSED RESULT\"",
             "shell": "bash"
           }
         ]
@@ -241,7 +241,7 @@
           {
             "id": "tests-start",
             "name": "Note when the tests begin",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start --inputs \"\"",
             "shell": "bash"
           },
           {
@@ -285,7 +285,7 @@
             },
             "id": "test-record",
             "name": "Write test record",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write --inputs \"REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL STARTED_AT EXIT_CODE FLAKY_TESTS PAGE COMMENT_TITLE INSTALLER TESTS_FORMAT TESTS_FILES JUNIT_FILE STEPS COVERAGE COVERAGE_FROM COVERAGE_FILES\"",
             "shell": "bash"
           },
           {
@@ -294,7 +294,7 @@
               "RESULT": "${{ steps.test-record.outputs.result }}"
             },
             "name": "Check test result",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate --inputs \"PASSED RESULT\"",
             "shell": "bash"
           }
         ]
@@ -375,7 +375,7 @@
           {
             "id": "tests-start",
             "name": "Note when the tests begin",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start --inputs \"\"",
             "shell": "bash"
           },
           {
@@ -419,7 +419,7 @@
             },
             "id": "test-record",
             "name": "Write test record",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write --inputs \"REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL STARTED_AT EXIT_CODE FLAKY_TESTS PAGE COMMENT_TITLE INSTALLER TESTS_FORMAT TESTS_FILES JUNIT_FILE STEPS COVERAGE COVERAGE_FROM COVERAGE_FILES\"",
             "shell": "bash"
           },
           {
@@ -428,7 +428,7 @@
               "RESULT": "${{ steps.test-record.outputs.result }}"
             },
             "name": "Check test result",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate --inputs \"PASSED RESULT\"",
             "shell": "bash"
           }
         ]
@@ -528,7 +528,7 @@
           {
             "id": "tests-start",
             "name": "Note when the tests begin",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" start --inputs \"\"",
             "shell": "bash"
           },
           {
@@ -572,7 +572,7 @@
             },
             "id": "test-record",
             "name": "Write test record",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" write --inputs \"REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL STARTED_AT EXIT_CODE FLAKY_TESTS PAGE COMMENT_TITLE INSTALLER TESTS_FORMAT TESTS_FILES JUNIT_FILE STEPS COVERAGE COVERAGE_FROM COVERAGE_FILES\"",
             "shell": "bash"
           },
           {
@@ -581,7 +581,7 @@
               "RESULT": "${{ steps.test-record.outputs.result }}"
             },
             "name": "Check test result",
-            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate",
+            "run": "python3 -I \"$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py\" gate --inputs \"PASSED RESULT\"",
             "shell": "bash"
           }
         ]

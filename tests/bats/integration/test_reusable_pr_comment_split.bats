@@ -207,7 +207,7 @@ _aggregate_requires_prepare_success() {
 
 @test "reusable-publish-test-summary: one command writes the whole report" {
 	# Tests and coverage come from one renderer (#2123).
-	run grep -c 'results_report\.py report$' \
+	run grep -cE 'results_report\.py report( |$)' \
 		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-summary.yml"
 	assert_success
 	assert_output 1

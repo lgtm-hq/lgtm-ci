@@ -1510,7 +1510,9 @@ jobs:
         env:
           # GitHub may refuse it, and nobody wants to know that after the tests.
           RESULT_NAME: ${{ inputs.artifact-prefix }}-results-${{ matrix.rust-toolchain }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+          --inputs "RESULT_NAME"
       - name: Run Rust tests (nextest)
         id: run-nextest
         if: ${{ !inputs.coverage }}
@@ -1621,7 +1623,14 @@ jobs:
           COVERAGE_THRESHOLD_BRANCHES: ${{ inputs.coverage-threshold-branches }}
           COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
           COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+          --inputs "REPORT_CALL COMMENT_FIELDS MATRIX_KEY MATRIX_JSON MATRIX_VALUE RESULT_NAME
+          RESULTS_V2_OUTPUT COMMENT_TITLE RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL RUNTIME
+          RUNTIME_VERSION TESTS_FORMAT TESTS_FILES FLAKY_TESTS EXIT_CODE STARTED_AT JOB_STATUS
+          JOB_CHECK_RUN_ID STEPS COVERAGE COVERAGE_FILES COVERAGE_TOOL COVERAGE_AFTER_SUCCESS
+          COVERAGE_THRESHOLD COVERAGE_THRESHOLD_LINES COVERAGE_THRESHOLD_BRANCHES
+          COVERAGE_THRESHOLD_FUNCTIONS COVERAGE_THRESHOLD_STATEMENTS"
       - name: Upload test record
         # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
@@ -1639,7 +1648,9 @@ jobs:
           RESULT: ${{ steps.test-record.outputs.result }}
           # A step after the record can have failed: the page then says so.
           JOB_STATUS: ${{ job.status }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT JOB_STATUS"
       - name: Record pages coverage upload result
         if: always()
         id: record-pages-upload
@@ -2299,7 +2310,10 @@ jobs:
           RESULTS_DIR: ${{ runner.temp }}/lgtm-ci-records
           RESULTS_LIST: ${{ runner.temp }}/lgtm-ci-results.json
           COMMENT_TITLE: ${{ inputs.job-name }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+          --inputs "REPORT_CALL COMMENT_FIELDS TOOL MATRIX_KEY MATRIX_JSON JOB_RESULT RESULTS_DIR
+          RESULTS_LIST COMMENT_TITLE"
       - name: Fail on a red test run
         # Says why, in the words of the report (#2123).
         if: always() && steps.report.outcome == 'success'
@@ -2308,7 +2322,9 @@ jobs:
         env:
           PASSED: ${{ steps.report.outputs.passed }}
           RESULT: ${{ steps.report.outputs.result }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT"
       - name: Fail if any matrix leg failed
         # Fail closed (#1058): rulesets require this context directly. Inline, so
         # that it also stops a job that never got its tooling.

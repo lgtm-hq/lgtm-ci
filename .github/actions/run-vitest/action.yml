@@ -146,7 +146,9 @@ runs:
     - name: Note when the tests begin
       id: tests-start
       shell: bash
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+        --inputs ""
 
     - name: Run vitest
       id: run
@@ -193,7 +195,12 @@ runs:
         COVERAGE_FROM: ${{ inputs.working-directory }}
         COVERAGE_NAME: ${{ inputs.coverage-format == 'lcov' && 'lcov.info' || 'coverage-summary.json' }}
         COVERAGE_PAGE: ${{ inputs.coverage-format == 'html' && 'index.html' || '' }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+        --inputs "REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER
+        RESULTS_SOURCE_VERSION TOOL STARTED_AT EXIT_CODE FLAKY_TESTS PAGE COMMENT_TITLE RUNTIME
+        INSTALLER TESTS_FORMAT TESTS_FILES STEPS COVERAGE COVERAGE_FROM COVERAGE_NAME
+        COVERAGE_PAGE"
 
     - name: Check test result
       if: always()
@@ -201,7 +208,9 @@ runs:
       env:
         PASSED: ${{ steps.test-record.outputs.passed }}
         RESULT: ${{ steps.test-record.outputs.result }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+        --inputs "PASSED RESULT"
 
 branding:
   icon: "check-circle"

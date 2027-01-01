@@ -38,7 +38,9 @@ runs:
       shell: bash
       env:
         RESULT_NAME: ${{ inputs.name }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" again
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" again
+        --inputs "RESULT_NAME"
 
     - name: Download what has the name
       if: github.run_attempt != '1'
@@ -57,7 +59,9 @@ runs:
       shell: bash
       env:
         BEFORE: ${{ runner.temp }}/lgtm-ci-before
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" again
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" again
+        --inputs "BEFORE"
 
     - name: Upload the record
       # Pinned to SHA for supply chain security

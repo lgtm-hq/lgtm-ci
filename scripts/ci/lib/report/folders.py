@@ -34,6 +34,7 @@ HIDDEN = {
 # A test's own words. Its file and suite are places, which are always relative.
 TEXTS = ("id", "message", "name", "variant", "reason")
 _OUTSIDE = re.compile(r"/|[A-Za-z]:/|\.\.(/|$)|…|~/")
+_ABSOLUTE = re.compile(r"[/\\]|[A-Za-z]:[/\\]")
 _CLIMBS = re.compile(r"(?:\.\.[/\\])+(?:[^\s:/\\]+[/\\])*")
 
 
@@ -130,12 +131,16 @@ class Folders:
 
 
 def _forms(path: str) -> set[str]:
-    """Return a folder as given and resolved, with both kinds of slashes."""
+    """Return a folder as given and resolved, with both kinds of slashes.
+
+    Of a relative one, such as ``HOME: app``, only the path it leads to counts. The name
+    alone can be a word of a test or of a call.
+    """
     if len(path.rstrip("/\\")) < 2:
         return set()  # the root of the file system is no folder of its own
     try:
         both = {path, str(Path(path).resolve())}
     except (OSError, RuntimeError):
         both = {path}
-    names = {form.rstrip("/\\") for form in both}
+    names = {form.rstrip("/\\") for form in both if _ABSOLUTE.match(form)}
     return names | {name.replace("\\", "/") for name in names}

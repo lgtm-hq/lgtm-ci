@@ -58,7 +58,10 @@ runs:
         TESTS_FORMAT: playwright-json
         TESTS_FILES: ${{ inputs['results-path'] }}
         PAGE: "false"
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+        --inputs "REPORT_CALL TOOL RESULTS_RUNNER RESULTS_V2_OUTPUT STARTED_AT TESTS_FORMAT
+        TESTS_FILES PAGE"
 
     - name: Generate comment
       id: generate
@@ -72,7 +75,10 @@ runs:
         MAX_FAILED_TESTS: ${{ inputs['show-failed-tests'] == 'true' && inputs['max-failed-tests'] || '0' }}
         COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-playwright-comment/comment.md
         BODY_OUTPUT: "true"
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
+        --inputs "REPORT_CALL TOOL RESULTS_DIR COMMENT_TITLE REPORT_URL MAX_FAILED_TESTS
+        COMMENT_OUTPUT BODY_OUTPUT"
 
 branding:
   icon: "play-circle"

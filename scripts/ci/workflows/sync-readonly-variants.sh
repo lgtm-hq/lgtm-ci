@@ -120,7 +120,8 @@ EOF
 	# mentions a marker is copied, not treated as one. Kept lines are copied
 	# verbatim (block scalars included); a variant that would end in a blank
 	# line fails instead, and the facade moves that blank line into the omit
-	# region it separates.
+	# region it separates. own_inputs.py then takes the names of omitted
+	# variables off the list behind --inputs (#2207).
 	awk -v omit_begin="$OMIT_BEGIN" -v omit_end="$OMIT_END" -v facade="$facade_name" '
 		function is_marker(line, mark) { sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line); return line == mark }
 		function is_overlay_marker(line) { return line ~ /^[ \t]*# lgtm-ci-overlay:[a-z0-9-]+:(begin|end)[ \t]*$/ }
@@ -151,7 +152,7 @@ EOF
 			if (last_blank) { printf "%s: variant would end in a blank line; move it inside the final omit region\n", facade > "/dev/stderr"; bad = 1 }
 			exit bad
 		}
-	' "$facade"
+	' "$facade" | python3 -I "$SCRIPT_DIR/own_inputs.py"
 }
 
 # Print the overlay variant of one facade on stdout; exit 1 on a bad region,

@@ -14,7 +14,7 @@
 #   HISTORY_FIELDS  - Optional comment-fields stamp (#1677): base64 that
 #                     comment_fields.py wrote; the archived entry of this run
 #                     shows its fields compactly
-#   HISTORY_NOW     - Timestamp to stamp (default: current time, ISO 8601 UTC)
+#   LGTM_CI_HISTORY_NOW - Timestamp to stamp (default: current time, ISO 8601 UTC)
 #   HEAD_SHA        - Commit the result is for
 #   RUN_ID          - Workflow run id (the ordering and replacement key)
 #   RUN_ATTEMPT     - Workflow run attempt

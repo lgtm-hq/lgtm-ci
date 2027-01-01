@@ -221,7 +221,7 @@ _assert_fail_closed() {
 	! grep -qF ".lgtm-ci-tooling" <<<"$step" ||
 		{ fail "${workflow}: fail step must be inline"; return 1; }
 	step="$(_step_block "$workflow" "$agg" "$GATE_STEP_NAME")"
-	grep -qE '^ +run: python3 -I .*/results_report\.py gate$' <<<"$step" ||
+	grep -qE '^ +python3 -I .*/results_report\.py gate$' <<<"$step" ||
 		{ fail "${workflow}: ${agg} lacks the gate that says why"; return 1; }
 
 	# The report counts a job that ended otherwise as red, whatever the records say.

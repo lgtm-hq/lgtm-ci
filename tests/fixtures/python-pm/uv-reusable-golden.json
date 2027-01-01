@@ -229,7 +229,7 @@
         "RESULT": "${{ steps.record.outputs.result }}"
       },
       "name": "Fail on a red test run",
-      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate",
+      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate --inputs \"PASSED RESULT JOB_STATUS\"",
       "shell": "bash",
       "timeout-minutes": "1"
     },
@@ -267,7 +267,7 @@
       },
       "id": "tests-start",
       "name": "Note when the tests begin",
-      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start",
+      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start --inputs \"RESULT_NAME\"",
       "shell": "bash",
       "timeout-minutes": "1"
     },
@@ -390,7 +390,7 @@
       },
       "id": "record",
       "name": "Write test record",
-      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write",
+      "run": "python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write --inputs \"REPORT_CALL COMMENT_FIELDS MATRIX_KEY MATRIX_JSON MATRIX_VALUE RESULT_NAME RESULTS_V2_OUTPUT COMMENT_TITLE RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL INSTALLER TESTS_FORMAT TESTS_FILES JUNIT_FILE FLAKY_TESTS EXIT_CODE STARTED_AT JOB_STATUS JOB_CHECK_RUN_ID STEPS COVERAGE COVERAGE_FILES COVERAGE_THRESHOLD COVERAGE_THRESHOLD_LINES COVERAGE_THRESHOLD_BRANCHES COVERAGE_THRESHOLD_FUNCTIONS COVERAGE_THRESHOLD_STATEMENTS ARTIFACTS\"",
       "shell": "bash",
       "timeout-minutes": "5"
     }

@@ -65,7 +65,7 @@ OURS = "LGTM_CI_"
 BEHIND = "behind "
 #: The first step of an action puts this into the job, and that wins over the caller's.
 EXPORTED_FIRST = "SCRIPTS_DIR"
-#: Its names get a prefix of their own in the next pull request for #2207.
+#: Each step names its inputs for it: tests/python/test_report_inputs.py.
 REPORT = "actions/results_report.py"
 #: Every script that sources it has these names from there.
 PINS = SCRIPTS / "versions.env"

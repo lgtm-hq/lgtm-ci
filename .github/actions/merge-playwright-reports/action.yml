@@ -124,7 +124,10 @@ runs:
         EACH_FILE: ${{ inputs.input-dir }}
         COMMENT_TITLE: Playwright Merged Results
         PAGE: ${{ inputs.job-summary }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+        --inputs "REPORT_CALL TOOL RESULTS_RUNNER RESULTS_V2_OUTPUT STARTED_AT TESTS_FORMAT
+        TESTS_FILES EACH_FILE COMMENT_TITLE PAGE"
 
     - name: Fail on a report that cannot be read
       if: steps.record.outputs.status == 'error'
@@ -132,7 +135,9 @@ runs:
       env:
         PASSED: "false"
         RESULT: ${{ steps.record.outputs.result }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+        --inputs "PASSED RESULT"
 branding:
   icon: "layers"
   color: "green"
