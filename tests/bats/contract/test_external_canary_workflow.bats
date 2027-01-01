@@ -87,6 +87,7 @@ _header_list() {
 	assert_output "$(printf '%s\n' \
 		'        run: |' \
 		'        run: python3 -I scripts/ci/canary/run_mode.py' \
+		'        run: python3 -I scripts/ci/canary/outside_tests.py' \
 		'        run: |' \
 		'        run: |' \
 		'        run: |' \

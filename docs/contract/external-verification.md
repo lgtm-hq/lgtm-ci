@@ -49,6 +49,11 @@ before/after run. What each workflow proves:
 
 <!-- markdownlint-enable MD013 -->
 
+Which of these workflows runs an entry of the catalog stands in the entry itself
+([outside tests](../governance.md#outside-tests), #2206). The first job of the canary
+compares both and stops it when a name is wrong. So name the workflow there in the pull
+request after the one that adds it here.
+
 `starter-python.yml` (the verbatim `examples/ci-python.yml`) runs on the
 fixture's own pushes and has no `workflow_dispatch`, so the canary does not
 dispatch it. `build-python-direct.yml` enforces the on-default-branch

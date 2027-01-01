@@ -39,7 +39,10 @@ Checks, each reported with the entry it concerns:
 8. Platforms (#2102): every entry has a ``platforms`` line, and its
    ``enterprise-server`` value agrees with what the entry's file uses from
    ``catalog/enterprise-server-gaps.yml`` (``platforms.py``).
-9. Generated docs: ``docs/catalog.md`` and the README index match
+9. Outside tests (#2206): every entry says which workflow of the test project
+   runs it, or why none does (``outside_test.py``). The canary compares the
+   names with the test project; this check needs no network.
+10. Generated docs: ``docs/catalog.md`` and the README index match
    ``scripts/ci/catalog/render.py`` output.
 
 Usage:
@@ -61,6 +64,7 @@ from typing import Any
 # catalog_lib and render live next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import catalog_lib  # noqa: E402  # pylint: disable=wrong-import-position
+import outside_test  # noqa: E402  # pylint: disable=wrong-import-position
 import platforms  # noqa: E402  # pylint: disable=wrong-import-position
 import render  # noqa: E402  # pylint: disable=wrong-import-position
 from catalog_lib import (  # noqa: E402  # pylint: disable=wrong-import-position
@@ -97,9 +101,10 @@ REQUIRED_KEYS = frozenset(
         "limitations",
     },
 )
-# `platforms` is required; platforms.py reports a missing line with its shape.
+# `platforms` and `outside-test` are required; platforms.py and outside_test.py
+# report a missing line with its shape.
 OPTIONAL_KEYS = frozenset(
-    {"reason", "replacement", "evidence", "results", "platforms"},
+    {"reason", "replacement", "evidence", "results", "platforms", outside_test.FIELD},
 )
 WORKFLOW_ONLY_KEYS = frozenset({"check-names"})
 LIST_KEYS = (
@@ -678,6 +683,7 @@ def validate(
     check_exceptions(report=report, repo_root=repo_root)
     check_local_exceptions(report=report, repo_root=repo_root)
     platforms.check_platforms(report=report, entries=entries, repo_root=repo_root)
+    outside_test.check_field(report=report, entries=entries)
     if report.errors:
         report.notices.append("generated docs not compared: fix the catalog first")
         return report
