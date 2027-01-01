@@ -175,6 +175,12 @@ def problems(repo: Path, base: str | None) -> list[str]:
         for name, place in sorted(listed - now)
     ]
     if base is not None:
+        if not standard_ratchet.has_commit(repo, base):
+            # Without it, a new entry would pass unseen.
+            return [
+                *found,
+                f"{LIST}: the base revision {base} is not available; fetch it",
+            ]
         names = ("the list of writers", "no list of writers")
         before, _ = standard_ratchet.base_file(repo, base, (LIST, SCRIPT), names)
         grown = set() if before is None else listed - parse(before)
