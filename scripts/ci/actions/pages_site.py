@@ -185,6 +185,19 @@ PULL_PAGE = 100
 MAX_PULL_PAGES = 10
 
 
+def _pulls_page(commit: str, page: int) -> list[object] | None:
+    """Return one page of pull requests associated with a commit, or None on error."""
+    suffix = f"&page={page}" if page > 1 else ""
+    status, body = _ask(f"/commits/{commit}/pulls?per_page={PULL_PAGE}{suffix}")
+    if status != 200:
+        return None
+    try:
+        found = json.loads(body)
+    except ValueError:
+        return None
+    return found if isinstance(found, list) else None
+
+
 def _merged(commit: str) -> tuple[str, str]:
     """Return the pull request whose merge made the commit, or why there is none."""
     if not commit:
@@ -192,15 +205,8 @@ def _merged(commit: str) -> tuple[str, str]:
     fit: list[int] = []
     seen: set[int] = set()
     for page in range(1, MAX_PULL_PAGES + 1):
-        suffix = f"&page={page}" if page > 1 else ""
-        status, body = _ask(f"/commits/{commit}/pulls?per_page={PULL_PAGE}{suffix}")
-        if status != 200:
-            return "", "GitHub did not answer"
-        try:
-            found = json.loads(body)
-        except ValueError:
-            return "", "GitHub did not answer"
-        if not isinstance(found, list):
+        found = _pulls_page(commit, page)
+        if found is None:
             return "", "GitHub did not answer"
         for one in found:
             if not isinstance(one, dict):
