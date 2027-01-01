@@ -55,8 +55,8 @@ own use would change what the report says. So name the inputs that your step set
 - **List every input that you mean to give.** With `TESTS_PASSED` and `TESTS_FAILED` in `env` and only
   the first one on the list, the report says that all tests passed. The log then has a line that
   `TESTS_FAILED` is set and not used, without its value.
-- **Set every input that you list.** A name that nobody sets is an error. But when the step forgets it
-  and the job has a variable of that name, the one of the job counts. An empty value is a value.
+- **Set every input that you list.** A name that nobody sets is an error. But when the step forgets
+  it and the job has a variable of that name, the one of the job counts. An empty value is a value.
 - A step without inputs has an empty list: `--inputs ""`.
 - What the runner itself says, such as `GITHUB_OUTPUT`, always counts. So do two variables of the
   system that a job can set, `HOME` and `TMPDIR`: they only hide these folders in texts.
