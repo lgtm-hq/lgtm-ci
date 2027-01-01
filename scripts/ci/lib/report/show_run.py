@@ -22,7 +22,7 @@ from .markup import (
     inside,
     joined,
     link,
-    outside_link,
+    pairs,
     rest,
     section,
     tables,
@@ -30,13 +30,14 @@ from .markup import (
     with_icon,
 )
 from .measured import Tool
+from .message import Value
 from .model import Record
 from .names import NAME_LIMIT
 from .results import Result
+from .safe import At, put
 from .show_tests import DURATIONS, counted, reasons, step_of, stopped_at
 from .view import EXTRAS, MOST_LINKS, Entry, Room, View
 
-HEADLESS = {"label": ("", LEFT), "value": ("", LEFT)}
 STOPPED = ("not-finished", "cancelled", "timed-out")
 RUNTIMES = {
     "python": "🐍",
@@ -72,13 +73,6 @@ def details(view: View, result: Result) -> list[tuple[str, Safe]]:
     elif timing and timing.started:
         rows.append((f"🕒 {bold(Safe('Started'))}", _moment(timing.started)))
     return [row for row in rows if row[1]]
-
-
-def pairs(rows: Sequence[tuple[str, Safe]]) -> Safe:
-    """Return labels and values as a table without a heading; one stays a line."""
-    if len(rows) == 1:
-        return Safe(" ".join(rows[0]))
-    return tables(HEADLESS, [{"label": Safe(a), "value": b} for a, b in rows])
 
 
 def _fields(view: View) -> list[tuple[str, Safe]]:
@@ -148,11 +142,11 @@ def links(view: View, single: Safe = NOTHING) -> Safe:
         single: The only fact about the run, which needs no table of its own.
     """
     log = view.log(first=True)
-    hosted = view.options.report_url.strip()
+    page = Value("Hosted report", url=view.options.report_url.strip())
     found = [
         single,
         Safe(f"📄 {log}") if log else NOTHING,
-        Safe(f"🌐 {outside_link('Hosted report', hosted)}") if hosted else NOTHING,
+        Safe(f"🌐 {put(page, At.INSIDE)}") if page.url else NOTHING,
     ]
     files = _files(view.alone) if view.alone else {}
     labels: dict[str, int] = {}

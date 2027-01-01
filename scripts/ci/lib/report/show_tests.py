@@ -40,13 +40,13 @@ from .markup import (
 )
 from .model import Record
 from .names import NAME_LIMIT, place_of
+from .place import ICONS
 from .readers.messages import in_one_line
-from .table import STRENGTH, Box
+from .table import STRENGTH
 from .tested import Entry as Named
 from .tested import Test
 from .view import Entry, Listed, Room, View
 
-ICONS = {Box.FAILED: "❌", Box.ATTENTION: "⚠️", Box.PASSED: "✅", Box.NOTE: "ℹ️"}
 COUNTS = {
     "passed": "✅ Passed",
     "failed": "❌ Failed",

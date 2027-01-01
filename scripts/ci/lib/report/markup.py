@@ -23,6 +23,7 @@ Safe = NewType("Safe", str)
 NOTHING = Safe("")
 SQUARES = 10
 LEFT, RIGHT, CENTRE = ":--", "--:", ":-:"
+HEADLESS = {"label": ("", LEFT), "value": ("", LEFT)}
 _SHORTCODE = re.compile(r":[a-z0-9_+-]+:")
 _KEYCAP = "\u20e3"
 ADDRESS_LIMIT = 200
@@ -61,9 +62,9 @@ def cell_code(value: str, limit: int = comment_sanitize.MAX_TEXT_CHARS) -> Safe:
 
 
 @lru_cache(maxsize=None)
-def block(value: str) -> Safe:
-    """Return text as a block of code."""
-    return Safe(comment_sanitize.fence(value, info="text"))
+def block(value: str, info: str = "text") -> Safe:
+    """Return text as a block of code, or with ``diff`` as a change."""
+    return Safe(comment_sanitize.fence(value, info=info))
 
 
 def forget() -> None:
@@ -93,8 +94,8 @@ def shows(value: str | None) -> bool:
 
 
 def bold(value: Safe) -> Safe:
-    """Return bold text; a blank inside the stars would show them."""
-    return Safe(f"**{value.strip()}**")
+    """Return bold text; a blank inside would show the stars, and none is a rule."""
+    return Safe(f"**{value.strip()}**") if value.strip() else NOTHING
 
 
 def joined(parts: Sequence[Safe], between: str = " · ") -> Safe:
@@ -133,16 +134,6 @@ def link(label: str, url: str | None, repository: str, *, cell: bool = False) ->
         return Safe(comment_sanitize.labelled_link(safe, label))
     shown = cell_code if cell else code
     return Safe(f"{label}: {shown(url, ADDRESS_LIMIT)}")
-
-
-def outside_link(label: str, url: str) -> Safe:
-    """Return a link the caller asks for, to any server that is safe to link."""
-    safe = comment_sanitize.url(url)
-    if safe and comment_sanitize.break_references(safe) != safe:
-        safe = None if comment_sanitize.github_host(safe) else safe
-    if safe is None:
-        return Safe(f"{label}: {code(url, ADDRESS_LIMIT)}")
-    return Safe(comment_sanitize.labelled_link(safe, label))
 
 
 def commit_link(commit: str, url: str | None, repository: str) -> Safe:
@@ -198,6 +189,13 @@ def tables(
             if shape
         )
     )
+
+
+def pairs(rows: Sequence[tuple[str, Safe]]) -> Safe:
+    """Return labels and values as a table without a heading; one stays a line."""
+    if len(rows) == 1:
+        return Safe(" ".join(filter(None, rows[0])))
+    return tables(HEADLESS, [{"label": Safe(a), "value": b} for a, b in rows])
 
 
 def _line(cells: Sequence[str]) -> str:

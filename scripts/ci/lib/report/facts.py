@@ -7,17 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .case import Case
-from .declare import Word
-
-
-class Box(Word):
-    """The kind of box around the headline, the strongest first."""
-
-    FAILED = "failed"
-    ATTENTION = "attention"
-    PASSED = "passed"
-    NOTE = "note"
-
+from .message import Box, Word
 
 STRENGTH = tuple(Box)
 

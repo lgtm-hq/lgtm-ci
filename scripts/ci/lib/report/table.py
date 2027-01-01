@@ -13,7 +13,8 @@ from collections.abc import Callable
 
 from .case import Case, Fact, Job
 from .declare import CoverageState, FlakyTests, TestsState, Verdict
-from .facts import STRENGTH, Among, Box, Row, Status
+from .facts import STRENGTH, Among, Row, Status
+from .message import Box
 
 __all__ = [
     "GOOD",

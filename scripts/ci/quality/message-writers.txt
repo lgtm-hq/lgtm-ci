@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: MIT
+# Files that write a message by themselves, each with the places it writes to (#2209).
+# Read by scripts/ci/quality/message_writers.py through validate_source_standard.py.
+#
+# The list only gets shorter: a topic that moves to lib/report takes its files out, and
+# a pull request with a new entry fails.
+#
+.github/actions/checkout-and-harden/require-tooling-ref.sh: error line
+.github/actions/checkout-and-harden/stage-tooling-ref-guard.sh: error line
+.github/actions/generate-coverage-comment/action.yml: comment
+.github/actions/generate-playwright-comment/action.yml: comment
+.github/actions/merge-playwright-reports/action.yml: error line
+.github/actions/notify-discord/action.yml: chat
+.github/actions/notify-slack/action.yml: chat
+.github/actions/post-pr-comment/action.yml: comment
+.github/actions/run-lighthouse/action.yml: error line
+.github/actions/sign-artifact/action.yml: error line
+.github/workflows/deploy-pages.yml: error line
+.github/workflows/reusable-ai-review.yml: error line
+.github/workflows/reusable-docker-build.yml: error line
+.github/workflows/reusable-docker-multiplatform-publish.yml: error line
+.github/workflows/reusable-docker-multiplatform-validate.yml: error line
+.github/workflows/reusable-docker-smoke-test.yml: error line
+.github/workflows/reusable-link-check.yml: error line
+.github/workflows/reusable-pending-approval-reporter.yml: error line
+.github/workflows/reusable-publish-artifact-preview.yml: comment
+.github/workflows/reusable-publish-artifact-report.yml: comment, error line
+.github/workflows/reusable-publish-file-breakdown.yml: comment
+.github/workflows/reusable-publish-quality-summary.yml: comment, error line
+.github/workflows/reusable-publish-security-audit-comment.yml: error line
+.github/workflows/reusable-publish-test-summary.yml: comment, error line
+.github/workflows/reusable-quality-lint.yml: error line
+.github/workflows/reusable-release-failure-notifier.yml: error line
+.github/workflows/reusable-release-recover-plan.yml: error line, page
+.github/workflows/reusable-release-version-pr.yml: error line
+.github/workflows/reusable-rust-test-run.yml: error line
+.github/workflows/reusable-rust-test.yml: error line
+.github/workflows/reusable-security-audit.yml: comment, error line
+.github/workflows/reusable-semantic-pr-title.yml: comment
+.github/workflows/reusable-site-quality.yml: error line
+.github/workflows/reusable-test-e2e-playwright.yml: error line
+.github/workflows/reusable-test-e2e.yml: error line
+.github/workflows/reusable-test-node-custom.yml: error line
+.github/workflows/reusable-test-node-run.yml: error line
+.github/workflows/reusable-test-node.yml: error line
+.github/workflows/reusable-test-python.yml: error line
+.github/workflows/reusable-test-shell-run.yml: error line
+.github/workflows/reusable-test-shell.yml: error line
+.github/workflows/reusable-trivyignore-check.yml: error line
+.github/workflows/reusable-validate.yml: comment, error line
+scripts/ci/actions/ai_review_auth.py: error line, page
+scripts/ci/actions/all-checks-gate-rerun.sh: error line
+scripts/ci/actions/all-checks-gate.sh: error line, page
+scripts/ci/actions/apply-build-env.sh: error line
+scripts/ci/actions/assert-required-check.sh: error line
+scripts/ci/actions/attest-build.sh: page
+scripts/ci/actions/bats-durations.py: error line, page
+scripts/ci/actions/bats_sharding.py: error line
+scripts/ci/actions/check-pages-commit-current.sh: error line
+scripts/ci/actions/classify-lint-timeout-advisory.sh: error line
+scripts/ci/actions/collect-coverage.sh: error line
+scripts/ci/actions/compose-artifact-preview-comment.sh: comment, error line
+scripts/ci/actions/compose-artifact-report-comment.sh: comment, error line
+scripts/ci/actions/configure-git-deps-auth.sh: error line
+scripts/ci/actions/coverage_download.py: error line
+scripts/ci/actions/deploy-pages.sh: page
+scripts/ci/actions/docker/classify.sh: error line
+scripts/ci/actions/docker/enforce-evidence.sh: error line
+scripts/ci/actions/docker/push-lib.sh: error line
+scripts/ci/actions/docker/push.sh: error line
+scripts/ci/actions/docker/smoke-test.sh: error line
+scripts/ci/actions/docker/summarize-blocked-egress.sh: error line, page
+scripts/ci/actions/docker/summary.sh: page
+scripts/ci/actions/docker/trivy-sarif.sh: error line
+scripts/ci/actions/egress-audit.sh: error line, page
+scripts/ci/actions/external-canary.sh: error line, page
+scripts/ci/actions/fail-with-exit-code.sh: error line
+scripts/ci/actions/format-semantic-pr-title-failure-comment.sh: comment, error line
+scripts/ci/actions/generate-build-matrix.sh: error line
+scripts/ci/actions/generate-coverage-badge.sh: page
+scripts/ci/actions/generate-file-breakdown.sh: comment, error line
+scripts/ci/actions/generate-lighthouse-comment.sh: error line
+scripts/ci/actions/generate-lintro-comment.sh: comment
+scripts/ci/actions/generate-sbom-release-assets.sh: error line
+scripts/ci/actions/generate-sbom.sh: page
+scripts/ci/actions/ghcr-cleanup.sh: page
+scripts/ci/actions/install-ai-review-cli.sh: error line
+scripts/ci/actions/install-playwright-browsers.sh: error line
+scripts/ci/actions/make-results-download-dir.sh: error line
+scripts/ci/actions/merge-playwright-reports.sh: error line
+scripts/ci/actions/move-sbom-tooling.sh: error line
+scripts/ci/actions/npm/assert-live-publish-inputs.sh: error line
+scripts/ci/actions/npm/publish-set.sh: error line, page
+scripts/ci/actions/npm/wait-for-downloads.sh: error line
+scripts/ci/actions/pause.sh: error line
+scripts/ci/actions/pin-apt-mirrors.sh: error line
+scripts/ci/actions/playwright-python-self-test.sh: error line
+scripts/ci/actions/post-pr-comment-history.sh: error line
+scripts/ci/actions/post-pr-comment.sh: comment, error line, page
+scripts/ci/actions/prepare-junit-download.sh: error line
+scripts/ci/actions/prime-syft-tool-cache.sh: error line, page
+scripts/ci/actions/publish-gem.sh: page
+scripts/ci/actions/publish-test-results.sh: error line, page
+scripts/ci/actions/python-dist.sh: page
+scripts/ci/actions/report-lighthouse-failure.sh: error line
+scripts/ci/actions/rerun-on-infra-failure.sh: error line, page
+scripts/ci/actions/resolve-ai-review-provider.sh: error line, page
+scripts/ci/actions/resolve-build-artifact-name.sh: error line
+scripts/ci/actions/resolve-npm-cache.sh: error line
+scripts/ci/actions/resolve-publish-report-paths.sh: error line
+scripts/ci/actions/results_report.py: comment, page
+scripts/ci/actions/run-ai-review.sh: comment, error line, page
+scripts/ci/actions/run-bats-tests.sh: error line, page
+scripts/ci/actions/run-build-artifact.sh: error line
+scripts/ci/actions/run-lighthouse.sh: error line, page
+scripts/ci/actions/run-playwright-tests.sh: error line
+scripts/ci/actions/run-playwright.sh: error line
+scripts/ci/actions/run-pytest.sh: error line
+scripts/ci/actions/run-validate-script.sh: comment
+scripts/ci/actions/sbom_output.py: error line
+scripts/ci/actions/sbom_release_inputs.py: error line, page
+scripts/ci/actions/scan-vulnerabilities.sh: page
+scripts/ci/actions/secure-checkout.sh: error line
+scripts/ci/actions/setup-node.sh: error line
+scripts/ci/actions/setup-python.sh: error line
+scripts/ci/actions/shard-completion.py: error line
+scripts/ci/actions/shard-download.sh: error line
+scripts/ci/actions/sign-artifact.sh: error line, page
+scripts/ci/actions/sign-sbom-release-assets.sh: error line
+scripts/ci/actions/stage-action-tooling.sh: error line
+scripts/ci/actions/upload-sbom-release-assets.sh: error line
+scripts/ci/actions/validate-artifact-prefix.sh: error line
+scripts/ci/actions/validate-build-artifact-inputs.sh: error line
+scripts/ci/actions/validate-cache-mode.sh: error line
+scripts/ci/actions/validate-package.sh: page
+scripts/ci/actions/validate-pages-target-dir.sh: error line
+scripts/ci/actions/validate-pr-title-length.sh: error line
+scripts/ci/actions/validate-runner-policy.sh: error line, page
+scripts/ci/actions/validate-sbom-mode.sh: error line
+scripts/ci/actions/validate-test-compat-coverage-contract.sh: error line
+scripts/ci/actions/verify-attestation.sh: page
+scripts/ci/actions/verify-signature.sh: page
+scripts/ci/actions/wait-for-artifacts.sh: error line
+scripts/ci/actions/wait-for-package.sh: page
+scripts/ci/actions/warn-deprecated-workflow-input.sh: error line, page
+scripts/ci/actions/warn-tooling-ref-override.sh: error line
+scripts/ci/canary/run_mode.py: error line, page
+scripts/ci/canary/runs.sh: error line
+scripts/ci/docker/wait-for-harden-runner.sh: error line
+scripts/ci/lib/annotation.sh: error line
+scripts/ci/lib/apt_helper.py: error line
+scripts/ci/lib/apt_lag.py: error line
+scripts/ci/lib/apt_stream.py: error line
+scripts/ci/lib/bounded-run.sh: error line
+scripts/ci/lib/comment_fields.py: error line
+scripts/ci/lib/comment_fields_parse.py: error line
+scripts/ci/lib/github/check-input: error line
+scripts/ci/lib/github/comment_body_file.sh: comment, error line
+scripts/ci/lib/github/comment_chrome.sh: comment
+scripts/ci/lib/github/comment_fields.sh: error line
+scripts/ci/lib/github/comment_sanitize.sh: error line
+scripts/ci/lib/github/run-gh: error line
+scripts/ci/lib/github/summary.sh: page
+scripts/ci/lib/github/tracking_issue.sh: issue
+scripts/ci/lib/lintro-summary.sh: error line, page
+scripts/ci/lib/node/version.sh: error line
+scripts/ci/lib/python.sh: error line
+scripts/ci/lib/python/pm.sh: error line
+scripts/ci/lib/release_prs.sh: error line
+scripts/ci/lib/release_state.sh: error line
+scripts/ci/lib/supply_chain.sh: error line
+scripts/ci/lib/testing/coverage_py_data.py: error line
+scripts/ci/lib/testing/kcov_cache.sh: error line
+scripts/ci/lib/testing/playwright_install_step.sh: error line
+scripts/ci/lib/testing/playwright_runner.sh: error line
+scripts/ci/maintenance/attestation-store-drift.sh: issue
+scripts/ci/maintenance/check-lintro-pins.py: error line
+scripts/ci/maintenance/duplication_core.py: error line
+scripts/ci/maintenance/duplication_scan.py: comment, issue, page
+scripts/ci/maintenance/egress-dns-check.sh: issue
+scripts/ci/maintenance/ghcr-prune-tags.sh: page
+scripts/ci/maintenance/open-registry-health-issue.sh: issue
+scripts/ci/maintenance/prune-build-staging-tags.sh: page
+scripts/ci/maintenance/results-hosts-drift.sh: issue
+scripts/ci/notify/cli.py: chat
+scripts/ci/quality/inline_shell_denylist.py: page
+scripts/ci/quality/inline_shell_rules.py: page
+scripts/ci/quality/run-lintro-docker.sh: page
+scripts/ci/quality/tooling_app_ambient.py: error line
+scripts/ci/quality/tooling_app_credential.py: error line
+scripts/ci/quality/tooling_app_pins.py: error line
+scripts/ci/quality/validate_bash_growth.py: error line, page
+scripts/ci/quality/validate_tooling_token.py: error line, page
+scripts/ci/release/apply-version-update-changes.sh: error line
+scripts/ci/release/build-rust-binary.sh: error line
+scripts/ci/release/check-hook-version-file.sh: error line
+scripts/ci/release/check-release-channels.py: error line, page
+scripts/ci/release/check-version-pr-merge-queue.sh: error line
+scripts/ci/release/check-version-unchanged.sh: error line
+scripts/ci/release/check-version-update-diff-scope.sh: error line
+scripts/ci/release/check_workflow_file_changes.py: error line
+scripts/ci/release/create-github-release.sh: error line
+scripts/ci/release/create-tag.sh: error line, page
+scripts/ci/release/decide-release-window.sh: error line, page
+scripts/ci/release/ecosystems/_manifests_runner.sh: error line
+scripts/ci/release/ecosystems/ruby.sh: error line
+scripts/ci/release/ecosystems/rust.sh: error line
+scripts/ci/release/guard-release-commit.sh: error line
+scripts/ci/release/install-cargo-xwin.sh: error line
+scripts/ci/release/install-cross.sh: error line
+scripts/ci/release/link-superseded-version-pr.sh: error line
+scripts/ci/release/recover/detect-channels.sh: page
+scripts/ci/release/recover/record-recovery.sh: issue
+scripts/ci/release/remove-tooling-checkout.sh: error line
+scripts/ci/release/report-pending-approval.sh: error line, issue, page
+scripts/ci/release/report-release-failure.sh: issue, page
+scripts/ci/release/resolve-release-base.sh: error line
+scripts/ci/release/revalidate-version-pr.sh: error line
+scripts/ci/release/run-version-update-hook.sh: error line, page
+scripts/ci/release/stash-tooling-checkout.sh: error line
+scripts/ci/release/tool-pin-release-gate.py: error line
+scripts/ci/release/tool-pin-release-write.py: error line
+scripts/ci/release/update-floating-tag.sh: error line
+scripts/ci/release/validate-version-update-script.sh: error line
+scripts/ci/release/verify-published-version-pr.sh: error line, page
+scripts/ci/release/verify-release-base.py: error line
+scripts/ci/release/write-release-summary.sh: page
+scripts/ci/release/write-skip-summary.sh: page
+scripts/ci/release/write-version-pr-summary.sh: page
+scripts/ci/runners/runner_governor.py: page
+scripts/ci/security/check-vuln-suppressions.sh: error line, page
+scripts/ci/security/fail-audit.sh: error line
+scripts/ci/security/run-lintro-audit.sh: comment, page
+scripts/ci/security/trivyignore.py: page
+scripts/ci/testing/rust/setup-rust-nextest.sh: error line
+scripts/examples/playwright-pipenv.sh: error line
+scripts/examples/pytest-pipenv.sh: error line
