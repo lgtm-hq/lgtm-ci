@@ -205,13 +205,10 @@ negative-by-design, manual or probe (`*-probe.yml`) workflows. Retries share
 the original queue budget and `CANARY_MAX_IN_FLIGHT` limit; set
 `CANARY_RETRY_INFRA=false` to disable them. The summary uses the second run's
 conclusion and verdict, with `retried once (<reason>); first run: <url>`
-(`startup_failure`, `infra`, or `infra:<labels>` for a signature). A failed
-retry dispatch response is ambiguous like any other: within the original
-queue budget, polling may adopt one matching run other than the first run.
-If none appears, the first conclusion is preserved with a
-`retry dispatch failed` note. A final gate `startup_failure`, jobs-API-proven
-setup failure or signature failure, including one surviving the single retry,
-and a failed retry dispatch have verdict **⚠️ inconclusive** and exit non-zero.
+(`startup_failure`, `infra`, or `infra:<labels>` for a signature). A retry
+whose dispatch fails ends the canary like any other failed dispatch. A final gate
+`startup_failure`, jobs-API-proven setup failure or signature failure, including
+one surviving the single retry, has the verdict **⚠️ inconclusive** and exits non-zero.
 That evidence travels in the result row itself, so the verdict never depends
 on `CANARY_STATE_DIR`.
 The final log calls the result inconclusive, not a pass or a product failure,

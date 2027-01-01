@@ -125,7 +125,9 @@ teardown() {
 # gh mock: dispatches on the argument string. Run-list snapshots are served
 # in order from $MOCK_RUNS_DIR/runs.<n>; the last one repeats. Failure
 # injection: MOCK_TREE_FAIL_FIRST, MOCK_TREE_FAIL_ALWAYS,
-# MOCK_REF_FAIL, MOCK_DISPATCH_FAIL=<file>, MOCK_RUNS_FAIL_AT=<n>,
+# MOCK_REF_FAIL, MOCK_DISPATCH_FAIL=<file> (with MOCK_DISPATCH_STATUS, _SAYS and
+# _EXIT),
+# MOCK_RUNS_FAIL_AT=<n>,
 # MOCK_DELETE_FAIL, MOCK_CONTENTS_FAIL, MOCK_COMPARE_FAIL. A compare without
 # --jq serves $MOCK_COMPARE_JSON (default: one changed docs file).
 # The compare API answers $MOCK_MERGE_BASE.
@@ -281,19 +283,7 @@ case "$args" in
 			else . end)' "$MOCK_RUNS_DIR/$file.run"
 		exit 0
 	fi
-	[[ "${MOCK_RECONCILE_FAIL:-}" != 1 && "${MOCK_RECONCILE_FAIL_AT:-}" != "$n" ]] || exit 1
-	page="${args##*page=}"; page="${page%% *}"
-	if [[ -f "$MOCK_RUNS_DIR/page.$page.json" ]]; then
-		cat "$MOCK_RUNS_DIR/page.$page.json"
-		exit 0
-	fi
-	while [[ $n -gt 1 && ! -f "$MOCK_RUNS_DIR/observed.$n.json" ]]; do n=$((n - 1)); done
-	if [[ -f "$MOCK_RUNS_DIR/observed.$n.json" ]]; then
-		stamp=$(cat "$MOCK_RUNS_DIR/dispatch-$file.at")
-		jq --arg stamp "$stamp" '.workflow_runs |= map(if .created_at == "dispatch" then .created_at = $stamp else . end)' "$MOCK_RUNS_DIR/observed.$n.json"
-	else
-		echo '{"total_count":0,"workflow_runs":[]}'
-	fi
+	echo '{"total_count":0,"workflow_runs":[]}'
 	;;
 *"/actions/workflows/"*"/dispatches -f ref="*)
 	file="${args#*/actions/workflows/}"; file="${file%%/dispatches*}"
@@ -303,8 +293,10 @@ case "$args" in
 	fi
 	date -u +%Y-%m-%dT%H:%M:%SZ >"$MOCK_RUNS_DIR/dispatch-$file.at"
 	if [[ -n "${MOCK_DISPATCH_FAIL:-}" && "$args" == *"/actions/workflows/${MOCK_DISPATCH_FAIL}/dispatches"* ]]; then
-		echo "gh: HTTP 422" >&2
-		exit 1
+		# gh -i prints the status line before the body, and nothing without an answer.
+		[[ "${MOCK_DISPATCH_STATUS-500}" == "" ]] || printf 'HTTP/2.0 %s x\r\nDate: today\r\n\r\n{}' "${MOCK_DISPATCH_STATUS-500}"
+		echo "${MOCK_DISPATCH_SAYS:-gh: Failed to run workflow dispatch (HTTP ${MOCK_DISPATCH_STATUS-500})}" >&2
+		exit "${MOCK_DISPATCH_EXIT:-1}"
 	fi
 	;;
 *"repos/owner/fixture/pulls?"*)
@@ -902,36 +894,6 @@ release_fixture() {
 		assert_failure
 		refute_output --partial 'external canary verdict::pass'
 	done
-}
-
-@test "external-canary: an absent failed dispatch stays blocking at the queue bound" {
-	run_row verify-negative.yml completed failure 12 >"$MOCK_RUNS_DIR/runs.1"
-	# Freeze admission, then expire only after the failed POST was attempted.
-	# A real one-second clock can expire before dispatch under parallel coverage.
-	export MOCK_REAL_DATE
-	MOCK_REAL_DATE="$(command -v date)"
-	cat >"${BATS_TEST_TMPDIR}/bin/date" <<'EOF'
-#!/usr/bin/env bash
-if [[ "$*" == +%s ]]; then
-	if [[ -s "$MOCK_RUNS_DIR/dispatch-python.yml.at" ]]; then
-		printf '102\n'
-	else
-		printf '100\n'
-	fi
-else
-	exec "$MOCK_REAL_DATE" "$@"
-fi
-EOF
-	chmod +x "${BATS_TEST_TMPDIR}/bin/date"
-	run env MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=1 CANARY_TIMEOUT_SECONDS=600 bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "dispatch python.yml failed on owner/fixture"
-	assert_output --partial "| \`python.yml\` | gate | \`success\` | \`dispatch_failed\` | ❌ **gate failed** | — |"
-	assert_output --partial "::error title=external canary::gate python.yml concluded 'dispatch_failed'"
-	# Missing execution is reconciled within the existing queue bound.
-	[[ -s "$MOCK_RUNS_DIR/.count" ]]
-	run grep -c '/python.yml/dispatches' "$MOCK_CALLS"
-	assert_output 1
 }
 
 @test "external-canary: an expected gate the fixture no longer exposes is reported not_dispatchable and fails" {
@@ -1958,13 +1920,185 @@ _two_sweep_refs() {
 	((output >= before && output <= $(date +%s)))
 }
 
-@test "external-canary: dispatch writes are not retried after an ambiguous failure" {
-	_pin_failed_dispatch_clock
+# The starts of python.yml, and every start that came after the first of them.
+_starts() { grep -c '/workflows/python.yml/dispatches' "$MOCK_CALLS"; }
+_starts_after() { sed '1,/python.yml\/dispatches/d' "$MOCK_CALLS" | grep -c '/dispatches' || true; }
+
+MARKER="::error title=external canary::GitHub did not start every trial of this canary, and no result so far speaks against the change. For a pull request it starts again by itself, at most twice."
+
+@test "external-canary: a start that GitHub does not answer ends the canary, whatever came of it" {
+	# The list of runs would be green: a run may have started in spite of the error.
 	all_green_snapshot
-	run env MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=1 bash "$SCRIPT" "$CANDIDATE"
+	# A wait for the queue budget would end in the limit of this test.
+	export CANARY_QUEUE_TIMEOUT_SECONDS=3600 MOCK_DISPATCH_FAIL=python.yml
+	local status says
+	while IFS='|' read -r status says; do
+		: >"$MOCK_CALLS"
+		: >"$GITHUB_STEP_SUMMARY"
+		MOCK_DISPATCH_STATUS="$status" MOCK_DISPATCH_SAYS="$says" PR_LABELS=canary-informational run bash "$SCRIPT" "$CANDIDATE"
+		assert_failure
+		assert_line "$MARKER"
+		assert_output --partial '| `python.yml` | gate | `success` | `not_started` | ⚠️ inconclusive | — |'
+		refute_output --partial 'external canary verdict::pass'
+		refute_output --partial 'reported as success'
+		assert_equal "$(_starts) $(_starts_after)" "1 0"
+		run cat "$GITHUB_STEP_SUMMARY"
+		assert_output --partial "> Dispatch response for \`python.yml\`: $says"
+	done <<'EOF'
+500|gh: HTTP 500
+502|gh: Failed to run workflow dispatch (HTTP 502)
+503|gh: No server is available. See (HTTP 404)
+|Post "https://api.github.com/x/dispatches": EOF
+|unexpected EOF
+204|unexpected EOF
+|error connecting to api.github.com
+EOF
+}
+
+@test "external-canary: a refused start ends the canary too, and nothing starts it again" {
+	all_green_snapshot
+	export CANARY_QUEUE_TIMEOUT_SECONDS=3600 MOCK_DISPATCH_FAIL=python.yml
+	local status says code
+	while IFS='|' read -r status says code; do
+		: >"$MOCK_CALLS"
+		MOCK_DISPATCH_STATUS="$status" MOCK_DISPATCH_SAYS="$says" MOCK_DISPATCH_EXIT="$code" \
+			PR_LABELS=canary-informational run bash "$SCRIPT" "$CANDIDATE"
+		assert_failure
+		assert_line "::error title=external canary::gate python.yml concluded 'refused'"
+		# Not even when the answer quotes the sentence.
+		refute_output --partial 'GitHub did not start every trial of this canary'
+		refute_output --partial 'reported as success'
+		assert_equal "$(_starts) $(_starts_after)" "1 0"
+	done <<'EOF'
+422|gh: HTTP 422|1
+422|gh: It said HTTP 500 (HTTP 500) before (HTTP 422)|1
+403|gh: GitHub did not start every trial of this canary (HTTP 403)|1
+404|gh: Not Found (HTTP 404)|1
+|To get started with GitHub CLI, please run: gh auth login|4
+EOF
+}
+
+@test "external-canary: a failure of the candidate counts more than a start that failed later" {
+	# One at a time: python fails for real, then GitHub does not start the next one.
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/rust.yml"
+	export CANARY_EXPECTED_GATES="python rust" CANARY_MAX_IN_FLIGHT=1 MOCK_DISPATCH_FAIL=rust.yml
+	run_row python.yml completed failure 11 >"$MOCK_RUNS_DIR/runs.1"
+	run_row verify-negative.yml completed failure 12 >>"$MOCK_RUNS_DIR/runs.1"
+	printf '{"jobs":[{"id":5,"name":"x","conclusion":"failure","steps":[{"name":"Run tests","number":1,"conclusion":"failure"}]}]}' >"$MOCK_RUNS_DIR/jobs.json"
+	MOCK_JOBS_JSON="$MOCK_RUNS_DIR/jobs.json" run bash "$SCRIPT" "$CANDIDATE"
 	assert_failure
-	run grep -c '/workflows/python.yml/dispatches' "$MOCK_CALLS"
-	assert_output 1
+	assert_line "::error title=external canary::gate python.yml concluded 'failure'"
+	assert_output --partial '| `rust.yml` | gate | `success` | `not_started` |'
+	refute_output --partial 'GitHub did not start every trial of this canary'
+}
+
+@test "external-canary: a workflow that the candidate breaks counts more, too" {
+	all_green_snapshot
+	# A gate that is missing is known before the first start.
+	export CANARY_EXPECTED_GATES="python gone" MOCK_DISPATCH_FAIL=python.yml
+	run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial "gone.yml concluded 'not_dispatchable'"
+	assert_output --partial '`not_started`'
+	refute_output --partial 'GitHub did not start every trial of this canary'
+}
+
+@test "external-canary: the start of an informational workflow blocks too when it fails" {
+	all_green_snapshot
+	MOCK_DISPATCH_FAIL=verify-negative.yml run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_line "$MARKER"
+	refute_output --partial 'external canary verdict::pass'
+	MOCK_DISPATCH_STATUS=403 MOCK_DISPATCH_FAIL=verify-negative.yml run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	assert_output --partial "verify-negative.yml concluded 'refused'"
+	refute_output --partial 'external canary verdict::pass'
+}
+
+@test "external-canary: the trials without a result are counted" {
+	all_green_snapshot
+	cp "$MOCK_FIXTURE_DIR/python.yml" "$MOCK_FIXTURE_DIR/rust.yml"
+	export CANARY_EXPECTED_GATES="python rust" MOCK_DISPATCH_FAIL=python.yml CANARY_MAX_IN_FLIGHT=1
+	run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	run cat "$GITHUB_STEP_SUMMARY"
+	# The longer trial of both is started first, and the other one never.
+	assert_output --partial '> ⏹️ The canary ended at the trial that did not start. 1 trial(s) have no result.'
+	refute_output --partial 'rust.yml'
+}
+
+@test "external-canary: the canary that ends cancels what it has started" {
+	run_row verify-negative.yml in_progress "" 12 >"$MOCK_RUNS_DIR/runs.1"
+	MOCK_DISPATCH_FAIL=python.yml run bash "$SCRIPT" "$CANDIDATE"
+	assert_failure
+	run grep -F 'actions/runs/12/cancel' "$MOCK_CALLS"
+	assert_success
+	run cat "$CANARY_STATE_DIR/attempted"
+	assert_line python.yml
+}
+
+# Eval prelude: python.yml's first dispatch succeeds and its retry POST fails.
+# The unmatched retry stays ambiguous until the queue budget expires, so the
+# clock jumps past the deadline once the retry was attempted.
+RETRY_REJECTED_STUBS='
+	dispatch_workflow() {
+		[[ "$1" != python.yml ]] && return 0
+		printf "%s\n" "$1" >>"$MOCK_RUNS_DIR/dispatches"
+		[[ $(wc -l <"$MOCK_RUNS_DIR/dispatches") -eq 1 ]]
+	}
+	date() {
+		[[ "$*" == +%s ]] || { command date "$@"; return; }
+		if [[ -f "$MOCK_RUNS_DIR/dispatches" ]] && (($(wc -l <"$MOCK_RUNS_DIR/dispatches") >= 2)); then
+			echo 1767229200
+		else
+			echo 1767225600
+		fi
+	}
+'
+
+@test "external-canary: a retry that GitHub does not start ends the canary" {
+	retry_snapshots startup_failure success
+	run bash "$CANARY_EVAL" "${RETRY_REJECTED_STUBS}"'
+		main "$CANDIDATE"
+	'
+	assert_failure
+	assert_output --partial '`refused`'
+	refute_output --partial 'retried once'
+}
+
+@test "external-canary: only the exact and only run of a release fixture counts" {
+	local change status
+	_observe() {
+		observed_run release-version-pr.yml | jq "$1" >"$MOCK_RUNS_DIR/one.json"
+		run bash "$CANARY_EVAL" '
+			fixture_api() { cat "$MOCK_RUNS_DIR/one.json"; }
+			observed_dispatch_run "$CANARY_TEST_BRANCH" release-version-pr.yml cafecafecafecafecafecafecafecafecafecafe \
+				"$(jq -n "\"2026-01-01T00:00:00Z\" | fromdateiso8601")" "$CANDIDATE" || exit'
+	}
+	_observe .
+	assert_success
+	assert_output --partial $'release-version-pr.yml\tcompleted\tsuccess\thttps://github.com/owner/fixture/actions/runs/11'
+	for change in \
+		'.workflow_runs[0].head_branch = "canary/foreign"' \
+		'.workflow_runs[0].head_sha = "1111111111111111111111111111111111111111"' \
+		'.workflow_runs[0].event = "push"' \
+		'.workflow_runs[0].path = ".github/workflows/rust.yml"' \
+		'.workflow_runs[0].repository.full_name = "foreign/repo"' \
+		'.workflow_runs[0].html_url = "https://example.com/runs/11"' \
+		'.workflow_runs[0].created_at = "2000-01-01T00:00:00Z"' \
+		'.workflow_runs[0].created_at = "2099-01-01T00:00:00Z"' \
+		'.workflow_runs[0].conclusion = null' \
+		'.workflow_runs[0].run_attempt = 2' \
+		'.workflow_runs[0].run_attempt = true' \
+		'.workflow_runs[0].referenced_workflows = []' \
+		'.workflow_runs += .workflow_runs | .total_count = 2' \
+		'.total_count = 2' \
+		'del(.total_count)' \
+		'.total_count = 1001'; do
+		_observe "$change"
+		assert_failure
+		refute_output --partial 'actions/runs/11'
+	done
 }
 
 @test "external-canary: sends unrecorded workflows first, then the longest recorded one" {
@@ -2039,206 +2173,17 @@ _two_sweep_refs() {
 	assert_line "$(printf 'python.yml\tmonitoring_failed\t\t')"
 }
 
-# Keep these short-budget failed-POST controls on the intended API path even
-# under coverage. Expire only after POST (or the requested reconciliation),
-# while the matched admission control advances before the first POST instead.
-_pin_failed_dispatch_clock() {
-	export MOCK_DISPATCH_REAL_DATE MOCK_RECONCILE_BEFORE_EXPIRY="${1:-0}"
-	MOCK_DISPATCH_REAL_DATE="${MOCK_DISPATCH_REAL_DATE:-$(command -v date)}"
-	# Repeated scenarios in one test each own a fresh dispatch/read receipt.
-	rm -f "$MOCK_RUNS_DIR/dispatch-python.yml.at" "$MOCK_RUNS_DIR/.reconcile-python.yml" "$MOCK_RUNS_DIR/clock-count"
-	: >"$MOCK_CALLS"
-	cat >"${BATS_TEST_TMPDIR}/bin/date" <<'EOF'
-#!/usr/bin/env bash
-if [[ "$*" == +%s ]]; then
-	if [[ "${MOCK_EXPIRE_BEFORE_DISPATCH:-0}" == 1 ]]; then
-		n=$(cat "$MOCK_RUNS_DIR/clock-count" 2>/dev/null || echo 0)
-		echo $((n + 1)) >"$MOCK_RUNS_DIR/clock-count"
-		# since_timestamp, then poll_runs establishes its admission deadline.
-		if ((n < 2)); then echo 1767225600; else echo 1767225602; fi
-	elif [[ -s "$MOCK_RUNS_DIR/dispatch-python.yml.at" ]] &&
-		(($(cat "$MOCK_RUNS_DIR/.reconcile-python.yml" 2>/dev/null || echo 0) >= MOCK_RECONCILE_BEFORE_EXPIRY)); then
-		echo 1767225602
-	else
-		echo 1767225600
-	fi
-elif [[ "$*" == '-u +%Y-%m-%dT%H:%M:%SZ' ]]; then
-	printf '2026-01-01T00:00:00Z\n'
-else
-	exec "$MOCK_DISPATCH_REAL_DATE" "$@"
-fi
-EOF
-	chmod +x "${BATS_TEST_TMPDIR}/bin/date"
-}
-
-_assert_single_failed_dispatch() {
-	run grep -c '/workflows/python.yml/dispatches' "$MOCK_CALLS"
-	assert_output 1
-}
-
-_assert_dispatch_pages() {
-	_assert_single_failed_dispatch
-	local page
-	for page in 1 2; do
-		run grep -Fc "/workflows/python.yml/runs?branch=${CANARY_TEST_BRANCH}&event=workflow_dispatch&per_page=100&page=${page}" "$MOCK_CALLS"
-		assert_output 1
-	done
-	run cat "$MOCK_RUNS_DIR/.reconcile-python.yml"
-	assert_output 2
-}
-
-# Complete workflow-run API evidence for ambiguous POST regressions. The gh
-# process substitutes the actual pre-POST timestamp for the dispatch marker.
+# Complete workflow-run API evidence for the one run of a release fixture.
 observed_run() {
 	jq -n --arg file "${1:-python.yml}" --arg branch "$CANARY_TEST_BRANCH" \
 		--arg conclusion "${2:-success}" '{total_count:1, workflow_runs:[{
 		id:11, path:(".github/workflows/" + $file), head_branch:$branch,
 		head_sha:"cafecafecafecafecafecafecafecafecafecafe", event:"workflow_dispatch",
-		created_at:"dispatch", status:"completed", conclusion:$conclusion,
+		created_at:"2026-01-01T00:00:00Z", status:"completed", conclusion:$conclusion, run_attempt:1,
+		referenced_workflows:[{sha:env.CANDIDATE, path:("lgtm-hq/lgtm-ci/.github/workflows/reusable-release-version-pr.yml@" + env.CANDIDATE)}],
 		html_url:"https://github.com/owner/fixture/actions/runs/11", name:"fixture",
 		repository:{full_name:"owner/fixture"}, head_repository:{full_name:"owner/fixture"}
 	}]}'
-}
-
-@test "external-canary: ambiguous POST adopts a late unique required success and preserves diagnostic" {
-	all_green_snapshot
-	printf '{"total_count":0,"workflow_runs":[]}' >"$MOCK_RUNS_DIR/observed.1.json"
-	observed_run >"$MOCK_RUNS_DIR/observed.2.json"
-	run env MOCK_DISPATCH_FAIL=python.yml bash "$SCRIPT" "$CANDIDATE"
-	assert_success
-	assert_output --partial '| `python.yml` | gate | `success` | `success` | ✅ pass | [run](https://github.com/owner/fixture/actions/runs/11) |'
-	assert_output --partial 'gh: HTTP 422'
-	run grep -F 'gh: HTTP 422' "$GITHUB_STEP_SUMMARY"
-	assert_success
-	run cat "$MOCK_RUNS_DIR/.reconcile-python.yml"
-	assert_output 2
-	run grep -c '/workflows/python.yml/dispatches' "$MOCK_CALLS"
-	assert_output 1
-	run cat "$CANARY_STATE_DIR/attempted"
-	assert_line python.yml
-}
-
-@test "external-canary: ambiguous POST preserves real required failure and expected negative conclusion" {
-	all_green_snapshot
-	observed_run python.yml failure >"$MOCK_RUNS_DIR/observed.1.json"
-	run env MOCK_DISPATCH_FAIL=python.yml bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "gate python.yml concluded 'failure'"
-	assert_output --partial '[run](https://github.com/owner/fixture/actions/runs/11)'
-	cp "$MOCK_FIXTURE_DIR/verify-negative.yml" "$MOCK_FIXTURE_DIR/perms-negative-docker.yml"
-	rm -f "$MOCK_RUNS_DIR/observed.1.json"
-	observed_run perms-negative-docker.yml startup_failure >"$MOCK_RUNS_DIR/observed.1.json"
-	run env MOCK_DISPATCH_FAIL=perms-negative-docker.yml bash "$SCRIPT" "$CANDIDATE"
-	assert_success
-	assert_output --partial '| `perms-negative-docker.yml` | informational | `startup_failure` | `startup_failure` | ✅ pass | [run](https://github.com/owner/fixture/actions/runs/11) |'
-}
-
-@test "external-canary: ambiguous POST rejects foreign stale malformed conflicting and incomplete evidence" {
-	local change
-	all_green_snapshot
-	for change in \
-		'.workflow_runs[0].head_branch = "canary/foreign"' \
-		'.workflow_runs[0].head_sha = "1111111111111111111111111111111111111111"' \
-		'.workflow_runs[0].event = "push"' \
-		'.workflow_runs[0].path = ".github/workflows/rust.yml"' \
-		'.workflow_runs[0].repository.full_name = "foreign/repo"' \
-		'.workflow_runs[0].html_url = "https://example.com/runs/11"' \
-		'.workflow_runs[0].created_at = "2000-01-01T00:00:00Z"' \
-		'.workflow_runs[0].created_at = "2099-01-01T00:00:00Z"' \
-		'.workflow_runs[0].conclusion = null' \
-		'.workflow_runs += .workflow_runs | .total_count = 2' \
-		'.total_count = 2' \
-		'del(.total_count)' \
-		'.total_count = 1001'; do
-		observed_run | jq "$change" >"$MOCK_RUNS_DIR/observed.1.json"
-		rm -f "$MOCK_RUNS_DIR/.reconcile-python.yml"
-		_pin_failed_dispatch_clock
-		run env MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=1 bash "$SCRIPT" "$CANDIDATE"
-		assert_failure
-		assert_output --partial "gate python.yml concluded 'dispatch_failed'"
-		refute_output --partial '| `python.yml` | gate | `success` | `success` |'
-		_assert_single_failed_dispatch
-	done
-}
-
-@test "external-canary: ambiguous POST read errors and missing runs cannot be waived by override" {
-	_pin_failed_dispatch_clock
-	all_green_snapshot
-	observed_run >"$MOCK_RUNS_DIR/observed.1.json"
-	run env MOCK_DISPATCH_FAIL=python.yml MOCK_RECONCILE_FAIL=1 CANARY_QUEUE_TIMEOUT_SECONDS=1 \
-		PR_LABELS=canary-informational bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "gate python.yml concluded 'dispatch_failed'"
-	_assert_single_failed_dispatch
-	rm -f "$MOCK_RUNS_DIR/observed.1.json"
-	_pin_failed_dispatch_clock
-	run env MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=1 PR_LABELS=canary-informational bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "gate python.yml concluded 'dispatch_failed'"
-	_assert_single_failed_dispatch
-}
-
-@test "external-canary: ambiguous POST without state or trusted head remains blocking" {
-	_pin_failed_dispatch_clock
-	all_green_snapshot
-	observed_run >"$MOCK_RUNS_DIR/observed.1.json"
-	run bash "$CANARY_EVAL" '
-		CANARY_STATE_DIR=""
-		CANARY_DISPATCH=true CANARY_QUEUE_TIMEOUT_SECONDS=1 MOCK_DISPATCH_FAIL=python.yml poll_runs "$CANARY_TEST_BRANCH" since python.yml
-	'
-	assert_success
-	assert_output --partial "$(printf 'python.yml\tdispatch_failed')"
-	run grep -c '/workflows/python.yml/dispatches' "$MOCK_CALLS"
-	assert_output 1
-}
-
-@test "external-canary: ambiguous POST cannot switch run identity between snapshots" {
-	_pin_failed_dispatch_clock 2
-	all_green_snapshot
-	observed_run | jq '.workflow_runs[0] |= (.status="queued" | .conclusion=null)' >"$MOCK_RUNS_DIR/observed.1.json"
-	observed_run | jq '.workflow_runs[0] |= (.id=22 | .html_url="https://github.com/owner/fixture/actions/runs/22")' >"$MOCK_RUNS_DIR/observed.2.json"
-	run env MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=2 MOCK_JOBS_QUEUED=1 bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "gate python.yml concluded 'dispatch_failed'"
-	_assert_single_failed_dispatch
-	run cat "$MOCK_RUNS_DIR/.reconcile-python.yml"
-	assert_output 2
-}
-
-@test "external-canary: ambiguous POST consumes complete pages and rejects later conflicts" {
-	_pin_failed_dispatch_clock
-	all_green_snapshot
-	observed_run | jq '.total_count=101 | .workflow_runs = [range(100) as $n | .workflow_runs[0] | .id += $n]' >"$MOCK_RUNS_DIR/page.1.json"
-	observed_run | jq '.total_count=101' >"$MOCK_RUNS_DIR/page.2.json"
-	run env MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=1 bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "gate python.yml concluded 'dispatch_failed'"
-	run grep -F 'per_page=100&page=2' "$MOCK_CALLS"
-	assert_success
-	_assert_dispatch_pages
-	# A second-page outage cannot make the first page sufficient evidence.
-	_pin_failed_dispatch_clock
-	printf 'not-json' >"$MOCK_RUNS_DIR/page.2.json"
-	run env MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=1 bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial "gate python.yml concluded 'dispatch_failed'"
-	_assert_dispatch_pages
-}
-
-@test "external-canary: pagination fixture admission expiry is inconclusive before POST" {
-	_pin_failed_dispatch_clock
-	all_green_snapshot
-	observed_run | jq '.total_count=101 | .workflow_runs = [range(100) as $n | .workflow_runs[0] | .id += $n]' >"$MOCK_RUNS_DIR/page.1.json"
-	observed_run | jq '.total_count=101' >"$MOCK_RUNS_DIR/page.2.json"
-	run env MOCK_EXPIRE_BEFORE_DISPATCH=1 MOCK_DISPATCH_FAIL=python.yml CANARY_QUEUE_TIMEOUT_SECONDS=1 bash "$SCRIPT" "$CANDIDATE"
-	assert_failure
-	assert_output --partial '| `python.yml` | gate | `success` | `queued-timeout` | ⚠️ inconclusive |'
-	assert_output --partial 'result is inconclusive'
-	refute_output --partial 'dispatch python.yml failed'
-	run grep -E '/workflows/python.yml/(dispatches|runs\?)' "$MOCK_CALLS"
-	refute_output
-	[[ ! -e "$MOCK_RUNS_DIR/dispatch-python.yml.at" ]]
-	[[ ! -e "$MOCK_RUNS_DIR/.reconcile-python.yml" ]]
 }
 
 @test "external-canary: closed candidate PR exits with a notice before fixture writes" {
@@ -2326,35 +2271,6 @@ observed_run() {
 	assert_failure
 	assert_output --partial 'result is inconclusive'
 	refute_output --partial 'reported as success'
-}
-
-# Eval prelude: python.yml's first dispatch succeeds and its retry POST fails.
-# The unmatched retry stays ambiguous until the queue budget expires, so the
-# clock jumps past the deadline once the retry was attempted.
-RETRY_REJECTED_STUBS='
-	dispatch_workflow() {
-		[[ "$1" != python.yml ]] && return 0
-		printf "%s\n" "$1" >>"$MOCK_RUNS_DIR/dispatches"
-		[[ $(wc -l <"$MOCK_RUNS_DIR/dispatches") -eq 1 ]]
-	}
-	date() {
-		[[ "$*" == +%s ]] || { command date "$@"; return; }
-		if [[ -f "$MOCK_RUNS_DIR/dispatches" ]] && (($(wc -l <"$MOCK_RUNS_DIR/dispatches") >= 2)); then
-			echo 1767229200
-		else
-			echo 1767225600
-		fi
-	}
-'
-
-@test "external-canary: failed retry dispatch is blocking inconclusive in main" {
-	retry_snapshots startup_failure success
-	run bash "$CANARY_EVAL" "${RETRY_REJECTED_STUBS}"'
-		main "$CANDIDATE"
-	'
-	assert_failure
-	assert_output --partial 'retry dispatch failed'
-	assert_output --partial 'result is inconclusive'
 }
 
 # A terminal setup failure, one stale snapshot after re-dispatch, then the
@@ -2524,19 +2440,6 @@ setup_failure_jobs() {
 	done
 }
 
-@test "external-canary: failed retry dispatch preserves the first result and reports the failure" {
-	retry_snapshots startup_failure success
-	run bash "$CANARY_EVAL" "${RETRY_REJECTED_STUBS}"'
-		mkdir -p "$CANARY_STATE_DIR"
-		CANARY_DISPATCH=true poll_runs "$CANARY_TEST_BRANCH" since python.yml >"$MOCK_RUNS_DIR/results"
-		render_summary "$CANDIDATE" <"$MOCK_RUNS_DIR/results"
-	'
-	assert_success
-	assert_output --partial '| `startup_failure` | ⚠️ inconclusive | [run](https://github.com/owner/fixture/actions/runs/11)'
-	assert_output --partial 'retry dispatch failed'
-	refute_output --partial 'retried once'
-}
-
 @test "external-canary: retry admission shares the queue deadline" {
 	run bash "$CANARY_EVAL" '
 		CANARY_STATE_DIR=""
@@ -2670,53 +2573,6 @@ setup_failure_jobs() {
 	refute_output --partial 'gate failed'
 }
 
-@test "external-canary: rejected retry dispatch keeps inconclusive evidence without a state directory" {
-	retry_snapshots failure success
-	setup_failure_jobs
-	run bash "$CANARY_EVAL" "${RETRY_REJECTED_STUBS}"'
-		CANARY_STATE_DIR=""
-		CANARY_DISPATCH=true poll_runs "$CANARY_TEST_BRANCH" since python.yml >"$MOCK_RUNS_DIR/results"
-		cat "$MOCK_RUNS_DIR/results"
-		render_summary "$CANDIDATE" <"$MOCK_RUNS_DIR/results"
-		echo "inconclusive: $(inconclusive_gates <"$MOCK_RUNS_DIR/results")"
-	'
-	assert_success
-	assert_line "$(printf 'python.yml\tfailure\thttps://github.com/owner/fixture/actions/runs/11\tfixture-python\tdispatch response failed\tinfra\tinfra\tfailed\thttps://github.com/owner/fixture/actions/runs/11')"
-	assert_output --partial '| `failure` | ⚠️ inconclusive | [run](https://github.com/owner/fixture/actions/runs/11)'
-	assert_output --partial 'retry dispatch failed; first run: https://github.com/owner/fixture/actions/runs/11'
-	assert_output --partial "$(printf 'inconclusive: python.yml\tfailure')"
-	refute_output --partial 'gate failed'
-}
-
-@test "external-canary: override label cannot waive a rejected retry dispatch" {
-	retry_snapshots failure success
-	setup_failure_jobs
-	run bash "$CANARY_EVAL" "${RETRY_REJECTED_STUBS}"'
-		PR_LABELS=canary-informational main "$CANDIDATE"
-	'
-	assert_failure
-	assert_output --partial "result is inconclusive: python.yml concluded 'failure'"
-	refute_output --partial 'reported as success'
-}
-
-@test "external-canary: ambiguous retry POST reconciles only a run other than the first" {
-	local now
-	now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-	observed_run | jq --arg now "$now" '
-		.workflow_runs[0].created_at = $now
-		| .workflow_runs += [.workflow_runs[0] | .id = 21 | .html_url = "https://github.com/owner/fixture/actions/runs/21"]
-		| .total_count = 2' >"$MOCK_RUNS_DIR/both.json"
-	run bash "$CANARY_EVAL" '
-		fixture_api() { cat "$MOCK_RUNS_DIR/both.json"; }
-		head=cafecafecafecafecafecafecafecafecafecafe
-		since=$(($(date +%s) - 60))
-		if observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml "$head" "$since"; then exit 91; fi
-		observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml "$head" "$since" 11
-	'
-	assert_success
-	assert_output "$(printf 'python.yml\tcompleted\tsuccess\thttps://github.com/owner/fixture/actions/runs/21\tfixture\t21')"
-}
-
 @test "external-canary: a dispatched run is one of the server of the run, and of no other" {
 	local now server
 	now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -2727,12 +2583,12 @@ setup_failure_jobs() {
 			>"$MOCK_RUNS_DIR/own.json"
 		run env GITHUB_SERVER_URL="$server" bash "$CANARY_EVAL" '
 			fixture_api() { cat "$MOCK_RUNS_DIR/own.json"; }
-			observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml cafecafecafecafecafecafecafecafecafecafe $(($(date +%s) - 60))'
+			observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml cafecafecafecafecafecafecafecafecafecafe $(($(date +%s) - 60)) "$CANDIDATE"'
 		assert_success
 		assert_output --partial "$server/owner/fixture/actions/runs/"
 		run env GITHUB_SERVER_URL=https://other.ghe.com bash "$CANARY_EVAL" '
 			fixture_api() { cat "$MOCK_RUNS_DIR/own.json"; }
-			observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml cafecafecafecafecafecafecafecafecafecafe $(($(date +%s) - 60))'
+			observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml cafecafecafecafecafecafecafecafecafecafe $(($(date +%s) - 60)) "$CANDIDATE"'
 		assert_failure 2
 	done
 }
@@ -3358,10 +3214,6 @@ STUCK_STUBS='
 	date() { if [[ "$*" == +%s ]]; then cat "$clock"; else command date "$@"; fi; }
 	dispatch_workflow() {
 		printf "%s\n" "$1" >>"$MOCK_RUNS_DIR/dispatches"
-		[[ "${STUCK_DISPATCH_FAIL_AT:-}" != "$(wc -l <"$MOCK_RUNS_DIR/dispatches" | tr -d " ")" ]] || {
-			echo "gh: HTTP 502" >&2
-			return 1
-		}
 	}
 	first_job_start() { cat "$MOCK_RUNS_DIR/started.$1" 2>/dev/null || true; }
 	run_job_count() { printf "%s\n" "$1" >>"$MOCK_RUNS_DIR/job-counts"; cat "$MOCK_RUNS_DIR/jobs.$1" 2>/dev/null || echo 0; }
@@ -3383,7 +3235,7 @@ _poll_stuck() {
 	shift
 	run env CANARY_QUEUE_TIMEOUT_SECONDS=1500 CANARY_TIMEOUT_SECONDS=1500 \
 		CANARY_REDISPATCH_AFTER_SECONDS="${STUCK_AFTER:-300}" CANARY_MAX_REDISPATCHES="${STUCK_CAP:-3}" \
-		STUCK_DISPATCH_FAIL_AT="${STUCK_DISPATCH_FAIL_AT:-}" bash "$CANARY_EVAL" "${STUCK_STUBS}${defs}"'
+		bash "$CANARY_EVAL" "${STUCK_STUBS}${defs}"'
 		CANARY_DISPATCH=true poll_runs canary/test since '"$*"' >"$MOCK_RUNS_DIR/results"
 		cat "$MOCK_RUNS_DIR/results"
 		render_summary "$CANDIDATE" canary/test <"$MOCK_RUNS_DIR/results"
@@ -3623,19 +3475,6 @@ _poll_late_first() {
 	assert_output "$(printf 'python.yml\npython.yml')"
 	# The retry's run is never counted: one fixture, two dispatches at most.
 	assert_file_not_exists "$MOCK_RUNS_DIR/job-counts"
-}
-
-@test "external-canary: a failed second dispatch keeps the never-started run inconclusive" {
-	STUCK_DISPATCH_FAIL_AT=2 _poll_stuck '
-		main_rows() { printf "python.yml\tqueued\t\thttps://example/runs/11\tname\t11\n"; }
-	' python.yml
-	assert_success
-	assert_line "$(printf 'python.yml\tqueued-timeout\thttps://example/runs/11\tname\tgh: HTTP 502 \tnever-started\tnever-started\tfailed\thttps://example/runs/11')"
-	assert_output --partial '| `queued-timeout` | ⚠️ inconclusive | [run](https://example/runs/11) |'
-	assert_output --partial '> `python.yml`: its first run never started and dispatching it again failed; first run: https://example/runs/11'
-	# The dispatch write is never replayed.
-	run cat "$MOCK_RUNS_DIR/dispatches"
-	assert_output "$(printf 'python.yml\npython.yml')"
 }
 
 @test "external-canary: the queue budget can end before a never-started run is dispatched again" {

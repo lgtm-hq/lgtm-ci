@@ -11,7 +11,7 @@ uv run python scripts/ci/quality/render_bash_audit.py --write
 
 ## Expected result
 
-**About 13,952 of 62,921 lines of Bash are expected to remain:**
+**About 13,952 of 62,906 lines of Bash are expected to remain:**
 11,812 lines in the scripts that stay, and 10 for each of the
 214 ported or merged scripts whose path has to stay, because documents,
 workflows or scripts that stay name it. The old path then starts the new version.
@@ -20,7 +20,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 
 | Decision | Meaning                               | Scripts | Lines  |
 | -------- | ------------------------------------- | ------- | ------ |
-| `port`   | Port to Python                        | 220     | 50,768 |
+| `port`   | Port to Python                        | 220     | 50,753 |
 | `merge`  | Merge into another script, or inline  | 9       | 341    |
 | `keep`   | Keep in Bash, with tests              | 129     | 11,787 |
 | `glue`   | Untested glue, listed in the register | 2       | 25     |
@@ -85,7 +85,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | [docker/verify-push.sh](../../scripts/ci/actions/docker/verify-push.sh)                                           | 31    | not recorded                         | `test_verify_push.bats` (4 scripts)                                                                                                                                                                                                         | port     | Compares registry and push digests with retries; needs the ported `push-lib.sh`. Its path has to stay.                   |
 | [egress-audit.sh](../../scripts/ci/actions/egress-audit.sh)                                                       | 109   | 1.0                                  | `test_egress_audit.bats`                                                                                                                                                                                                                    | port     | Three steps that normalise a list and write Markdown and JSON. Its path has to stay.                                     |
 | [export-action-scripts-dir.sh](../../scripts/ci/actions/export-action-scripts-dir.sh)                             | 25    | 1.1                                  | `test_composite_action_refs.bats`, `test_export_action_scripts_dir.bats`                                                                                                                                                                    | keep     | Resolves one directory and exports it.                                                                                   |
-| [external-canary.sh](../../scripts/ci/actions/external-canary.sh)                                                 | 1227  | 178.1 shared                         | `test_external_canary.bats` (15 scripts), `test_external_canary_workflow.bats` (6 scripts)                                                                                                                                                  | port     | Plans, starts and judges fixture runs through the API; associative arrays, awk and `jq`. Its path has to stay.           |
+| [external-canary.sh](../../scripts/ci/actions/external-canary.sh)                                                 | 1247  | 178.1 shared                         | `test_external_canary.bats` (15 scripts), `test_external_canary_workflow.bats` (6 scripts)                                                                                                                                                  | port     | Plans, starts and judges fixture runs through the API; associative arrays, awk and `jq`. Its path has to stay.           |
 | [fail-with-exit-code.sh](../../scripts/ci/actions/fail-with-exit-code.sh)                                         | 28    | 0.2                                  | `test_fail_with_exit_code.bats`                                                                                                                                                                                                             | keep     | Checks one number and exits with it.                                                                                     |
 | [generate-build-matrix.sh](../../scripts/ci/actions/generate-build-matrix.sh)                                     | 207   | 2.5 shared                           | `test_generate_build_matrix.bats` (2 scripts), `test_reusable_build_artifact.bats` (5 scripts)                                                                                                                                              | port     | 150 lines of Python in a heredoc; needs a file of its own. Its path has to stay.                                         |
 | [generate-codeql-matrix.sh](../../scripts/ci/actions/generate-codeql-matrix.sh)                                   | 124   | 0.7                                  | `test_generate_codeql_matrix.bats`                                                                                                                                                                                                          | port     | Python in a heredoc; needs a file of its own. Its path has to stay.                                                      |
@@ -209,7 +209,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | ---------------------------------------------------------- | ----- | ------------ | ---------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------- |
 | [prepare-gate.sh](../../scripts/ci/canary/prepare-gate.sh) | 238   | 168.8 shared | `test_external_canary.bats` (15 scripts)                               | port     | Mostly `jq` programs that judge job shapes; part of the canary port. Its path has to stay.                  |
 | [release.sh](../../scripts/ci/canary/release.sh)           | 94    | 9.3 shared   | `test_external_canary_workflow.bats` (6 scripts)                       | port     | Mostly `jq` programs that judge release runs; part of the canary port.                                      |
-| [runs.sh](../../scripts/ci/canary/runs.sh)                 | 1586  | 232.9 shared | `test_external_canary.bats` (15 scripts), `test_runs.bats` (2 scripts) | port     | Follows, retries and cleans up fixture runs through the API; part of the canary port. Its path has to stay. |
+| [runs.sh](../../scripts/ci/canary/runs.sh)                 | 1551  | 232.9 shared | `test_external_canary.bats` (15 scripts), `test_runs.bats` (2 scripts) | port     | Follows, retries and cleans up fixture runs through the API; part of the canary port. Its path has to stay. |
 
 ## `scripts/ci/catalog`
 

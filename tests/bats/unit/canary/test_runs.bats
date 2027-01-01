@@ -139,19 +139,6 @@ case "$*" in
 	id="${id//\/attempts\//-}"
 	cat "$MOCK_DIR/owners/$id"
 	;;
-*'/actions/workflows/'*'/runs?branch='*)
-	n=$(cat "$MOCK_DIR/poll")
-	if [[ -n "${MOCK_FETCH_CLOCK:-}" ]]; then printf '%s\n' "$MOCK_FETCH_CLOCK" >"$MOCK_DIR/clock"; fi
-	if [[ "${MOCK_OBSERVED_FAIL_AT:-}" == "$n" ]] || [[ -n "${MOCK_OBSERVED_FAIL_FROM:-}" && "$n" -ge "$MOCK_OBSERVED_FAIL_FROM" ]]; then
-		if [[ -f "$MOCK_DIR/read-error-output" ]]; then cat "$MOCK_DIR/read-error-output"; fi
-		exit 1
-	fi
-	if [[ -f "$MOCK_DIR/observed.$n.json" ]]; then cat "$MOCK_DIR/observed.$n.json"; exit 0; fi
-	if [[ -f "$MOCK_DIR/observed.json" ]]; then cat "$MOCK_DIR/observed.json"; exit 0; fi
-	status=queued; conclusion=null
-	if ((n >= 2)); then status=completed; conclusion='"failure"'; fi
-	printf '{"total_count":1,"workflow_runs":[{"id":11,"path":".github/workflows/one.yml","head_branch":"canary/test","head_sha":"1111111111111111111111111111111111111111","event":"workflow_dispatch","created_at":"1970-01-01T00:01:40Z","status":"%s","conclusion":%s,"html_url":"https://github.com/owner/fixture/actions/runs/11","name":"one.yml","repository":{"full_name":"owner/fixture"},"head_repository":{"full_name":"owner/fixture"}}]}' "$status" "$conclusion"
-	;;
 *'/dispatches'*)
 	[[ "$*" != *"/${MOCK_DISPATCH_FAIL:-none}/dispatches"* ]]
 	;;
@@ -285,6 +272,16 @@ json_page() {
 	assert_output ''
 }
 
+@test "runs: a failed dispatch stops the next one" {
+	export CANARY_DISPATCH=true MOCK_DISPATCH_FAIL=one.yml
+	run call_fn 'poll_runs canary/test since one.yml two.yml'
+	assert_success
+	assert_output "$(printf 'one.yml\trefused\t\t\tno detail')"
+	run grep '/dispatches' "$MOCK_DIR/calls"
+	assert_output --partial '/one.yml/dispatches'
+	refute_output --partial '/two.yml/dispatches'
+}
+
 @test "runs: journal append failing between dispatches stops the next one" {
 	export CANARY_DISPATCH=true
 	# The journal breaks after the first dispatch.
@@ -298,25 +295,6 @@ json_page() {
 	assert_output --partial 'cannot journal the dispatch of two.yml'
 	run cat "$MOCK_DIR/dispatched"
 	assert_output one.yml
-}
-
-@test "runs: ambiguous dispatch failure keeps its slot until observed terminal" {
-	export CANARY_DISPATCH=true CANARY_MAX_IN_FLIGHT=1 MOCK_DISPATCH_FAIL=one.yml
-	export CANARY_FIXTURE_HEAD="$STALE_SHA"
-	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
-	run_row one.yml completed failure 11 >"$MOCK_DIR/runs.2"
-	{
-		run_row one.yml completed failure 11
-		run_row two.yml completed success 12
-	} >"$MOCK_DIR/runs.3"
-	run call_fn 'poll_runs canary/test since one.yml two.yml'
-	assert_success
-	assert_line "$(printf 'one.yml\tfailure\thttps://github.com/owner/fixture/actions/runs/11\tone.yml\tdispatch response failed')"
-	assert_line "$(printf 'two.yml\tsuccess\thttps://example/runs/12\ttwo.yml')"
-	run grep -n '/dispatches' "$MOCK_DIR/calls"
-	assert_success
-	assert_line --index 0 '1:api -X POST repos/owner/fixture/actions/workflows/one.yml/dispatches -f ref=canary/test'
-	assert_line --index 1 '7:api -X POST repos/owner/fixture/actions/workflows/two.yml/dispatches -f ref=canary/test'
 }
 
 @test "runs: expired admission budget does not dispatch" {
@@ -1681,130 +1659,6 @@ spool_dirs() {
 		"$PROJECT_ROOT" "$RUNS_SCRIPT" $'HTTP 403: a\\tb\\cc\nnext'
 	assert_success
 	assert_output --partial 'x (HTTP 403: a\tb\cc next)'
-}
-
-@test "runs: reconciled execution keeps its execution budget after queue expiry" {
-	export CANARY_DISPATCH=true MOCK_DISPATCH_FAIL=one.yml CANARY_FIXTURE_HEAD="$STALE_SHA"
-	export CANARY_QUEUE_TIMEOUT_SECONDS=1
-	printf '95\n' >"$MOCK_DIR/jobs"
-	run_row one.yml queued '' 11 >"$MOCK_DIR/runs.1"
-	run_row one.yml completed failure 11 >"$MOCK_DIR/runs.2"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_output "$(printf 'one.yml\tfailure\thttps://github.com/owner/fixture/actions/runs/11\tone.yml\tdispatch response failed')"
-	run grep '/cancel' "$MOCK_DIR/calls"
-	assert_failure
-}
-
-# Real poll and ownership validator; only gh and the external clock are faked.
-reconciliation_case() {
-	export CANARY_DISPATCH=true MOCK_DISPATCH_FAIL=one.yml CANARY_FIXTURE_HEAD="$STALE_SHA"
-	export CANARY_QUEUE_TIMEOUT_SECONDS=1 CANARY_TIMEOUT_SECONDS=3
-	printf '100\n' >"$MOCK_DIR/jobs"
-	# A loose terminal snapshot must never certify an ambiguous write.
-	run_row one.yml completed success 11 >"$MOCK_DIR/runs.1"
-	owned_evidence in_progress null >"$MOCK_DIR/observed.1.json"
-}
-
-owned_evidence() {
-	jq -n --arg status "$1" --argjson conclusion "$2" '{total_count:1,workflow_runs:[{
-		id:11,path:".github/workflows/one.yml",head_branch:"canary/test",
-		head_sha:"1111111111111111111111111111111111111111",event:"workflow_dispatch",
-		created_at:"1970-01-01T00:01:40Z",status:$status,conclusion:$conclusion,
-		html_url:"https://github.com/owner/fixture/actions/runs/11",name:"one.yml",
-		repository:{full_name:"owner/fixture"},head_repository:{full_name:"owner/fixture"}}]}'
-}
-
-@test "runs: transient reconciliation error after start preserves execution budget and fresh completion" {
-	reconciliation_case
-	export MOCK_OBSERVED_FAIL_AT=2
-	owned_evidence completed '"success"' >"$MOCK_DIR/observed.3.json"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_output "$(printf 'one.yml\tsuccess\thttps://github.com/owner/fixture/actions/runs/11\tone.yml\tdispatch response failed')"
-	run cat "$MOCK_DIR/poll"
-	assert_output 3
-	run grep -c '/one.yml/dispatches' "$MOCK_DIR/calls"
-	assert_output 1
-	run grep '/cancel' "$MOCK_DIR/calls"
-	assert_failure
-}
-
-@test "runs: read error before identity can recover only from fresh ownership evidence" {
-	reconciliation_case
-	export MOCK_OBSERVED_FAIL_AT=1
-	owned_evidence completed '"success"' >"$MOCK_DIR/observed.2.json"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_output --partial "$(printf 'one.yml\tsuccess\thttps://github.com/owner/fixture/actions/runs/11')"
-}
-
-@test "runs: read error before job start stays queue bounded and cancels established identity" {
-	reconciliation_case
-	: >"$MOCK_DIR/jobs"
-	export MOCK_OBSERVED_FAIL_FROM=2
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_output --partial "$(printf 'one.yml\tdispatch_failed\thttps://github.com/owner/fixture/actions/runs/11')"
-	run grep -c '/11/cancel' "$MOCK_DIR/calls"
-	assert_output 1
-}
-
-@test "runs: continued read errors exhaust execution budget without cached terminal certification" {
-	reconciliation_case
-	export MOCK_OBSERVED_FAIL_FROM=2
-	owned_evidence completed '"success"' >"$MOCK_DIR/read-error-output"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_output --partial "$(printf 'one.yml\tmonitoring_failed\thttps://github.com/owner/fixture/actions/runs/11')"
-	assert_output --partial 'dispatch response failed'
-	run cat "$MOCK_DIR/poll"
-	assert_output 4
-	run grep -c '/11/cancel' "$MOCK_DIR/calls"
-	assert_output 1
-}
-
-@test "runs: continuing conflicting foreign malformed stale and future evidence cannot replace started identity" {
-	local change
-	for change in \
-		'.workflow_runs[0] |= (.id=22 | .html_url="https://github.com/owner/fixture/actions/runs/22")' \
-		'.workflow_runs[0].head_sha="2222222222222222222222222222222222222222"' \
-		'.workflow_runs[0].conclusion=null' \
-		'.workflow_runs[0].created_at="1970-01-01T00:01:39Z"' \
-		'.workflow_runs[0].created_at="2099-01-01T00:00:00Z"'; do
-		reconciliation_case
-		printf '100\n' >"$MOCK_DIR/clock"
-		printf '0\n' >"$MOCK_DIR/poll"
-		: >"$MOCK_DIR/calls"
-		owned_evidence completed '"success"' | jq "$change" >"$MOCK_DIR/observed.json"
-		run call_fn 'poll_runs canary/test since one.yml'
-		assert_success
-		assert_output --partial "$(printf 'one.yml\tmonitoring_failed\thttps://github.com/owner/fixture/actions/runs/11')"
-		run grep -c '/11/cancel' "$MOCK_DIR/calls"
-		assert_output 1
-		run grep '/22/cancel' "$MOCK_DIR/calls"
-		assert_failure
-	done
-}
-
-@test "runs: creation during GET is validated against postfetch time" {
-	reconciliation_case
-	export MOCK_FETCH_CLOCK=102
-	owned_evidence completed '"success"' | jq '.workflow_runs[0].created_at="1970-01-01T00:01:42Z"' >"$MOCK_DIR/observed.1.json"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_output --partial "$(printf 'one.yml\tsuccess\thttps://github.com/owner/fixture/actions/runs/11')"
-}
-
-@test "runs: postfetch future timestamp remains untrusted and uses refreshed queue deadline" {
-	reconciliation_case
-	export MOCK_FETCH_CLOCK=102
-	owned_evidence completed '"success"' | jq '.workflow_runs[0].created_at="1970-01-01T00:01:43Z"' >"$MOCK_DIR/observed.1.json"
-	run call_fn 'poll_runs canary/test since one.yml'
-	assert_success
-	assert_output --partial "$(printf 'one.yml\tdispatch_failed')"
-	run cat "$MOCK_DIR/poll"
-	assert_output 1
 }
 
 @test "canary API text keeps one backslash per escape for both cleanup messages" {

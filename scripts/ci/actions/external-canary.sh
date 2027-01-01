@@ -738,15 +738,25 @@ delete_canary_branch() {
 	fi
 }
 
-# Dispatch one workflow file on the canary branch.
+# What auto-rerun-on-infra-failure.yml looks for (#1693): main prints it only when nothing
+# but a fault of GitHub stands against the candidate. No other text may contain it.
+CANARY_NOT_STARTED="GitHub did not start every trial of this canary"
+
+# Dispatch one workflow file on the canary branch, once: after a failed answer a run may
+# have started all the same. Then DISPATCH_SAID is what was said, and DISPATCH_RESULT
+# tells by the status of the answer, never by its words, whose fault it was: refused
+# (4xx, or gh could not ask), else not_started (5xx, or no whole answer).
 dispatch_workflow() {
-	local file="${1:?workflow file required}" branch="${2:?branch required}"
-	# A dispatch is not idempotent: retrying an ambiguous response can double
-	# the fan-out. Journal it and let cleanup discover any accepted run.
-	fixture_api -X POST "repos/${FIXTURE_REPO}/actions/workflows/${file}/dispatches" -f ref="$branch" >/dev/null || {
-		log_error "dispatch ${file} failed on ${FIXTURE_REPO}"
-		return 1
-	}
+	local file="${1:?workflow file required}" branch="${2:?branch required}" errf answer rc=0
+	errf="$(mktemp)"
+	answer="$(fixture_api -i -X POST "repos/${FIXTURE_REPO}/actions/workflows/${file}/dispatches" -f ref="$branch" 2>"$errf")" || rc=$?
+	DISPATCH_SAID="$(api_text "$(<"$errf")")" DISPATCH_RESULT=not_started
+	DISPATCH_SAID="${DISPATCH_SAID//"$CANARY_NOT_STARTED"/[...]}"
+	rm -f "$errf"
+	((rc != 0)) || return 0
+	[[ "$rc" == 1 && ! "$answer" =~ ^HTTP/[0-9.]+\ 4 ]] || DISPATCH_RESULT=refused
+	log_error "dispatch ${file} failed on ${FIXTURE_REPO}: ${DISPATCH_SAID}"
+	return 1
 }
 
 # shellcheck source=../canary/runs.sh
@@ -816,7 +826,12 @@ repeat_text() {
 # optional third argument, the row's evidence field), else "fail".
 verdict_for() {
 	local file="${1:?}" conclusion="${2:?}" evidence="${3:-}"
-	if [[ "$CANARY_INCLUDE_MANUAL" == true && "$(workflow_role "$file")" == manual ]]; then
+	# A start that failed ends the canary, whatever the role of its workflow.
+	if [[ "$conclusion" == not_started ]]; then
+		printf 'inconclusive\n'
+	elif [[ "$conclusion" == refused ]]; then
+		printf 'fail\n'
+	elif [[ "$CANARY_INCLUDE_MANUAL" == true && "$(workflow_role "$file")" == manual ]]; then
 		if [[ "$conclusion" == "$(workflow_expected "$file")" && "$evidence" == release-verified ]]; then
 			printf 'pass\n'
 		elif [[ "$conclusion" == queued-timeout || "$conclusion" == monitoring_failed || "$conclusion" == dispatch_failed ]]; then
@@ -908,9 +923,7 @@ render_summary() {
 			fi
 		fi
 		echo "| \`${file}\` | ${role} | \`${expected}\` | \`${conclusion}\` | ${mark} | ${link} |"
-		if [[ "$retry_reason" == never-started && "$retry_status" == failed ]]; then
-			notes+=("> \`${file}\`: its first run never started and dispatching it again failed; first run: ${first_url}")
-		elif [[ "$retry_reason" == never-started && "$retry_status" == late-first ]]; then
+		if [[ "$retry_reason" == never-started && "$retry_status" == late-first ]]; then
 			notes+=("> \`${file}\`: dispatched twice: the first run had not started (queued with no job) when the second was dispatched, then started late and concluded \`${conclusion}\`. A failure of either run counts, so the first run decides; second run: ${first_url}")
 			[[ -z "$evidence" ]] ||
 				notes+=("> \`${file}\`: the late first run failed on fixture infrastructure (${evidence}), not on the candidate.")
@@ -918,8 +931,6 @@ render_summary() {
 			notes+=("> \`${file}\`: dispatched twice: the first run never started (queued with no job), so the second run decides; first run: ${first_url}")
 			[[ "$evidence" != first-run-started-late ]] ||
 				notes+=("> \`${file}\`: the first run started late and the second run was cancelled, which GitHub can do when both share a concurrency group. Not a product failure.")
-		elif [[ "$retry_status" == failed ]]; then
-			notes+=("> \`${file}\`: retry dispatch failed; first run: ${first_url}")
 		elif [[ "$retry_status" == agent-startup-repeat || "$retry_status" == agent-ebpf-repeat ||
 			"$retry_status" == agent-mixed-repeat:*:* || "$retry_status" == apt-install-timeout-repeat ]]; then
 			notes+=("> \`${file}\`: $(repeat_text "$retry_status"). Retried once (${retry_reason}); first run: ${first_url}")
@@ -954,7 +965,7 @@ failed_gates() {
 			[[ -z "$url" ]] || run_urls[$url]=1
 			continue
 		fi
-		if [[ "$conclusion" == "removed_by_candidate" ]]; then
+		if [[ "$conclusion" == removed_by_candidate || "$conclusion" == not_started || "$conclusion" == refused ]]; then
 			printf '%s\t%s\n' "$file" "$conclusion"
 			continue
 		fi
@@ -1086,7 +1097,7 @@ main() {
 
 	# Discover, classify every workflow's lgtm-ci references against the
 	# candidate (#1128), then split into dispatch targets and pre-filled rows.
-	local -a discovered=() to_dispatch=() extra_rows=() releases=()
+	local -a discovered=() to_dispatch=() extra_rows=() releases=() without=()
 	local -A ref_state=() ref_paths=()
 	local file gate state paths negative probe ordered
 	while IFS= read -r file; do
@@ -1157,6 +1168,11 @@ main() {
 	table="$(render_summary "$sha" "$CANARY_BRANCH" <<<"$results")"
 	printf '%s\n' "$table"
 	_write_summary "$table"
+	for file in "${to_dispatch[@]}"; do grep -q "^${file}"$'\t' <<<"$results" || without+=("$file"); done
+	if ((${#without[@]})); then
+		log_warn "the canary ended at the trial that did not start; without a result: ${without[*]}"
+		_write_summary "" "> ⏹️ The canary ended at the trial that did not start. ${#without[@]} trial(s) have no result."
+	fi
 	failures="$(failed_gates <<<"$results")"
 	failure_count="$(grep -c . <<<"$failures" || true)"
 	_write_output "mode=full" "branch=${CANARY_BRANCH}" "gate-failures=${failure_count}"
@@ -1179,7 +1195,7 @@ main() {
 		# Inconclusive rows, and missing or unreadable execution after an
 		# ambiguous POST, cannot be waived.
 		if [[ "$CANARY_INCLUDE_MANUAL" != true && -z "$inconclusive" ]] && has_label "$CANARY_OVERRIDE_LABEL" &&
-			! grep -qE $'\t(dispatch_failed|monitoring_failed)$' <<<"$failures"; then
+			! grep -qE $'\t(dispatch_failed|monitoring_failed|refused)$' <<<"$failures"; then
 			while IFS=$'\t' read -r file conclusion; do
 				github_annotation "::warning title=external canary::$(workflow_role "$file") ${file} concluded '${conclusion}' (reported as success: label ${CANARY_OVERRIDE_LABEL})"
 			done <<<"$failures"
@@ -1204,6 +1220,10 @@ main() {
 			fi
 		done <<<"$failures"
 		[[ -z "$inconclusive" ]] || _write_summary "" "> ⚠️ **Blocking inconclusive.** ${instruction}"
+		# Both lists are equal when no failure is one of the candidate.
+		if [[ "$failures" == "$inconclusive" ]] && grep -q $'\tnot_started$' <<<"$failures"; then
+			github_annotation "::error title=external canary::${CANARY_NOT_STARTED}, and no result so far speaks against the change. For a pull request it starts again by itself, at most twice."
+		fi
 		return 1
 	fi
 	if [[ "$CANARY_INCLUDE_MANUAL" == true ]]; then
