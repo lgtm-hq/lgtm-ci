@@ -115,12 +115,6 @@ RENDERERS: dict[str, tuple[str, ...]] = {
         "TITLE",
         "WORKFLOW_NAME",
     ),
-    "actions/format-semantic-pr-title-failure-comment.sh": (
-        "LENGTH_ERROR",
-        "SEMANTIC_ERROR",
-        "combined_error",
-        "ALLOWED_TYPES",
-    ),
     "actions/wrap-lychee-report.sh": (
         "LYCHEE_REPORT",
         "LYCHEE_OUTCOME",

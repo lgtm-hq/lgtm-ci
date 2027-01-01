@@ -48,7 +48,6 @@ FILES = (
     '{"filename":"docs/guide (draft).md","status":"renamed",'
     '"additions":2,"deletions":2}]'
 )
-SEMANTIC_ERROR = 'No release type found in pull request title "Add thing".'
 SECURITY = (
     '{"results":[{"tool":"osv_scanner","issues_count":1,"success":false,'
     '"issues":[{"message":"GHSA-xxxx-yyyy-zzzz in example-crate",'
@@ -130,16 +129,6 @@ CASES = [
             "SUMMARY": "Built **3** files",
             "UPSTREAM_RESULT": "failure",
         },
-    ),
-    Case(
-        "semantic-title",
-        _bash("format-semantic-pr-title-failure-comment.sh"),
-        {
-            "SEMANTIC_ERROR": SEMANTIC_ERROR,
-            "ALLOWED_TYPES": "feat\nfix\nchore\n",
-            "COMMENT_FILE": "sem.md",
-        },
-        output="sem.md",
     ),
     Case(
         "link-check",

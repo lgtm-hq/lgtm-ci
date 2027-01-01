@@ -20,6 +20,11 @@ Exits non-zero and prints each violation when:
     forwarding it;
   - does any of these without declaring the input.
 
+A message that is written once for the comment and the page of the run holds the
+fields already (#2209). In a file with a step that sets ``MESSAGE_FILE`` and gets
+``COMMENT_FIELDS: ${{ inputs.comment-fields }}``, the ``post-pr-comment`` steps pass
+none: the comment would show them twice.
+
 Files are read line by line, as the sibling
 ``validate_comment_history_facades.py`` reads them: a job is a two-space key
 under ``jobs``, a step is any ``- key:`` list item, and a trailing ``#``
@@ -57,6 +62,12 @@ _WITH_FORWARD = re.compile(
     rf"^(?P<at> +){INPUT}: (?:|\|\n(?:(?P=at) +.*\n)*(?P=at) +){_FORWARD}{_TAIL}", re.M
 )
 _ENV_FORWARD = re.compile(rf"^\s+COMMENT_FIELDS: {_FORWARD}{_TAIL}", re.M)
+# A step that writes the fields into its message, the file it writes, and a step that
+# posts a file or only takes a comment away (#2209).
+_MESSAGE = re.compile(r"^\s+MESSAGE_FILE: (\S.*?)\s*$", re.M)
+_POSTED = re.compile(r"^\s+file: (\S.*?)\s*$", re.M)
+_CLEARS = re.compile(r"^\s+delete-on-empty: [\"']?true[\"']?\s*$", re.M)
+_BODY = re.compile(r"^\s+(?:file|body): ", re.M)
 
 
 def _units(text: str) -> list[tuple[int, str]]:
@@ -94,10 +105,20 @@ def _action_problems(root: Path) -> list[str]:
     return problems
 
 
+def _has_fields(unit: str, messages: set[str]) -> bool:
+    """Tell whether a step posts a message with the fields in it, or takes it away."""
+    posted = _POSTED.search(unit)
+    if posted:
+        return posted.group(1) in messages
+    clears = _CLEARS.search(unit) and not _BODY.search(unit)
+    return bool(messages and clears)
+
+
 def _unit_problems(
     where: str,
     unit: str,
     declarers: dict[str, set[str]],
+    messages: set[str],
 ) -> tuple[list[str], bool]:
     """Check one job or step; also tell whether it posts or forwards."""
     problems: list[str] = []
@@ -106,9 +127,12 @@ def _unit_problems(
     called = _CALLS.search(unit)
     if action and action.group(1) in declarers["action"]:
         needs_input = True
-        if not _WITH_FORWARD.search(unit):
-            name = action.group(1)
-            what = f"{POSTER} step" if name == POSTER else f"step using {name}"
+        name = action.group(1)
+        what = f"{POSTER} step" if name == POSTER else f"step using {name}"
+        if name == POSTER and _has_fields(unit, messages):
+            if f"{INPUT}:" in unit:
+                problems.append(f"{where}: {what} passes {INPUT} a second time")
+        elif not _WITH_FORWARD.search(unit):
             problems.append(f"{where}: {what} does not pass {INPUT}")
     elif _runs_post(unit):
         needs_input = True
@@ -132,8 +156,13 @@ def _file_problems(
     text = path.read_text(encoding="utf-8")
     problems: list[str] = []
     needs_input = False
-    for start, unit in _units(text):
-        found, posts = _unit_problems(f"{name}:{start}", unit, declarers)
+    units = _units(text)
+    messages = {
+        file for _, u in units if _ENV_FORWARD.search(u) for file in _MESSAGE.findall(u)
+    }
+    for start, unit in units:
+        where = f"{name}:{start}"
+        found, posts = _unit_problems(where, unit, declarers, messages)
         problems.extend(found)
         needs_input = needs_input or posts
     if needs_input and not _DECLARES[kind].search(text):

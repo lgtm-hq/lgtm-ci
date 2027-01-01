@@ -1,0 +1,32 @@
+{
+  "source": "https://github.com/amannn/action-semantic-pull-request/blob/b0fd9c20aede61f407aa35cbbc880859a51ceac5/src/validatePrTitle.js",
+  "sentences": {
+    "no-type": [
+      "No release type found in pull request title \"${prTitle}\". Add a prefix to indicate what kind of release this pull request corresponds to. For reference, see https://www.conventionalcommits.org/\n\nAvailable types:\n${types}"
+    ],
+    "no-subject": [
+      "No subject found in pull request title \"${prTitle}\"."
+    ],
+    "type": [
+      "Unknown release type \"${word}\" found in pull request title \"${prTitle}\".\n\nAvailable types:\n${types}"
+    ],
+    "no-scope": [
+      "No scope found in pull request title \"${prTitle}\".",
+      "No scope found in pull request title \"${prTitle}\". Scope must match one of: ${scopes}."
+    ],
+    "scope": [
+      "Unknown scope \"${word}\" found in pull request title \"${prTitle}\". Scope must match one of: ${scopes}.",
+      "Unknown scopes \"${word}\" found in pull request title \"${prTitle}\". Scope must match one of: ${scopes}."
+    ]
+  },
+  "about inputs this workflow does not set": [
+    "Empty scope is disallowed in pull request title \"${prTitle}\".",
+    "Disallowed scope was found: ${word}",
+    "Disallowed scopes were found: ${word}",
+    "The subject \"${word}\" found in pull request title \"${prTitle}\" doesn't match the configured pattern \"x\".",
+    "The subject \"${word}\" found in pull request title \"${prTitle}\" isn't an exact match for the configured pattern \"x\". Please provide a subject that matches the whole pattern exactly."
+  ],
+  "about the event (src/index.js)": [
+    "This action can only be invoked in `pull_request_target` or `pull_request` events. Otherwise the pull request can't be inferred."
+  ]
+}

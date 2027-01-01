@@ -27,7 +27,7 @@ load "../../helpers/common"
 	# The harden-runner agent check (#1203) mirrors the harden step's guard.
 	run grep -cE "if: github.event_name != 'merge_group'" "$workflow"
 	assert_success
-	[[ "$output" -eq 7 ]]
+	[[ "$output" -eq 8 ]]
 }
 
 @test "reusable-semantic-pr-title: job itself must not skip on merge_group" {
