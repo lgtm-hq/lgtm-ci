@@ -38,6 +38,27 @@ def test_version_steps_write_the_bare_version(
     assert_that(script.lines("GITHUB_OUTPUT")).is_equal_to([f"version={version}"])
 
 
+@pytest.mark.parametrize(
+    ("said", "version"),
+    [
+        ("Bundler version 2.3.27", "2.3.27"),
+        ("4.1.4", "4.1.4"),
+        ("4.2.0.beta1", "4.2.0.beta1"),
+        ("Bundler version 2.7.0 (simulating Bundler 4)", "2.7.0"),
+        ("no number here", ""),
+    ],
+)
+def test_bundler_names_its_version_in_either_form(
+    script: BashScript, said: str, version: str
+) -> None:
+    """Bundler 4 leaves out the words (#2224); without a number the log says so."""
+    script.stub("bundle", f"echo '{said}'")
+    result = script.run(STEP="bundler-version")
+    assert_that(result.returncode).is_equal_to(0)
+    assert_that(script.lines("GITHUB_OUTPUT")).is_equal_to([f"version={version}"])
+    assert_that(result.stdout).contains(f"Bundler version: {version or 'unknown'}")
+
+
 def test_bundle_config_keeps_gems_in_the_cached_directory(script: BashScript) -> None:
     """The gem path is the one the action caches, set for this project only."""
     assert_that(script.run(STEP="bundle-config").returncode).is_equal_to(0)
