@@ -1060,7 +1060,7 @@ jobs:
           path: ${{ runner.temp }}/staging-digest/digest.txt
           if-no-files-found: error
           retention-days: 1
-          # Smoke and health checks read this record. Merge uses staging tags.
+          # The smoke test, the health check and the merge read this record.
           # A rerun replaces only this image and platform's previous record.
           overwrite: true
       - name: Dump resource monitor
@@ -3018,6 +3018,12 @@ jobs:
             type=raw,value=latest,enable=${{ inputs.version != '' && inputs.tag-latest && !inputs.exact-tags }}
             ${{ !inputs.exact-tags && steps.extra-tags.outputs.tags || '' }}
           # yamllint enable rule:line-length
+      - name: Download staging digests
+        # Pinned to SHA for supply chain security
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: staging-digest-${{ needs.build-per-platform.outputs.image-id }}-*
+          path: ${{ runner.temp }}/staging-digests
       - name: Recheck harden-runner agent before Create multi-arch manifest
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: ${{ success() && steps.verify-harden-runner.outcome == 'success' }}
@@ -3116,23 +3122,18 @@ jobs:
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
       - name: Create multi-arch manifest
-        shell: bash
-        env:
-          STEP: merge-manifests
-          MATRIX: ${{ inputs.matrix }}
-          REGISTRY: ${{ inputs.registry }}
-          IMAGE_NAME: ${{ inputs.image-name || github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          TARGET_TAGS: ${{ steps.meta.outputs.tags }}
-        run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
-      - name: Extract digest
         id: metadata
         shell: bash
         env:
-          STEP: metadata
-          BUILT_TAGS: ${{ steps.meta.outputs.tags }}
+          STEP: merge-manifests
+          IMAGE_ID: ${{ needs.build-per-platform.outputs.image-id }}
+          DIGEST_DIR: ${{ runner.temp }}/staging-digests
+          VERSION_TAG: ${{ inputs.version != '' && steps.meta.outputs.version || '' }}
+          MATRIX: ${{ inputs.matrix }}
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE_NAME: ${{ inputs.image-name || github.repository }}
+          TARGET_TAGS: ${{ steps.meta.outputs.tags }}
         run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
-
       # Non-skippable gate: pull the published index back from the registry and
       # assert every platform child manifest resolves. A dangling index (child
       # manifests 404) fails the release here instead of publishing as green.
@@ -3140,6 +3141,8 @@ jobs:
         shell: bash
         env:
           STEP: verify-published
+          VERSION_TAG: ${{ inputs.version != '' && steps.meta.outputs.version || '' }}
+          DIGEST: ${{ steps.metadata.outputs.digest }}
           REGISTRY: ${{ inputs.registry }}
           IMAGE_NAME: ${{ inputs.image-name || github.repository }}
           MATRIX: ${{ inputs.matrix }}
