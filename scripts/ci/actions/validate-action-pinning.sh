@@ -253,12 +253,26 @@ look_up_queues() {
 	done < <(printf '%s\n' "$@" | python3 -I "$SCRIPT_DIR/../lib/action_lookup.py" "$cached_folder")
 }
 
+# After GitHub has refused a request because its hourly limit is used up, no other one
+# can be answered: say so once, and ask for nothing any more (#2231).
+readonly LIMIT_ERROR="API rate limit (already )?exceeded"
+stop_asking() {
+	[[ ! -e "$cached_folder/limited" ]] || return 0
+	: >"$cached_folder/limited"
+	log_warn "GitHub's hourly limit is used up, so the rest is not checked. Run this job again in an hour."
+}
+
 # A runner looks for an action on its own server first, then on github.com. That one
 # is asked without the token, and only for the actions this library uses itself.
 # gh prints the body of an error too, so an answer counts only when it succeeded.
 ask_action() {
 	local answer
-	answer="$("$SCRIPT_DIR/../lib/github/run-gh" api "$1" --jq "$2" 2>/dev/null)" && printf '%s\n' "$answer" && return
+	[[ ! -e "$cached_folder/limited" ]] || return 1
+	answer="$("$SCRIPT_DIR/../lib/github/run-gh" api "$1" --jq "$2" 2>"$cached_folder/error")" && printf '%s\n' "$answer" && return
+	if grep -qE "$LIMIT_ERROR" "$cached_folder/error"; then
+		stop_asking
+		return 1
+	fi
 	answer="$(python3 -I "$SCRIPT_DIR/../lib/github_host.py" action "$1")" && jq -r "$2" <<<"$answer"
 }
 
@@ -360,32 +374,28 @@ is_reusable_workflow_ref() {
 		[[ "$subpath" == *.yaml ]]
 }
 
+# Set REPLY to the action of a `uses:` line, or return 1 when there is none to judge.
+#
+# `$/` self-repository refs are pinned by construction: GitHub resolves them
+# to the repository and SHA of the file that contains them (#1075). A `$/`
+# value carrying an `@ref` or a `..` segment is not that form and falls
+# through to the normal checks.
+uses_ref() {
+	[[ "$1" =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]* ]] || return 1
+	REPLY="$(echo "$1" | sed -E 's/^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*//' | sed 's/#.*//' | sed 's/[[:space:]]*$//')"
+	REPLY="$(echo "$REPLY" | sed -E "s/^['\"]//;s/['\"]$//")"
+	[[ -n "$REPLY" && "$REPLY" != ./* && "$REPLY" != docker://* ]] || return 1
+	[[ "$REPLY" != '$/'* || "$REPLY" == *@* || "$REPLY" == *..* ]] || return 1
+	! contains_template_expression "$REPLY"
+}
+
 audit_nested_uses_line() {
 	local parent_action="$1"
 	local nested_line="$2"
 	local action_ref action_name version_ref
 
-	if ! [[ "$nested_line" =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]* ]]; then
-		return 0
-	fi
-
-	action_ref="$(echo "$nested_line" | sed -E 's/^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*//' | sed 's/#.*//' | sed 's/[[:space:]]*$//')"
-	action_ref="$(echo "$action_ref" | sed -E "s/^['\"]//;s/['\"]$//")"
-
-	# `$/` self-repository refs are pinned by construction: GitHub resolves them
-	# to the repository and SHA of the file that contains them (#1075). A `$/`
-	# value carrying an `@ref` or a `..` segment is not that form and falls
-	# through to the normal checks.
-	if [[ -z "$action_ref" || "$action_ref" == ./* || "$action_ref" == docker://* ]]; then
-		return 0
-	fi
-	if [[ "$action_ref" == '$/'* && "$action_ref" != *@* && "$action_ref" != *..* ]]; then
-		return 0
-	fi
-
-	if contains_template_expression "$action_ref"; then
-		return 0
-	fi
+	uses_ref "$nested_line" || return 0
+	action_ref="$REPLY"
 
 	if [[ "$action_ref" != *@* ]]; then
 		record_warning "${parent_action}: nested ${action_ref} (no version specified)"
@@ -468,29 +478,8 @@ scan_uses_line() {
 	local line_number="$2"
 	local line="$3"
 
-	if ! [[ "$line" =~ ^[[:space:]]*-?[[:space:]]*uses:[[:space:]]* ]]; then
-		return 0
-	fi
-
-	local action_ref
-	action_ref="$(echo "$line" | sed -E 's/^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*//' | sed 's/#.*//' | sed 's/[[:space:]]*$//')"
-	action_ref="$(echo "$action_ref" | sed -E "s/^['\"]//;s/['\"]$//")"
-
-	# `$/` self-repository refs are pinned by construction: GitHub resolves them
-	# to the repository and SHA of the file that contains them (#1075). A `$/`
-	# value carrying an `@ref` or a `..` segment is not that form and falls
-	# through to the normal checks.
-	if [[ -z "$action_ref" || "$action_ref" == ./* || "$action_ref" == docker://* ]]; then
-		return 0
-	fi
-	if [[ "$action_ref" == '$/'* && "$action_ref" != *@* && "$action_ref" != *..* ]]; then
-		return 0
-	fi
-
-	# shellcheck disable=SC2016
-	if contains_template_expression "$action_ref"; then
-		return 0
-	fi
+	uses_ref "$line" || return 0
+	local action_ref="$REPLY"
 
 	if [[ "$action_ref" != *@* ]]; then
 		record_offender "$file" "$line_number" "${action_ref} (no version specified)"
@@ -595,6 +584,8 @@ if [[ "$INPUT_VERIFY_TAGS" == "true" && ${#PIN_VERIFY_QUEUE[@]} -gt 0 ]]; then
 fi
 
 if [[ "$INPUT_AUDIT_TRANSITIVE" == "true" && ${#TRANSITIVE_AUDIT_QUEUE[@]} -gt 0 ]]; then
+	# This is GraphQL's own limit, so the tags above were still asked for.
+	! cache_get limited >/dev/null || stop_asking
 	log_info "Auditing transitive action references in ${#TRANSITIVE_AUDIT_QUEUE[@]} composite action(s)..."
 	audit_transitive_dependencies
 fi

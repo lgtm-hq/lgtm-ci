@@ -45,6 +45,10 @@ files = json.loads((here / "files.json").read_text())
 words = sys.argv[1:]
 with (here / "gh-asked").open("a") as log:
     log.write(" ".join(words)[:80] + "\\n")
+refused = json.loads((here / "refused.json").read_text())
+if words[1] == "graphql" and refused[0] or words[1] != "graphql" and refused[1]:
+    print('{{"message": "API rate limit exceeded"}}')
+    sys.exit(refused[0] if words[1] == "graphql" else refused[1])
 if words[1] == "graphql":
     data = {{}}
     one = r'(a[0-9]+):repository.owner:"([^"]+)",name:"([^"]+)".([^}}]+}}}}[^}}]+)'
@@ -83,6 +87,8 @@ class Check:
         self.files: dict[str, str] = {}
         #: What the combined query says besides the files.
         self.said: dict[str, object] = {}
+        #: What gh says on a query and on a single request, when it is refused.
+        self.refused = ["", ""]
         self.lines: list[str] = []
 
     def pin(self, name: str, tag: str, sha: str = RIGHT, server: str = PUBLIC) -> None:
@@ -102,6 +108,7 @@ class Check:
         (self.root / "tags.json").write_text(json.dumps(self.tags))
         (self.root / "files.json").write_text(json.dumps(self.files))
         (self.root / "said.json").write_text(json.dumps(self.said))
+        (self.root / "refused.json").write_text(json.dumps(self.refused))
         for name in ("git-asked", "gh-asked"):
             (self.root / name).write_text("")
         done = subprocess.run(
@@ -277,3 +284,58 @@ def test_a_manifest_that_was_cut_short_is_not_judged(check: Check) -> None:
     check.files["alone acme/tool"] = NESTED
     _, said = check.run()
     assert_that(said).contains("nested acme/inner@v1")
+
+
+LIMIT = "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"
+ALREADY = "GraphQL: API rate limit already exceeded for user ID 1."
+SENTENCE = "GitHub's hourly limit is used up"
+
+
+@pytest.mark.parametrize(
+    ("refused", "silent", "asked"),
+    [
+        ([ALREADY, LIMIT], True, ["api graphql", "api repos/a"]),
+        ([ALREADY, LIMIT], False, ["api graphql"]),
+        (["", LIMIT], True, ["api graphql", "api graphql", "api repos/a"]),
+        ([ALREADY + "\n", LIMIT + "\n"], True, ["api graphql", "api repos/a"]),
+    ],
+    ids=["both limits", "git knows the tags", "single requests", "line ends"],
+)
+def test_the_check_stops_after_a_refusal(
+    check: Check, refused: list[str], silent: bool, asked: list[str]
+) -> None:
+    """One refusal for each of the two limits, for any number of pins, and one line."""
+    for number in range(41):
+        check.pin(f"acme/a{number}", "v1")
+    if silent:
+        check.tags = {}
+    check.refused = refused
+    code, said = check.run()
+    assert_that(code).described_as(said).is_zero()
+    assert_that([line[:11] for line in check.asked("gh")]).is_equal_to(asked)
+    assert_that(said.count(SENTENCE)).is_equal_to(1)
+    assert_that(said).contains(
+        "verification warning(s)", ": could not " if refused[0] else "(could not "
+    )
+
+
+def test_a_refused_query_does_not_hide_a_moved_tag(check: Check) -> None:
+    """A single request has a limit of its own, so the tag is still asked for."""
+    check.pin("acme/tool", "v1")
+    check.tags = {}
+    check.files["repos/acme/tool/commits/v1"] = WRONG
+    check.refused = [ALREADY, ""]
+    code, said = check.run()
+    assert_that(code).described_as(said).is_equal_to(1)
+    assert_that(said).contains(f"does not match v1; resolved {WRONG}")
+
+
+def test_any_other_error_stops_nothing_and_is_not_shown(check: Check) -> None:
+    """Words about a limit are no refusal, and can stand beside a secret."""
+    for number in range(3):
+        check.pin(f"acme/a{number}", "v1")
+    check.tags = {}
+    check.refused = ["", "gh: You have exceeded a secondary rate limit, token=hunter2"]
+    _, said = check.run()
+    assert_that(check.asked("gh")).is_length(4)
+    assert_that(said).does_not_contain(SENTENCE).does_not_contain("token=hunter2")

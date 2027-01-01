@@ -10,6 +10,7 @@ for each answer, with a tab between the two parts:
 
     OWNER/REPO@TAG             the commit of the tag, as the API would name it
     OWNER/REPO@SHA:SUBFOLDER   a file in FOLDER with the manifest at that commit
+    limited                    GitHub has refused a query, its hourly limit is used up
 
 What has no line is not answered, and the script asks the API for it alone. So nothing
 is judged by this lookup that the API would not say as well.
@@ -46,6 +47,8 @@ SHA = re.compile(r"[0-9a-fA-F]{40}")
 PATH = re.compile(r"[\w./ -]*", re.ASCII)
 #: The runner takes the first one that is there.
 MANIFESTS = ("action.yml", "action.yaml")
+#: What gh says when GitHub's hourly limit is used up.
+REFUSED = re.compile(r"API rate limit (already )?exceeded")
 #: Actions in one query, and repositories asked at the same time.
 ACTIONS, AT_ONCE = 40, 8
 SECONDS = 60
@@ -135,12 +138,24 @@ def _doubtful(said: dict[str, Any]) -> set[str]:
     return {str(path[0]) if path else "" for path in paths}
 
 
+class LimitedError(Exception):
+    """GitHub's hourly limit is used up, so no other query is sent."""
+
+
 def manifests(actions: list[Action]) -> Iterator[tuple[str, str]]:
-    """Yield the manifest of each action that the server has, from one query."""
+    """Yield the manifest of each action that the server has, from one query.
+
+    Raises:
+        LimitedError: When GitHub has refused it for its hourly limit.
+    """
     parts = " ".join(_question(*one) for one in enumerate(actions))
     command = [gh_launcher.launcher(), "api", "graphql", "-f", f"query={{{parts}}}"]
     # A repository that is not there makes gh fail, with the other answers printed.
-    done = subprocess.run(command, check=False, stdout=subprocess.PIPE)
+    done = subprocess.run(command, check=False, capture_output=True)
+    error = done.stderr.decode("utf-8", "replace")
+    print(error, end="", file=sys.stderr)
+    if done.returncode and REFUSED.search(error):
+        raise LimitedError
     try:
         said: Any = json.loads(done.stdout)
         doubtful = _doubtful(said)
@@ -172,7 +187,12 @@ def _say_manifests(actions: list[Action], folder: Path) -> None:
     """Write every manifest that was found into a file, and print its place."""
     for start in range(0, len(actions), ACTIONS):
         part = actions[start : start + ACTIONS]
-        for number, (key, text) in enumerate(manifests(part), start):
+        try:
+            found = list(manifests(part))
+        except LimitedError:
+            print("limited\tyes")
+            return
+        for number, (key, text) in enumerate(found, start):
             (folder / str(number)).write_text(text, encoding="utf-8")
             print(f"{key}\t{folder / str(number)}")
 

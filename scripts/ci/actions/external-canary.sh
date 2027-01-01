@@ -230,6 +230,7 @@ CANARY_BRANCH=""
 CANARY_WORKDIR=""
 # reference_verdict caches: "<ref>:<path>" -> present|absent, and the merge base.
 declare -A LGTM_CI_PATH_STATE=()
+LGTM_CI_COPY=""
 # "<ref>:<reusable path>" -> " <input> <input> ... " or "<absent>".
 declare -A LGTM_CI_INPUTS=()
 CANDIDATE_MERGE_BASE=""
@@ -453,30 +454,29 @@ lgtm_ci_references() {
 		sed -E 's#^lgtm-hq/lgtm-ci/##; s#@$##' | sort -u
 }
 
-# Set REPLY to `present` or `absent` for one lgtm-ci path at <ref> (contents
-# API, cached per run). Any error other than a 404 fails, so a lookup outage
-# never reads as "absent". Runs in the caller's shell so the cache survives.
+# Ask for one path of lgtm-ci at <ref>, a commit or the main branch: `state` or
+# `show`. Its files are fetched once per run, with its own token.
+# Usage: lgtm_ci_file <state|show> <ref> <path>
+lgtm_ci_file() {
+	GH_TOKEN="${LGTM_CI_TOKEN:-${GH_TOKEN:-}}" python3 -I "$SCRIPT_DIR/../canary/own_files.py" "$LGTM_CI_COPY" "$@"
+}
+
+# Set REPLY to `present` or `absent` for one lgtm-ci path at <ref> (cached per
+# run). Any error fails, so a lookup outage never reads as "absent". Runs in the
+# caller's shell so the cache survives.
 lgtm_ci_path_state() {
-	local path="${1:?path required}" ref="${2:?ref required}" errf key
+	local path="${1:?path required}" ref="${2:?ref required}" key
 	key="${2}:${1}"
 	if [[ -n "${LGTM_CI_PATH_STATE[$key]:-}" ]]; then
 		REPLY="${LGTM_CI_PATH_STATE[$key]}"
 		return 0
 	fi
-	errf="$(mktemp)"
-	# Presence is the HTTP status alone: an action path is a directory, which
-	# the contents API answers with an array, not an object.
-	if lgtm_ci_api -X GET "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${ref}" --silent 2>"$errf"; then
-		LGTM_CI_PATH_STATE[$key]=present
-	elif grep -q 'HTTP 404' "$errf"; then
-		LGTM_CI_PATH_STATE[$key]=absent
-	else
-		log_error "cannot read ${GITHUB_REPOSITORY}/${path} at ${ref}: $(tr '\n' ' ' <"$errf")"
-		rm -f "$errf"
+	LGTM_CI_COPY="${LGTM_CI_COPY:-$(mktemp -d "${CANARY_WORKDIR:-${TMPDIR:-/tmp}}/lgtm-ci.XXXXXX")}"
+	if ! REPLY="$(lgtm_ci_file state "$ref" "$path")"; then
+		log_error "cannot read ${GITHUB_REPOSITORY}/${path} at ${ref}"
 		return 1
 	fi
-	rm -f "$errf"
-	REPLY="${LGTM_CI_PATH_STATE[$key]}"
+	LGTM_CI_PATH_STATE[$key]="$REPLY"
 }
 
 # Set CANDIDATE_MERGE_BASE to the merge base of <sha> with
@@ -553,18 +553,19 @@ lgtm_ci_passed_inputs() {
 }
 
 # Set REPLY to the space-separated `workflow_call` input names of one lgtm-ci
-# reusable at <ref> (raw contents API, cached per run), or to `<absent>` when
-# the file does not exist there. Any error other than a 404 fails.
+# reusable at <ref> (cached per run), or to `<absent>` when the file does not
+# exist there. Any error fails.
 lgtm_ci_reusable_inputs() {
-	local path="${1:?path required}" ref="${2:?ref required}" errf out key
+	local path="${1:?path required}" ref="${2:?ref required}" out key
 	key="${2}:${1}"
 	if [[ -n "${LGTM_CI_INPUTS[$key]:-}" ]]; then
 		REPLY="${LGTM_CI_INPUTS[$key]}"
 		return 0
 	fi
-	errf="$(mktemp)"
-	if out="$(lgtm_ci_api -X GET -H "Accept: application/vnd.github.raw+json" \
-		"repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${ref}" 2>"$errf")"; then
+	lgtm_ci_path_state "$path" "$ref" || return 1
+	if [[ "$REPLY" == absent ]]; then
+		LGTM_CI_INPUTS[$key]="<absent>"
+	elif out="$(lgtm_ci_file show "$ref" "$path")"; then
 		# Only `on.workflow_call.inputs` (a `workflow_dispatch` input of the
 		# same name does not make a call valid); comments and quoted keys are
 		# tolerated, a flow-style `inputs: {...}` is not.
@@ -589,17 +590,12 @@ lgtm_ci_reusable_inputs() {
 		# removal; refuse instead of guessing.
 		if [[ "${LGTM_CI_INPUTS[$key]}" == *"<unparsed>"* ]]; then
 			log_error "cannot read block-style on.workflow_call inputs in ${GITHUB_REPOSITORY}/${path} at ${ref}"
-			rm -f "$errf"
 			return 1
 		fi
-	elif grep -q 'HTTP 404' "$errf"; then
-		LGTM_CI_INPUTS[$key]="<absent>"
 	else
-		log_error "cannot read ${GITHUB_REPOSITORY}/${path} at ${ref}: $(tr '\n' ' ' <"$errf")"
-		rm -f "$errf"
+		log_error "cannot read ${GITHUB_REPOSITORY}/${path} at ${ref}"
 		return 1
 	fi
-	rm -f "$errf"
 	REPLY="${LGTM_CI_INPUTS[$key]}"
 }
 
