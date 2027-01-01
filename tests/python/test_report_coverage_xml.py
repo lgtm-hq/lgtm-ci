@@ -25,6 +25,21 @@ GCOVR = (
 HIT, MISSED = '<line number="{}" hits="1"/>', '<line number="{}" hits="0"/>'
 #: 7 of 12 lines with the rate as coverlet writes it.
 SEVEN = 'lines-valid="12" lines-covered="7" line-rate="0.5832999999999999"'
+#: Istanbul's root: five of seven branches, of which its lines name two.
+ISTANBUL = (
+    'version="{}" lines-valid="1" lines-covered="1" line-rate="1" branches-valid="7" '
+    'branches-covered="{}" branch-rate="{}"'
+)
+#: 3796 of 4172 lines with the rate as gocover-cobertura divides it, in 32 bits.
+SINGLE = 'lines-valid="4172" lines-covered="3796" line-rate="{}"'
+MANY_LINES = "".join(
+    (HIT if number <= 3796 else MISSED).format(number) for number in range(1, 4173)
+)
+#: 57 of 100 lines. coverlet cuts 56.99999999999999 to 56.99 and divides by 100.
+FLOOR = 'lines-valid="100" lines-covered="{}" line-rate="{}"'
+HUNDRED = "".join(
+    (HIT if number <= 57 else MISSED).format(number) for number in range(1, 101)
+)
 TEN = 'lines-valid="11" lines-covered="10" line-rate="{}"'
 TEN_LINES = "".join(
     (HIT if number <= 10 else MISSED).format(number) for number in range(1, 12)
@@ -36,6 +51,7 @@ GCOVR_JACOCO = (
 SEVEN_LINES = "".join(
     (HIT if number <= 7 else MISSED).format(number) for number in range(1, 13)
 )
+COVERLET = HIT.format(1).replace("/>", ' branch="False"/>')
 UNSURE = '<line number="1" hits="1" condition-coverage="half"/>'
 WAYS = '<line number="1" hits="1" branch="true" condition-coverage="50% (1/2)"/>'
 INSTRUCTIONS = '<counter type="INSTRUCTION" missed="1" covered="3"/>'
@@ -128,6 +144,43 @@ UNREADABLE = [
         cobertura(SEVEN.replace("0.58", "0.68"), SEVEN_LINES),
         "lines: 68.32999999999999% does not fit 7 of 12",
     ),
+    # Istanbul counts branches that no line names, and never fewer than they name.
+    (
+        cobertura(ISTANBUL.format("0.1", 0, 0), WAYS),
+        "branches: the lines of the classes says 1 of 2, and elsewhere the file says "
+        "0 of 7",
+    ),
+    (
+        cobertura(ISTANBUL.format("0.1", 7, 1), WAYS),
+        "branches: the lines of the classes says 1 of 2, and elsewhere the file says "
+        "7 of 7",
+    ),
+    (
+        cobertura(ISTANBUL.format("1.9", 5, "0.7142"), WAYS),
+        "branches: the lines of the classes says 1 of 2, and elsewhere the file says "
+        "5 of 7",
+    ),
+    # coverlet counts a line again for another class, and not twice in one.
+    (
+        cobertura(ALL.format(2), COVERLET * 2),
+        "lines: the lines of the classes says 1 of 1, and elsewhere the file says "
+        "2 of 2",
+    ),
+    (
+        cobertura(ALL.format(0).replace('"1"', '"0"'), HIT.format(1)),
+        "lines: the lines of the classes says 1 of 1, and elsewhere the file says "
+        "0 of 0",
+    ),
+    # A number beside the one that 32 bits give is a wrong rate.
+    (
+        cobertura(SINGLE.format("0.90987523"), MANY_LINES),
+        "lines: 90.987523% does not fit 3796 of 4172",
+    ),
+    # One hundredth below coverlet's binary cut is a wrong rate.
+    (
+        cobertura(FLOOR.format(57, "0.5698"), HUNDRED),
+        "lines: 56.98% does not fit 57 of 100",
+    ),
     # What looks like a binary fraction and is not coverlet's is a wrong rate.
     (
         cobertura(TEN.format("0.9000000000000001"), TEN_LINES),
@@ -175,6 +228,13 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     (cobertura('line-rate="1.234e-05"'), {"lines": (None, None, "0.001234")}),
     # gcovr names the DTD by its place in Cobertura's repository.
     (GCOVR + cobertura('line-rate="0.8125"'), {"lines": (None, None, "81.25")}),
+    # Istanbul names a line where a statement begins, and counts every branch.
+    (
+        cobertura(ISTANBUL.format("0.1", 5, "0.7142000000000001"), WAYS),
+        {"lines": (1, 1, "100"), "branches": (5, 7, "71.42")},
+    ),
+    # gocover-cobertura divides in 32 bits, so its last digits are off.
+    (cobertura(SINGLE.format("0.90987533"), MANY_LINES), {"lines": (3796, 4172, None)}),
     # coverlet writes 58.33 % as a binary fraction; a long rate that fits stays.
     (cobertura(SEVEN, SEVEN_LINES), {"lines": (7, 12, "58.33")}),
     (
@@ -183,6 +243,11 @@ COUNTED: list[tuple[str, sample.Figures]] = [
             HIT.format(1) + HIT.format(2) + MISSED.format(3),
         ),
         {"lines": (2, 3, "66.66666666666666")},
+    ),
+    # coverlet cuts 57 % to 56.99 %, as it calculates in binary: the counts decide.
+    (
+        cobertura(FLOOR.format(57, "0.5699000000000001"), HUNDRED),
+        {"lines": (57, 100, None)},
     ),
     # Older versions of Istanbul divide 0 branches by 0.
     (

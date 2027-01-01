@@ -19,7 +19,7 @@ from assertpy import assert_that
 
 CHANGES = 300  # for each file; many more by hand, see report_coverage_damage.py
 FILES = damage.real_files()
-IDS = [str(path.relative_to(damage.RUNNERS)) for _, path in FILES]
+IDS = [str(path.relative_to(damage.RUNNERS.parent)) for _, path in FILES]
 MISSED = '<class filename="a"><lines><line number="1" hits="0"/></lines></class>'
 ONE_MISSED = f"<packages><package><classes>{MISSED}</classes></package></packages>"
 ALL_OF_100 = 'line-rate="1" lines-valid="100" lines-covered="100"'

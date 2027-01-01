@@ -1,0 +1,38 @@
+SF:/work/Shared/Shared.cs
+FN:5,System.String One.Place::get_Name()
+FNDA:1,System.String One.Place::get_Name()
+DA:6,1
+FN:7,System.String One.Place::get_Label()
+FNDA:2,System.String One.Place::get_Label()
+DA:8,2
+FN:11,System.Int32 One.Clamp::Up(System.Int32)
+FNDA:1,System.Int32 One.Clamp::Up(System.Int32)
+DA:12,1
+BRDA:12,2,0,0
+BRDA:12,2,1,1
+LF:3
+LH:3
+BRF:4
+BRH:2
+FNF:3
+FNH:3
+end_of_record
+SF:/work/Shared/Shared.cs
+FN:5,System.String Two.Place::get_Name()
+FNDA:1,System.String Two.Place::get_Name()
+DA:6,1
+FN:7,System.String Two.Place::get_Label()
+FNDA:2,System.String Two.Place::get_Label()
+DA:8,2
+FN:11,System.Int32 Two.Clamp::Up(System.Int32)
+FNDA:1,System.Int32 Two.Clamp::Up(System.Int32)
+DA:12,1
+BRDA:12,2,0,1
+BRDA:12,2,1,0
+LF:3
+LH:3
+BRF:4
+BRH:2
+FNF:3
+FNH:3
+end_of_record

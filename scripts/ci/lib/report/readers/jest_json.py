@@ -132,8 +132,9 @@ def _suites(
     ``first`` says that Vitest 1 wrote them: it does not count a suite as failed for a
     test that failed in it.
     """
-    total, broken = count(data, "numTotalTestSuites"), count(
-        data, "numFailedTestSuites"
+    total, broken = (
+        count(data, "numTotalTestSuites"),
+        count(data, "numFailedTestSuites"),
     )
     failed = sum(may(file, "status", str) == "failed" for file in files)
     errors = count(data, "numRuntimeErrorTestSuites")

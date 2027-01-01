@@ -44,6 +44,9 @@ _ORDER = re.compile(
     r"(BRDA:[\d,-]+)*(BRF:\d+BRH:\d+)?LF:\d+LH:\d+"
 )
 
+#: The tags of the sums at the end of a record of coverlet, which has no title.
+_COVERLET = re.compile(r"SF ((FN|FNDA|DA|BRDA) )*LF LH BRF BRH FNF FNH ")
+
 
 @dataclass
 class Record:
@@ -178,6 +181,40 @@ def _summed(record: Record, metric: str, said: Pair) -> bool:
     return bool(known and lines)
 
 
+def _half(record: Record, metric: str) -> bool:
+    """Tell whether only one of the two counts of a metric is there.
+
+    tarpaulin's number of the functions it names is no half a count.
+    """
+    hit, found = (record.sums.get(tag) for tag in SUMS[metric])
+    names = metric == "functions" and found == len(record.named())
+    return (hit is None) != (found is None) and not names
+
+
+def _tags(text: str) -> str:
+    """Return the tags of a record in their order, without lines nobody knows."""
+    known = re.compile(rf"\s*(TN|SF|{'|'.join((*UNITS, *COUNTS))}):")
+    found = (known.match(row) for row in text.split("\n"))
+    return "".join(f"{tag[1]} " for tag in found if tag)
+
+
+def _by_record(record: Record) -> dict[str, Pair]:
+    """Return the sums of a record that coverlet adds to those of the others.
+
+    coverlet ends a record with its six sums in an order of its own. It counts branches
+    of methods without lines, and a method as run when any line of it ran.
+    """
+    if not _COVERLET.fullmatch(_tags(record.text)):
+        return {}
+    said = {name: pair(record.sums[h], record.sums[f]) for name, (h, f) in SUMS.items()}
+    lines, ways = tally(record.lines), tally(record.branches)
+    names = tally(record.named())
+    exact = tuple(said["lines"]) == tuple(lines) and said["functions"][1] == names[1]
+    missed = said["branches"][1] - said["branches"][0]
+    more = said["branches"][0] >= ways[0] and missed >= ways[1] - ways[0]
+    return said if exact and more and said["functions"][0] >= names[0] else {}
+
+
 def _credited(record: Record, said: Pair) -> bool:
     """Tell whether coverage.py counts more branches taken than it names.
 
@@ -201,7 +238,7 @@ def _close(
     held = {"lines": record.lines, "branches": record.branches, "functions": functions}
     for metric, (hit, found) in SUMS.items():
         named, place = held[metric], (record.source, metric)
-        if (hit in record.sums) != (found in record.sums):
+        if _half(record, metric):
             raise Wrong("half a count")
         said = (
             pair(record.sums[hit], record.sums[found]) if hit in record.sums else None
@@ -221,6 +258,18 @@ def _close(
         for key, hits in named.items():
             key = (record.source, key)
             units[metric][key] = units[metric].get(key, 0) + hits
+
+
+def _add(
+    source: str, own: dict[str, Pair], counts: dict[tuple[str, str], Pair | None]
+) -> None:
+    """Add the sums of one record to what the file counts."""
+    for metric, said in own.items():
+        before = counts.get((source, metric), (0, 0))
+        if before is None:
+            raise Wrong("a source file is counted twice")
+        if said[1]:
+            counts[(source, metric)] = (before[0] + said[0], before[1] + said[1])
 
 
 def _figure(
@@ -248,7 +297,11 @@ def lcov(text: str) -> Said | None:
         elif record is None and tag in COUNTS:
             raise Wrong(f"{tag} outside a record")
         elif record is not None and tag == "end_of_record":
-            _close(record, units, counts, ways)
+            own = _by_record(record)
+            if own:
+                _add(record.source, own, counts)
+            else:
+                _close(record, units, counts, ways)
             record = None
         elif record is not None:
             record.take(tag, rest)

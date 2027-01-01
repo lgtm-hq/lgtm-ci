@@ -45,7 +45,8 @@ _MERGED = (
 ADVICE = {
     "lcov": (
         f"{_MERGED}, coverage combine for coverage.py. For Rust, merge the raw "
-        "profiles with cargo llvm-cov and export once."
+        "profiles with cargo llvm-cov and export once. For .NET, let coverlet "
+        "merge (MergeWith) and export once."
     ),
     "istanbul": f"{_MERGED}.",
 }

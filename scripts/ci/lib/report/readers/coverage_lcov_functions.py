@@ -106,6 +106,11 @@ class Functions:
                 found[key] = min(found[key] + hits, MAX_COUNT)
         return found
 
+    def paired(self) -> bool:
+        """Tell whether every name has as many places as hit counts."""
+        begun = {name: len(places) for name, places in self.begins.items()}
+        return begun == {name: len(hits) for name, hits in self.ran.items()}
+
     def places(self) -> list[tuple[int, int]] | None:
         """Return the line and the hits of every name; None when one has no line."""
         places = [(line, hits) for (_, line, _), hits in self.named().items()]
