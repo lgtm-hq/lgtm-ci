@@ -47,7 +47,7 @@ for _name, _figures in PAIRS.items():
 
 def _text(name: str) -> str:
     """Return a sample."""
-    return (REAL / name).read_text("utf-8")
+    return str((REAL / name).read_text("utf-8"))
 
 
 @pytest.mark.parametrize("name", TRUTH)

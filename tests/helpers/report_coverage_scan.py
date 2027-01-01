@@ -380,13 +380,13 @@ def _elsewhere(root: ElementTree.Element, metric: str, said: Pair, own: Pair) ->
             apart.append(_cobertura_lines(alone)[metric])
         own = added(apart)
         if metric == "lines":
-            return said == own
+            return bool(said == own)
     elif root.get("version") != "0.1" or metric == "lines":
         return False
     if generated and said != own and not _not_measured(root, said, own):
         return False
     missed, missed_here = said[1] - said[0], own[1] - own[0]
-    return said[0] >= own[0] and missed >= missed_here
+    return bool(said[0] >= own[0] and missed >= missed_here)
 
 
 def _not_measured(root: ElementTree.Element, said: Pair, own: Pair) -> bool:
@@ -428,7 +428,8 @@ def _not_measured(root: ElementTree.Element, said: Pair, own: Pair) -> bool:
         return False
     if any(packages):
         return True
-    return own[0] * said[1] == said[0] * own[1] if own[1] else said[0] == said[1]
+    same = own[0] * said[1] == said[0] * own[1] if own[1] else said[0] == said[1]
+    return bool(same)
 
 
 def _rate_fits(text: str, figure: Pair) -> bool:
