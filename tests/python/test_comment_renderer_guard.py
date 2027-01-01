@@ -115,12 +115,6 @@ RENDERERS: dict[str, tuple[str, ...]] = {
         "TITLE",
         "WORKFLOW_NAME",
     ),
-    "actions/format-semantic-pr-title-failure-comment.sh": (
-        "LENGTH_ERROR",
-        "SEMANTIC_ERROR",
-        "combined_error",
-        "ALLOWED_TYPES",
-    ),
     "actions/wrap-lychee-report.sh": (
         "LYCHEE_REPORT",
         "LYCHEE_OUTCOME",
@@ -808,6 +802,17 @@ def test_the_list_only_gets_shorter(writers: ModuleType, tmp_path: Path) -> None
             "take it out"
         ]
     )
+
+
+def test_a_base_that_is_not_there_is_an_error(
+    writers: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A checkout without the base cannot say whether the list has grown."""
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
+    found = writers.problems(tmp_path, "HEAD^1")
+    assert_that(found).is_length(1)
+    assert_that(found[0]).contains("HEAD^1 is not available")
 
 
 def test_the_list_of_this_repository_is_right(writers: ModuleType) -> None:

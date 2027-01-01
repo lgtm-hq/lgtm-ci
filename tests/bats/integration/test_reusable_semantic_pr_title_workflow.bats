@@ -98,12 +98,6 @@ SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/prepare-semantic-pr-lists.sh"
 	assert_output --partial 'default: "0"'
 }
 
-@test "reusable-semantic-pr-title: length step requires pull_request context" {
-	run grep -A8 'Validate PR title length' "$WORKFLOW"
-	assert_success
-	assert_output --partial "github.event_name == 'pull_request'"
-}
-
 @test "reusable-semantic-pr-title: validate step uses semantic id for error_message" {
 	run grep -F 'id: semantic' "$WORKFLOW"
 	assert_success
@@ -117,76 +111,6 @@ SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/prepare-semantic-pr-lists.sh"
 	assert_success
 
 	run grep -F './.lgtm-ci-tooling/.github/actions/post-pr-comment' "$WORKFLOW"
-	assert_success
-}
-
-@test "reusable-semantic-pr-title: post step gates on formatted comment body" {
-	run grep -F 'steps.failure-comment.outcome == '"'"'success'"'"'' "$WORKFLOW"
-	assert_success
-}
-
-@test "reusable-semantic-pr-title: fail step uses always when validation fails" {
-	run awk '
-		/Fail on invalid PR title/ { show = 1 }
-		show && /always\(\)/ { found = 1 }
-		END { exit !found }
-	' "$WORKFLOW"
-	assert_success
-}
-
-@test "reusable-semantic-pr-title: passes length and semantic errors to format script" {
-	run grep -F 'LENGTH_ERROR: ${{ steps.length.outputs.error }}' "$WORKFLOW"
-	assert_success
-
-	run grep -F 'SEMANTIC_ERROR: ${{ steps.semantic.outputs.error_message }}' "$WORKFLOW"
-	assert_success
-}
-
-@test "reusable-semantic-pr-title: clears failure comment on success" {
-	run grep -F 'Clear semantic PR title failure comment' "$WORKFLOW"
-	assert_success
-
-	run awk '
-		/Clear semantic PR title failure comment/ { show = 1 }
-		show && /always\(\)/ { found = 1 }
-		END { exit !found }
-	' "$WORKFLOW"
-	assert_success
-
-	run awk '
-		/Clear semantic PR title failure comment/ { show = 1 }
-		show && /delete-on-empty/ { found = 1 }
-		END { exit !found }
-	' "$WORKFLOW"
-	assert_success
-
-	run awk '
-		/Clear semantic PR title failure comment/ { show = 1 }
-		show && /steps\.length\.outputs\.error == '"'"''"'"'/ { found = 1 }
-		END { exit !found }
-	' "$WORKFLOW"
-	assert_success
-
-	run awk '
-		/Clear semantic PR title failure comment/ { show = 1 }
-		show && /steps\.semantic\.outputs\.error_message == '"'"''"'"'/ { found = 1 }
-		END { exit !found }
-	' "$WORKFLOW"
-	assert_success
-
-	run awk '
-		/Clear semantic PR title failure comment/ { show = 1 }
-		show && /steps\.semantic\.outcome == '"'"'success'"'"'/ { found = 1 }
-		END { exit !found }
-	' "$WORKFLOW"
-	assert_success
-
-	run awk '
-		/Clear semantic PR title failure comment/ { show = 1 }
-		show && /^      - name:/ { exit }
-		show && /steps\.semantic\.outcome == '"'"'failure'"'"'/ { found = 1 }
-		END { exit found }
-	' "$WORKFLOW"
 	assert_success
 }
 

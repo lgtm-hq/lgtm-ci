@@ -8,9 +8,21 @@
 `scopes`. The reusable workflow normalizes legacy comma-separated overrides and
 ships a correct default when `types` is omitted.
 
-By default the workflow posts a marker-based PR comment on validation failure
-and clears it when the title is fixed. Set `post-failure-comment: false` for
-check-only adopters.
+The page of the run always has the result, also in forks. By default the
+workflow also posts it as a PR comment on failure and clears that when the title
+is fixed. Set `post-failure-comment: false` for check-only adopters. The message
+says what is wrong with this title and shows a right one when it can make one that
+keeps all your rules; else it shows the rules. When the check itself fails, for
+example because GitHub does not answer, it says so and does not blame the title.
+
+The verdict is about the title the pull request has now, also when an old run is
+started again. A title that changes during the run gets no verdict: the job fails,
+an earlier comment stays, and the run for the new title says the rest. For that the
+caller needs the `edited` type of the `pull_request` event.
+
+For that the job asks the API of your server for the title, without `gh`. When it
+gets no answer, the result of the check counts as it did before, and the message
+says that the current title could not be read.
 
 | Input                  | Notes                              |
 | ---------------------- | ---------------------------------- |
@@ -34,10 +46,9 @@ reads the current title from the API, so a run that starts after a title fix
 passes. A run that already failed on the older title can still finish last.
 Its failed check run stays on that head commit, because later runs add check
 runs rather than replace them; only a new head commit starts a clean set. The
-next successful run deletes the failure comments it finds, but it lists only
-the first page of PR comments. The `max-length` check reads the title from the
-event payload, so an overlapping run for an older title can also report a
-stale length failure.
+next successful run deletes the failure comments it finds, on every page of
+comments. Format and `max-length` are checked on the same title, the one the
+pull request has when the run starts its check, and not on the title of the event.
 
 ## Security audit (lintro + osv-scanner)
 

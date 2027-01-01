@@ -651,17 +651,15 @@ jobs:
           TYPES_INPUT: ${{ inputs.types }}
           SCOPES_INPUT: ${{ inputs.scopes }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/prepare-semantic-pr-lists.sh
-      - name: Validate PR title length
-        id: length
-        if: >-
-          github.event_name == 'pull_request'
-          && inputs.max-length != ''
-          && inputs.max-length != '0'
-        continue-on-error: true
+      - name: Read the title
+        # The check says only which parts a right title has, so the whole title is
+        # read before it and after it (#2209). No answer never fails the job.
+        id: before
+        if: github.event_name != 'merge_group'
         env:
-          TITLE: ${{ github.event.pull_request.title }}
-          MAX_LENGTH: ${{ inputs.max-length }}
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/validate-pr-title-length.sh
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pr_title.py read
       - name: Validate semantic PR title
         id: semantic
         if: github.event_name != 'merge_group'
@@ -673,68 +671,52 @@ jobs:
           types: ${{ steps.prepare.outputs.types }}
           scopes: ${{ steps.prepare.outputs.scopes }}
           requireScope: ${{ inputs.require-scope }}
-      - name: Format semantic PR title failure comment
-        id: failure-comment
-        if: >-
-          always()
-          && inputs.post-failure-comment
-          && github.event_name == 'pull_request'
-          && github.event.pull_request.head.repo.fork == false
-          && (
-            steps.length.outputs.error != ''
-            || steps.semantic.outputs.error_message != ''
-          )
+      - name: Judge the title
+        # One message for the page of the run, the log and the comment (#2209). It
+        # fails the job when the title is wrong or could not be checked.
+        id: title
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         env:
-          LENGTH_ERROR: ${{ steps.length.outputs.error }}
-          SEMANTIC_ERROR: ${{ steps.semantic.outputs.error_message }}
+          CHECK_NAME: ${{ inputs.job-name }}
+          TITLE: ${{ github.event.pull_request.title }}
+          TITLE_BEFORE: ${{ steps.before.outputs.title }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          FORMAT_OUTCOME: ${{ steps.semantic.outcome }}
+          FORMAT_ERROR: ${{ steps.semantic.outputs.error_message }}
+          FORMAT_TYPE: ${{ steps.semantic.outputs.type }}
+          FORMAT_SCOPE: ${{ steps.semantic.outputs.scope }}
+          FORMAT_SUBJECT: ${{ steps.semantic.outputs.subject }}
           ALLOWED_TYPES: ${{ steps.prepare.outputs.types }}
-          COMMENT_FILE: semantic-pr-title-failure.md
-        run: >-
-          bash .lgtm-ci-tooling/scripts/ci/actions/format-semantic-pr-title-failure-comment.sh
+          ALLOWED_SCOPES: ${{ steps.prepare.outputs.scopes }}
+          REQUIRE_SCOPE: ${{ inputs.require-scope }}
+          MAX_LENGTH: ${{ github.event_name == 'pull_request' && inputs.max-length || '' }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          MESSAGE_FILE: ${{ runner.temp }}/lgtm-ci-pr-title.md
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pr_title.py
       - name: Post semantic PR title failure comment
+        # The message has the caller's comment-fields already.
         if: >-
-          always()
+          !cancelled()
           && inputs.post-failure-comment
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.fork == false
-          && steps.failure-comment.outcome == 'success'
-          && (
-            steps.length.outputs.error != ''
-            || steps.semantic.outputs.error_message != ''
-          )
+          && steps.title.outputs.passed == 'false'
         uses: ./.lgtm-ci-tooling/.github/actions/post-pr-comment
         with:
-          file: semantic-pr-title-failure.md
+          file: ${{ runner.temp }}/lgtm-ci-pr-title.md
           marker: ${{ inputs.comment-marker }}
-          comment-fields: ${{ inputs.comment-fields }}
       - name: Clear semantic PR title failure comment
         if: >-
-          always()
+          !cancelled()
           && inputs.post-failure-comment
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.fork == false
-          && steps.length.outputs.error == ''
-          && steps.semantic.outputs.error_message == ''
-          && steps.semantic.outcome == 'success'
-          && (
-            steps.length.outcome == 'success'
-            || steps.length.outcome == 'skipped'
-          )
+          && steps.title.outputs.passed == 'true'
         uses: ./.lgtm-ci-tooling/.github/actions/post-pr-comment
         with:
           marker: ${{ inputs.comment-marker }}
-          comment-fields: ${{ inputs.comment-fields }}
           delete-on-empty: "true"
-      - name: Fail on invalid PR title
-        if: >-
-          always()
-          && (
-            steps.semantic.outcome == 'failure'
-            || steps.length.outcome == 'failure'
-          )
-        env:
-          EXIT_CODE: "1"
-        run: bash .lgtm-ci-tooling/scripts/ci/actions/fail-with-exit-code.sh
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

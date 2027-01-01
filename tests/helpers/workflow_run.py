@@ -45,6 +45,8 @@ SCRIPTS = (
     "generate-coverage-badge.sh",
     "make-results-download-dir.sh",
     "merge-playwright-reports.sh",
+    "pr_title.py",
+    "prepare-semantic-pr-lists.sh",
     "prepare-junit-download.sh",
     "stage-node-coverage.sh",
     WAIT,

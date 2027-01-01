@@ -36,7 +36,6 @@
 .github/workflows/reusable-rust-test-run.yml: error line
 .github/workflows/reusable-rust-test.yml: error line
 .github/workflows/reusable-security-audit.yml: comment, error line
-.github/workflows/reusable-semantic-pr-title.yml: comment
 .github/workflows/reusable-site-quality.yml: error line
 .github/workflows/reusable-test-e2e-playwright.yml: error line
 .github/workflows/reusable-test-e2e.yml: error line
@@ -75,7 +74,6 @@ scripts/ci/actions/docker/trivy-sarif.sh: error line
 scripts/ci/actions/egress-audit.sh: error line, page
 scripts/ci/actions/external-canary.sh: error line, page
 scripts/ci/actions/fail-with-exit-code.sh: error line
-scripts/ci/actions/format-semantic-pr-title-failure-comment.sh: comment, error line
 scripts/ci/actions/generate-build-matrix.sh: error line
 scripts/ci/actions/generate-coverage-badge.sh: page
 scripts/ci/actions/generate-file-breakdown.sh: comment, error line
@@ -134,7 +132,6 @@ scripts/ci/actions/validate-build-artifact-inputs.sh: error line
 scripts/ci/actions/validate-cache-mode.sh: error line
 scripts/ci/actions/validate-package.sh: page
 scripts/ci/actions/validate-pages-target-dir.sh: error line
-scripts/ci/actions/validate-pr-title-length.sh: error line
 scripts/ci/actions/validate-runner-policy.sh: error line, page
 scripts/ci/actions/validate-sbom-mode.sh: error line
 scripts/ci/actions/validate-test-compat-coverage-contract.sh: error line

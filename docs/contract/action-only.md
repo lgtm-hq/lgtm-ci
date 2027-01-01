@@ -59,7 +59,7 @@ For these workflows:
   reusable; those actions are pinned by SHA inside the workflow YAML.
 
 `reusable-semantic-pr-title.yml` also sparse-checkouts `scripts/ci/` for small
-helper scripts (`prepare-semantic-pr-lists.sh`, `validate-pr-title-length.sh`).
+helper scripts (`prepare-semantic-pr-lists.sh`, `pr_title.py`).
 Test unreleased changes by pinning the workflow itself to that commit.
 
 Script-backed reusables (quality, `test-*`, `validate-*`, pr-auto-assign,

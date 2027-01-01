@@ -457,3 +457,64 @@ def test_composite_actions_are_scanned(
 
     assert_that(validator.main(root)).is_equal_to(1 if expected else 0)
     assert_that(capsys.readouterr().out.splitlines()).is_equal_to(expected)
+
+
+CLEAR = (
+    "      - name: Clear\n        uses: ./.github/actions/post-pr-comment\n"
+    '        with:\n          delete-on-empty: "true"\n'
+)
+
+
+def _with_message(step: str, forward: str = FORWARD_ENV, file: str = "m.md") -> str:
+    """A workflow whose message holds the fields, and the step that posts it."""
+    return (
+        DECLARES
+        + "jobs:\n  title:\n    steps:\n      - name: Judge\n        env:\n"
+        + "          MESSAGE_FILE: m.md\n"
+        + forward
+        + "      - name: Post\n"
+        + "        uses: ./.github/actions/post-pr-comment\n        with:\n"
+        + f"          file: {file}\n"
+        + step
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow", "problem"),
+    [
+        (_with_message(""), ""),
+        (_with_message(FORWARD_WITH), "passes comment-fields a second time"),
+        (_with_message("", forward=""), STEP_MISS),
+        (_with_message("", file="another.md"), STEP_MISS),
+        (_with_message(FORWARD_WITH, file="another.md"), ""),
+        (_with_message(CLEAR), ""),
+        (_with_message(CLEAR, forward=""), STEP_MISS),
+        (_with_message(CLEAR + "          body: x\n"), STEP_MISS),
+    ],
+    ids=[
+        "once",
+        "twice",
+        "never",
+        "another file without them",
+        "another file with them",
+        "taken away",
+        "taken away and never",
+        "another text",
+    ],
+)
+def test_a_message_with_the_fields_is_posted_without_them(
+    validator: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    workflow: str,
+    problem: str,
+) -> None:
+    """The comment and the page of the run are one text (#2209)."""
+    action = tmp_path / ".github/actions/post-pr-comment/action.yml"
+    action.parent.mkdir(parents=True)
+    action.write_text(ACTION, encoding="utf-8")
+    place = tmp_path / ".github/workflows/reusable-title.yml"
+    place.parent.mkdir()
+    place.write_text(workflow, encoding="utf-8")
+    assert_that(validator.main(tmp_path)).is_equal_to(1 if problem else 0)
+    assert_that(capsys.readouterr().out).contains(problem)
