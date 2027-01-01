@@ -156,7 +156,8 @@ def error_line(message: Message) -> str:
 
 def log(message: Message) -> str:
     """Return the message for the job log; no line of it can be a command."""
-    lines = [f"{ICONS[message.box]} {message.title}: {message.result}"]
+    title = message.title.removeprefix(f"{ICONS[message.box]} ")
+    lines = [f"{ICONS[message.box]} {title}: {message.result}"]
     lines += [f"- {message.said}"] if message.said else []
     lines += [f"- {label}: {value.text or value.url}" for label, value in message.facts]
     lines += [f"→ {_step_line(step)}" for step in message.steps]

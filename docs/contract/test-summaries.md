@@ -221,6 +221,13 @@ cold-cache fetch the install step just avoided.
 
 ## PR comment run history (#1346)
 
+- **2027-01-01 — edited, not deleted** (#2241): the comments of the title, an
+  artifact preview and an artifact report now
+  [say when their problem is gone](../guides/comment-history.md#when-the-problem-is-gone).
+  New: `comment-history` and `comment-history-limit` on
+  `reusable-semantic-pr-title.yml`, `resolved` on
+  `reusable-publish-artifact-report.yml`, and
+  [four inputs and `mode: settle`](../actions/pr-comments.md) on the action.
 - **2027-01-01 — on by default** (#2241): `comment-history` on the sixteen
   workflows below and `history` on the `post-pr-comment` action now default to
   `true`, as does a direct call of `post-pr-comment.sh` without `HISTORY`. A

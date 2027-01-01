@@ -28,6 +28,8 @@
 #             (#1346); "false" overwrites the comment
 #   HISTORY_LIMIT - Earlier runs kept with HISTORY=true (default 3; 0 = unlimited)
 #   HISTORY_SUMMARY - Optional one-line text for this run's archived entry
+#   HISTORY_ENTRIES - "preview" archives one line for a run, not its text (#2241)
+#   LGTM_CI_EXPECTED_TITLE, LGTM_CI_ONLY_OVER_FAILURE - see comment_write_guard.py
 #   GITHUB_SHA, EVENT_PULL_REQUEST_HEAD_SHA - Commit stamped on the result
 #   SKIP_OUTDATED_COMMIT - "true" writes nothing once the pull request has a
 #     newer head than EVENT_PULL_REQUEST_HEAD_SHA (#2123): the run of the newer
@@ -64,6 +66,17 @@ source "${SCRIPT_DIR}/../lib/github/summary.sh"
 # shellcheck source=../lib/github/comment_body_file.sh
 source "${SCRIPT_DIR}/../lib/github/comment_body_file.sh"
 
+# settle is update for a problem that is gone. That can wait for the next run, so a
+# request or a temporary file that fails is a warning, and the step is green (#2241).
+# A file or a snapshot that is refused (status 3) stays red.
+if [[ "${MODE:-}" == "settle" ]]; then
+	code=0
+	MODE=update bash "${BASH_SOURCE[0]}" 2>&1 | sed -E 's/^::error[^:]*::/Error: /' || code="${PIPESTATUS[0]}"
+	[[ "$code" != 3 ]] || { echo "::error::The file for this comment is refused. The log of this step says why." && exit 3; }
+	((code == 0)) || echo "::warning::The comment of an earlier run could not be updated, so it may show an old result. The log of this step says why."
+	exit 0
+fi
+
 # -----------------------------------------------------------------------------
 # Step: load-file - Snapshot the comment file for the post step (#1716)
 # -----------------------------------------------------------------------------
@@ -77,7 +90,7 @@ if [[ "$STEP" == "load-file" ]]; then
 	trap 'comment_body_load_abort 129' HUP
 	trap 'comment_body_load_abort 130' INT
 	trap 'comment_body_load_abort 143' TERM
-	comment_body_file_load "$COMMENT_FILE" || exit 1
+	comment_body_file_load "$COMMENT_FILE" || exit $?
 	if ! set_github_output "state" "$COMMENT_BODY_STATE" ||
 		! set_github_output "snapshot" "$COMMENT_BODY_SNAPSHOT" ||
 		! set_github_output "bytes" "$COMMENT_BODY_BYTES"; then
@@ -173,17 +186,17 @@ case "$BODY_SNAPSHOT_STATE" in
 "")
 	if [[ "${BODY_FILE_GIVEN:-}" == "true" ]]; then
 		echo "::error::A comment file was given but the load step reported no state; nothing is posted or deleted"
-		exit 1
+		exit 3
 	fi
 	;;
 ok)
-	comment_body_snapshot_check "${BODY_SNAPSHOT:-}" || exit 1
+	comment_body_snapshot_check "${BODY_SNAPSHOT:-}" || exit $?
 	TEMP_FILES+=("$BODY_SNAPSHOT")
 	;;
 missing | oversized) ;;
 *)
 	echo "::error::The comment file snapshot has an unknown state; nothing is posted or deleted"
-	exit 1
+	exit 3
 	;;
 esac
 
@@ -741,25 +754,6 @@ body_is_empty() {
 	[[ -z "${COMMENT_BODY:+x}" && "$BODY_OVERSIZED" != "true" ]]
 }
 
-# Stop when a newer commit was pushed since this run began (#2123). A head that
-# cannot be read fails the step, as a failed listing does: nothing is written
-# that could hide the result of the newer commit.
-leave_to_newer_commit() {
-	local ours="${EVENT_PULL_REQUEST_HEAD_SHA:-}" head
-	[[ "${LGTM_CI_SKIP_OUTDATED_COMMIT=${SKIP_OUTDATED_COMMIT:-}}" == "true" && -n "$ours" ]] || return 0
-	head=$("$SCRIPT_DIR/../lib/github/run-gh" api -H "Accept: application/vnd.github+json" --jq .head.sha \
-		"/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}") || head=""
-	if [[ ! "$head" =~ ^[0-9a-f]{40,64}$ ]]; then
-		github_annotation "::error::Could not read the head of PR #${PR_NUMBER}; refusing to post a report that may be outdated"
-		exit 1
-	fi
-	[[ "$head" != "$ours" ]] || return 0
-	add_github_summary "Replaced by a newer commit: the comment on the pull request is left to the run of ${head:0:7}."
-	echo "action-taken=skipped" >>"$GITHUB_OUTPUT"
-	echo "Skipped: ${ours:0:7} was replaced by a newer commit (${head:0:7})"
-	exit 0
-}
-
 # create mode with a body never reads existing comments.
 if [[ "$MODE" != "create" ]] || body_is_empty; then
 	resolve_poster
@@ -786,22 +780,34 @@ if [[ "$MODE" != "create" ]] || body_is_empty; then
 				and (((.body // "") | split("\n")[0] | rtrimstr("\r")) == $marker))]
 		end' <<<"$COMMENTS_JSON")
 fi
+if [[ -n "${LGTM_CI_ONLY_OVER_FAILURE:-}" ]]; then
+	OWN_COMMENTS_JSON=$(COMMENT_ID="" python3 -I "$SCRIPT_DIR/comment_write_guard.py" --filter <<<"$OWN_COMMENTS_JSON")
+fi
 EXISTING_COMMENT_IDS=$(jq -r '.[].id' <<<"$OWN_COMMENTS_JSON")
 
-if [[ "$HISTORY_ENABLED" == "true" ]]; then
-	# Survivor: the newest own marker comment carrying a history stamp or
-	# archive, else the newest own marker comment.
-	EXISTING_COMMENT_ID=$(jq -r '
-		. as $matches
-		| ([$matches[] | select(.body | test("<!-- lgtm-ci:history:(latest |start -->)"))]) as $stamped
-		| (if ($stamped | length) > 0 then $stamped else $matches end)
-		| max_by(.id) // empty | .id' <<<"$OWN_COMMENTS_JSON")
-else
-	EXISTING_COMMENT_ID=$(head -1 <<<"$EXISTING_COMMENT_IDS")
-fi
+# Survivor: in history mode, the newest own marker comment carrying a history
+# stamp or archive, else the newest own marker comment; otherwise the first.
+EXISTING_COMMENT_ID=$(jq -r --arg h "$HISTORY_ENABLED" '
+	if $h == "true" then
+		([.[] | select(.body | test("<!-- lgtm-ci:history:(latest |start -->)"))]) as $s
+		| (if ($s | length) > 0 then $s else . end) | max_by(.id) // empty | .id
+	else (.[0].id // empty) end' <<<"$OWN_COMMENTS_JSON")
 
-# After the last read and before the first write, so little can change between.
-leave_to_newer_commit
+# Whether this run may still write (#2123, #2241), asked after the last read and before
+# the first write, so little can change between. Without an answer of GitHub the step
+# fails, as with a failed listing: nothing is written that could hide a newer result.
+export LGTM_CI_SKIP_OUTDATED_COMMIT="${LGTM_CI_SKIP_OUTDATED_COMMIT=${SKIP_OUTDATED_COMMIT:-}}"
+if [[ "$LGTM_CI_SKIP_OUTDATED_COMMIT" == "true" || -n "${LGTM_CI_EXPECTED_TITLE:-}${LGTM_CI_ONLY_OVER_FAILURE:-}" ]]; then
+	WHY_NOT="$(COMMENT_ID="$EXISTING_COMMENT_ID" python3 -I "$SCRIPT_DIR/comment_write_guard.py" <<<"$OWN_COMMENTS_JSON")" ||
+		{ github_annotation "::error::Could not read the head of PR #${PR_NUMBER}; refusing to post a report that may be outdated" && exit 1; }
+	if [[ -n "$WHY_NOT" ]]; then
+		# For a problem that is gone there is often nothing to do; the page need not say so.
+		[[ -n "${LGTM_CI_ONLY_OVER_FAILURE:-}" ]] || add_github_summary "$WHY_NOT"
+		echo "action-taken=skipped" >>"$GITHUB_OUTPUT"
+		echo "Skipped: $WHY_NOT"
+		exit 0
+	fi
+fi
 
 # Handle empty body
 if body_is_empty; then

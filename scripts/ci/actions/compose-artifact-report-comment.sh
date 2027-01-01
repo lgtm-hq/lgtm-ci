@@ -5,8 +5,7 @@
 #
 # Environment variables expected:
 #   REPORT_FILE     - Path to the markdown report (required). When missing or
-#                     empty the script warns and writes an empty body so the
-#                     caller can delete-on-empty.
+#                     empty the script warns and writes an empty body.
 #   TITLE           - Heading text (required)
 #   UPSTREAM_RESULT - Optional upstream job result. success -> PASSED,
 #                     failure -> FAILED, cancelled/skipped -> skipped marker;
@@ -37,7 +36,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 # shellcheck source=../lib/github/comment_chrome.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/github/comment_chrome.sh"
 
-REPORT_FILE="${REPORT_FILE:-}"
 TITLE="${TITLE:-}"
 RAW="${RAW:-false}"
 SANITIZE_MODE="${SANITIZE_MODE:-markdown}"
@@ -69,14 +67,17 @@ emit() {
 	mv -f "$tmp" "$COMMENT_OUTPUT"
 }
 
-if [[ -z "$REPORT_FILE" || ! -f "$REPORT_FILE" || ! -s "$REPORT_FILE" ]]; then
-	github_annotation "::warning::report file not found or empty: ${REPORT_FILE:-<unset>} — skipping report comment"
+REPORT=""
+[[ ! -f "${REPORT_FILE:-}" ]] || REPORT="$(comment_sanitize "$SANITIZE_MODE" <"$REPORT_FILE")"
+# Blanks alone are no report either: no frame with a result goes around them (#2241).
+if ! python3 -I "$(dirname "${BASH_SOURCE[0]}")/comment_notice.py" text <<<"$REPORT"; then
+	github_annotation "::warning::report file not found or empty: ${REPORT_FILE:-<unset>} — this run has no report to show"
 	printf '' | emit
 	exit 0
 fi
 
 if [[ "$RAW" == "true" ]]; then
-	comment_sanitize "$SANITIZE_MODE" <"$REPORT_FILE" | emit
+	printf '%s\n' "$REPORT" | emit
 	exit 0
 fi
 
@@ -85,12 +86,8 @@ if [[ -z "$TITLE" ]]; then
 	exit 1
 fi
 
-STATUS_TEXT="$(comment_chrome_result_status "${UPSTREAM_RESULT:-}")"
-
 {
-	comment_chrome_heading "$TITLE" "$STATUS_TEXT"
-	printf '\n'
-	comment_sanitize "$SANITIZE_MODE" <"$REPORT_FILE"
-	printf '\n\n'
+	comment_chrome_heading "$TITLE" "$(comment_chrome_result_status "${UPSTREAM_RESULT:-}")"
+	printf '\n%s\n\n\n' "$REPORT"
 	comment_chrome_footer "${WORKFLOW_NAME:-lgtm-ci}"
 } | emit

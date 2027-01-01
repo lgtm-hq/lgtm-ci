@@ -845,6 +845,7 @@ jobs:
       egress-policy: ${{ inputs.egress-policy }}
       artifact-name: ${{ inputs.link-report-artifact-name }}
       report-file: lychee-report.md
+      title: Link Check Report
       raw: true
       # The body quotes repository file names or the pull request's own
       # script output: the publisher removes mentions, HTML and unsafe links.

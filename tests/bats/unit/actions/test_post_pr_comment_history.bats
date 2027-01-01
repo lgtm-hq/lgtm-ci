@@ -6,6 +6,8 @@
 
 load "../../../helpers/common"
 
+bats_require_minimum_version 1.5.0
+
 HELPER="${PROJECT_ROOT}/scripts/ci/actions/post-pr-comment-history.sh"
 POSTER="${PROJECT_ROOT}/scripts/ci/actions/post-pr-comment.sh"
 MARKER_LINE='<!-- lgtm-ci:test-marker -->'
@@ -30,15 +32,18 @@ teardown() {
 # for run <run-id> (run number = run id / 100) over the existing comment.
 _compose() {
 	printf '%s\n' "$4" >"$NEW_BODY_FILE"
-	run env RUN_ID="$1" RUN_ATTEMPT="$2" RUN_NUMBER="$(($1 / 100))" HEAD_SHA="$3" \
+	run env -u BASH_ENV RUN_ID="$1" RUN_ATTEMPT="$2" RUN_NUMBER="$(($1 / 100))" HEAD_SHA="$3" \
 		RUN_URL="https://github.com/lgtm-hq/consumer/actions/runs/$1" \
 		bash "$HELPER" <"${5:-$EXISTING}"
 }
 
-# _advance <run-id> <attempt> <sha> <body>: compose and keep the result as the
-# existing comment for the next call.
+# _advance <run-id> <attempt> <sha> <body>: compose and keep stdout alone as the
+# existing comment for the next call (stderr never leaks into history).
 _advance() {
-	_compose "$@"
+	printf '%s\n' "$4" >"$NEW_BODY_FILE"
+	run --separate-stderr env -u BASH_ENV RUN_ID="$1" RUN_ATTEMPT="$2" RUN_NUMBER="$(($1 / 100))" HEAD_SHA="$3" \
+		RUN_URL="https://github.com/lgtm-hq/consumer/actions/runs/$1" \
+		bash "$HELPER" <"${5:-$EXISTING}"
 	assert_success
 	printf '%s\n' "$output" >"$EXISTING"
 }
@@ -355,6 +360,31 @@ _entry_runs() {
 
 	assert_success
 	assert_output --partial "· 2 passed &lt;b&gt;&amp; 1 failed</summary>"
+}
+
+@test "post-pr-comment-history: of an earlier preview only its numbers are kept (#2241)" {
+	local fields='Info: [old](/old)
+Extra: ![image](/img)'
+	_advance 100 1 aaaaaaaaaaaa "[Download](https://example.com/100)"
+	HISTORY_FIELDS="$(printf '%s' "$fields" | base64 | tr -d '\n')" HISTORY_SUMMARY="![b](/c) <b>" \
+		_advance 200 1 bbbbbbbbbbbb "- [Download](https://example.com/200)"
+	# What an older release stored is a whole block; it becomes a line too.
+	_advance 300 1 cccccccccccc "[Download](https://example.com/300)"
+	assert_output --partial "<summary>Run #2 · bbbbbbb"
+	HISTORY_ENTRIES=preview _compose 400 1 dddddddddddd "none"
+
+	assert_success
+	assert_equal "$(_entry_runs "$output")" "300,200,100"
+	assert_output --partial "Previous runs (3)"
+	assert_equal "$(grep '^- ' <<<"$output")" "- Run 3 · ccccccc · 2026-11-05T12:00:00Z · preview
+- Run 2 · bbbbbbb · 2026-11-05T12:00:00Z · preview
+- Run 1 · aaaaaaa · 2026-11-05T12:00:00Z · preview"
+	run sed -n '/history:start/,$p' <<<"$output"
+	refute_output --regexp '\]\(|<b|<a|details><summary>|example'
+	# The lines stay as they are in the next run.
+	HISTORY_ENTRIES=preview _advance 400 1 dddddddddddd "none"
+	HISTORY_ENTRIES=preview _compose 500 1 eeeeeeeeeeee "none"
+	assert_line "- Run 3 · ccccccc · 2026-11-05T12:00:00Z · preview"
 }
 
 @test "post-pr-comment-history: archived bodies keep their own <details> blocks" {

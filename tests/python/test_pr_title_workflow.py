@@ -95,7 +95,7 @@ def _run(
     there: list[str | None] = []
     for one in (before, now):  # without an answer it is asked twice
         there += [None, None] if one is None else [one or title]
-    Path(sys.executable).with_name("titles.json").write_text(json.dumps(there))
+    Path(sys.executable).with_name("titles.json").write_text(json.dumps(there), "utf-8")
     scene = Scene(root, WORKFLOW, **inputs)
     scene.context["github.event.pull_request.title"] = title
     scene.context["github.event.pull_request.number"] = 7.0
@@ -224,13 +224,13 @@ def test_no_answer_of_github_turns_no_run_red(tmp_path: Path) -> None:
 
 
 def test_no_answer_of_github_turns_no_run_green(tmp_path: Path) -> None:
-    """A title that is wrong or too long stays so."""
+    """A wrong or long title stays so; no comment is about one nobody confirmed."""
     for name, before in (("a", None), ("c", "")):
         done = _run(tmp_path / name, WRONG, before=before, now=None)
-        assert_that((done.result, done.steps[POST])).is_equal_to(("failure", "success"))
+        assert_that((done.result, done.steps[POST])).is_equal_to(("failure", "skipped"))
         assert_that(done.page).contains(UNREAD)
     done = _run(tmp_path / "b", RIGHT, before=None, now=None, max_length="6")
-    assert_that((done.result, done.steps[POST])).is_equal_to(("failure", "success"))
+    assert_that((done.result, done.steps[POST])).is_equal_to(("failure", "skipped"))
     assert_that(done.page).contains(UNREAD)
 
 

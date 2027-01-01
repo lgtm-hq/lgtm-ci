@@ -109,6 +109,40 @@ class Done:
     workspace: Path
 
 
+def publish_alone(
+    root: Path,
+    workflow: str,
+    stands: Mapping[str, Stand],
+    given: Mapping[str, Any],
+    store: Store | None = None,
+) -> tuple[Done, dict[str, str]]:
+    """Run a publisher of one job; return it and the inputs of the step that posts.
+
+    Args:
+        root: A folder of the test.
+        workflow: The file name of the publisher.
+        stands: What takes the place of its steps.
+        given: The inputs, as ``inputs.<name>``.
+        store: The artifacts of the run.
+    """
+    scene = Scene(root, workflow)
+    scene.context |= {"github.event.pull_request.number": 7.0} | dict(given)
+    scene.store = store if store is not None else scene.store
+    (name,) = scene.job_names()
+    done = scene.job(name, stands)
+    if done is None:
+        raise AssertionError("the job was skipped")
+    (posts,) = [
+        one
+        for one in base.load(workflow)["jobs"][name]["steps"]
+        if "post-pr-comment" in one.get("uses", "")
+    ]
+    told = posts["with"].items()
+    return done, {
+        key: base.string(base.render(value, done.context)) for key, value in told
+    }
+
+
 class Scene:
     """One workflow run with the artifacts all its jobs share."""
 
@@ -397,6 +431,7 @@ class Scene:
         output = temp / f"output-{number}"
         tooling = (done.workspace / TOOLING).resolve()
         tooling = tooling if tooling.is_dir() else base.PROJECT_ROOT
+        output.touch()  # as the runner does
         path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
         if WAIT in run:
             path = self.store.install(temp / "bin") + path

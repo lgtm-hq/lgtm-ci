@@ -46,6 +46,21 @@ on:
         required: false
         type: string
         default: "semantic-pr-title"
+      comment-history:
+        description: >-
+          Keep earlier runs of the title comment in a collapsible "Previous runs"
+          archive under the latest result (#1346); false overwrites it on every
+          run
+        required: false
+        type: boolean
+        default: true
+      comment-history-limit:
+        description: >-
+          Earlier runs the archive keeps when comment-history is true (0 =
+          unlimited within the 60,000-byte comment budget)
+        required: false
+        type: number
+        default: 3
       comment-fields:
         description: >-
           Optional labelled values shown under the comment's heading, one
@@ -702,21 +717,34 @@ jobs:
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.fork == false
           && steps.title.outputs.passed == 'false'
+          && steps.title.outputs.title != ''
         uses: ./.lgtm-ci-tooling/.github/actions/post-pr-comment
         with:
           file: ${{ runner.temp }}/lgtm-ci-pr-title.md
           marker: ${{ inputs.comment-marker }}
+          history: ${{ inputs.comment-history }}
+          history-limit: ${{ inputs.comment-history-limit }}
+          skip-outdated-commit: "true"
+          expected-title: ${{ steps.title.outputs.title }}
       - name: Clear semantic PR title failure comment
+        # The same comment now says that the title is right. Without a failure
+        # before, there is none, and none is made (#2241).
         if: >-
           !cancelled()
           && inputs.post-failure-comment
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.fork == false
           && steps.title.outputs.passed == 'true'
+          && steps.title.outputs.title != ''
         uses: ./.lgtm-ci-tooling/.github/actions/post-pr-comment
         with:
+          file: ${{ runner.temp }}/lgtm-ci-pr-title.md
+          mode: settle
           marker: ${{ inputs.comment-marker }}
-          delete-on-empty: "true"
+          history: ${{ inputs.comment-history }}
+          history-limit: ${{ inputs.comment-history-limit }}
+          skip-outdated-commit: "true"
+          expected-title: ${{ steps.title.outputs.title }}
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

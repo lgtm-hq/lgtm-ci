@@ -82,7 +82,6 @@ jobs:
       # One kcov process per core of each shard's machine (#1431).
       parallel: 0
       upload-coverage: true
-      # Keep earlier runs of the test summary under the latest one (#1346).
     secrets:
       # Self-test of the optional tooling token (#1451) through a nested
       # call: the job's own token travels to every tooling checkout here

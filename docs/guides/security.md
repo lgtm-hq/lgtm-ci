@@ -46,8 +46,8 @@ reads the current title from the API, so a run that starts after a title fix
 passes. A run that already failed on the older title can still finish last.
 Its failed check run stays on that head commit, because later runs add check
 runs rather than replace them; only a new head commit starts a clean set. The
-next successful run deletes the failure comments it finds, on every page of
-comments. Format and `max-length` are checked on the same title, the one the
+next successful run edits the failure comment, which then says that the title is
+right. Format and `max-length` are checked on the same title, the one the
 pull request has when the run starts its check, and not on the title of the event.
 
 ## Security audit (lintro + osv-scanner)

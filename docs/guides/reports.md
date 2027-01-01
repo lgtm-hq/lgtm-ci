@@ -73,8 +73,9 @@ The link is the `artifact-url` output of `actions/upload-artifact` v4+
 
 Re-running on the same PR **updates** the existing comment (marker upsert — no
 duplicates). A missing/empty `artifact-url` degrades gracefully: a warning is
-emitted and any stale comment is removed (delete-on-empty) rather than posting a
-broken link. Fork PRs are skipped (they cannot receive workflow comments).
+emitted, and a comment of an earlier run says that this run has no preview
+([when the problem is gone](comment-history.md#when-the-problem-is-gone)).
+Fork PRs are skipped (they cannot receive workflow comments).
 
 ```yaml
 jobs:

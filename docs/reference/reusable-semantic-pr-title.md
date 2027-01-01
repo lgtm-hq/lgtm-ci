@@ -26,6 +26,8 @@
 - `max-length` (string, optional, default `"0"`) — Maximum PR title length (0 for no limit)
 - `post-failure-comment` (boolean, optional, default `true`) — Post or clear a PR comment on validation failure
 - `comment-marker` (string, optional, default `"semantic-pr-title"`) — Upsert marker for the failure comment
+- `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the title comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
+- `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `comment-fields` (string, optional, default `""`) — Optional labelled values shown under the comment's heading, one "Label: value" per line (e.g. "Environment: staging"); a value that is an https:// address is shown as a link. A bad line becomes a note in the comment and a warning, never a failure. Rules: docs/comment-fields.md (#1677)
 - `tooling-ref` (string, optional, default `""`) — Optional — pins egress composites and helper scripts under scripts/ci/. Unset tracks the workflow pin (job.workflow\_sha, #995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).

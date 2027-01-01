@@ -65,7 +65,7 @@ publisher_with_block() {
 	refute_output --partial "!inputs.raw"
 	assert_line --partial 'RAW: ${{ inputs.raw }}'
 	assert_line --partial 'SANITIZE_MODE: ${{ inputs.raw-sanitize }}'
-	run awk '/- name: Publish report comment/ {f=1} f && /delete-on-empty:/ {print; exit} f' "$file"
+	run awk '/- name: Publish report comment/ {f=1} f && /mode:/ {print; exit} f' "$file"
 	assert_line --partial "file: artifact-report-comment.md"
 }
 

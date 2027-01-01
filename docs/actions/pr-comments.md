@@ -16,13 +16,19 @@ markers.
     body: |
       ## Results
       Your content here...
-    mode: "upsert" # 'upsert', 'create', or 'update'
+    mode: "upsert" # 'upsert', 'create', 'update', or 'settle'
 ```
 
 **Outputs:** `comment-id`, `comment-url`, `action-taken` ("created",
 "updated", "deleted", or "skipped"). Marker-based identification uses hidden
 HTML comments; auto-detects PR number from context; optional
 delete-on-empty behavior.
+
+`update` changes a comment that is there and makes none. `settle` does the same for a
+problem that is gone (#2241): when GitHub does not answer, or a temporary file cannot
+be written, the step has a warning and stays green. A file that the path rule or the
+snapshot checks [below](#which-comment-is-updated-1674) refuse still fails it, and so
+does the setup of the action.
 
 ### Which comment is updated (#1674)
 
@@ -110,10 +116,12 @@ the body never passes through a step output or an environment variable
   symlink to a file in the workspace or in `RUNNER_TEMP` works, and a file
   name may hold any byte (a trailing newline included). A missing path, a
   directory, a FIFO or a device logs `Comment file not found` and counts as
-  an empty body, as before. A path that resolves under `/proc`, `/sys` or
-  `/dev` (so `/dev/stdin` and `/dev/fd/N`, which main read) fails the step
-  as an unreadable file, as does a path that cannot be resolved: it never
-  counts as empty, so `delete-on-empty` cannot fire. Without `realpath`
+  an empty body, as before. A path that leads to a file under `/proc`, `/sys`
+  or `/dev` fails the step as an unreadable file, as does a path that cannot
+  be resolved: it never counts as empty, so `delete-on-empty` cannot fire.
+  What counts is where the path leads. So `/dev/stdin` or `/dev/fd/N` is
+  refused only when it leads to one of those places; on Linux it can lead to
+  the permitted file it was opened from. Without `realpath`
   (macOS before 13) the path is resolved the same way with `cd -P` and
   `readlink`. On a Windows runner `RUNNER_TEMP` is turned into a POSIX path
   with `cygpath` (not tested on a Windows runner).
@@ -218,7 +226,7 @@ included) just before it posts:
   - the pull request comes from a fork (the step skips, as before);
   - `mode: update` finds no comment of its own, including when the posting
     account cannot be determined (the step skips, as before);
-  - `mode` is not `upsert`, `create` or `update` (the step skips, as before);
+  - `mode` is not `upsert`, `create`, `update` or `settle` (the step skips, as before);
   - the `body` input is over 128 KiB (the step fails before the script
     runs);
   - the load step cannot read or resolve the file, or the file resolves
@@ -266,11 +274,15 @@ run overwrites the marker comment, so it shows the latest push only.
 
 <!-- markdownlint-disable MD013 -- input reference table -->
 
-| Input             | Default  | Purpose                                                                                  |
-| ----------------- | -------- | ---------------------------------------------------------------------------------------- |
-| `history`         | `"true"` | `"true"` keeps earlier runs in the archive; `"false"` overwrites the comment             |
-| `history-limit`   | `"3"`    | Earlier runs kept, at most nine digits; `0` = unlimited within the size budget           |
-| `history-summary` | `""`     | One-line text on this run's archived entry; without it the entry shows run metadata only |
+| Input                  | Default   | Purpose                                                                                  |
+| ---------------------- | --------- | ---------------------------------------------------------------------------------------- |
+| `history`              | `"true"`  | `"true"` keeps earlier runs in the archive; `"false"` overwrites the comment             |
+| `history-limit`        | `"3"`     | Earlier runs kept, at most nine digits; `0` = unlimited within the size budget           |
+| `history-summary`      | `""`      | One-line text on this run's archived entry; without it the entry shows run metadata only |
+| `history-entries`      | `"full"`  | `"preview"` keeps of an earlier run one line with its number, commit and time            |
+| `skip-outdated-commit` | `"false"` | `"true"` writes nothing once the pull request has a newer commit than this run's         |
+| `expected-title`       | `""`      | A title as JSON; nothing is written when the pull request has another one now            |
+| `only-over-failure-of` | `""`      | Name of a check; only a comment whose newest heading is `<name> Failed` is changed       |
 
 <!-- markdownlint-enable MD013 -->
 
