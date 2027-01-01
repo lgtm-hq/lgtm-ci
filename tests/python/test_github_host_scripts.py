@@ -167,6 +167,8 @@ def test_a_script_asks_the_server_of_its_run_alone(
     gh: Recorder, env: dict[str, str], script: str
 ) -> None:
     """With the token of the run, whatever the machine has."""
+    if "pinning" in script:
+        gh.program("git", "#!/bin/sh\nexit 128\n")  # it asks no real server
     words, more = SCRIPTS[script]
     calls = gh.run("bash", str(CI / script), *words, **(env | more))
     assert_that(calls).described_as(gh.said).is_not_empty()

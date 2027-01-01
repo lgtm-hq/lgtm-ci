@@ -230,6 +230,7 @@ def test_an_action_is_looked_for_as_a_runner_does(
     flow = f"      - uses: {name}/sub@{SHA} # v1.2.3\n"
     (gh.folder / "workflows/a.yml").write_text(flow)
     env = {"INPUT_SCAN_PATHS": "workflows", "INPUT_VERIFY_TAGS": "true"}
+    gh.program("git", "#!/bin/sh\nexit 128\n")  # it asks no real server
     # The real gh prints the body of an error on its standard output.
     env |= {"ANSWER": SHA if known else '{"message": "Not Found"}'}
     env |= {"GH_EXIT": "0" if known else "1", "GH_TOKEN": RUN}
