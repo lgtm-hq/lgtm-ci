@@ -1724,7 +1724,7 @@ entries:
       contents: read
       id-token: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
-    outside-test: {changes-the-project: "Only our own tests; rust-release-build.yml attests with the same action."}
+    outside-test: recover.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1738,7 +1738,7 @@ entries:
       contents: read
       packages: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1770,7 +1770,7 @@ entries:
       actions: read
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1783,7 +1783,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1796,7 +1796,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1835,7 +1835,7 @@ entries:
     permissions:
       contents: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: {changes-the-project: "Only our own tests; recover.yml makes a release with the same script."}
+    outside-test: recover.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1848,7 +1848,7 @@ entries:
     permissions:
       contents: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1861,7 +1861,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: {changes-the-project: "Only our own tests cover it, with a stand-in for GitHub."}
+    outside-test: recover.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1875,7 +1875,7 @@ entries:
       actions: write
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1889,7 +1889,7 @@ entries:
       contents: read
       pull-requests: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1930,7 +1930,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1943,7 +1943,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1969,7 +1969,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1982,7 +1982,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -1995,7 +1995,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2008,7 +2008,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2022,7 +2022,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: [ubuntu-24.04, ubuntu-26.04]
     package-managers: []
     prerequisites:
@@ -2056,7 +2056,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2069,7 +2069,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2097,7 +2097,7 @@ entries:
       contents: read
       id-token: write
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2151,7 +2151,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites:
@@ -2261,7 +2261,7 @@ entries:
       contents: read
       packages: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2274,7 +2274,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2310,7 +2310,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2323,7 +2323,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2336,7 +2336,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2349,7 +2349,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: [bun, npm, pnpm]
     prerequisites: []
@@ -2362,7 +2362,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: [uv, pipenv, poetry]
     prerequisites: []
@@ -2375,7 +2375,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: [bundler]
     prerequisites: []
@@ -2415,7 +2415,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: {changes-the-project: "Only our own tests cover it, with a stand-in for GitHub."}
+    outside-test: recover.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2454,7 +2454,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2481,7 +2481,7 @@ entries:
       attestations: read
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2494,7 +2494,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
@@ -2507,7 +2507,7 @@ entries:
     permissions:
       contents: read
     platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
+    outside-test: actions-tests.yml
     runners: []
     package-managers: []
     prerequisites: []
