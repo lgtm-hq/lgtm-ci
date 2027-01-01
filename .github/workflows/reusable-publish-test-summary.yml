@@ -181,6 +181,14 @@ on:
         required: false
         type: string
         default: ""
+      report-page:
+        description: >-
+          Set by our test workflows: the digest of the report that the job which
+          collects a matrix has put on its page. Without it the report is on
+          the page of this job too (#2209)
+        required: false
+        type: string
+        default: ""
       report-matrix:
         description: >-
           The caller's matrix as JSON, so that a job without a record is named
@@ -889,7 +897,12 @@ jobs:
           COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.coverage-threshold-functions }}
           COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.coverage-threshold-statements }}
           COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-report.md
+          # The same text on the page of the run, unless it is proven that a job of this
+          # attempt has it there already (#2209).
+          PAGE: "true"
+          PAGE_PROOF: ${{ inputs.report-page }}
           COMMENT_TITLE: ${{ inputs.test-suite-name }}
+          COMMENT_FIELDS: ${{ inputs.comment-fields }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
       - name: Detect PR number
         id: pr
@@ -933,6 +946,8 @@ jobs:
           HISTORY: ${{ inputs.comment-history }}
           HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
+          # The report has them already (#2209); a file of the caller does not.
+          COMMENT_FIELDS_STYLE: ${{ inputs.prebuilt-test-summary-file == '' && 'none' || 'block' }}
           HISTORY_SUMMARY: ${{ steps.report.outputs.history-summary }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}

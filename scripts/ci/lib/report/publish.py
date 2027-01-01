@@ -28,6 +28,7 @@ from .tested import Tests
 from .view import Entry, Options
 
 RAW = "coverage"
+PAGE = "page.sha256"  # the proof that a text is on a page
 STAND_IN = Source(runner="report", version="unknown")  # no job wrote such a record
 MOST_NAMED = 5
 
@@ -40,6 +41,45 @@ class Found(NamedTuple):
     refused: list[str]
     #: Why these are not as many results as the caller expects, or nothing.
     miscount: str = ""
+
+
+def note_page(given: Given, folder: Path, text: str) -> None:
+    """Leave the proof in a folder that this text is on a page of this attempt."""
+    write.save(folder / PAGE, proof(given, text))
+
+
+def on_page(given: Given, text: str) -> bool:
+    """Tell whether it is proven that this very text is on a page of this attempt.
+
+    The proof lies beside an accepted record, whose job wrote the page, or it is that of
+    the job that collects a matrix (``PAGE_PROOF``). In every doubt the answer is no: a
+    report that stands there twice is a blemish, and one that is missing is a fault.
+    """
+    wanted = proof(given, text)
+    if given.text("PAGE_PROOF") == wanted:
+        return True
+    folders = []
+    if given.text("RESULTS_DIR"):
+        known = given.jobs() if given.text("REPORT_CALL") else None
+        calls = accepted(given, known).calls
+        folders = [folder for call in calls for folder in call.folders.values()]
+    most = len(wanted) + 1
+    return any(_read(folder / PAGE, most) == wanted.encode() for folder in folders)
+
+
+def proof(given: Given, text: str) -> str:
+    """Return the digest of a text on a page of this attempt of this run."""
+    run, attempt = given.text("GITHUB_RUN_ID"), given.text("GITHUB_RUN_ATTEMPT")
+    return sha256(f"{run}\n{attempt}\n{text}".encode()).hexdigest()
+
+
+def _read(path: Path, most: int) -> bytes:
+    """Return the start of a file; one that cannot be read has none."""
+    try:
+        with path.open("rb") as file:
+            return file.read(most)
+    except OSError:
+        return b""
 
 
 def entries(given: Given) -> Found:

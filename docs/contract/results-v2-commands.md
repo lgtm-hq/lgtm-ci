@@ -16,7 +16,9 @@ python3 -I scripts/ci/actions/results_report.py gate
 - **`write`** runs in the test job right after the tests, with `if: always()`. It writes
   [the record](results-v2.md), the report of this job on the page of the run, and the outputs.
 - **`report`** reads the records of all jobs of a call and writes one report: the comment's text
-  where `COMMENT_OUTPUT` names a file, else on the page of the run. It gives the same outputs, for
+  where `COMMENT_OUTPUT` names a file, else on the page of the run. It is the same text for both.
+  It is left out of a page only when a digest beside an accepted record (`page.sha256`), or in
+  `PAGE_PROOF`, proves that this attempt has it on another one. It gives the same outputs, for
   all jobs together.
 - **`gate`** fails the job when the run is red. It reads the outputs of `write` or `report`.
 
@@ -186,7 +188,9 @@ because the others alone would hide what is missing.
 - `STOPPED_JOB`: a job that failed before any test, as `its name | its check run id`. A report without
   any record names it and links its log.
 
-- `PAGE`: `false` writes nothing on the page of the run. `BODY_OUTPUT`: `true` gives the text as
+- `PAGE_PROOF`: that digest from the job that collects a matrix, its output `page`.
+- `PAGE`: `false` writes nothing on the page of the run, and `true` writes the text there too when
+  `COMMENT_OUTPUT` names a file. `BODY_OUTPUT`: `true` gives the text as
   the output `comment-body` too.
 - `SHARD_KEY`: which key of the matrix counts the shards of one run. Their rows are added up, as
   for the shards of a browser.

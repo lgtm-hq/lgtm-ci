@@ -114,6 +114,47 @@ _run() {
 # Placement
 # =============================================================================
 
+@test "comment-fields: a report that has the fields is posted as it is, and history still knows them (#2209)" {
+	export COMMENT_FIELDS_STYLE=none
+	COMMENT_FIELDS="$EXAMPLE"$'no colon\n' _post "$REPORT"
+	assert_success
+	assert_output --partial "::warning title=comment-fields::1 comment-fields line not shown"
+	assert_equal "$(cat "$GH_BODY")" "${MARKER_LINE}"$'\n'"${REPORT}"
+
+	rm -f "$GH_BODY"
+	_run 200 "Environment: staging"
+	# Between the lines of the marker and the history stamp, and the end: the report.
+	assert_equal "$(tail -n +3 "$GH_BODY")" "$REPORT"
+	_run 300 "Environment: production"
+	run cat "$GH_BODY"
+	assert_output --partial "staging"
+	refute_output --partial "> **Environment:**"
+}
+
+@test "comment-fields: a report from a file is posted less its last line feed, with and without history (#2209)" {
+	local history snapshot
+	export COMMENT_FIELDS_STYLE=none COMMENT_FIELDS="Team: döcs 🚀"
+	export RUNNER_TEMP="$BATS_TEST_TMPDIR"
+	printf '%s\n\n| 🏷️ **Team** | döcs 🚀 |\n' "$REPORT" >"${BATS_TEST_TMPDIR}/page.md"
+	for history in false true; do
+		rm -f "$GH_BODY"
+		: >"$GITHUB_OUTPUT"
+		run env STEP=load-file COMMENT_FILE="${BATS_TEST_TMPDIR}/page.md" bash "$POSTER"
+		assert_success
+		snapshot="$(sed -n 's/^snapshot=//p' "$GITHUB_OUTPUT")"
+		run env STEP=post EVENT_NAME=pull_request BODY_FILE_GIVEN=true HISTORY="$history" \
+			EVENT_PULL_REQUEST_HEAD_REPO_FULL_NAME="lgtm-hq/consumer" BODY_SNAPSHOT="$snapshot" \
+			BODY_SNAPSHOT_STATE="$(sed -n 's/^state=//p' "$GITHUB_OUTPUT")" \
+			BODY_SNAPSHOT_BYTES="$(sed -n 's/^bytes=//p' "$GITHUB_OUTPUT")" bash "$POSTER"
+		assert_success
+		# What follows the marker, and the stamp of the history.
+		grep -v '^<!-- lgtm-ci:' "$GH_BODY" >"${BATS_TEST_TMPDIR}/posted"
+		run cmp "${BATS_TEST_TMPDIR}/page.md" "${BATS_TEST_TMPDIR}/posted"
+		assert_success
+		[[ "$(tail -c 1 "$GH_BODY" | od -An -tx1 | tr -d " ")" != 0a ]]
+	done
+}
+
 @test "comment-fields: the block sits under the first heading" {
 	COMMENT_FIELDS="$EXAMPLE" _post "$REPORT"
 

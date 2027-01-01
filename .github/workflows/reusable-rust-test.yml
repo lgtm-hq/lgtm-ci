@@ -1779,6 +1779,8 @@ jobs:
       tests-xfailed: ${{ steps.report.outputs.tests-xfailed }}
       tests-xpassed: ${{ steps.report.outputs.tests-xpassed }}
       coverage-percent: ${{ steps.report.outputs.coverage-percent }}
+      # A digest of this job's page, for the job that posts the comment (#2209).
+      report-page: ${{ steps.report.outputs.page }}
       passed: ${{ needs.test.result == 'success' && steps.report.outputs.passed == 'true' }}
 
     env:
@@ -2465,6 +2467,8 @@ jobs:
       report-tool: cargo-nextest
       report-matrix-key: rust-toolchain
       report-matrix: ${{ needs.prepare.outputs.matrix }}
+      # So that this very report is not on two pages.
+      report-page: ${{ needs.aggregate.outputs.report-page }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
 # lgtm-ci-readonly:omit:end

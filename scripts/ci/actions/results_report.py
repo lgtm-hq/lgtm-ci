@@ -90,23 +90,39 @@ def append(path: Path, text: str) -> None:
         file.write(text)
 
 
-def shown(given: Any, path: Path | None, title: str, result: str, draw: Any) -> None:
-    """Write a report into a file, or on the page of the run without one.
+def drawn(title: str, result: str, draw: Any) -> str:
+    """Return the text of a report, the same for every place it goes to.
 
     A mistake in the renderer never hides the result: the reader gets its headline.
     """
     try:
-        text = str(draw())
+        return str(draw())
     except evidence.UNFORESEEN as error:
         why = f"{type(error).__name__} in the renderer"
         say("warning", "the report could not be written", why)
-        text = str(renderer.plain(title, result, why))
+        return str(renderer.plain(title, result, why))
+
+
+def shown(given: Any, path: Path | None, text: str) -> bool:
+    """Write a report into a file, and on the page of the run.
+
+    With a file ``PAGE`` has to ask for the page; without one only "false" keeps it off.
+
+    Returns:
+        Whether it is on the page of this job.
+    """
     if path:
         write.save(path, text)
         if given.flag("BODY_OUTPUT"):
             put_text(given, "comment-body", text)
-    elif (own := given.text("GITHUB_STEP_SUMMARY")) and given.text("PAGE") != "false":
-        append(Path(own), text)
+    own, page_too = given.text("GITHUB_STEP_SUMMARY"), given.text("PAGE")
+    if not own or page_too == "false" or (path and page_too != "true"):
+        return False
+    if publish.on_page(given, text):
+        print("This very report is on the page of the run already")
+        return False
+    append(Path(own), text)
+    return True
 
 
 def _save_record(given: Any, path: Path) -> Any:
@@ -150,13 +166,13 @@ def write_record(given: Any) -> None:
     print(f"Record of this job: {given.shown(path)} (tests: {record.tests.state})")
     options = _options(given, record.leg)
     where = github.address(given)
-    shown(
-        given,
-        None,
+    text = drawn(
         options.title,
         verdict.result,
         lambda: renderer.render([entry], options, None, where),
     )
+    if shown(given, None, text) and given.text("REPORT_CALL"):
+        publish.note_page(given, path.parent, text)
 
 
 def _options(given: Any, leg: Any) -> Any:
@@ -214,17 +230,15 @@ def write_report(given: Any) -> None:
     if place := given.text("RESULTS_V2_OUTPUT"):
         _keep_whole(given, place, records)
     options = replace(publish.options(given), miscount=found.miscount)
-    own = given.text("REPORT_CALL")
-    if not path and own and _on_page(given, used, entries, verdict):
-        print("The report of its only job is on the page of the run already")
-        return
-    shown(
-        given,
-        path,
+    text = drawn(
         options.title,
         verdict.result,
         lambda: renderer.render(entries, options, overall, github.address(given)),
     )
+    if shown(given, path, text):
+        if place := given.text("RESULTS_V2_OUTPUT"):
+            publish.note_page(given, (given.root / place).parent, text)
+        put(given, {"page": publish.proof(given, text)})
     if path:
         put(given, {"comment-file": str(path)})
     print(f"Report: {len(entries)} jobs, {len(used)} with a record: {verdict.result}")
@@ -236,7 +250,7 @@ def _write_failure(given: Any, path: Path | None, kind: str) -> None:
     values = {"passed": "false", "status": "error", "result": result}
     put(given, values | {"history-summary": result})
     title = publish.options(given).title
-    shown(given, path, title, result, lambda: renderer.plain(title, result, kind))
+    shown(given, path, str(renderer.plain(title, result, kind)))
     if path:
         put(given, {"comment-file": str(path)})
 
@@ -276,19 +290,6 @@ def write_page(given: Any) -> None:
     text = page.html(title, entries, overall, miscount)
     write.save(folder / "index.html", text)
     print(f"Page: {given.shown(folder / 'index.html')} (jobs: {len(entries)})")
-
-
-def _on_page(given: Any, used: list[Any], entries: Any, verdict: Any) -> bool:
-    """Tell whether the only job of a call wrote the same report itself.
-
-    A job can fail after that. Its page then says something else than the result, and
-    this report corrects it.
-    """
-    shards = given.flag("SHARDS") or given.text("SHARD_TOTAL")
-    # Of a matrix with shards one entry can be several jobs, whose reports are parts.
-    joined = given.text("SHARD_KEY") and len(given.jobs().members) > 1
-    single = len(used) == len(entries) == 1 and not (shards or joined)
-    return single and gate.passes(used[0]) == verdict.passed
 
 
 def _keep_whole(given: Any, place: str, records: list[Any]) -> None:
