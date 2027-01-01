@@ -52,6 +52,7 @@ reusable-publish-npm-set.yml
 reusable-publish-quality-summary.yml
 reusable-publish-rust-release.yml
 reusable-publish-security-audit-comment.yml
+reusable-publish-site-comment.yml
 reusable-publish-test-results-pages.yml
 reusable-publish-test-summary.yml
 reusable-quality-lint.yml

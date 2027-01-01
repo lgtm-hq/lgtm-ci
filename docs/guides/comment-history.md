@@ -36,13 +36,15 @@ Both inputs are accepted by:
   `reusable-publish-file-breakdown.yml`, `reusable-publish-artifact-report.yml`
   and `reusable-publish-artifact-preview.yml`, plus the facades that call the
   artifact-report publisher: `reusable-link-check.yml` and
-  `reusable-validate.yml`.
+  `reusable-validate.yml`;
+- `reusable-publish-site-comment.yml`.
 
 `reusable-semantic-pr-title.yml` (its failure comment is deleted on success)
 does not take them. Two suites that post on one pull request need two markers:
 with one marker they share one comment. The file breakdown is already cumulative
-over the PR, and artifact preview links expire with the artifact, so their
-archives add little; turn them off where they are in the way.
+over the PR, and the links of an artifact preview and of a site comment expire
+with the artifact, so their archives add little; turn them off where they are in
+the way.
 
 ```yaml
 jobs:
@@ -100,6 +102,7 @@ forwarding the input.
 - [`reusable-publish-file-breakdown`](../reference/reusable-publish-file-breakdown.md)
 - [`reusable-publish-quality-summary`](../reference/reusable-publish-quality-summary.md)
 - [`reusable-publish-security-audit-comment`](../reference/reusable-publish-security-audit-comment.md)
+- [`reusable-publish-site-comment`](../reference/reusable-publish-site-comment.md)
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
 - [`reusable-rust-test`](../reference/reusable-rust-test.md)
 - [`reusable-semantic-pr-title`](../reference/reusable-semantic-pr-title.md)

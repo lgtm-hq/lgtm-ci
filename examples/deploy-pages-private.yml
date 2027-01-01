@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT
+# A site on GitHub Pages from a repository that is not public.
+# Copy into your repository as .github/workflows/site.yml.
+# Needs lgtm-ci v0.136.0 or later. The pins below are older: put the commit of that version
+# or a later one into all three lines first.
+#
+# On a pull request nothing is published: the built site is a download of the run, and a
+# comment says what will happen after the merge and who can read the site then. After the
+# merge the site is published and the same comment says so.
+#
+# A public repository needs neither confirm-public nor the job site-comment.
+---
+name: Site
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    permissions:
+      # Lists the packages of this run. Each attempt has a name of its own, so none has to
+      # be deleted, and a pull request needs no right to write.
+      actions: read
+      contents: read
+    outputs:
+      artifact-name: site-${{ github.run_attempt }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Put the steps that build your site into ./dist here.
+      - name: Upload the site
+        # On a pull request an ordinary ZIP for 7 days, else the package for Pages.
+        # yamllint disable-line rule:line-length
+        uses: lgtm-hq/lgtm-ci/.github/actions/deploy-pages@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
+        with:
+          source-path: dist
+          artifact-name: site-${{ github.run_attempt }}
+
+  site:
+    # GitHub compares these rights with the workflow when the run starts, so they are
+    # needed on a pull request too. No job of a pull request gets them.
+    needs: build
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-pages.yml@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+    with:
+      artifact-name: ${{ needs.build.outputs.artifact-name }}
+      # Anyone on the internet can read the site. Leave this line out when only people
+      # with access to the repository can (GitHub Enterprise Cloud).
+      confirm-public: pages
+
+  site-comment:
+    # Also after a stop, which is when the comment matters most.
+    needs: site
+    if: ${{ !cancelled() }}
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-site-comment.yml@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      site-facts: ${{ needs.site.outputs.site-facts }}

@@ -87,6 +87,11 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
     ("reusable-publish-npm-set.yml", "publish", "Publish package set"),
     ("reusable-publish-rust-release.yml", "github-release", "Create GitHub Release"),
     ("reusable-publish-test-results-pages.yml", "publish", "Publish to GitHub Pages"),
+    (
+        "reusable-publish-site-comment.yml",
+        "publish-site-comment",
+        "Publish site comment",
+    ),
     ("reusable-release-auto-tag.yml", "auto-tag", "Create release tag"),
     ("reusable-release-auto-tag.yml", "auto-tag", "Create GitHub release"),
     ("reusable-release-auto-tag.yml", "auto-tag", "Update floating tag"),

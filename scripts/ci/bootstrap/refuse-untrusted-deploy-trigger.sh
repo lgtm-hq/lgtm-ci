@@ -3,7 +3,8 @@
 # Purpose: Refuse to build or deploy a Pages site for an untrusted trigger (#1739)
 #
 # Source of truth for the inline "Refuse an untrusted deploy trigger" step of
-# both jobs of reusable-deploy-site-with-reports.yml. The build job checks
+# both jobs of reusable-deploy-site-with-reports.yml and of the deploy job of
+# reusable-deploy-pages.yml. The build job of the first checks
 # out the commit it is given and runs the caller's build command, so the
 # trigger is judged first: the step has no if:, runs right after the
 # harden-runner checks and before the caller checkout, and a refusal fails
@@ -24,6 +25,13 @@
 #     id); the event that started the triggering run is push,
 #     workflow_dispatch or schedule; the triggering run has a head commit;
 #     and commit-sha is empty or is exactly that head commit.
+#
+#   - each event in MORE_EVENTS, like push, and for a triggering run too. The
+#     deploy job of reusable-deploy-pages.yml builds nothing and has always
+#     published on any event, so it keeps those that only somebody with write
+#     access can cause, such as a release (#2203). deployment is none of them:
+#     a preview service with write access makes one for the commit of a pull
+#     request, also one from a fork.
 #
 # What is refused (each a red step with a ::error title):
 #   - any other event, pull_request and pull_request_target included;
@@ -50,6 +58,7 @@
 #   RUN_EVENT              - github.event.workflow_run.event
 #   RUN_HEAD_SHA           - github.event.workflow_run.head_sha
 #   COMMIT_SHA             - inputs.commit-sha
+#   MORE_EVENTS            - a literal list of event names between blanks, or empty
 #
 # After editing, run: uv run python scripts/ci/bootstrap/sync_inline_blocks.py
 
@@ -80,14 +89,14 @@ commit="${COMMIT_SHA:-}"
 name_re='^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$'
 id_re='^[1-9][0-9]{0,18}$'
 sha_re='^([0-9a-f]{40}|[0-9a-f]{64})$'
+more="${MORE_EVENTS:-}"
 direct="push, workflow_dispatch or schedule"
+[[ -z "$more" ]] || direct="push, workflow_dispatch, schedule, ${more// /, }"
+trusted() { [[ "$1" =~ ^[a-z_]+$ && " push workflow_dispatch schedule $more " == *" $1 "* ]]; }
 
 [[ "$repository" =~ $name_re ]] ||
 	refuse "this repository's name $(shown "$repository") is missing or malformed"
 case "$event" in
-push | workflow_dispatch | schedule)
-	printf 'deploy trigger accepted: %s in %s\n' "$event" "$repository"
-	;;
 workflow_run)
 	[[ "$repository_id" =~ $id_re ]] ||
 		refuse "this repository's id $(shown "$repository_id") is missing or malformed"
@@ -103,14 +112,11 @@ workflow_run)
 		line+=" whatever its branch is called"
 		refuse "$line"
 	fi
-	case "$run_event" in
-	push | workflow_dispatch | schedule) ;;
-	*)
+	if ! trusted "$run_event"; then
 		line="the triggering run was started by the event $(shown "$run_event"); only a run"
 		line+=" started by ${direct} is trusted"
 		refuse "$line"
-		;;
-	esac
+	fi
 	[[ "$run_sha" =~ $sha_re ]] ||
 		refuse "the triggering run's head commit $(shown "$run_sha") is missing or malformed"
 	if [[ -n "$commit" && "$commit" != "$run_sha" ]]; then
@@ -122,6 +128,10 @@ workflow_run)
 		"$repository" "$run_event" "$run_sha"
 	;;
 *)
+	if trusted "$event"; then
+		printf 'deploy trigger accepted: %s in %s\n' "$event" "$repository"
+		exit 0
+	fi
 	line="the event $(shown "$event") is not one this workflow deploys for; it accepts"
 	line+=" ${direct}, and workflow_run after one of them in this repository"
 	refuse "$line"

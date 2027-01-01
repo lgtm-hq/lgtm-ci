@@ -268,6 +268,7 @@ entries:
     prerequisites: []
     limitations: []
     check-names:
+      - "Check the site"
       - "Deploy to GitHub Pages"
 
   - id: reusable-deploy-site-with-reports
@@ -724,6 +725,22 @@ entries:
     limitations: []
     check-names:
       - "Publish security audit comment"
+
+  - id: reusable-publish-site-comment
+    kind: reusable-workflow
+    tier: preview
+    reason: "No external-fixture run yet; it needs a private fixture with a Pages site"
+    permissions:
+      contents: read
+      pull-requests: write
+    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
+    outside-test: not-yet
+    runners: [ubuntu-26.04]
+    package-managers: []
+    prerequisites: []
+    limitations: []
+    check-names:
+      - "Publish site comment"
 
   - id: reusable-publish-test-results-pages
     kind: reusable-workflow
@@ -2649,6 +2666,7 @@ deprecations:
       - reusable-publish-quality-summary
       - reusable-publish-rust-release
       - reusable-publish-security-audit-comment
+      - reusable-publish-site-comment
       - reusable-publish-test-results-pages
       - reusable-publish-test-summary
       - reusable-quality-lint

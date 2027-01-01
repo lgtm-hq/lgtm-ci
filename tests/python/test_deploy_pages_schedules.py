@@ -256,8 +256,12 @@ def test_a_delayed_candidate_is_rechecked_inside_the_group_before_publishing() -
     assert_that(step["run"]).ends_with(
         "scripts/ci/actions/check-pages-commit-current.sh"
     )
-    # Every step between the check and the publish is a harden-runner recheck.
+    # Between the check and the publish GitHub is only asked who can read the site,
+    # the last answer before it goes out (#2203), and the agent is rechecked.
     between = names[check + 1 : publish]
     assert_that(between).is_equal_to(
-        ["Recheck harden-runner agent before Deploy to GitHub Pages"]
+        [
+            "Look who could read the site",
+            "Recheck harden-runner agent before Deploy to GitHub Pages",
+        ]
     )

@@ -212,3 +212,22 @@ _assert_refused() {
 	run grep -nE 'declare -A|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|mapfile|readarray' <<<"$body"
 	assert_failure
 }
+
+@test "deploy trigger: an event of the deploy job's own list is accepted, alone or before a workflow_run" {
+	export MORE_EVENTS="release create"
+	local event
+	for event in release create push; do
+		run env -i PATH="$PATH" MORE_EVENTS="$MORE_EVENTS" EVENT_NAME="$event" \
+			REPOSITORY="$REPO" bash "$SCRIPT"
+		assert_success
+		run env -i PATH="$PATH" MORE_EVENTS="$MORE_EVENTS" EVENT_NAME=workflow_run \
+			REPOSITORY="$REPO" REPOSITORY_ID="$REPO_ID" RUN_HEAD_REPOSITORY="$REPO" \
+			RUN_HEAD_REPOSITORY_ID="$REPO_ID" RUN_EVENT="$event" RUN_HEAD_SHA="$HEAD" bash "$SCRIPT"
+		assert_success
+	done
+	for event in pull_request deployment "release create" "" "create "; do
+		run env -i PATH="$PATH" MORE_EVENTS="$MORE_EVENTS" EVENT_NAME="$event" \
+			REPOSITORY="$REPO" bash "$SCRIPT"
+		_assert_refused "it accepts push, workflow_dispatch, schedule, release, create, and workflow_run"
+	done
+}

@@ -11,8 +11,8 @@ uv run python scripts/ci/quality/render_bash_audit.py --write
 
 ## Expected result
 
-**About 13,874 of 62,774 lines of Bash are expected to remain:**
-11,734 lines in the scripts that stay, and 10 for each of the
+**About 13,884 of 62,784 lines of Bash are expected to remain:**
+11,744 lines in the scripts that stay, and 10 for each of the
 214 ported or merged scripts whose path has to stay, because documents,
 workflows or scripts that stay name it. The old path then starts the new version.
 This is an estimate: a library that callers source needs more than that until it is
@@ -22,7 +22,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | -------- | ------------------------------------- | ------- | ------ |
 | `port`   | Port to Python                        | 220     | 50,699 |
 | `merge`  | Merge into another script, or inline  | 9       | 341    |
-| `keep`   | Keep in Bash, with tests              | 128     | 11,709 |
+| `keep`   | Keep in Bash, with tests              | 128     | 11,719 |
 | `glue`   | Untested glue, listed in the register | 2       | 25     |
 
 ## How to read the tables
@@ -193,7 +193,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | [prepare-trivyignore.sh](../../scripts/ci/bootstrap/prepare-trivyignore.sh)                         | 16    | 1.8 shared         | `test_docker_trivyignore.bats` (2 scripts)                                                                                                                                              | keep     | Source of a generated inline block; runs before the tooling checkout.              |
 | [python-results-gate.sh](../../scripts/ci/bootstrap/python-results-gate.sh)                         | 42    | 9.4, 168.8 shared  | `test_reusable_test_aggregate_fail_closed.bats`, `test_python_results_gate.bats`, `test_external_canary.bats` (15 scripts)                                                              | keep     | Source of a generated inline block; the job has no checkout.                       |
 | [recheck-harden-runner-agent.sh](../../scripts/ci/bootstrap/recheck-harden-runner-agent.sh)         | 156   | 2.8, 168.8 shared  | `test_recheck_harden_runner_agent.bats`, `test_external_canary.bats` (15 scripts)                                                                                                       | keep     | Source of a generated inline block; must not depend on files a step could change.  |
-| [refuse-untrusted-deploy-trigger.sh](../../scripts/ci/bootstrap/refuse-untrusted-deploy-trigger.sh) | 130   | 3.4                | `test_refuse_untrusted_deploy_trigger.bats`                                                                                                                                             | keep     | Source of a generated inline block; judges the trigger before any checkout.        |
+| [refuse-untrusted-deploy-trigger.sh](../../scripts/ci/bootstrap/refuse-untrusted-deploy-trigger.sh) | 140   | 3.4                | `test_refuse_untrusted_deploy_trigger.bats`                                                                                                                                             | keep     | Source of a generated inline block; judges the trigger before any checkout.        |
 | [resolve-trivyignore.sh](../../scripts/ci/bootstrap/resolve-trivyignore.sh)                         | 37    | 1.8 shared         | `test_docker_trivyignore.bats` (2 scripts)                                                                                                                                              | keep     | Source of a generated inline block.                                                |
 | [select-app-credential.sh](../../scripts/ci/bootstrap/select-app-credential.sh)                     | 44    | 0.1                | `test_select_app_credential.bats`                                                                                                                                                       | keep     | Source of a generated inline block; runs before the checkout it gets a token for.  |
 | [select-cleanup-token.sh](../../scripts/ci/bootstrap/select-cleanup-token.sh)                       | 68    | 1.3                | `test_select_cleanup_token.bats`                                                                                                                                                        | keep     | Source of a generated inline block; runs before the checkout it picks a token for. |

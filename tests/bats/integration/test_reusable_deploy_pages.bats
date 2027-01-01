@@ -60,13 +60,13 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-deploy-pages.yml"
 	assert_success
 }
 
-@test "reusable-deploy-pages: is deploy-only (single deploy job, no build job)" {
+@test "reusable-deploy-pages: is deploy-only (a job that looks, one that deploys, no build job)" {
 	run awk '
 		/^jobs:/ { in_jobs = 1; next }
 		in_jobs && /^  [a-zA-Z0-9_-]+:/ { print }
 	' "$WORKFLOW"
 	assert_success
-	assert_output "  deploy:"
+	assert_output $'  site:\n  deploy:'
 }
 
 @test "reusable-deploy-pages: deploy job declares pages and id-token write" {
