@@ -3785,8 +3785,9 @@ jobs:
         run: .lgtm-ci-tooling/scripts/ci/release/verify-published-version-pr.sh
       - name: Link superseded version PR
         # For every run that retired a PR (#1870, #2219): that was before its
-        # replacement existed; this adds the replacement's number to it. A
-        # failure is a warning: the closing comment already names the branch.
+        # replacement existed; this writes the replacement's number into its
+        # closing comment (#2241). A failure is a warning: that comment already
+        # names the branch.
         # yamllint disable-line rule:line-length
         if: >-
           !cancelled()

@@ -107,6 +107,8 @@ call_line() {
 	assert_output --partial "now need version 1.1.0, a higher bump than 1.0.1"
 	assert_output --partial "https://github.com/${RS_REPO}/pulls?q=is%3Apr+head%3Arelease%2Fv1.1.0"
 	assert_output --partial "/actions/runs/555"
+	# A later step finds this comment by its first line (#2241).
+	assert_equal "$(jq -r '.[].body' "$RS_GH/comments-41.json" | head -1)" "<!-- lgtm-ci:version-pr-closed -->"
 }
 
 @test "supersede order: commits read, queue read, auto-merge off, then close; nothing is closed first" {

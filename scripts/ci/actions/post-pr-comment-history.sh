@@ -243,6 +243,8 @@ render_entry() { # sha run attempt number at summary body [fields_b64]
 		title="earlier run (unstamped)"
 	else
 		title="Run #${number} · ${sha:0:7} · ${at}"
+		# A step that knew neither number nor commit says neither.
+		[[ "$number $sha" != "0 unknown" ]] || title="Run · ${at}"
 		if [[ -n "$RUNS_BASE" ]]; then
 			title+=" · <a href=\"${RUNS_BASE}/${run}/attempts/${attempt}\">workflow run</a>"
 		fi

@@ -26,6 +26,8 @@
 - `max-diff-lines` (number, optional, default `0`) — Skip the review (neutral, with a PR comment) when the PR's additions+deletions exceed this. 0 disables the gate. A review the model cannot finish inside the bound is skipped before any spend (#1098).
 - `review-depth` (string, optional, default `""`) — Optional lintro review depth passed as --depth: 1, 2 or 3. Empty resolves via the LINTRO\_REVIEW\_DEPTH variable, then lintro's default. Any other value fails the job before the review runs.
 - `review-strictness` (string, optional, default `""`) — Optional lintro review strictness passed as --strictness: focused, balanced or thorough. Empty resolves via the LINTRO\_REVIEW\_STRICTNESS variable, then lintro's default. Any other value fails the job before the review runs.
+- `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the AI review status notice in a collapsible "Previous runs" archive under the latest result (#1346, #2241); false overwrites it on every run
+- `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)

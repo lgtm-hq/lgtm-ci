@@ -105,7 +105,7 @@ scripts/ci/actions/resolve-ai-review-provider.sh: error line, page
 scripts/ci/actions/resolve-build-artifact-name.sh: error line
 scripts/ci/actions/resolve-npm-cache.sh: error line
 scripts/ci/actions/results_report.py: comment, page
-scripts/ci/actions/run-ai-review.sh: comment, error line, page
+scripts/ci/actions/run-ai-review.sh: error line, page
 scripts/ci/actions/run-bats-tests.sh: error line, page
 scripts/ci/actions/run-build-artifact.sh: error line
 scripts/ci/actions/run-lighthouse.sh: error line, page

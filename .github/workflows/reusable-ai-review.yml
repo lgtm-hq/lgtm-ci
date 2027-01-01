@@ -133,6 +133,21 @@ on:
         required: false
         type: string
         default: ""
+      comment-history:
+        description: >-
+          Keep earlier runs of the AI review status notice in a collapsible
+          "Previous runs" archive under the latest result (#1346, #2241); false
+          overwrites it on every run
+        required: false
+        type: boolean
+        default: true
+      comment-history-limit:
+        description: >-
+          Earlier runs the archive keeps when comment-history is true (0 =
+          unlimited within the 60,000-byte comment budget)
+        required: false
+        type: number
+        default: 3
 
       # --- Standard reusable contract inputs -------------------------------
       tooling-ref:
@@ -1039,6 +1054,8 @@ jobs:
           LINTRO_AI_MAX_COST_USD: ${{ steps.resolve.outputs.max-cost-usd }}
           AI_REVIEW_DEPTH: ${{ inputs.review-depth || vars.LINTRO_REVIEW_DEPTH }}
           AI_REVIEW_STRICTNESS: ${{ inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS }}
+          HISTORY: ${{ inputs.comment-history }}
+          HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           LINTRO_AI_ENABLED: "1"
           LINTRO_AI_REVIEW: "1"
           ANTHROPIC_API_KEY: >-
@@ -1084,6 +1101,8 @@ jobs:
           LINTRO_AI_MAX_COST_USD: ${{ steps.resolve.outputs.max-cost-usd }}
           AI_REVIEW_DEPTH: ${{ inputs.review-depth || vars.LINTRO_REVIEW_DEPTH }}
           AI_REVIEW_STRICTNESS: ${{ inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS }}
+          HISTORY: ${{ inputs.comment-history }}
+          HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
           LINTRO_AI_ENABLED: "1"
           LINTRO_AI_REVIEW: "1"
           CLAUDE_CODE_OAUTH_TOKEN: >-
@@ -1107,6 +1126,8 @@ jobs:
           BLOCKING: ${{ inputs.blocking }}
           MAX_DIFF_LINES: ${{ inputs.max-diff-lines }}
           DIFF_LINES: ${{ steps.size.outputs.diff-lines }}
+          HISTORY: ${{ inputs.comment-history }}
+          HISTORY_LIMIT: ${{ inputs.comment-history-limit }}
         run: .lgtm-ci-tooling/scripts/ci/actions/run-ai-review.sh
       - name: Remove isolated review credentials
         if: always() && steps.preflight.outputs.should-run == 'true'

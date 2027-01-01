@@ -94,6 +94,8 @@ def review_steps(matrix: list[list[str]]) -> str:
             "AI_REVIEW_STRICTNESS": expression(
                 "inputs.review-strictness || vars.LINTRO_REVIEW_STRICTNESS",
             ),
+            "HISTORY": expression("inputs.comment-history"),
+            "HISTORY_LIMIT": expression("inputs.comment-history-limit"),
             "LINTRO_AI_ENABLED": '"1"',
             "LINTRO_AI_REVIEW": '"1"',
         }

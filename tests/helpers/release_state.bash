@@ -56,7 +56,9 @@
 #   close.noop            - `gh pr close` succeeds but the PR stays open
 #   close.merged          - the PR merges while it is closed: it ends closed
 #                           and merged
-#   comment.rc            - exit code of `gh pr comment`
+#   comments-<n>.json     - the comments of PR <n> (default: none). Closing a PR
+#                           with a comment adds one; writes change the file
+#   comment.rc            - exit code of writing a comment
 #   calls.log             - every gh invocation, one per line
 #
 # A successful `gh pr close` (#1870) marks pr-<n>.json closed and drops the
@@ -149,7 +151,7 @@ rs_stub_gh() {
 	: >"$RS_GH/calls.log"
 	cat >"${BATS_TEST_TMPDIR}/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-echo "$*" >>"$RS_GH/calls.log"
+echo "${*//$'\n'/ }" >>"$RS_GH/calls.log"
 if [[ -f "$RS_GH/runs.json" ]]; then
 	[[ -z "${RUN_LOOKUP_TOKEN:-}" ]] || touch "$RS_GH/token-leaked"
 	case "$*" in
@@ -186,6 +188,14 @@ signature() {
 	else
 		echo '{"verified": true, "reason": "valid"}'
 	fi
+}
+# Add a comment of the bot to PR <n>.
+add_comment() {
+	local file="$RS_GH/comments-$1.json"
+	[[ -f "$file" ]] || echo '[]' >"$file"
+	jq --arg bot "$RS_BOT" --arg body "$2" \
+		'. + [{id: (900 + length), user: {login: $bot, id: 77}, body: $body}]' "$file" >"$RS_GH/tmp" &&
+		mv "$RS_GH/tmp" "$file"
 }
 # Write pr-<n>.json from the open list when a test gave no detail file.
 detail_file() {
@@ -380,6 +390,31 @@ case "$*" in
 		mv "$RS_GH/pr-$n.next.json" "$RS_GH/pr-$n.json"
 	fi
 	;;
+"api graphql "*"viewer { login databaseId }"*)
+	[[ ! -f "$RS_GH/viewer.refused" ]] || { echo "HTTP 403: Resource not accessible" >&2; exit 1; }
+	jq -n --arg bot "$RS_BOT" '{data: {viewer: {login: $bot, databaseId: 77}}}'
+	;;
+"api --paginate "*"/issues/"*"/comments?per_page=100")
+	all="$*"
+	n="${all##*/issues/}"
+	cat "$RS_GH/comments-${n%%/*}.json" 2>/dev/null || echo '[]'
+	;;
+"api -X POST "*"/issues/"*"/comments -f body="* | "api -X PATCH "*"/issues/comments/"*" -f body="*)
+	rc="$(cat "$RS_GH/comment.rc" 2>/dev/null || echo 0)"
+	[[ "$rc" == 0 ]] || exit "$rc"
+	all="$*"
+	if [[ "$3" == POST ]]; then
+		n="${all##*/issues/}"
+		add_comment "${n%%/*}" "${all#* -f body=}"
+	else
+		id="${all#*/issues/comments/}"
+		for file in "$RS_GH"/comments-*.json; do
+			jq --argjson id "${id%% *}" --arg body "${all#* -f body=}" \
+				'map(if .id == $id then .body = $body else . end)' "$file" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$file"
+		done
+	fi
+	echo '{"id": 900, "html_url": "https://github.com/comment"}'
+	;;
 "api graphql "*)
 	# Merge-queue read of one PR: queue-<n>.json and queue-<n>.rc override
 	# the default reply (not queued).
@@ -419,9 +454,10 @@ case "$*" in
 	rc="$(cat "$RS_GH/close.rc" 2>/dev/null || echo 0)"
 	[[ "$rc" == 0 ]] || exit "$rc"
 	[[ -f "$RS_GH/close.noop" ]] && exit 0
-	n="$(cut -d' ' -f3 <<<"$*")"
+	n="$3"
 	merged=false
 	[[ -f "$RS_GH/close.merged" ]] && merged=true
+	[[ "${6:-}" != --comment ]] || add_comment "$n" "$7"
 	if detail_file "$n"; then
 		jq --argjson merged "$merged" '.state = "closed" | .merged = $merged | .auto_merge = null' \
 			"$RS_GH/pr-$n.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pr-$n.json"
@@ -437,7 +473,6 @@ case "$*" in
 	fi
 	exit "$(cat "$RS_GH/account.rc" 2>/dev/null || echo 0)"
 	;;
-"pr comment "*) exit "$(cat "$RS_GH/comment.rc" 2>/dev/null || echo 0)" ;;
 *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
 STUB

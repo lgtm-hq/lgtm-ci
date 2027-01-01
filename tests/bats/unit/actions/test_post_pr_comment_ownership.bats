@@ -519,3 +519,29 @@ _read_file() {
 	expected="$(printf '%s\n' "## Results" "" "trailing blank lines follow" "" "" "$delim")"
 	assert_equal "$(sed -n '/^body<</,$p' "$GITHUB_OUTPUT" | sed 1d)" "$expected"
 }
+
+@test "post-pr-comment: empty, null, or object comment listing fails closed (#2241)" {
+	local payload
+	for payload in "" "null" "{}"; do
+		: >"$GH_CALLS"
+		export GH_LIST_JSON="$payload"
+		_post "new result"
+		assert_failure
+		assert_output --partial "Could not list comments on PR"
+		assert_equal "$(_writes)" "0"
+	done
+}
+
+@test "post-pr-comment: LGTM_CI_REQUIRE_POSTER enforces viewer lookup in create mode too (#2241)" {
+	export GH_VIEWER_FAIL=1
+	LGTM_CI_REQUIRE_POSTER=true MODE="create" _post "new result"
+	assert_failure
+	assert_output --partial "could not determine the account"
+	assert_equal "$(_writes)" "0"
+
+	# Ordinary create mode still skips viewer lookup.
+	: >"$GH_CALLS"
+	MODE="create" _post "new result"
+	assert_success
+	assert_equal "$(_writes)" "1"
+}

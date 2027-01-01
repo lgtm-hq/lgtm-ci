@@ -725,6 +725,13 @@ _old_bash_first() {
 	assert_output ""
 }
 
+@test "post-pr-comment-history: an earlier run without a number or commit says neither (#2241)" {
+	_advance 99 1 unknown "first body"
+	_compose 200 1 bbbbbbbbbbbb "second body"
+	assert_success
+	assert_output --partial '<details><summary>Run · 2026-11-05T12:00:00Z · <a href="https://github.com/lgtm-hq/consumer/actions/runs/99/attempts/1">workflow run</a></summary>'
+}
+
 @test "post-pr-comment: an invalid history-limit deletes nothing (#2241)" {
 	_setup_gh_stub
 	export DELETE_ON_EMPTY="true" GH_LIST_JSON
