@@ -2564,6 +2564,8 @@ jobs:
       tests-xpassed: ${{ steps.report.outputs.tests-xpassed }}
       coverage-percent: ${{ steps.report.outputs.coverage-percent }}
       passed: ${{ needs.test-vitest.result == 'success' && steps.report.outputs.passed == 'true' }}
+      # A digest of this job's page, for the job that posts the comment (#2209).
+      report-page: ${{ steps.report.outputs.page }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags

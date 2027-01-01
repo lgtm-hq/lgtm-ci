@@ -15,7 +15,9 @@ Styles (#1678 picks between them; the poster uses ``block``):
 
 - ``block``: a quoted block, one ``> **Label:** value`` line per field;
 - ``compact``: one line, fields joined by `` · ``;
-- ``table``: a two-row table, labels in the header row.
+- ``table``: a two-row table, labels in the header row;
+- ``none``: nothing, for a text that has the fields already (#2209). The log lines and
+  the history stamp are the same.
 
 Every label and value goes through ``comment_sanitize``: ``cell`` (the same
 as ``text``) for labels and plain values, ``link`` for an HTTPS value, whose
@@ -84,7 +86,7 @@ __all__ = [
 ]
 
 #: Render styles.
-STYLES = ("block", "compact", "table")
+STYLES = ("block", "compact", "table", "none")
 #: Environment variable holding the run URL that notes link to.
 RUN_URL_ENV = "COMMENT_FIELDS_RUN_URL"
 #: Opening of every note in the comment.
@@ -227,7 +229,17 @@ def render_table(parsed: Parsed, run_url: str = "") -> str:
     return f"| {header} |\n|{rule}|\n| {row} |"
 
 
-RENDERERS = {"block": render_block, "compact": render_compact, "table": render_table}
+def render_nothing(_parsed: Parsed, _run_url: str = "") -> str:
+    """Render no field: the text has them already."""
+    return ""
+
+
+RENDERERS = {
+    "block": render_block,
+    "compact": render_compact,
+    "table": render_table,
+    "none": render_nothing,
+}
 
 
 def render(parsed: Parsed, style: str = "block", run_url: str = "") -> str:

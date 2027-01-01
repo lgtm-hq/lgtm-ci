@@ -452,7 +452,7 @@ render_comment_fields() {
 		return 0
 	fi
 	if COMMENT_FIELDS_RUN_URL="$FIELDS_RUN_URL" comment_fields render --env COMMENT_FIELDS \
-		--style block --out "${dir}/block" --stamp "${dir}/stamp" &&
+		--style "${COMMENT_FIELDS_STYLE:-block}" --out "${dir}/block" --stamp "${dir}/stamp" &&
 		[[ -f "${dir}/block" ]]; then
 		FIELDS_BLOCK="$(cat "${dir}/block" 2>/dev/null)" || FIELDS_BLOCK=""
 		FIELDS_STAMP="$(cat "${dir}/stamp" 2>/dev/null)" || FIELDS_STAMP=""

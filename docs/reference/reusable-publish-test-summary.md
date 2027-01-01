@@ -47,6 +47,7 @@
 - `report-call` (string, optional, default `""`) — Name of the calling workflow's call; only for workflows of this library
 - `report-tool` (string, optional, default `""`) — The test tool, such as pytest; shown in the run details
 - `report-matrix-key` (string, optional, default `""`) — Keys of the caller's matrix, with commas between them
+- `report-page` (string, optional, default `""`) — Set by our test workflows: the digest of the report that the job which collects a matrix has put on its page. Without it the report is on the page of this job too (#2209)
 - `report-matrix` (string, optional, default `""`) — The caller's matrix as JSON, so that a job without a record is named
 - `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)

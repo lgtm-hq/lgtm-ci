@@ -2060,6 +2060,8 @@ jobs:
       tests-xfailed: ${{ steps.report.outputs.tests-xfailed }}
       tests-xpassed: ${{ steps.report.outputs.tests-xpassed }}
       coverage-percent: ${{ steps.report.outputs.coverage-percent }}
+      # A digest of this job's page, for the job that posts the comment (#2209).
+      report-page: ${{ steps.report.outputs.page }}
       passed: >-
         ${{ job.status == 'success' && needs.prepare.result == 'success' && needs.test.result == 'success'
         && (needs.prepare.outputs.pipeline-skip == 'true' || steps.report.outputs.passed == 'true') }}
@@ -2808,5 +2810,7 @@ jobs:
       report-tool: pytest
       report-matrix-key: python-version
       report-matrix: ${{ needs.prepare.outputs.matrix }}
+      # So that this very report is not on two pages.
+      report-page: ${{ needs.aggregate.outputs.report-page }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

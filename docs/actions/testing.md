@@ -204,7 +204,7 @@ installs nothing and runs no test. The report also goes on the page of the run.
   uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
   with:
     name: pytest-results # a constant name, whatever the outcome
-    path: ${{ steps.results.outputs.results-json }}
+    path: results/pytest # the folder, see Publishing below
     if-no-files-found: error
 ```
 
@@ -251,7 +251,7 @@ A valid report of a failing run does not fail the action: the record has status 
 the action succeeds, so the job can still publish it; the failed pytest step
 fails the job.
 
-**Publishing.** The action uploads nothing. Upload `results-json` and call
+**Publishing.** The action uploads nothing. Upload the folder `results/pytest` and call
 `reusable-publish-test-summary.yml` from a job that needs the test job, with
 `results-artifact-pattern` set to the artifact name and `job-result` set to
 the test job's result:
@@ -272,6 +272,10 @@ test-summary:
     results-artifact-pattern: pytest-results
     job-result: ${{ needs.test.result }}
 ```
+
+The folder holds the record, its coverage and a digest of the report the action wrote on the page
+of the run. With the digest the publisher leaves the very same report out of its own page. Who
+uploads `results-json` alone loses nothing, but can see the same report on two pages.
 
 With the conditions above, the comment shows:
 
