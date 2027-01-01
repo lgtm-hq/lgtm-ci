@@ -37,14 +37,14 @@ BLOCKS: dict[str, Block] = {
     # agent check of every reusable that takes egress-preset (#913, #1624).
     "fail-unknown-egress-preset": Block(
         script="scripts/ci/bootstrap/fail-unknown-egress-preset.sh",
-        copies=106,
+        copies=105,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The "Stop on GitHub Enterprise Server" step of every workflow that is
     # `no` there; scripts/ci/catalog/server_stop.py writes the step (#2102).
     "stop-on-enterprise-server": Block(
         script="scripts/ci/bootstrap/stop-on-enterprise-server.sh",
-        copies=30,
+        copies=29,
         reason="it is the first step, before any checkout",
     ),
     # The "Decide repository visibility" step of the egress-preset job of
@@ -159,12 +159,12 @@ BLOCKS: dict[str, Block] = {
     # publishing reusables (26).
     "tooling-app-flags": Block(
         script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=114,
+        copies=113,
         reason=("job env: entries cannot call a script"),
     ),
     "tooling-app-mint": Block(
         script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=114,
+        copies=113,
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard
@@ -173,7 +173,7 @@ BLOCKS: dict[str, Block] = {
     # and the exemption.
     "verify-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=138,
+        copies=137,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
@@ -182,7 +182,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=177,
+        copies=175,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

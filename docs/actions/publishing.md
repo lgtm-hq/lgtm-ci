@@ -259,7 +259,7 @@ deployment job calling `reusable-deploy-pages.yml`.
 ## bundle-workflow-artifacts
 
 Download HTML report artifacts from other workflow runs, or from the same run, into a site
-tree before Pages deployment (Model B).
+tree before Pages deployment.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/bundle-workflow-artifacts@<sha> # vX.Y.Z
@@ -273,4 +273,4 @@ tree before Pages deployment (Model B).
 
 **Outputs:** `files-bundled`, `bundles-applied`, `bundle-warnings`. Requires
 `actions: read`. See [pages-publishing.md](../pages-publishing.md) for
-Model A vs B and the manifest schema.
+the manifest schema.

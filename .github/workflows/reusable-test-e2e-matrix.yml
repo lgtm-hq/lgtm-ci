@@ -80,7 +80,7 @@ on:
       publish-results:
         description: >-
           DEPRECATED (#770), accepted but inert. Pages publishing moved to
-          reusable-publish-test-results-pages.yml, which the caller invokes in
+          reusable-deploy-site-with-reports.yml, which the caller invokes in
           its own job; keeping the publish job here forced pages/id-token/
           actions:write onto every caller, publishing or not. Setting this to
           true warns and does nothing. Removal is planned a release or two out.
@@ -109,11 +109,9 @@ on:
         default: "playwright"
       pages-target-dir:
         description: >-
-          DEPRECATED (#770), accepted but inert. It moved verbatim, name and
-          validator included, to the pages-target-dir input of
-          reusable-publish-test-results-pages.yml, which now owns the deploy.
-          Setting it here warns and does nothing. Removal is planned a release
-          or two out.
+          DEPRECATED (#770), accepted but inert. It is the dest of the report in
+          the bundle-manifest of reusable-deploy-site-with-reports.yml. Setting it
+          here warns and does nothing. Removal is planned a release or two out.
         required: false
         type: string
         default: "playwright"
@@ -168,16 +166,16 @@ on:
       publish-egress-preset:
         description: >-
           DEPRECATED (#770), accepted but inert. The publish job moved to
-          reusable-publish-test-results-pages.yml; set its egress-preset
-          instead. Removal is planned a release or two out.
+          reusable-deploy-site-with-reports.yml, which needs no preset for
+          it. Removal is planned a release or two out.
         required: false
         type: string
         default: "github-pages"
       publish-allowed-endpoints:
         description: >-
           DEPRECATED (#770), accepted but inert. The publish job moved to
-          reusable-publish-test-results-pages.yml; set its allowed-endpoints
-          instead. Removal is planned a release or two out.
+          reusable-deploy-site-with-reports.yml; set its
+          allowed-endpoints-deploy instead. Removal is planned a release or two out.
         required: false
         type: string
         default: ""
@@ -219,8 +217,8 @@ on:
       report-url:
         description: >-
           DEPRECATED (#770), always empty. Kept so callers referencing it keep
-          parsing; read the pages-url output of
-          reusable-publish-test-results-pages.yml instead.
+          parsing; read the page-url output of
+          reusable-deploy-site-with-reports.yml instead.
         value: ${{ '' }}
     secrets:
       LGTM_CI_TOOLING_TOKEN:
@@ -764,10 +762,11 @@ jobs:
           DEFAULT_VALUE: "false"
           REPLACEMENT: >-
             Add a job calling
-            lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-results-pages.yml
-            with artifact-name '<artifact-prefix>-merged-report',
-            results-path '.' and the pages-target-dir this call used, and move
-            the pages/id-token/actions:write grant onto that job.
+            lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml
+            with '<artifact-prefix>-merged-report' as artifact and
+            '<pages-target-dir>/tests' (or '<pages-target-dir>') as dest in its
+            bundle-manifest, grant actions: read, and move the pages/id-token
+            grant onto that job. See docs/migration/v0.136.md.
         run: .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Warn on deprecated pages-target-dir
         shell: bash
@@ -776,10 +775,8 @@ jobs:
           INPUT_VALUE: ${{ inputs.pages-target-dir }}
           DEFAULT_VALUE: "playwright"
           REPLACEMENT: >-
-            Pass the same value as the pages-target-dir input of
-            reusable-publish-test-results-pages.yml, which validates it with
-            the same scripts/ci/actions/validate-pages-target-dir.sh and now
-            owns the deploy.
+            Pass '<value>/tests' to keep the former URL (or '<value>') as dest
+            in the bundle-manifest of reusable-deploy-site-with-reports.yml.
         run: .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Warn on deprecated publish-egress-preset
         shell: bash
@@ -788,8 +785,8 @@ jobs:
           INPUT_VALUE: ${{ inputs.publish-egress-preset }}
           DEFAULT_VALUE: "github-pages"
           REPLACEMENT: >-
-            Set egress-preset on the
-            reusable-publish-test-results-pages.yml job instead.
+            Delete it. reusable-deploy-site-with-reports.yml needs no preset for
+            the deployment.
         run: .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Warn on deprecated publish-allowed-endpoints
         shell: bash
@@ -798,8 +795,8 @@ jobs:
           INPUT_VALUE: ${{ inputs.publish-allowed-endpoints }}
           DEFAULT_VALUE: ""
           REPLACEMENT: >-
-            Set allowed-endpoints on the
-            reusable-publish-test-results-pages.yml job instead.
+            Set allowed-endpoints-deploy on the
+            reusable-deploy-site-with-reports.yml job instead.
         run: .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Generate matrix
         id: matrix
@@ -2150,8 +2147,8 @@ jobs:
           path: ${{ runner.temp }}/merged-report
           retention-days: 30
           if-no-files-found: ignore
-          # reusable-publish-test-results-pages.yml downloads this without a
-          # tolerance guard, so the upload is part of that leg's verdict — no
+          # A site can take this (reusable-deploy-site-with-reports.yml), so the
+          # upload is part of that leg's verdict — no
           # continue-on-error here. Overwrite only, so a repeated call in one
           # run publishes its latest merged report instead of 409ing.
           overwrite: true

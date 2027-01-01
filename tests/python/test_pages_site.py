@@ -522,13 +522,6 @@ def test_a_wrong_word_is_told_and_nothing_goes_out(tmp_path: Path) -> None:
     assert_that(looked.log).contains("confirm-public can only be “pages” here")
 
 
-#: Ways to Pages without the safeguard, and the workflows that take one of them. #2203
-#: removes them or sends them through the one publisher in its last step; nobody may
-#: add one.
-LATER = {
-    "actions/publish-test-results": "goes",
-    "workflows/reusable-publish-test-results-pages": "goes",
-}
 GUARD = "python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look"
 
 
@@ -588,10 +581,10 @@ def _documents() -> dict[str, dict[str, Any]]:
 
 
 def test_every_way_to_pages_has_the_safeguard() -> None:
-    """Right before the deployment; the list only gets shorter."""
+    """Right before the deployment; there is one way, and nobody may add another."""
     guarded, unguarded = _ways(_documents())
     assert_that(guarded).is_equal_to({"workflows/reusable-deploy-pages"})
-    assert_that(unguarded).is_equal_to(set(LATER))
+    assert_that(unguarded).is_empty()
 
 
 @pytest.mark.parametrize(
@@ -611,15 +604,23 @@ def test_a_safeguard_that_is_switched_off_is_none(change: dict[str, Any]) -> Non
     name = "workflows/reusable-deploy-pages"
     steps = documents[name]["jobs"]["deploy"]["steps"]
     next(step for step in steps if step.get("name") == LOOK).update(change)
-    call = {"uses": "./.lgtm-ci-tooling/.github/actions/publish-test-results"}
+    bare = {"uses": "actions/deploy-pages@abc"}
+    documents["actions/new"] = {"runs": {"steps": [bare]}}
+    call = {"uses": "./.lgtm-ci-tooling/.github/actions/new"}
     documents["workflows/new"] = {"jobs": {"a": {"steps": [call]}}}
     other = {"uses": "lgtm-hq/lgtm-ci/.github/workflows/new.yaml@abc"}
     documents["workflows/newer"] = {"jobs": {"a": other}}
     guarded, unguarded = _ways(documents)
     assert_that(guarded).is_empty()
-    added = {name, "workflows/new", "workflows/newer", "workflows/deploy-pages"}
+    added = {
+        name,
+        "actions/new",
+        "workflows/new",
+        "workflows/newer",
+        "workflows/deploy-pages",
+    }
     added.add("workflows/reusable-deploy-site-with-reports")
-    assert_that(unguarded).is_equal_to(set(LATER) | added)
+    assert_that(unguarded).is_equal_to(added)
 
 
 def test_the_job_of_a_pull_request_has_no_right_to_publish() -> None:

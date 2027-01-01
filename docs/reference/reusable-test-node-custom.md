@@ -29,7 +29,7 @@
 - `test-report-format` (string, optional, default `"junit"`) — Format of test-report-path: junit, jest-json (Jest and Vitest), playwright-json or tap (node:test)
 - `test-tool` (string, optional, default `"tests"`) — Name of the test tool for the report, such as jest or mocha
 - `coverage` (boolean, optional, default `false`) — Whether the custom command produces coverage output
-- `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for Model B Pages bundling
+- `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for a site with reports
 - `artifact-prefix` (string, optional, default `"node_custom"`) — Namespace for this call's artifacts (&lt;prefix&gt;-coverage); give a second call in the same run its own prefix so the two calls' coverage payloads do not overwrite each other (#1091). Defaults to node\_custom rather than node so a caller that also runs reusable-test-node.yml in the same run does not collide with it ('-' is the reserved separator, hence the underscore). Must match \[A-Za-z0-9\_.\]+
 - `pages-coverage-artifact-name` (string, optional, default `"coverage-html"`) — Artifact name for flat Node HTML coverage upload. The default matches reusable-test-node.yml; a caller that enables Pages coverage on both in one run must override one of them.
 - `pages-coverage-upload-on` (string, optional, default `"push-main"`) — When to upload flat Node HTML coverage (v1: push-main only)

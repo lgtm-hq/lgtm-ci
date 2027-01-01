@@ -30,7 +30,7 @@
 - `threshold-functions` (string, optional, default `""`) — Minimum function coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see threshold-lines)
 - `threshold-statements` (string, optional, default `""`) — Minimum statement coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see threshold-lines)
 - `generate-badge` (boolean, optional, default `true`) — Generate coverage badge
-- `publish-pages` (boolean, optional, default `false`) — DEPRECATED (#770), accepted but inert. Pages publishing moved to reusable-publish-test-results-pages.yml, which the caller invokes in its own job; keeping the publish job here forced pages/id-token/ actions:write onto every caller, publishing or not. Setting this to true warns and does nothing. Removal is planned a release or two out.
+- `publish-pages` (boolean, optional, default `false`) — DEPRECATED (#770), accepted but inert. Pages publishing moved to reusable-deploy-site-with-reports.yml, which the caller invokes in its own job; keeping the publish job here forced pages/id-token/ actions:write onto every caller, publishing or not. Setting this to true warns and does nothing. Removal is planned a release or two out.
 - `working-directory` (string, optional, default `"."`) — Working directory
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
@@ -59,5 +59,5 @@
 
 - `coverage-percent` — Overall coverage percentage
 - `badge-url` — URL to coverage badge
-- `pages-url` — DEPRECATED (#770), always empty. Kept so callers referencing it keep parsing; read the pages-url output of reusable-publish-test-results-pages.yml instead.
+- `pages-url` — DEPRECATED (#770), always empty. Kept so callers referencing it keep parsing; read the page-url output of reusable-deploy-site-with-reports.yml instead.
 - `passed` — Whether coverage meets threshold

@@ -61,9 +61,8 @@ jobs:
   e2e-matrix:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-matrix.yml@<sha>
     permissions:
-      # Just read since #770: the Pages deploy moved to
-      # reusable-publish-test-results-pages.yml, which the caller invokes in its
-      # own job when it publishes.
+      # Just read: reusable-deploy-site-with-reports.yml publishes the report, in a
+      # job of your own.
       actions: read
       contents: read
     with:
@@ -165,9 +164,9 @@ allows for one argument. The list is never cut short.
 
 ## Workflow reference
 
+- [`reusable-deploy-site-with-reports`](../reference/reusable-deploy-site-with-reports.md)
 - [`reusable-publish-artifact-report`](../reference/reusable-publish-artifact-report.md)
 - [`reusable-publish-quality-summary`](../reference/reusable-publish-quality-summary.md)
-- [`reusable-publish-test-results-pages`](../reference/reusable-publish-test-results-pages.md)
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
 - [`reusable-quality-lint`](../reference/reusable-quality-lint.md)
 - [`reusable-test-e2e`](../reference/reusable-test-e2e.md)

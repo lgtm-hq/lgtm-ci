@@ -743,24 +743,6 @@ entries:
     check-names:
       - "Publish site comment"
 
-  - id: reusable-publish-test-results-pages
-    kind: reusable-workflow
-    tier: preview
-    reason: "No external-fixture run yet; Pages deployment needs a Pages-enabled fixture"
-    permissions:
-      actions: write
-      contents: read
-      id-token: write
-      pages: write
-    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
-    outside-test: not-yet
-    runners: [ubuntu-26.04]
-    package-managers: []
-    prerequisites: []
-    limitations: []
-    check-names:
-      - "Publish Test Results"
-
   - id: reusable-publish-test-summary
     kind: reusable-workflow
     tier: preview
@@ -2107,22 +2089,6 @@ entries:
     prerequisites: []
     limitations: []
 
-  - id: publish-test-results
-    kind: composite-action
-    tier: preview
-    reason: "No external-fixture run yet"
-    permissions:
-      actions: write
-      contents: read
-      id-token: write
-      pages: write
-    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "no"}
-    outside-test: {publishes: "Only our own tests cover it."}
-    runners: []
-    package-managers: []
-    prerequisites: []
-    limitations: []
-
   - id: pytest-results
     kind: composite-action
     tier: preview
@@ -2522,7 +2488,7 @@ deprecations:
     name: pages-url
     since: "0.62.0"
     issue: 770
-    replacement: "Read the `pages-url` output of `reusable-publish-test-results-pages`"
+    replacement: "Read the `page-url` output of `reusable-deploy-site-with-reports`"
     entries: [reusable-coverage]
 
   - id: coverage-publish-pages
@@ -2530,7 +2496,7 @@ deprecations:
     name: publish-pages
     since: "0.62.0"
     issue: 770
-    replacement: "Call `reusable-publish-test-results-pages` from its own caller job"
+    replacement: "Call `reusable-deploy-site-with-reports` from its own caller job"
     entries: [reusable-coverage]
 
   - id: e2e-matrix-pages-target-dir
@@ -2538,7 +2504,7 @@ deprecations:
     name: pages-target-dir
     since: "0.62.0"
     issue: 770
-    replacement: "Pass it as `pages-target-dir` to `reusable-publish-test-results-pages`"
+    replacement: "Pass it as `dest` in the `bundle-manifest` of `reusable-deploy-site-with-reports`"
     entries: [reusable-test-e2e-matrix]
 
   - id: e2e-matrix-publish-allowed-endpoints
@@ -2546,7 +2512,7 @@ deprecations:
     name: publish-allowed-endpoints
     since: "0.62.0"
     issue: 770
-    replacement: "Pass `allowed-endpoints` to `reusable-publish-test-results-pages`"
+    replacement: "Pass `allowed-endpoints-deploy` to `reusable-deploy-site-with-reports`"
     entries: [reusable-test-e2e-matrix]
 
   - id: e2e-matrix-publish-egress-preset
@@ -2554,7 +2520,7 @@ deprecations:
     name: publish-egress-preset
     since: "0.62.0"
     issue: 770
-    replacement: "Pass `egress-preset` to `reusable-publish-test-results-pages`"
+    replacement: "Delete it; `reusable-deploy-site-with-reports` needs none"
     entries: [reusable-test-e2e-matrix]
 
   - id: e2e-matrix-publish-results
@@ -2562,7 +2528,7 @@ deprecations:
     name: publish-results
     since: "0.62.0"
     issue: 770
-    replacement: "Call `reusable-publish-test-results-pages` from its own caller job"
+    replacement: "Call `reusable-deploy-site-with-reports` from its own caller job"
     entries: [reusable-test-e2e-matrix]
 
   - id: e2e-matrix-report-url
@@ -2570,7 +2536,7 @@ deprecations:
     name: report-url
     since: "0.62.0"
     issue: 770
-    replacement: "Read the `pages-url` output of `reusable-publish-test-results-pages`"
+    replacement: "Read the `page-url` output of `reusable-deploy-site-with-reports`"
     entries: [reusable-test-e2e-matrix]
 
   - id: sbom-upload-release-assets
@@ -2640,7 +2606,6 @@ deprecations:
       - reusable-publish-rust-release
       - reusable-publish-security-audit-comment
       - reusable-publish-site-comment
-      - reusable-publish-test-results-pages
       - reusable-publish-test-summary
       - reusable-quality-lint
       - reusable-registry-health-check

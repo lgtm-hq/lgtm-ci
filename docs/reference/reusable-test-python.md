@@ -8,8 +8,8 @@
 
 ## Guides and examples
 
+- [A site with reports](../guides/reports.md)
 - [Artifact names](../guides/artifacts.md)
-- [Calling a reusable workflow](../guides/callers.md)
 - [Expected-failure reasons from pytest](../contract/pytest-reasons.md)
 - [External canary retries](../contract/canary-retries.md)
 - [Matrix aggregation waits for the artifact listing (#803)](../guides/matrix-aggregation.md)
@@ -19,9 +19,9 @@
 - [Package managers across Python and Node (#1982)](../contract/package-managers.md)
 - [Permissions by mode](../contract/permissions.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
+- [Publishing split (#770)](../guides/publishing.md)
 - [Python on the runner](../contract/python.md)
 - [Runner pinning](../guides/runners.md)
-- [Site + bundled CI reports (Model B)](../guides/reports.md)
 - [Tests](../guides/testing.md)
 
 ## Inputs

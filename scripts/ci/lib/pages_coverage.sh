@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Shared helpers for Model B pages coverage upload gating.
+# Purpose: Shared helpers for the pages coverage upload gating.
 
 [[ -n "${_PAGES_COVERAGE_LOADED:-}" ]] && return 0
 readonly _PAGES_COVERAGE_LOADED=1

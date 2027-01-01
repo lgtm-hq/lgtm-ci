@@ -65,11 +65,11 @@ jobs:
 
 <!-- markdownlint-disable MD013 -- prettier table column alignment -->
 
-| Input                          | Purpose                            |
-| ------------------------------ | ---------------------------------- |
-| `upload-pages-coverage-html`   | Upload flat HTML for Model B sites |
-| `pages-coverage-artifact-name` | Rust HTML artifact name            |
-| `pages-coverage-upload-on`     | Upload gate selector (v1)          |
+| Input                          | Purpose                     |
+| ------------------------------ | --------------------------- |
+| `upload-pages-coverage-html`   | Upload flat HTML for a site |
+| `pages-coverage-artifact-name` | Rust HTML artifact name     |
+| `pages-coverage-upload-on`     | Upload gate selector (v1)   |
 
 <!-- markdownlint-enable MD013 -->
 

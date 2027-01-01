@@ -157,10 +157,7 @@ on:
         required: false
 
 # Serialize Pages deployments so concurrent runs do not stomp each other.
-# Share the same concurrency group as the other Pages publishers
-# (coverage, site-with-reports, test-*-publish) so a deploy-only run and a
-# report/coverage publisher for the same repo+ref cannot race and overwrite
-# each other's Pages content.
+# reusable-deploy-site-with-reports.yml calls this workflow and has a group of its own.
 concurrency:
   group: pages-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: false

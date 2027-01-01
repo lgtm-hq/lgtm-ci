@@ -45,7 +45,6 @@ its inputs, secrets, outputs and examples.
 - [`reusable-publish-rust-release`](reference/reusable-publish-rust-release.md)
 - [`reusable-publish-security-audit-comment`](reference/reusable-publish-security-audit-comment.md)
 - [`reusable-publish-site-comment`](reference/reusable-publish-site-comment.md)
-- [`reusable-publish-test-results-pages`](reference/reusable-publish-test-results-pages.md)
 - [`reusable-publish-test-summary`](reference/reusable-publish-test-summary.md)
 - [`reusable-quality-lint`](reference/reusable-quality-lint.md)
 - [`reusable-registry-health-check`](reference/reusable-registry-health-check.md)
@@ -81,6 +80,10 @@ its inputs, secrets, outputs and examples.
 - [`reusable-validate-lintro-version`](reference/reusable-validate-lintro-version.md)
 - [`reusable-validate`](reference/reusable-validate.md)
 - [`reusable-vuln-suppression-check`](reference/reusable-vuln-suppression-check.md)
+
+## [A site with reports](guides/reports.md)
+
+### [Artifact download preview comment (`reusable-publish-artifact-preview.yml`)](guides/reports.md#artifact-download-preview-comment-reusable-publish-artifact-previewyml)
 
 ## [AI code review (`reusable-ai-review.yml`)](guides/ai-review.md)
 
@@ -176,7 +179,7 @@ its inputs, secrets, outputs and examples.
 
 ### [Deprecation window](guides/publishing.md#deprecation-window)
 
-### [Shared Pages publisher (`reusable-publish-test-results-pages.yml`)](guides/publishing.md#shared-pages-publisher-reusable-publish-test-results-pagesyml)
+### [Reports on a site](guides/publishing.md#reports-on-a-site)
 
 ## [Push (publish to registry)](guides/docker.md)
 
@@ -245,10 +248,6 @@ its inputs, secrets, outputs and examples.
 ### [What the uploader accepts (#1750)](guides/sbom-upload.md#what-the-uploader-accepts-1750)
 
 ### [Attach signed SBOMs to an existing release](guides/sbom-upload.md#attach-signed-sboms-to-an-existing-release)
-
-## [Site + bundled CI reports (Model B)](guides/reports.md)
-
-### [Artifact download preview comment (`reusable-publish-artifact-preview.yml`)](guides/reports.md#artifact-download-preview-comment-reusable-publish-artifact-previewyml)
 
 ## [Test summary without results (#1787)](guides/test-summary.md)
 

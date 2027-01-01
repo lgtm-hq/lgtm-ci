@@ -43,7 +43,6 @@ ACTIONS = frozenset(
         "actions/attest-build-provenance",
         "actions/cache",
         "actions/checkout",
-        "actions/configure-pages",
         "actions/create-github-app-token",
         "actions/dependency-review-action",
         "actions/deploy-pages",

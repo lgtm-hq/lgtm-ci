@@ -33,19 +33,19 @@
 - `reporter` (string, optional, default `"html"`) — Reporter to use: json, html, blob, junit (case-insensitive)
 - `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `upload-report` (boolean, optional, default `true`) — Upload test reports as artifacts
-- `publish-results` (boolean, optional, default `false`) — DEPRECATED (#770), accepted but inert. Pages publishing moved to reusable-publish-test-results-pages.yml, which the caller invokes in its own job; keeping the publish job here forced pages/id-token/ actions:write onto every caller, publishing or not. Setting this to true warns and does nothing. Removal is planned a release or two out.
+- `publish-results` (boolean, optional, default `false`) — DEPRECATED (#770), accepted but inert. Pages publishing moved to reusable-deploy-site-with-reports.yml, which the caller invokes in its own job; keeping the publish job here forced pages/id-token/ actions:write onto every caller, publishing or not. Setting this to true warns and does nothing. Removal is planned a release or two out.
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
 - `timeout-minutes` (number, optional, default `30`) — Timeout for each test job in minutes
 - `artifact-prefix` (string, optional, default `"playwright"`) — Namespace for this call's artifacts (&lt;prefix&gt;-results-&lt;suite&gt;-&lt;browser&gt;-&lt;shard&gt;, &lt;prefix&gt;-report-&lt;suite&gt;-&lt;browser&gt;-&lt;shard&gt;, &lt;prefix&gt;-merged-report); give a second call in the same run its own prefix so its shards are not merged into this one's report. Must match \[A-Za-z0-9\_.\]+ ('-' separates prefix from shard)
-- `pages-target-dir` (string, optional, default `"playwright"`) — DEPRECATED (#770), accepted but inert. It moved verbatim, name and validator included, to the pages-target-dir input of reusable-publish-test-results-pages.yml, which now owns the deploy. Setting it here warns and does nothing. Removal is planned a release or two out.
+- `pages-target-dir` (string, optional, default `"playwright"`) — DEPRECATED (#770), accepted but inert. It is the dest of the report in the bundle-manifest of reusable-deploy-site-with-reports.yml. Setting it here warns and does nothing. Removal is planned a release or two out.
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of egress-preset; append: egress-preset plus allowed-endpoints
 - `egress-preset` (string, optional, default `"playwright"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: playwright. Any other name fails (#1623) (default playwright). Selected at job start inside every harden-runner step, so it is enforced (#913).
-- `publish-egress-preset` (string, optional, default `"github-pages"`) — DEPRECATED (#770), accepted but inert. The publish job moved to reusable-publish-test-results-pages.yml; set its egress-preset instead. Removal is planned a release or two out.
-- `publish-allowed-endpoints` (string, optional, default `""`) — DEPRECATED (#770), accepted but inert. The publish job moved to reusable-publish-test-results-pages.yml; set its allowed-endpoints instead. Removal is planned a release or two out.
+- `publish-egress-preset` (string, optional, default `"github-pages"`) — DEPRECATED (#770), accepted but inert. The publish job moved to reusable-deploy-site-with-reports.yml, which needs no preset for it. Removal is planned a release or two out.
+- `publish-allowed-endpoints` (string, optional, default `""`) — DEPRECATED (#770), accepted but inert. The publish job moved to reusable-deploy-site-with-reports.yml; set its allowed-endpoints-deploy instead. Removal is planned a release or two out.
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 
 ## Secrets
@@ -62,4 +62,4 @@
 - `shard-counts` — JSON array with one entry per matrix job, from its test record: {"report": "&lt;artifact&gt;/playwright-results.json", "passed": n, "failed": n, "skipped": n, "xfailed": n}. Without an uploaded report the name of the matrix job stands in place of the artifact
 - `total` — Total number of tests across all matrix jobs, in every outcome
 - `passed` — Whether all matrix jobs passed (true/false)
-- `report-url` — DEPRECATED (#770), always empty. Kept so callers referencing it keep parsing; read the pages-url output of reusable-publish-test-results-pages.yml instead.
+- `report-url` — DEPRECATED (#770), always empty. Kept so callers referencing it keep parsing; read the page-url output of reusable-deploy-site-with-reports.yml instead.

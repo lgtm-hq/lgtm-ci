@@ -55,7 +55,7 @@ on:
         type: boolean
         default: false
       upload-pages-coverage-html:
-        description: "Upload flat HTML coverage artifact for Model B Pages bundling"
+        description: "Upload flat HTML coverage artifact for a site with reports"
         required: false
         type: boolean
         default: false

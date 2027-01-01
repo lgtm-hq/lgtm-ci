@@ -9,12 +9,12 @@ Node test job to build coverage without restoring or saving shared caches.
 
 <!-- markdownlint-disable MD013 -- prettier table column alignment -->
 
-| Input                           | Purpose                               |
-| ------------------------------- | ------------------------------------- |
-| `upload-pages-coverage-html`    | Upload flat HTML for Model B bundling |
-| `pages-coverage-artifact-name`  | Flat HTML artifact name               |
-| `pages-coverage-upload-on`      | Upload gate selector (v1)             |
-| `pages-coverage-source-subpath` | HTML dir under `working-directory`    |
+| Input                           | Purpose                            |
+| ------------------------------- | ---------------------------------- |
+| `upload-pages-coverage-html`    | Upload flat HTML for a site        |
+| `pages-coverage-artifact-name`  | Flat HTML artifact name            |
+| `pages-coverage-upload-on`      | Upload gate selector (v1)          |
+| `pages-coverage-source-subpath` | HTML dir under `working-directory` |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -29,9 +29,10 @@ Git ref aliases.
 | ----------- | -------------------------------------------------------------------------------- |
 | `push-main` | Upload only when `github.event_name == push` and `github.ref == refs/heads/main` |
 
-When `node-versions` is a matrix, only the **first** listed version uploads the
-flat artifact (avoids `upload-artifact` name collisions). Matrix debug artifacts
-(`node-coverage-<version>/…`) are unchanged when `upload-coverage: true`.
+Coverage requires a single-runtime Node job (an empty `node-versions` matrix —
+coverage with a nonempty version matrix is rejected). To publish coverage for
+multiple Node versions, run a separate single-runtime coverage job per version
+with a unique `artifact-prefix` or `pages-coverage-artifact-name`.
 
 **Job display names:** Vitest and custom Node tests are **split workflows**
 (`reusable-test-node.yml` and `reusable-test-node-custom.yml`). Each test job uses

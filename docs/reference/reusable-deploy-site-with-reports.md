@@ -8,9 +8,11 @@
 
 ## Guides and examples
 
+- [A site with reports](../guides/reports.md)
 - [Egress block examples](../contract/egress-examples.md)
 - [Permissions by mode](../contract/permissions.md)
-- [Site + bundled CI reports (Model B)](../guides/reports.md)
+- [Publishing split (#770)](../guides/publishing.md)
+- [Tests](../guides/testing.md)
 
 ## Inputs
 

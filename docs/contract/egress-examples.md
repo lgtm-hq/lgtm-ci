@@ -108,8 +108,7 @@ OSV, bun/rust/uv hosts, and `api.deps.dev` (py-lintro dogfooding lint).
 ## GitHub Pages publish (OIDC)
 
 Prefer the preset (used by `reusable-deploy-pages.yml`,
-`reusable-deploy-site-with-reports.yml` (`egress-deploy-preset`), and the
-`publish` job of `reusable-publish-test-results-pages.yml` via `egress-preset`;
+and `reusable-deploy-site-with-reports.yml` through it;
 `reusable-test-e2e-matrix.yml`'s `publish-egress-preset` is deprecated and inert
 since #770):
 
@@ -156,7 +155,6 @@ allowed-endpoints: >
 - [`reusable-deploy-pages`](../reference/reusable-deploy-pages.md)
 - [`reusable-deploy-site-with-reports`](../reference/reusable-deploy-site-with-reports.md)
 - [`reusable-publish-rust-release`](../reference/reusable-publish-rust-release.md)
-- [`reusable-publish-test-results-pages`](../reference/reusable-publish-test-results-pages.md)
 - [`reusable-test-e2e-matrix`](../reference/reusable-test-e2e-matrix.md)
 
 [Back to Reusable Workflow Contract](../workflow-contract.md)

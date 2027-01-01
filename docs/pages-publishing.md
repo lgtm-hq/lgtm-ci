@@ -1,58 +1,21 @@
 # GitHub Pages Publishing
 
 lgtm-ci uses a single deployment model: **GitHub Actions OIDC** via
-`actions/configure-pages`, `actions/upload-pages-artifact`, and
-`actions/deploy-pages`. Third-party branch-push actions (for example
+`actions/upload-pages-artifact` and `actions/deploy-pages`. Third-party branch-push actions (for example
 `peaceiris/actions-gh-pages`) are not supported and are blocked by org policy.
 
-## Model A vs Model B
+## The two ways
 
-<!-- Wide table kept to compare the two Pages deployment models side by side. -->
-<!-- markdownlint-disable MD013 -->
+| You have                                    | Call                                | It takes                                             |
+| ------------------------------------------- | ----------------------------------- | ---------------------------------------------------- |
+| A site your own job has built               | `reusable-deploy-pages`             | the artifact your job has uploaded                   |
+| Reports, with a site of your own or without | `reusable-deploy-site-with-reports` | what `bundle-manifest` names, and `site-root` if any |
 
-| Model                  | Use when                          | Entry point                         |
-| ---------------------- | --------------------------------- | ----------------------------------- |
-| **A — report subtree** | Single-report repos (py-lintro)   | `publish-test-results`              |
-| **B — bundled site**   | Docs site + CI HTML on one origin | `reusable-deploy-site-with-reports` |
+The second one builds the site, lays each report into its folder and hands the result to the first
+one. Nothing else in this library publishes to Pages (#2203).
 
-<!-- markdownlint-enable MD013 -->
-
-**Model A** uploads one subtree (`python/`, `vitest/`, …) per job. Each deploy
-replaces the **entire** published site.
-
-**Model B** builds (or reuses) a static site tree, downloads HTML artifacts from
-other workflows via a manifest, copies them into configured destinations under
-`site-root`, then deploys once. Prefer Model B over parallel Model A publishers
-when you need `/coverage/`, `/playwright/`, and a docs site on one `github.io`
-origin.
-
-Issue [#225](https://github.com/lgtm-hq/lgtm-ci/issues/225) (merge existing live
-site on deploy) is a fallback for legacy multi-publisher Model A setups. New
-monorepos should use Model B ([#226](https://github.com/lgtm-hq/lgtm-ci/issues/226))
-instead.
-
-## Entry points
-
-<!-- Wide table kept to compare page-publishing entry points and output paths. -->
-<!-- markdownlint-disable MD013 -->
-
-| Workflow / action                     | Content                            | `target-dir` / `site-root`  |
-| ------------------------------------- | ---------------------------------- | --------------------------- |
-| `publish-test-results`                | Coverage, badges, test HTML        | configurable (`target-dir`) |
-| `reusable-publish-test-results-pages` | A report artifact from another job | `pages-target-dir`          |
-| `reusable-deploy-pages` (deploy-only) | Caller-built static sites          | caller-uploaded artifact    |
-| `reusable-deploy-site-with-reports`   | Site + CI HTML bundles             | `site-root`                 |
-
-<!-- markdownlint-enable MD013 -->
-
-Typical `publish-test-results` directories include `python`, `vitest`,
-`coverage`, and `playwright`.
-
-Typical Model B destinations include `coverage`, `playwright`, `lighthouse`,
-`playwright-examples`, and language-specific coverage folders.
-
-Both paths upload a **full site artifact** per deployment. Each deploy replaces
-the entire published site with that artifact.
+Each deployment uploads a **full site** and replaces the one before. So give all reports of a project
+to one call; two calls erase each other's pages.
 
 ## Who can read the site
 
@@ -107,71 +70,7 @@ There is no preview to open in the browser. It would share its address with the 
 scripts of a change nobody has reviewed could read what the real site keeps in a visitor's browser
 ([#2203](https://github.com/lgtm-hq/lgtm-ci/issues/2203)).
 
-> [!WARNING]
-> **These do not ask yet** and publish as before: the action `publish-test-results`, and the workflow
-> that uses it, `reusable-publish-test-results-pages`.
-
-## Migrating off the in-workflow publish jobs (#770)
-
-`reusable-coverage.yml` and `reusable-test-e2e-matrix.yml` used to carry their
-own `publish` job, gated on `publish-pages` / `publish-results`. A reusable
-workflow's `permissions:` request is validated **statically**, before any job
-`if:` is evaluated, so that job's `pages: write`, `id-token: write` and
-`actions: write` were part of the union every caller had to grant — including
-callers that had publishing switched off. #737 confirmed all three scopes were
-genuinely used by the job, which left moving the job as the only lever. #770
-moved it, into the shared `reusable-publish-test-results-pages.yml`.
-
-One publisher, not one per producer: both jobs wrapped the same
-`publish-test-results` action with the same scopes, the same
-`pages-<repo>-<ref>` concurrency group and the same `github-pages` environment,
-which moved with the job. Only the action's path inputs differed.
-
-Its `results-path`, `coverage-path` and `badge-path` are relative to the
-**downloaded artifact's root**: `.` means the root itself and the empty string
-means "this artifact has no content of that kind". `artifact-name` and
-`pages-target-dir` are required — the Pages directory is URL-visible, and
-defaulting it would publish a half-migrated caller's report over the site root.
-
-<!-- markdownlint-disable MD013 -- migration table; columns exceed default line length -->
-
-| Old call                                                    | New publisher job                                                                                                                                                                                         |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reusable-coverage.yml` with `publish-pages: true`          | `artifact-name: <coverage-artifact-name>`, `pages-target-dir: coverage`, `coverage-path: <working-directory>` (`.` at the repo root), `badge-path: <working-directory>/coverage` (`coverage` at the root) |
-| `reusable-test-e2e-matrix.yml` with `publish-results: true` | `artifact-name: <artifact-prefix>-merged-report`, `pages-target-dir: <the pages-target-dir that call passed>`, `results-path: "."`                                                                        |
-
-<!-- markdownlint-enable MD013 -->
-
-```yaml
-jobs:
-  e2e-matrix:
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-matrix.yml@<sha>
-    permissions:
-      actions: read
-      contents: read
-
-  publish-e2e:
-    needs: e2e-matrix
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-results-pages.yml@<sha>
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-      actions: write
-    with:
-      artifact-name: playwright-merged-report
-      pages-target-dir: playwright
-      results-path: "."
-```
-
-The old inputs stay **accepted and inert** for a release or two, warning when
-set to a non-default value: a reusable workflow rejects an unknown input with a
-hard `startup_failure`, so deleting them outright would break every pinned
-caller at parse time rather than letting it migrate. The `pages-url` /
-`report-url` outputs of the producers are kept for the same reason and are
-always empty — read `pages-url` off the publisher job instead.
-
-## Model B caller example
+## Example with reports of other workflows
 
 Deploy when a CI workflow finishes on `main` (`workflow_run`), bundling
 turbo-themes-equivalent reports:
@@ -191,7 +90,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
-  actions: write # download workflow artifacts + prune stale same-run Pages artifacts on rerun
+  actions: read # finds and downloads the reports
 
 jobs:
   deploy:
@@ -302,30 +201,23 @@ the same repository, including one on another branch.
 
 ## Caller permissions
 
-Publish jobs require:
+The calling job needs:
 
 ```yaml
 permissions:
   contents: read
   pages: write
   id-token: write
-  actions: write # delete stale same-run Pages artifacts so reruns self-heal
+  actions: read # with reports only: finds and downloads them
 ```
 
-`actions: write` lets the publish path delete any pre-existing `github-pages`
-artifact on the current run before uploading a fresh one. Without it, re-running
-a failed Pages deploy uploads a second artifact and `actions/deploy-pages`
-hard-fails with "Artifact count is 2", so the run can never self-heal (#415).
+A call that still grants `actions: write` works. Each attempt of a run uploads a package with a name
+of its own, so a retry has nothing to delete (#2203). Who uploads the package with the action
+`deploy-pages` under one name for all attempts still needs `actions: write` in that job (#415).
 
-For Model B (`reusable-deploy-site-with-reports`) `actions: read` is enough: the
-bundle step lists other workflow runs and downloads their artifacts. Each
-attempt of a run uploads a package with a name of its own, so a retry has
-nothing to delete (#2203). A call that still grants `actions: write` works.
-
-Its build job has no Pages permission, because it runs the caller's build
-command. The publisher is a workflow of its own, called after it. A repository
-without Pages enabled therefore fails after the build; a private one is told how
-to enable it.
+The job that runs your build command has no Pages permission. The publisher is a workflow of its own,
+called after it. A repository without Pages enabled therefore fails after the build; a private one is
+told how to enable it.
 
 Do **not** grant `contents: write` for Pages publish; branch-push deploy is no
 longer used.
@@ -347,15 +239,13 @@ allowed-endpoints: >
 
 ## Concurrency
 
-`reusable-deploy-pages`, which Model B (`reusable-deploy-site-with-reports`)
-calls, and the Model A publishers (the coverage and test publish workflows)
-share a per-ref group:
+Every deployment of this library waits in one group per ref:
 
 ```text
 pages-${{ github.repository }}-${{ github.ref }}
 ```
 
-This serializes deployments to the same site on the same ref. Model B has
+This serializes deployments to the same site on the same ref. A site with reports has
 another group around it, `site-with-reports-…`, in which whole runs wait for each
 other. Two workflows of a project that both publish a site share only the first
 group: the last deployment wins.
@@ -394,58 +284,4 @@ with a path filter it can be for an older commit.
   tell.
 - With `reusable-deploy-pages` alone, pass `current-commit`.
 
-`cancel-in-progress` is `false`. Sharing one group (rather than the canonical
-`pages` group from GitHub's official example) ensures a deploy-only run and any
-Model A report/coverage publisher for the same repo and ref are serialized
-against each other, so two complete Pages artifacts cannot race and overwrite
-each other's content.
-
-## Multi-publisher limitation (Model A)
-
-If a repository runs **more than one** Model A publish workflow to the same GitHub Pages
-site in the same pipeline (for example one deploying `python/` and one deploying
-`vitest/` on one push),
-the shared concurrency group
-`pages-${{ github.repository }}-${{ github.ref }}` **queues** those jobs—but
-**does not merge** their artifacts. Each `upload-pages-artifact` +
-`deploy-pages` run replaces the **entire** site. The **last** job wins and
-**removes** subtrees from earlier jobs (for example only `vitest/` remains if
-node publish runs after python publish).
-
-The old `peaceiris/actions-gh-pages` model pushed to one branch with
-`keep_files: true`, so `python/` and `vitest/` could coexist. The official
-artifact model cannot do that without an explicit merge step.
-
-<!-- Wide table kept to compare mitigation choices and selection criteria. -->
-<!-- markdownlint-disable MD013 -->
-
-| Mitigation                | When                                                                                                                                                            |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One publish job per event | One `publish-test-results` with combined subtrees                                                                                                               |
-| Model B site bundle       | Monorepos — `reusable-deploy-site-with-reports` [226]                                                                                                           |
-| Optional live-site merge  | Legacy Model A multi-publisher fallback [225] — set `merge-existing-site: true` on `publish-test-results` (and optionally `base-site-path` to skip HTTP mirror) |
-
-<!-- markdownlint-enable MD013 -->
-
-[225]: https://github.com/lgtm-hq/lgtm-ci/issues/225
-[226]: https://github.com/lgtm-hq/lgtm-ci/issues/226
-
-### Optional Model A merge (`merge-existing-site`)
-
-When a repository must keep **separate** Model A publish jobs (for example python
-then node on the same ref), enable merge on each such job after the first:
-
-```yaml
-- uses: lgtm-hq/lgtm-ci/.github/actions/publish-test-results@<sha>
-  with:
-    target-dir: vitest
-    coverage-path: coverage/
-    merge-existing-site: "true"
-    # Optional: copy a local tree instead of mirroring the public Pages URL
-    # base-site-path: /path/to/previous/site
-```
-
-By default the prepare step mirrors `https://<owner>.github.io/<repo>/` with
-`wget`. That mirror can be **stale** (CDN/cache) and is unsuitable for private
-Pages without supplying `base-site-path`. Prefer **Model B**
-(`reusable-deploy-site-with-reports`) for monorepos that own the full site tree.
+`cancel-in-progress` is `false`, so a deployment that runs is never cut off.
