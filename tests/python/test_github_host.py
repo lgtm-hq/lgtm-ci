@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -112,7 +113,7 @@ def test_a_server_nobody_understands_starts_nothing(
     assert_that(gh.said).contains("::error title=GitHub server::")
 
 
-def test_the_launcher_becomes_gh(gh: Recorder) -> None:
+def test_the_launcher_becomes_gh(gh: Recorder, tmp_path: Path) -> None:
     """A time limit, a signal and the exit code are those of ``gh`` itself."""
     gh.program("gh", "#!/bin/sh\necho $$; echo $PPID; cat; exit 19\n")
     env = gh.base | {"GITHUB_SERVER_URL": SERVERS[2]}
@@ -121,8 +122,13 @@ def test_the_launcher_becomes_gh(gh: Recorder) -> None:
     lines = said.decode().splitlines()
     assert_that(lines[0]).is_equal_to(str(process.pid))
     assert_that([lines[2], process.returncode]).is_equal_to(["input", 19])
-    gone = {"PATH": "/usr/bin:/bin"}
-    done = subprocess.run([RUN_GH, "api"], env=gone, check=False, capture_output=True)
+    # A folder with Bash alone: GitHub's runners have gh in /usr/bin.
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    (alone / "bash").symlink_to(shutil.which("bash") or "/bin/bash")
+    done = subprocess.run(
+        [RUN_GH, "api"], env={"PATH": str(alone)}, check=False, capture_output=True
+    )
     assert_that(done.returncode).is_equal_to(127)
 
 
