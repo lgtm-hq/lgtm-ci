@@ -13,7 +13,8 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/github/output.sh"
 
 : "${PR_NUMBER:?PR_NUMBER is required}"
+"$(dirname "${BASH_SOURCE[0]}")/../lib/github/check-input" pull-request PR_NUMBER "$PR_NUMBER"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
-author="$(gh pr view "${PR_NUMBER}" --json author --jq '.author.login')"
+author="$("$(dirname "${BASH_SOURCE[0]}")/../lib/github/run-gh" pr view "${PR_NUMBER}" --json author --jq '.author.login')"
 set_github_output author "${author}"

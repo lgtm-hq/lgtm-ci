@@ -18,13 +18,14 @@
 
 load "../../helpers/common"
 
+# Our scripts start gh as run-gh (#2183), quoted: `…/run-gh" release`.
 # Does this `gh release` command pass `--repo`/`-R`? Only the command's own
 # segment counts: the text from `gh release` up to the next `&&`, `||`, `;`
 # or `|`, so a flag in a later command (`&& echo "--repo x"`) is not credited
 # to gh. Shared by the script discovery and the step scanner below.
 _GH_RELEASE_HAS_REPO_AWK='
 	function gh_release_has_repo(line, seg, cut) {
-		seg = substr(line, index(line, "gh release"))
+		seg = substr(line, match(line, /(gh|RUN_GH)"? release/))
 		cut = match(seg, /(&&|\|\||;|\|)/)
 		if (cut > 0) { seg = substr(seg, 1, cut - 1) }
 		return seg ~ /(--repo|-R)([[:space:]]|=)/
@@ -34,11 +35,11 @@ _GH_RELEASE_HAS_REPO_AWK='
 # Basenames of scripts under scripts/ci/ with at least one non-comment
 # `gh release` invocation that does not pass `--repo`/`-R`.
 _repo_less_release_scripts() {
-	grep -rlE '^[^#]*gh release' "${PROJECT_ROOT}/scripts/ci" --include='*.sh' |
+	grep -rlE '^[^#]*(gh|RUN_GH)"? release' "${PROJECT_ROOT}/scripts/ci" --include='*.sh' |
 		while IFS= read -r script; do
 			if awk "$_GH_RELEASE_HAS_REPO_AWK"'
 				/^[[:space:]]*#/ { next }
-				/gh release/ && !gh_release_has_repo($0) { found = 1; exit }
+				/(gh|RUN_GH)"? release/ && !gh_release_has_repo($0) { found = 1; exit }
 				END { exit !found }
 			' "$script"; then
 				basename "$script"
@@ -180,7 +181,7 @@ _release_steps() {
 			}
 			line = $0
 			sub(/[[:space:]]+#.*$/, "", line)
-			if (line ~ /gh release/ && !gh_release_has_repo(line)) { release = 1 }
+			if (line ~ /(gh|RUN_GH)"? release/ && !gh_release_has_repo(line)) { release = 1 }
 			for (i = 1; i <= n; i++) {
 				if (index(line, list[i]) > 0) { seen[i] = 1 }
 			}
@@ -210,7 +211,7 @@ _publisher_files() {
 # a `gh release` call moved into scripts/ci/lib/ would be invisible to the
 # step scanner. Keep such calls in entry-point scripts.
 @test "gh-release: no shared library under scripts/ci/lib runs gh release" {
-	run grep -rlE '^[^#]*gh release' "${PROJECT_ROOT}/scripts/ci/lib" --include='*.sh'
+	run grep -rlE '^[^#]*(gh|RUN_GH)"? release' "${PROJECT_ROOT}/scripts/ci/lib" --include='*.sh'
 	assert_failure
 	refute_output
 }
@@ -234,7 +235,7 @@ _publisher_files() {
 	assert_failure
 	run grep -E '^[[:space:]]+SIGN_REPOSITORY: \$\{\{ inputs\.repository \}\}$' "$action"
 	assert_success
-	run grep -E '^[^#]*gh release upload .*--repo "\$repository"' \
+	run grep -E '^[^#]*(gh|RUN_GH)"? release upload .*--repo "\$repository"' \
 		"${PROJECT_ROOT}/scripts/ci/actions/sign-artifact.sh"
 	assert_success
 }

@@ -324,14 +324,12 @@ def _literal_end(
 
 
 def escape_lines(text: str) -> Iterator[int]:
-    """Yield original line numbers for commands that enable escape processing.
+    """Yield the first line of each command that enables escape processing."""
+    return (line for line, words in commands(text) if _interprets_escapes(words))
 
-    Args:
-        text: A shell script, installer template or inline block source.
 
-    Yields:
-        The first physical line of each offending command.
-    """
+def commands(text: str) -> Iterator[tuple[int, list[str]]]:
+    """Yield the first line and the raw words of each command of a shell text."""
     # Shell removes continuations before tokenizing, even within command names.
     offsets: list[int] = []
     cursor = 0
@@ -392,5 +390,4 @@ def escape_lines(text: str) -> Iterator[int]:
         cursor += 1
     joined = "".join(text[index] for index in offsets)
     for offset, words in _commands(joined):
-        if _interprets_escapes(words):
-            yield text.count("\n", 0, offsets[offset]) + 1
+        yield text.count("\n", 0, offsets[offset]) + 1, words

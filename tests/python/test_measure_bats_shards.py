@@ -54,7 +54,8 @@ def fixture_api(fixtures_dir: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
 
     def get(command: list[str], timeout: int) -> bytes:
         """Serve the exact GET endpoints without credentials or network access."""
-        assert_that(command[:4]).is_equal_to(["gh", "api", "--method", "GET"])
+        assert_that(command[0]).ends_with("/lib/github/run-gh")
+        assert_that(command[1:4]).is_equal_to(["api", "--method", "GET"])
         assert_that(timeout).is_positive()
         value = responses[command[-1].removeprefix("repos/lgtm-hq/lgtm-ci/actions/")]
         return (value if isinstance(value, str) else json.dumps(value)).encode()

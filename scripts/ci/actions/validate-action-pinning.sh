@@ -263,6 +263,15 @@ queue_transitive_audit() {
 	TRANSITIVE_AUDIT_QUEUE+=("${action_name}|${pinned_sha}")
 }
 
+# A runner looks for an action on its own server first, then on github.com. That one
+# is asked without the token, and only for the actions this library uses itself.
+# gh prints the body of an error too, so an answer counts only when it succeeded.
+ask_action() {
+	local answer
+	answer="$("$SCRIPT_DIR/../lib/github/run-gh" api "$1" --jq "$2" 2>/dev/null)" && printf '%s\n' "$answer" && return
+	answer="$(python3 -I "$SCRIPT_DIR/../lib/github_host.py" action "$1")" && jq -r "$2" <<<"$answer"
+}
+
 resolve_tag_to_sha() {
 	local org="$1"
 	local repo="$2"
@@ -275,7 +284,7 @@ resolve_tag_to_sha() {
 		return 0
 	fi
 
-	if ! sha="$(gh api "repos/${org}/${repo}/commits/${tag}" --jq '.sha' 2>/dev/null)"; then
+	if ! sha="$(ask_action "repos/${org}/${repo}/commits/${tag}" .sha)"; then
 		RESOLVED_TAG_SHA=""
 		return 1
 	fi
@@ -320,7 +329,7 @@ fetch_action_yaml_content_at_path() {
 	local api_path="$4"
 	local content
 
-	if ! content="$(gh api "repos/${org}/${repo}/contents/${api_path}?ref=${sha}" --jq '.content' 2>/dev/null)"; then
+	if ! content="$(ask_action "repos/${org}/${repo}/contents/${api_path}?ref=${sha}" .content)"; then
 		return 1
 	fi
 

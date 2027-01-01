@@ -15,7 +15,8 @@
 # all-checks-gate.yml); GITHUB_WORKFLOW_REF names the companion itself.
 set -euo pipefail
 
-# The sparse tooling checkout includes scripts/ci/actions but no lib/ (#1855).
+RUN_GH="$(dirname "${BASH_SOURCE[0]}")/../lib/github/run-gh"
+# Of lib/ the sparse tooling checkout has github/ alone (#1855, #2183).
 gate_annotation() {
 	local text="$1" pct='%'
 	text="${text//"$pct"/%25}"
@@ -99,7 +100,7 @@ trigger_id="$(jq -r .id <<<"$trigger")"
 # before both listings pass.
 list_runs() {
 	local what="$1" endpoint="$2" pages result problem
-	if ! pages="$(gh api --paginate "$endpoint")"; then
+	if ! pages="$("$RUN_GH" api --paginate "$endpoint")"; then
 		gate_annotation "::error title=run listing failed::could not list ${what}"
 		return 1
 	fi
@@ -190,7 +191,7 @@ def rerun_started(id; sha; path; latest; attempt):
 # "malformed: <reason>"; returns 1 when the read fails and 2 when the answer
 # is not JSON, which is never taken for "false".
 judge_gate() {
-	answer="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$1")" || return 1
+	answer="$("$RUN_GH" api "repos/${GITHUB_REPOSITORY}/actions/runs/$1")" || return 1
 	verdict="$(jq -r --argjson id "$1" --arg sha "$sha" --arg path "$gate_path" \
 		--argjson latest "$latest" --argjson attempt "${attempt:-0}" "${RUN_SHAPE}${GATE_TESTS}"'
 		([problem] | first) as $problem
@@ -222,7 +223,7 @@ refresh_gate() {
 	esac
 	attempt="$(jq -r .run_attempt <<<"$answer")"
 	# No automatic POST retry: an ambiguous response may already have applied.
-	if ! gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${gate_id}/rerun-failed-jobs"; then
+	if ! "$RUN_GH" api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${gate_id}/rerun-failed-jobs"; then
 		echo "Rerun request for gate ${gate_id} failed; not retrying" >&2
 		return 1
 	fi

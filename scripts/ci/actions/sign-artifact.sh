@@ -135,7 +135,7 @@ upload-release)
 	if [[ ${#upload_files[@]} -eq 0 ]]; then
 		log_warning "No .sig or .pem files found in ${SIGNATURES_DIR}, skipping upload"
 	else
-		with_request_errors gh release upload "$RELEASE_TAG" --repo "$repository" --clobber "${upload_files[@]}"
+		with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" release upload "$RELEASE_TAG" --repo "$repository" --clobber "${upload_files[@]}"
 		log_success "Signatures uploaded to release $RELEASE_TAG"
 	fi
 	;;

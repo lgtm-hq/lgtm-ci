@@ -29,8 +29,12 @@ from pathlib import Path
 HERE = str(Path(__file__).resolve().parent)
 if HERE not in sys.path:  # python3 -I leaves this directory off sys.path
     sys.path.insert(0, HERE)
+GITHUB = str(Path(HERE).parent / "lib/github")
+if GITHUB not in sys.path:
+    sys.path.insert(0, GITHUB)
 
 # pylint: disable=wrong-import-position
+from gh_launcher import launcher  # noqa: E402
 from sbom_release_egress import check_endpoints  # noqa: E402
 from sbom_release_files import attach_bundle, digests  # noqa: E402
 from sbom_release_inputs import (  # noqa: E402
@@ -190,7 +194,7 @@ def write_output(name: str, value: str) -> None:
 def run_gh(args: list[str]) -> bytes:
     """Run a read-only gh command; any failure is an error."""
     result = subprocess.run(
-        ["gh", *args], capture_output=True, check=False, timeout=300
+        [launcher(), *args], capture_output=True, check=False, timeout=300
     )
     if result.returncode != 0:
         detail = shown(network_detail(result.stderr.decode("utf-8", "replace")))

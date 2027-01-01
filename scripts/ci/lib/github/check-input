@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Purpose: Refuse an input from outside that names another server (#2183)
+#
+# Usage: check-input pull-request|repository NAME VALUE
+#
+# gh follows an address or a server in these values, with the token of the run. Off
+# github.com a pull request is a number and a repository owner/name. On github.com gh
+# takes what it always took, unless that names another server. At a terminal nothing is
+# refused.
+
+case "$1" in
+pull-request) form='^[0-9]+$' names='^([a-z+]+://)([^/@]*@)?([^/:]+)' ;;
+repository) form='^[a-z0-9_.-]+/[a-z0-9_.-]+$' names='^([a-z+]+://)?([^/@]*@)?([^/:]+)([:/][^/]*/|:)' ;;
+*) exit 2 ;;
+esac
+shopt -s nocasematch
+if [[ "${GITHUB_SERVER_URL:-https://github.com}" =~ ^https://github\.com/?$ ]]; then
+	[[ -n "${GITHUB_SERVER_URL:-}" && "$3" =~ $names ]] || exit 0
+	[[ "${BASH_REMATCH[3]}" =~ ^((www|ssh)\.)?github\.com$ ]] && exit 0
+elif [[ "$3" =~ $form ]]; then
+	exit 0
+fi
+echo "::error title=Invalid input::$2 is not a plain $1; it must not name another server" >&2
+exit 1

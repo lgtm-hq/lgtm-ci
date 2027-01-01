@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Purpose: Start gh for the GitHub server this run is on (#2183)
+#
+# Every script here starts gh through this file, from Bash, behind a time limit and
+# from Python; validate_source_standard.py fails for one that does not. It sets server
+# and token for this one process. It exports nothing to its caller and reads no
+# argument: gh gets them as they are.
+#
+# At a terminal it changes nothing, on github.com only a GH_HOST of the job that names
+# another server. gh sends GH_TOKEN to github.com and *.ghe.com alone and
+# GH_ENTERPRISE_TOKEN to any other server. That one is the token of this run or
+# nothing, never one the machine has. In GH_REPO gh would follow a server with the
+# token.
+#
+# run-chosen-gh sources this file and may name another gh.
+
+[[ "${BASH_SOURCE[0]}" != "$0" ]] || chosen_gh=gh
+if [[ "${GITHUB_SERVER_URL:-}" =~ ^https://github\.com/?$ ]]; then
+	[[ -z "${GH_HOST:-}" ]] || GH_HOST=github.com
+elif [[ -n "${GITHUB_SERVER_URL:-}" ]]; then
+	if [[ ! "$GITHUB_SERVER_URL" =~ ^https://([A-Za-z0-9.-]+)/?$ || "${GH_REPO:-}" == */*/* ]]; then
+		echo "::error title=GitHub server::GITHUB_SERVER_URL is not https:// and a host name, or GH_REPO names a server; gh is not started" >&2
+		exit 1
+	fi
+	export GH_HOST="${BASH_REMATCH[1]}"
+	unset GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+	[[ "$GH_HOST" == *.ghe.com ]] || export GH_ENTERPRISE_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+fi
+exec "$chosen_gh" "$@"

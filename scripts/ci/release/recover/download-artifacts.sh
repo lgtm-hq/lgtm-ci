@@ -24,7 +24,7 @@ NPM_ARTIFACT="${NPM_ARTIFACT:-}"
 RELEASE_ARTIFACT="${RELEASE_ARTIFACT:-}"
 PYPI_ARTIFACT="${PYPI_ARTIFACT:-}"
 TARGET_DIR="${TARGET_DIR:-recovery-artifacts}"
-GH="${GH_CMD:-gh}"
+GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/github" && pwd)/run-chosen-gh"
 
 if [[ -z "$NPM_ARTIFACT" && -z "$RELEASE_ARTIFACT" && -z "$PYPI_ARTIFACT" ]]; then
 	echo "No artifacts configured; nothing to download."

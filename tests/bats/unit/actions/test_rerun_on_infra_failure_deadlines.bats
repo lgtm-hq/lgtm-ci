@@ -59,13 +59,13 @@ load "../../../helpers/rerun_on_infra_failure"
 	# ref tip, #1618 live state, rerun:
 	# every gh call is bounded, the head reads by HEAD_CMD_TIMEOUT (15s).
 	assert_equal "7" "$(_call_count "$TIMEOUT_CALLS")"
-	run grep -c -- "42 gh api" "$TIMEOUT_CALLS"
+	run grep -c -- "42 [^ ]*/run-gh api" "$TIMEOUT_CALLS"
 	assert_output "2"
-	run grep -c -- " 15 gh api" "$TIMEOUT_CALLS"
+	run grep -c -- " 15 [^ ]*/run-gh api" "$TIMEOUT_CALLS"
 	assert_output "3"
-	run grep -c -- "42 gh run view" "$TIMEOUT_CALLS"
+	run grep -c -- "42 [^ ]*/run-gh run view" "$TIMEOUT_CALLS"
 	assert_output "1"
-	run grep -c -- "42 gh run rerun" "$TIMEOUT_CALLS"
+	run grep -c -- "42 [^ ]*/run-gh run rerun" "$TIMEOUT_CALLS"
 	assert_output "1"
 }
 

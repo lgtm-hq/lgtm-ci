@@ -30,7 +30,7 @@ source "$SCRIPT_DIR/../lib/bundle/workflow_artifacts.sh"
 : "${STRICT:=false}"
 
 if [[ -n "${GH_TOKEN:-}" ]]; then
-	gh auth status >/dev/null 2>&1 || echo "${GH_TOKEN}" | gh auth login --with-token 2>/dev/null || true
+	"$SCRIPT_DIR/../lib/github/run-gh" auth status >/dev/null 2>&1 || echo "${GH_TOKEN}" | "$SCRIPT_DIR/../lib/github/run-gh" auth login --with-token 2>/dev/null || true
 fi
 
 bundle_load_manifest "$ARTIFACT_BUNDLE_MANIFEST"

@@ -45,22 +45,14 @@ ensure_issue_label() {
 	local color="$2"
 	local description="${3:-}"
 
-	if gh label view "$label" --repo "$GH_REPO" >/dev/null 2>&1; then
+	if "$SCRIPT_DIR/../lib/github/run-gh" label view "$label" --repo "$GH_REPO" >/dev/null 2>&1; then
 		return 0
 	fi
 
-	if [[ -n "$description" ]]; then
-		gh label create "$label" \
-			--repo "$GH_REPO" \
-			--color "$color" \
-			--description "$description" 2>/dev/null || true
-	else
-		gh label create "$label" \
-			--repo "$GH_REPO" \
-			--color "$color" 2>/dev/null || true
-	fi
+	"$SCRIPT_DIR/../lib/github/run-gh" label create "$label" --repo "$GH_REPO" --color "$color" \
+		${description:+--description "$description"} 2>/dev/null || true
 
-	if gh label view "$label" --repo "$GH_REPO" >/dev/null 2>&1; then
+	if "$SCRIPT_DIR/../lib/github/run-gh" label view "$label" --repo "$GH_REPO" >/dev/null 2>&1; then
 		return 0
 	fi
 
@@ -68,7 +60,7 @@ ensure_issue_label() {
 	exit 1
 }
 
-existing_count="$(gh issue list \
+existing_count="$("$SCRIPT_DIR/../lib/github/run-gh" issue list \
 	--repo "$GH_REPO" \
 	--label "$DEDUP_LABEL" \
 	--state open \
@@ -100,7 +92,7 @@ if [[ -n "${ISSUE_LABELS:-}" ]]; then
 	done
 fi
 
-gh issue create \
+"$SCRIPT_DIR/../lib/github/run-gh" issue create \
 	--repo "$GH_REPO" \
 	--title "$title" \
 	--body "$body" \

@@ -77,14 +77,14 @@ ghcr_fetch_versions() {
 	# Covers the die path and any interrupt, not just the explicit returns.
 	trap 'rm -f "$err_file"' RETURN
 
-	if all_versions=$(gh api --paginate \
+	if all_versions=$("$SCRIPT_DIR/../lib/github/run-gh" api --paginate \
 		"/orgs/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
 		2>"$err_file" | jq -s 'add // []'); then
 		return 0
 	fi
 	org_err=$(<"$err_file")
 
-	if all_versions=$(gh api --paginate \
+	if all_versions=$("$SCRIPT_DIR/../lib/github/run-gh" api --paginate \
 		"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
 		2>"$err_file" | jq -s 'add // []'); then
 		return 0
@@ -108,13 +108,13 @@ ghcr_delete_version() {
 	# keep both errors: the org attempt's message is usually the informative
 	# one, and overwriting it with the user 404 hides why the delete failed.
 	local org_err user_err
-	if org_err=$(gh api --method DELETE \
+	if org_err=$("$SCRIPT_DIR/../lib/github/run-gh" api --method DELETE \
 		"/orgs/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions/${version_id}" \
 		2>&1); then
 		return 0
 	fi
 
-	if user_err=$(gh api --method DELETE \
+	if user_err=$("$SCRIPT_DIR/../lib/github/run-gh" api --method DELETE \
 		"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions/${version_id}" \
 		2>&1); then
 		return 0

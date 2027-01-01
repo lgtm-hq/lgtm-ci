@@ -54,7 +54,7 @@ if [[ "$QUIET" != "true" ]]; then
 	log_info "Fetching rulesets for ${LGTM_ORG}"
 fi
 
-if ! payload="$(gh api --paginate "${ENDPOINT}?per_page=100" | jq -s 'add // []')"; then
+if ! payload="$("$SCRIPT_DIR/../lib/github/run-gh" api --paginate "${ENDPOINT}?per_page=100" | jq -s 'add // []')"; then
 	log_error "Failed to fetch ${ENDPOINT} (check gh auth and org permissions)"
 	exit 1
 fi

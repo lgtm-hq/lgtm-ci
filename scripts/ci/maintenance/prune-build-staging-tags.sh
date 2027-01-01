@@ -64,40 +64,6 @@ readonly BUILD_STAGING_FILTER='
 			and (all($tags[]; test("^build-[0-9]+-[a-zA-Z0-9._-]+$")));
 '
 
-ghcr_fetch_versions() {
-	all_versions=$(gh api --paginate \
-		"/orgs/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
-		2>/dev/null | jq -s 'add // []') || {
-			all_versions=$(gh api --paginate \
-				"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
-				2>/dev/null | jq -s 'add // []') || die "Failed to fetch package versions"
-		}
-}
-
-ghcr_delete_version() {
-	local version_id="$1"
-
-	if [[ "$DRY_RUN" == "true" ]]; then
-		return 0
-	fi
-
-	local err=""
-	if err=$(gh api --method DELETE \
-		"/orgs/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions/${version_id}" \
-		2>&1); then
-		return 0
-	fi
-
-	if err=$(gh api --method DELETE \
-		"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions/${version_id}" \
-		2>&1); then
-		return 0
-	fi
-
-	log_error "Failed to delete version ${version_id}: ${err}"
-	return 1
-}
-
 emit_skip_summary() {
 	local status="$1"
 	add_github_summary "## Prune Build Staging Tags"
@@ -113,6 +79,7 @@ emit_skip_summary() {
 # =============================================================================
 log_info "Fetching versions for package: ${GITHUB_ORG}/${PACKAGE_NAME}"
 
+all_versions=""
 ghcr_fetch_versions
 
 total_count=$(echo "$all_versions" | jq 'length')

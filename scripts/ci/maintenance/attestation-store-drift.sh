@@ -81,7 +81,7 @@ main() {
 	release="$workdir/release.json"
 	body="$workdir/issue-body.md"
 
-	if ! gh api "repos/${SUBJECT_REPO}/releases/latest" >"$release"; then
+	if ! python3 -I "$SCRIPT_DIR/../lib/github_host.py" public "repos/${SUBJECT_REPO}/releases/latest" >"$release"; then
 		log_error "Could not fetch the latest release of ${SUBJECT_REPO}"
 		exit 2
 	fi
@@ -92,7 +92,7 @@ main() {
 			exit 2
 		fi
 		n=$((n + 1))
-		if ! gh api "repos/${SUBJECT_REPO}/attestations/${digest}" >"$workdir/attestations-$n.json"; then
+		if ! python3 -I "$SCRIPT_DIR/../lib/github_host.py" public "repos/${SUBJECT_REPO}/attestations/${digest}" >"$workdir/attestations-$n.json"; then
 			log_error "Could not fetch the attestations of ${SUBJECT_REPO} ${digest}"
 			exit 2
 		fi

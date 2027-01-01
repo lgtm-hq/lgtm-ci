@@ -129,6 +129,14 @@ its inputs, secrets, outputs and examples.
 
 ### [GitOps consumers that pin `sha-<commit>`](guides/ghcr.md#gitops-consumers-that-pin-sha-commit)
 
+## [GitHub with an address of its own](guides/other-github-servers.md)
+
+### [Which server the scripts ask](guides/other-github-servers.md#which-server-the-scripts-ask)
+
+### [Which hosts to allow](guides/other-github-servers.md#which-hosts-to-allow)
+
+### [For contributors](guides/other-github-servers.md#for-contributors)
+
 ## [Irreversible steps are never re-run (#967)](guides/rerun-safety.md)
 
 ## [Main failure notifier](guides/notifications.md)

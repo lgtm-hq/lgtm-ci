@@ -575,7 +575,7 @@ def test_merge_is_a_squash_bound_to_the_checked_head(
     assert_that(writes).is_equal_to(
         [
             [
-                "gh",
+                writer.RUN_GH,
                 "pr",
                 "merge",
                 "1950",
@@ -636,7 +636,7 @@ def test_disarm_only_turns_auto_merge_off(
 
     assert_that(code).is_zero()
     assert_that(writes).is_equal_to(
-        [["gh", "pr", "merge", "1950", "--repo", REPO, "--disable-auto"]]
+        [[writer.RUN_GH, "pr", "merge", "1950", "--repo", REPO, "--disable-auto"]]
     )
 
 

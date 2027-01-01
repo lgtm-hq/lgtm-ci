@@ -15,8 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+LIB = Path(__file__).resolve().parents[1] / "lib"
+sys.path[:0] = [str(LIB), str(LIB / "github")]
 metrics = importlib.import_module("actions_metrics")
+
+# pylint: disable-next=wrong-import-position
+from gh_launcher import launcher  # noqa: E402
 
 API = "repos/lgtm-hq/lgtm-ci/actions"
 STEP = "Run BATS tests with coverage"
@@ -48,7 +52,14 @@ class Sample:
 def get(path: str) -> str:
     """Read one API response, keeping raw setup logs off the terminal."""
     return subprocess.check_output(
-        ["gh", "api", "--method", "GET", "--allow-escape-sequences", f"{API}/{path}"],
+        [
+            launcher(),
+            "api",
+            "--method",
+            "GET",
+            "--allow-escape-sequences",
+            f"{API}/{path}",
+        ],
         timeout=30,
     ).decode("utf-8")
 

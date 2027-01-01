@@ -88,6 +88,8 @@ if [[ -z "$REPO" ]]; then
 	fi
 fi
 
+"$LIB_DIR/github/check-input" repository REPO "$REPO"
+
 log_info "Creating GitHub release for $TAG in $REPO"
 
 # A release that already exists for this tag is a rerun of a partially failed
@@ -96,7 +98,7 @@ log_info "Creating GitHub release for $TAG in $REPO"
 # than string-matching `gh release create` stderr, so every other create
 # failure still exits non-zero.
 RELEASE_EXISTS=false
-if EXISTING_RELEASE_URL=$(gh release view "$TAG" --repo "$REPO" --json url --jq '.url' 2>/dev/null) &&
+if EXISTING_RELEASE_URL=$("$LIB_DIR/github/run-gh" release view "$TAG" --repo "$REPO" --json url --jq '.url' 2>/dev/null) &&
 	[[ -n "$EXISTING_RELEASE_URL" ]]; then
 	log_info "Release $TAG already exists at $EXISTING_RELEASE_URL; skipping creation"
 	RELEASE_EXISTS=true
@@ -198,7 +200,7 @@ if [[ "$RELEASE_EXISTS" != "true" ]]; then
 
 	# Create release
 	log_info "Running: gh ${GH_ARGS[*]}"
-	if RELEASE_URL=$(with_request_errors gh "${GH_ARGS[@]}"); then
+	if RELEASE_URL=$(with_request_errors "$LIB_DIR/github/run-gh" "${GH_ARGS[@]}"); then
 		log_success "Created release: $RELEASE_URL"
 	else
 		log_error "Failed to create release"
@@ -217,7 +219,7 @@ elif ((${#ASSET_FILES[@]} > 0)); then
 		# Tab-separated "name<TAB>digest" so an asset name with spaces still
 		# matches its record; a lookup by whitespace field would miss it and
 		# clobber it.
-		if ! EXISTING_ASSETS=$(gh release view "$TAG" --repo "$REPO" --json assets \
+		if ! EXISTING_ASSETS=$("$LIB_DIR/github/run-gh" release view "$TAG" --repo "$REPO" --json assets \
 			--jq '.assets[] | "\(.name)\t\(.digest // "")"'); then
 			log_error "Could not list the assets of existing release $TAG"
 			exit 1
@@ -260,7 +262,7 @@ elif ((${#ASSET_FILES[@]} > 0)); then
 		# --clobber keeps a non-immutable rerun converging on an asset that
 		# landed mid-attempt; with immutable assets the list holds only assets
 		# that are not published, so it never overwrites.
-		if ! with_request_errors gh release upload "$TAG" --repo "$REPO" --clobber "${UPLOAD_FILES[@]}"; then
+		if ! with_request_errors "$LIB_DIR/github/run-gh" release upload "$TAG" --repo "$REPO" --clobber "${UPLOAD_FILES[@]}"; then
 			log_error "Failed to upload assets to existing release $TAG"
 			exit 1
 		fi
@@ -269,7 +271,7 @@ elif ((${#ASSET_FILES[@]} > 0)); then
 fi
 
 # Get release info
-RELEASE_ID=$(gh release view "$TAG" --repo "$REPO" --json id --jq '.id' 2>/dev/null || echo "")
+RELEASE_ID=$("$LIB_DIR/github/run-gh" release view "$TAG" --repo "$REPO" --json id --jq '.id' 2>/dev/null || echo "")
 
 # Output for GitHub Actions
 set_github_output "release-url" "$RELEASE_URL"

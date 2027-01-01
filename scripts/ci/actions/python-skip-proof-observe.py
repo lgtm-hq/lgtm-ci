@@ -4,6 +4,7 @@
 
 # pylint: disable=invalid-name  # Hyphenated standalone CLI contract.
 
+import importlib
 import json
 import os
 import sys
@@ -11,6 +12,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+# python3 -I leaves the folder of the libraries off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+github_host: Any = importlib.import_module("github_host")
 
 COUNTS = {"single": 1, "matrix": 2, "empty": 1, "commas": 1}
 FIELDS = ("tests-passed", "tests-failed", "tests-total", "coverage-percent", "passed")
@@ -74,7 +79,7 @@ def guard() -> None:
         raise ValueError("Dispatch requires the exact owned case/ref/repository")
     query = urllib.parse.urlencode({"state": "open", "head": f"lgtm-hq:{branch[case]}"})
     request = urllib.request.Request(
-        f"https://api.github.com/repos/lgtm-hq/lgtm-ci/pulls?{query}",
+        f"{github_host.api_url()}/repos/lgtm-hq/lgtm-ci/pulls?{query}",
         headers={
             "Authorization": f"Bearer {os.environ['PROOF_TOKEN']}",
             "Accept": "application/vnd.github+json",

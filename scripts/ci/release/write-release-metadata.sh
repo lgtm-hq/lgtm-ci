@@ -61,7 +61,7 @@ MAX_PAGES=20
 
 latest_release_json() {
 	local payload
-	if ! payload="$(gh api -X GET "repos/${REPO}/releases/latest" 2>/dev/null)"; then
+	if ! payload="$("$LIB_DIR/github/run-gh" api -X GET "repos/${REPO}/releases/latest" 2>/dev/null)"; then
 		log_warn "no latest release for ${REPO}; latest_release=null"
 		printf 'null'
 		return 0
@@ -90,7 +90,7 @@ container_json() {
 	local pages
 	pages="$(mktemp -d)"
 	for ((page = 1; page <= MAX_PAGES; page++)); do
-		if ! gh api -X GET \
+		if ! "$LIB_DIR/github/run-gh" api -X GET \
 			"${scope}/packages/container/${CONTAINER_PACKAGE}/versions?per_page=${PER_PAGE}&page=${page}" \
 			>"${pages}/$(printf '%03d' "$page").json" 2>/dev/null; then
 			log_warn "packages API refused ${CONTAINER_PACKAGE} (needs Packages: read on the App); container=null"

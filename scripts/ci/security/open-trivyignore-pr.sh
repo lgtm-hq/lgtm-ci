@@ -14,7 +14,7 @@ trap 'github_replay_untrusted trivyignore <"$log" 2>&3; rm -f "$log"' EXIT
 exec 3>&2 >"$log" 2>&1
 
 repo=${GITHUB_REPOSITORY:?}
-base=$(gh api "repos/$repo" --jq .default_branch)
+base=$("$scripts/lib/github/run-gh" api "repos/$repo" --jq .default_branch)
 if [[ -z "$base" || "${GITHUB_REF:?}" != "refs/heads/$base" ]]; then
 	echo "Refusing cleanup outside the current default branch" >&2
 	exit 1
@@ -23,14 +23,14 @@ case "${GITHUB_EVENT_NAME:?}" in
 schedule | push | workflow_dispatch) ;;
 *) exit 1 ;;
 esac
-head=$(gh api "repos/$repo/branches/$base" --jq .commit.sha)
+head=$("$scripts/lib/github/run-gh" api "repos/$repo/branches/$base" --jq .commit.sha)
 if [[ "$head" != "${GITHUB_SHA:?}" ]]; then
 	echo "The default branch changed after scanning. Rerun the audit." >&2
 	exit 1
 fi
 
 # Serialize writers in the workflow. Never update an existing review in place.
-open=$(gh pr list --repo "$repo" --base "$base" --state open \
+open=$("$scripts/lib/github/run-gh" pr list --repo "$repo" --base "$base" --state open \
 	--search "head:chore/remove-stale-trivy-" --json headRefName,isCrossRepository \
 	--jq '.[] | select(.isCrossRepository == false) | .headRefName | select(startswith("chore/remove-stale-trivy-"))')
 if [[ -n "$open" ]]; then
@@ -48,7 +48,7 @@ ${STALE_IDS:?}
 [Audit run](${GITHUB_SERVER_URL:?}/$repo/actions/runs/$GITHUB_RUN_ID)"
 bash "$scripts/git/create-signed-commit.sh" --repository "$repo" --branch "$branch" \
 	--mode reset --base "$head" --message "$title" --file "${CONFIG_PATH:?}"
-if ! gh pr create --repo "$repo" --base "$base" --head "$branch" --title "$title" --body "$body"; then
+if ! "$scripts/lib/github/run-gh" pr create --repo "$repo" --base "$base" --head "$branch" --title "$title" --body "$body"; then
 	# A lost response can mean a PR exists. Do not delete its branch.
 	echo "Check the cleanup branch $branch for a PR before retrying." >&2
 	exit 1

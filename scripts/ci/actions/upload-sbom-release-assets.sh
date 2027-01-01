@@ -72,9 +72,9 @@ done <"${plan_dir}/replace.list"
 # `./<name>`: the names are validated, and no parent path reaches gh.
 # `--` ends gh's flags: the tag and the names are never read as options.
 if ((${#upload[@]} > 0)); then
-	(cd -- "${plan_dir}/files" && with_request_errors gh release upload -- "${RELEASE_TAG}" "${upload[@]}")
+	(cd -- "${plan_dir}/files" && with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" release upload -- "${RELEASE_TAG}" "${upload[@]}")
 fi
 if ((${#replace[@]} > 0)); then
-	(cd -- "${plan_dir}/files" && with_request_errors gh release upload --clobber -- "${RELEASE_TAG}" "${replace[@]}")
+	(cd -- "${plan_dir}/files" && with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" release upload --clobber -- "${RELEASE_TAG}" "${replace[@]}")
 fi
 echo "Uploaded $((${#upload[@]} + ${#replace[@]})) SBOM file(s) to release ${RELEASE_TAG}"

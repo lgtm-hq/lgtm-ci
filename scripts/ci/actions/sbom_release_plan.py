@@ -41,7 +41,12 @@ from sbom_release_inputs import (  # noqa: E402
     report_duplicates,
     shown,
 )
-from sbom_release_mode import KEYLESS, resolve_env, write_output  # noqa: E402
+from sbom_release_mode import (  # noqa: E402
+    KEYLESS,
+    launcher,
+    resolve_env,
+    write_output,
+)
 from sbom_release_verify import tag_commit, verify  # noqa: E402
 
 API_DIGEST_RE = re.compile(r"sha256:([0-9a-f]{64})")
@@ -174,7 +179,7 @@ def gh_failed(args: list[str], *, code: int, stderr: bytes) -> None:
 
 def gh(args: list[str]) -> bytes:
     """Run a read-only gh command; any failure is an error, never 'absent'."""
-    command = ["gh", *args]
+    command = [launcher(), *args]
     result = subprocess.run(command, capture_output=True, check=False, timeout=300)
     if result.returncode != 0:
         gh_failed(args, code=result.returncode, stderr=result.stderr)
@@ -186,7 +191,7 @@ def gh_sha256(args: list[str]) -> str:
     sha = hashlib.sha256()
     # stderr goes to a file: a full stderr pipe would block gh while stdout is read.
     with tempfile.TemporaryFile() as errors:
-        command = ["gh", *args]
+        command = [launcher(), *args]
         pipe = subprocess.PIPE
         with subprocess.Popen(command, stdout=pipe, stderr=errors) as process:
             out = process.stdout

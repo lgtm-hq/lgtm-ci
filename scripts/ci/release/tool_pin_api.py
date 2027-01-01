@@ -5,13 +5,21 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
+from pathlib import Path
 from typing import Any
+
+GITHUB = str(Path(__file__).resolve().parents[1] / "lib/github")
+if GITHUB not in sys.path:
+    sys.path.insert(0, GITHUB)
+# pylint: disable-next=wrong-import-position
+from gh_launcher import RUN_GH, launcher  # noqa: E402
 
 
 def gh_api(path: str) -> Any:
     """GET a GitHub API path with gh and return the parsed JSON."""
     result = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["gh", "api", "-X", "GET", path],  # noqa: S607 - gh on PATH
+        [launcher(), "api", "-X", "GET", path],
         check=True,
         capture_output=True,
         timeout=60,
@@ -20,9 +28,10 @@ def gh_api(path: str) -> Any:
 
 
 def gh(argv: list[str]) -> None:
-    """Run one gh write command; ``argv`` names gh itself first."""
-    if argv[:1] != ["gh"]:
+    """Run one gh write command; ``argv`` starts with ``RUN_GH``."""
+    if argv[:1] != [RUN_GH]:
         raise ValueError(f"not a gh command: {argv[:1]}")
+    launcher()
     subprocess.run(argv, check=True, timeout=60)  # noqa: S603
 
 

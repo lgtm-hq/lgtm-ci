@@ -291,9 +291,9 @@ _expect() {
 	_expect rerun
 	# Run, branches, tags, tip and the #1618 live state under HEAD_CMD_TIMEOUT;
 	# nothing under 42.
-	run grep -c -- " 7 gh api" "$TIMEOUT_CALLS"
+	run grep -c -- " 7 [^ ]*/run-gh api" "$TIMEOUT_CALLS"
 	assert_output "5"
-	run grep -c -- "42 gh api .*head_sha\|42 gh api .*commits/\|42 gh api .*matching-refs" "$TIMEOUT_CALLS"
+	run grep -c -- "42 [^ ]*/run-gh api .*head_sha\|42 [^ ]*/run-gh api .*commits/\|42 [^ ]*/run-gh api .*matching-refs" "$TIMEOUT_CALLS"
 	assert_output "0"
 }
 

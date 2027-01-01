@@ -725,9 +725,9 @@ EOF
 	run_wait 1 'python-results-*'
 	assert_success
 	run cat "$TIMEOUT_CALLS"
-	assert_line --index 0 --partial "--kill-after=10s 7 gh api -X GET --paginate --slurp repos/"
-	assert_line --index 1 --partial "--kill-after=10s 7 gh api -X GET repos/lgtm-hq/py-lintro/actions/artifacts/1/zip"
-	[[ "$(_count_calls "$TIMEOUT_CALLS" " gh ")" == "$(wc -l <"$GH_CALLS" | tr -d ' ')" ]]
+	assert_line --index 0 --regexp "--kill-after=10s 7 [^ ]*/run-gh api -X GET --paginate --slurp repos/"
+	assert_line --index 1 --regexp "--kill-after=10s 7 [^ ]*/run-gh api -X GET repos/lgtm-hq/py-lintro/actions/artifacts/1/zip"
+	[[ "$(_count_calls "$TIMEOUT_CALLS" "/run-gh ")" == "$(wc -l <"$GH_CALLS" | tr -d ' ')" ]]
 }
 
 @test "wait-for-artifacts: with coreutils timeout on PATH the output is unchanged (golden, #1729)" {

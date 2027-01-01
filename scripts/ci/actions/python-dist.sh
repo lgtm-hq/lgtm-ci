@@ -414,7 +414,7 @@ verify-attestations)
 	log_info "Verifying attestations for ${GITHUB_REPOSITORY} signed by ${signer_workflow}"
 	failed=0
 	for dist_file in "${dist_files[@]}"; do
-		if with_request_errors gh attestation verify "$dist_file" "${verify_args[@]}"; then
+		if with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" attestation verify "$dist_file" "${verify_args[@]}"; then
 			log_success "Attestation verified: $dist_file"
 		else
 			log_error "No valid attestation for $dist_file (repo ${GITHUB_REPOSITORY}, signer ${signer_workflow})"

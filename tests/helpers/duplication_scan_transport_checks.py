@@ -850,8 +850,8 @@ class Cases(FixtureCase):
                         scan.verify_installation("app", "test-key")
                 self.assertNotIn("GITHUB_TOKEN", run.call_args.kwargs["env"])
                 self.assertEqual(
-                    run.call_args.args[0][:3],
-                    ["gh", "api", "orgs/lgtm-hq/installation"],
+                    run.call_args.args[0][1:3],
+                    ["api", "orgs/lgtm-hq/installation"],
                 )
                 credential = run.call_args.kwargs["env"]["GH_TOKEN"]
                 self.assertEqual(

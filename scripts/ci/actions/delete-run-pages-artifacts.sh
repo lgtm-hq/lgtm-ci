@@ -34,7 +34,7 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 # List artifacts scoped to the current run and select ids matching the target
 # name. Paginate defensively in case a run carries many artifacts.
 fetch_matching_artifact_ids() {
-	gh api --paginate \
+	"$SCRIPT_DIR/../lib/github/run-gh" api --paginate \
 		"/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" |
 		jq -r --arg name "$ARTIFACT_NAME" \
 			'.artifacts[]? | select(.name == $name) | .id'
@@ -42,7 +42,7 @@ fetch_matching_artifact_ids() {
 
 delete_artifact() {
 	local artifact_id="$1"
-	gh api --method DELETE \
+	"$SCRIPT_DIR/../lib/github/run-gh" api --method DELETE \
 		"/repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"
 }
 

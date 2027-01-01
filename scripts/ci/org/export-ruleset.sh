@@ -74,7 +74,7 @@ readonly ENDPOINT="orgs/${LGTM_ORG}/rulesets/${RULESET_ID}"
 
 log_info "Fetching ruleset ${RULESET_ID} from ${LGTM_ORG} (read-only)"
 
-if ! payload="$(gh api "$ENDPOINT")"; then
+if ! payload="$("$SCRIPT_DIR/../lib/github/run-gh" api "$ENDPOINT")"; then
 	log_error "Failed to fetch ${ENDPOINT} (check gh auth and ruleset id)"
 	exit 1
 fi

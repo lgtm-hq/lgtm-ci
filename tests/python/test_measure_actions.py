@@ -367,7 +367,8 @@ def test_client_get_cache_and_rate_reserve(
     assert api.get("/one") == {"jobs": []}
     with pytest.raises(measurement.BudgetExceeded, match="quota"):
         api.get("/two")
-    assert calls == [["gh", "api", "--method", "GET", "--include", "/one"]]
+    words = ["api", "--method", "GET", "--include", "/one"]
+    assert calls == [[measurement.launcher(), *words]]
 
 
 def test_run_snapshot_observation_time_survives_cache_replay(
@@ -509,7 +510,7 @@ def test_terminal_prefix_does_not_starve_bounded_resumes(
 
     def response(command: list[str], **_kwargs: Any) -> SimpleNamespace:
         with request_lock:
-            assert command[:5] == ["gh", "api", "--method", "GET", "--include"]
+            assert command[1:5] == ["api", "--method", "GET", "--include"]
             calls.append(command[-1])
             clock.now += 2
         return SimpleNamespace(

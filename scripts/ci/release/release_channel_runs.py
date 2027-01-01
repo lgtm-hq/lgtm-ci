@@ -24,6 +24,7 @@ from release_channel_http import (  # noqa: E402
     GITHUB_API,
     Fetcher,
     fetch_object,
+    github_host,
     rows,
 )
 from release_channel_versions import same_version  # noqa: E402
@@ -107,6 +108,6 @@ def in_flight(
                 for job in _listing(fetcher, f"{actions}/runs/{run_id}/jobs", "jobs")
             ):
                 npm_runs.append(
-                    f"https://github.com/{config.repository}/actions/runs/{run_id}",
+                    f"{github_host.url()}/{config.repository}/actions/runs/{run_id}",
                 )
     return InFlight(running=bool(runs), npm_run_urls=tuple(npm_runs))

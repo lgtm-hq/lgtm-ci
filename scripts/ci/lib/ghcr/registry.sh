@@ -136,13 +136,15 @@ _ghcr_split_raw_response() {
 #   $1 - package owner (org/user)
 #   $2 - package name
 #   $3 - GitHub token with read:packages
-# Prints bearer token on stdout; returns 1 when exchange fails.
+# Prints bearer token on stdout; returns 1 when exchange fails. ghcr.io belongs to
+# github.com, so the token of a run on another server is not sent there.
 ghcr_exchange_registry_token() {
 	local owner="${1:?owner required}"
 	local package_name="${2:?package required}"
 	local github_token="${3:?github token required}"
 	local auth url token
 
+	[[ "${GITHUB_SERVER_URL:-https://github.com}" =~ ^https://github\.com/?$ ]] || return 1
 	auth=$(printf 'x:%s' "$github_token" | base64 | tr -d '\n')
 	url="https://ghcr.io/token?service=ghcr.io&scope=repository:${owner}/${package_name}:pull"
 
@@ -639,3 +641,27 @@ export -f _ghcr_collect_referenced_digests_serial
 export -f _ghcr_xtrace_off _ghcr_xtrace_restore
 export -f _ghcr_write_var_to_file _ghcr_write_unique_lines
 export -f _ghcr_curl_raw_to_file _ghcr_split_raw_response
+
+# Read all versions of a package into all_versions, and delete one of them. An owner is
+# an organisation or a person. Both read GITHUB_ORG and PACKAGE_NAME_API of the script.
+ghcr_fetch_versions() {
+	local scope
+	for scope in orgs users; do
+		all_versions=$("$(dirname "${BASH_SOURCE[0]}")/../github/run-gh" api --paginate \
+			"/${scope}/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
+			2>/dev/null | jq -s 'add // []') && return
+	done
+	die "Failed to fetch package versions"
+}
+
+ghcr_delete_version() {
+	local version_id="$1" err="" scope
+	[[ "$DRY_RUN" != "true" ]] || return 0
+	for scope in orgs users; do
+		err=$("$(dirname "${BASH_SOURCE[0]}")/../github/run-gh" api --method DELETE \
+			"/${scope}/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions/${version_id}" \
+			2>&1) && return
+	done
+	log_error "Failed to delete version ${version_id}: ${err}"
+	return 1
+}

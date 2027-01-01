@@ -47,6 +47,9 @@ if str(LIB) not in sys.path:
     sys.path.insert(0, str(LIB))
 request_failure = importlib.import_module("workflow_command").request_failure
 
+if str(LIB / "github") not in sys.path:
+    sys.path.insert(0, str(LIB / "github"))
+launcher = importlib.import_module("gh_launcher").launcher
 LGTM_CI_USES = re.compile(
     r"^lgtm-hq/lgtm-ci/\.github/(?:workflows/(?P<workflow>[\w.-]+)\.ya?ml"
     r"|actions/(?P<action>[\w.-]+))@(?P<ref>\S+)$",
@@ -96,7 +99,9 @@ def gh(
     Raises:
         RuntimeError: When ``gh`` exits non-zero.
     """
-    result = subprocess.run(["gh", *args], capture_output=True, check=False, text=True)
+    result = subprocess.run(
+        [launcher(), *args], capture_output=True, check=False, text=True
+    )
     if result.returncode != 0:
         raise RuntimeError(
             request_failure(code=result.returncode, stderr=result.stderr)

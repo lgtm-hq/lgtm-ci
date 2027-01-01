@@ -172,7 +172,7 @@ require_branch_head() {
 	local expected="$3"
 	local err_file="$4"
 	local head
-	if ! head="$(gh api "repos/${repo}/branches/${branch}" --jq '.commit.sha' 2>"$err_file")"; then
+	if ! head="$("$LIB_DIR/github/run-gh" api "repos/${repo}/branches/${branch}" --jq '.commit.sha' 2>"$err_file")"; then
 		if grep -qiE 'not found|HTTP 404' "$err_file"; then
 			log_error "Branch ${branch} does not exist in ${repo}; append mode requires an existing branch (use mode reset to create it)"
 		else
@@ -195,7 +195,7 @@ current_branch_head() {
 	local branch="$2"
 	local err_file="$3"
 	local head
-	if head="$(gh api "repos/${repo}/branches/${branch}" --jq '.commit.sha' 2>"$err_file")"; then
+	if head="$("$LIB_DIR/github/run-gh" api "repos/${repo}/branches/${branch}" --jq '.commit.sha' 2>"$err_file")"; then
 		printf '%s\n' "$head"
 		return 0
 	fi
@@ -211,7 +211,7 @@ refuse_default_branch() {
 	local repo="$1"
 	local branch="$2"
 	local default_branch
-	if ! default_branch="$(gh api "repos/${repo}" --jq '.default_branch')"; then
+	if ! default_branch="$("$LIB_DIR/github/run-gh" api "repos/${repo}" --jq '.default_branch')"; then
 		log_error "Failed to read the default branch of ${repo}; refusing to reset ${branch}"
 		return 1
 	fi
@@ -226,7 +226,7 @@ create_temp_branch() {
 	local repo="$1"
 	local temp="$2"
 	local oid="$3"
-	gh api "repos/${repo}/git/refs" \
+	"$LIB_DIR/github/run-gh" api "repos/${repo}/git/refs" \
 		-f ref="refs/heads/${temp}" -f sha="$oid" >/dev/null || return 1
 	log_info "Created temporary branch ${temp} at ${oid}"
 }
@@ -234,7 +234,7 @@ create_temp_branch() {
 delete_temp_branch() {
 	local repo="$1"
 	local temp="$2"
-	if gh api -X DELETE "repos/${repo}/git/refs/heads/${temp}" >/dev/null; then
+	if "$LIB_DIR/github/run-gh" api -X DELETE "repos/${repo}/git/refs/heads/${temp}" >/dev/null; then
 		log_info "Deleted temporary branch ${temp}"
 	else
 		log_warn "Could not delete temporary branch ${temp}; delete it manually"
@@ -251,7 +251,7 @@ require_pr_base() {
 	local err_file="$4"
 	local head_query rows number head_ref base_ref others=""
 	head_query="$(jq -rn --arg head "${repo%%/*}:${branch}" '$head | @uri')" || return 1
-	if ! rows="$(gh api --paginate "repos/${repo}/pulls?state=open&head=${head_query}&per_page=100" \
+	if ! rows="$("$LIB_DIR/github/run-gh" api --paginate "repos/${repo}/pulls?state=open&head=${head_query}&per_page=100" \
 		--jq '.[] | "\(.number)\t\(.head.ref)\t\(.base.ref)"' 2>"$err_file")"; then
 		log_error "Failed to list the open pull requests from ${branch} in ${repo}; it was not moved: $(cat "$err_file")"
 		return 1
@@ -276,7 +276,7 @@ point_branch_at() {
 	local previous="$4"
 	local pr_base="$5"
 	if [[ -z "$previous" ]]; then
-		gh api "repos/${repo}/git/refs" \
+		"$LIB_DIR/github/run-gh" api "repos/${repo}/git/refs" \
 			-f ref="refs/heads/${branch}" -f sha="$oid" >/dev/null || return 1
 		log_info "Created branch ${branch} at ${oid}"
 		return 0
@@ -295,7 +295,7 @@ point_branch_at() {
 		log_error "${branch} moved from ${previous} to ${now:-nothing} while the commit was made; it was not moved, so that change is kept"
 		return 1
 	fi
-	gh api -X PATCH "repos/${repo}/git/refs/heads/${branch}" \
+	"$LIB_DIR/github/run-gh" api -X PATCH "repos/${repo}/git/refs/heads/${branch}" \
 		-f sha="$oid" -F force=true >/dev/null || return 1
 	log_info "Moved branch ${branch} from ${previous} to ${oid}"
 }
@@ -533,7 +533,7 @@ main() {
 
 	local response_file="$WORK_DIR/response.json"
 	local error_file="$WORK_DIR/response.err"
-	gh api graphql --input - <"$payload_file" >"$response_file" 2>"$error_file" || true
+	"$LIB_DIR/github/run-gh" api graphql --input - <"$payload_file" >"$response_file" 2>"$error_file" || true
 
 	local commit_oid commit_url
 	commit_oid="$(jq -r '.data.createCommitOnBranch.commit.oid // empty' "$response_file" 2>/dev/null || true)"

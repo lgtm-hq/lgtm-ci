@@ -84,7 +84,7 @@ if [[ -z "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]]; then
 fi
 
 if [[ -z "$REPO" ]]; then
-	REPO="$(gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null || true)"
+	REPO="$("$LIB_DIR/github/run-gh" repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null || true)"
 fi
 
 if [[ -z "$REPO" || "$REPO" != */* ]]; then
@@ -92,6 +92,8 @@ if [[ -z "$REPO" || "$REPO" != */* ]]; then
 	emit "unknown" "true" "" "missing-repo"
 	exit 0
 fi
+
+"$LIB_DIR/github/check-input" repository REPO "$REPO"
 
 OWNER="${REPO%%/*}"
 NAME="${REPO#*/}"
@@ -105,7 +107,7 @@ resolve_pr_number() {
 	local found=""
 	if [[ -n "$BRANCH" ]]; then
 		found="$(
-			gh pr list --repo "$REPO" --state open --head "$BRANCH" \
+			"$LIB_DIR/github/run-gh" pr list --repo "$REPO" --state open --head "$BRANCH" \
 				--json number --jq '.[0].number // empty' 2>/dev/null || true
 		)"
 		if [[ -n "$found" ]]; then
@@ -115,7 +117,7 @@ resolve_pr_number() {
 	fi
 
 	found="$(
-		gh pr list --repo "$REPO" --state open \
+		"$LIB_DIR/github/run-gh" pr list --repo "$REPO" --state open \
 			--search "in:title ${PR_TITLE_PREFIX}" \
 			--json number --jq '.[0].number // empty' 2>/dev/null || true
 	)"
@@ -136,7 +138,7 @@ QUERY='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,
 
 GH_RC=0
 RESPONSE="$(
-	gh api graphql \
+	"$LIB_DIR/github/run-gh" api graphql \
 		-F owner="$OWNER" \
 		-F name="$NAME" \
 		-F number="$PR_NUMBER" \

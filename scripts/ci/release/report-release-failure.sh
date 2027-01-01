@@ -132,7 +132,7 @@ resolve_target_branch() {
 
 	local default_branch="main"
 	if [[ -n "${GH_TOKEN:-}" ]] && command -v gh >/dev/null 2>&1; then
-		default_branch="$(gh repo view "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
+		default_branch="$("$SCRIPT_DIR/../lib/github/run-gh" repo view "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 			--json defaultBranchRef \
 			--jq '.defaultBranchRef.name' 2>/dev/null || echo main)"
 	fi
@@ -202,7 +202,7 @@ failed_step_summary() {
 	fi
 
 	local jobs names failed=""
-	jobs="$(gh run view "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}" \
+	jobs="$("$SCRIPT_DIR/../lib/github/run-gh" run view "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}" \
 		--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 		--json jobs 2>/dev/null || true)"
 	# Job and step names are text the caller wrote, so they pass the shared
@@ -309,7 +309,7 @@ lookup_open_issue() {
 	local gh_stderr
 
 	gh_stderr="$(mktemp)"
-	if ! listing="$(gh issue list \
+	if ! listing="$("$SCRIPT_DIR/../lib/github/run-gh" issue list \
 		--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 		--state open \
 		--json number,title,body,author \
@@ -391,7 +391,7 @@ collect_existing_issue_label_args() {
 	local repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
 	_label_args=()
-	if ! existing="$(gh label list --repo "$repo" --json name --limit 500 --jq '.[].name' 2>/dev/null)"; then
+	if ! existing="$("$SCRIPT_DIR/../lib/github/run-gh" label list --repo "$repo" --json name --limit 500 --jq '.[].name' 2>/dev/null)"; then
 		log_info "Could not list issue labels for ${repo}; filing without labels"
 		return 0
 	fi
@@ -421,7 +421,7 @@ collect_existing_issue_label_args() {
 comment_on_failure_issue() {
 	local issue_number="$1"
 	local body_file="$2"
-	gh issue comment "$issue_number" \
+	"$SCRIPT_DIR/../lib/github/run-gh" issue comment "$issue_number" \
 		--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 		--body-file "$body_file" >/dev/null
 	log_success "Updated release failure issue #${issue_number}"
@@ -436,7 +436,7 @@ create_failure_issue() {
 	title="$(failure_issue_title "$target_branch")"
 	collect_existing_issue_label_args label_args
 	if ((${#label_args[@]} > 0)); then
-		if ! issue_url="$(gh issue create \
+		if ! issue_url="$("$SCRIPT_DIR/../lib/github/run-gh" issue create \
 			--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 			--title "$title" \
 			--body-file "$body_file" \
@@ -444,7 +444,7 @@ create_failure_issue() {
 			return 1
 		fi
 	else
-		if ! issue_url="$(gh issue create \
+		if ! issue_url="$("$SCRIPT_DIR/../lib/github/run-gh" issue create \
 			--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 			--title "$title" \
 			--body-file "$body_file")"; then
@@ -802,7 +802,7 @@ close_release_failure() {
 		exit 0
 	fi
 
-	if ! gh issue close "$existing" \
+	if ! "$SCRIPT_DIR/../lib/github/run-gh" issue close "$existing" \
 		--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 		--comment "Resolved: tag \`${tag}\` is fully published (run: $(run_url)). Closing this issue." >/dev/null; then
 		log_error "Failed to close release failure issue #${existing}"
@@ -898,7 +898,7 @@ fetch_infra_signature_logs() {
 	started=$SECONDS
 	while :; do
 		logs="$("$timeout_bin" --kill-after=10s "$cmd_timeout" \
-			gh run view "${GITHUB_RUN_ID:-}" \
+			"$SCRIPT_DIR/../lib/github/run-gh" run view "${GITHUB_RUN_ID:-}" \
 			--repo "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}" \
 			--log-failed 2>/dev/null </dev/null || true)"
 		if [[ -n "$logs" ]]; then
@@ -920,7 +920,7 @@ fetch_failed_job_objects() {
 	local timeout_bin cmd_timeout
 	timeout_bin="$(_timeout_bin)" || return 1
 	cmd_timeout="$(_positive_int_or "$GH_CMD_TIMEOUT" 60 GH_CMD_TIMEOUT)"
-	"$timeout_bin" --kill-after=10s "$cmd_timeout" gh api \
+	"$timeout_bin" --kill-after=10s "$cmd_timeout" "$SCRIPT_DIR/../lib/github/run-gh" api \
 		"repos/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}/actions/runs/${GITHUB_RUN_ID:-}/attempts/${1}/jobs" \
 		--paginate --jq "$INFRA_FAILED_JOBS_JQ" 2>/dev/null </dev/null
 }

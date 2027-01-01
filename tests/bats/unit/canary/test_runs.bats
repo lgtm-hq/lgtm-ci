@@ -197,8 +197,9 @@ EOF
 set -euo pipefail
 # shellcheck disable=SC1090 -- source the helper under test from the checkout.
 source "$RUNS_SCRIPT"
-fixture_api() { gh api "$@"; }
-lgtm_ci_api() { gh api "$@"; }
+RUN_GH=gh
+fixture_api() { "$RUN_GH" api "$@"; }
+lgtm_ci_api() { "$RUN_GH" api "$@"; }
 GITHUB_REPOSITORY=lgtm-hq/lgtm-ci
 dispatch_workflow() { fixture_api -X POST "repos/$FIXTURE_REPO/actions/workflows/$1/dispatches" -f "ref=$2"; }
 delete_canary_branch() { fixture_api -X DELETE "repos/$FIXTURE_REPO/git/refs/heads/$1"; }

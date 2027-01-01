@@ -67,7 +67,7 @@ RELEASE_MANIFEST="${RELEASE_MANIFEST:-}"
 DOCKER_IMAGE="${DOCKER_IMAGE:-}"
 TAP_REPO="${TAP_REPO:-}"
 TAP_FORMULA="${TAP_FORMULA:-}"
-GH="${GH_CMD:-gh}"
+GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/github" && pwd)/run-chosen-gh"
 NPM="${NPM_CMD:-npm}"
 CRANE="${CRANE_CMD:-crane}"
 

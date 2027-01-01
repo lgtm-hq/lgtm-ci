@@ -129,6 +129,12 @@ fails on:
   the function does. `__init__` is the exception: its class docstring documents it, and pydoclint
   (`DOC301`, run by lintro) rejects a docstring on it. There is no baseline: the tree has none
   left.
+- **A script that starts `gh` by itself.** It would ask github.com with the token of another
+  server. Every script goes through `lib/github/run-gh`, and a fixed `https://api.github.com` is
+  refused; `api_url()` of `lib/github_host.py` has the right one. So is `git` with a login or a
+  repository of the run on a fixed github.com. The rule is `github-host`. It
+  finds what is written without thinking of another server, not what is hidden
+  ([why](guides/other-github-servers.md)).
 - **A module over 400 lines** that `scripts/ci/quality/module-length-exceptions.txt` does not
   list. Each entry there is `path reason`. The list only shrinks:
   - an entry whose module is now within 400 lines, or gone, fails until it is deleted;

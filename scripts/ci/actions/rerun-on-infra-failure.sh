@@ -302,7 +302,7 @@ INFRA_SIGNATURES="$SIGNATURES"
 # SIGKILL for a `gh` that ignores it, so a wedged download can never outlive
 # the bound.
 gh_bounded() {
-	"$TIMEOUT_BIN" --kill-after=10s "$GH_CMD_TIMEOUT" gh "$@" </dev/null
+	"$TIMEOUT_BIN" --kill-after=10s "$GH_CMD_TIMEOUT" "$SCRIPT_DIR/../lib/github/run-gh" "$@" </dev/null
 }
 
 # The log of the attempt under judgement, not of the latest one: a duplicate
@@ -429,7 +429,7 @@ readonly PROBE_KILL_GRACE=5
 # allowed to give up, and GH_CMD_TIMEOUT is sized for a log-archive download
 # the probe is not doing.
 gh_probe_bounded() {
-	"$TIMEOUT_BIN" --kill-after="${PROBE_KILL_GRACE}s" "$LOG_PROBE_CMD_TIMEOUT" gh "$@" </dev/null
+	"$TIMEOUT_BIN" --kill-after="${PROBE_KILL_GRACE}s" "$LOG_PROBE_CMD_TIMEOUT" "$SCRIPT_DIR/../lib/github/run-gh" "$@" </dev/null
 }
 
 # Seconds between an ISO-8601 timestamp and now, or "unknown" when the stamp is
@@ -1047,7 +1047,7 @@ readonly HEAD_RUN_JQ
 
 # Bounded `gh` for the head check's metadata reads.
 gh_head_bounded() {
-	"$TIMEOUT_BIN" --kill-after="${PROBE_KILL_GRACE}s" "$HEAD_CMD_TIMEOUT" gh "$@" </dev/null
+	"$TIMEOUT_BIN" --kill-after="${PROBE_KILL_GRACE}s" "$HEAD_CMD_TIMEOUT" "$SCRIPT_DIR/../lib/github/run-gh" "$@" </dev/null
 }
 
 # True when $1 is a full commit SHA (SHA-1 or SHA-256).

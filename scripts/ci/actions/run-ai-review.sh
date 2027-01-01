@@ -209,9 +209,9 @@ summarize_review_shape() {
 bounded_gh() {
 	command -v gh >/dev/null 2>&1 || return 1
 	if command -v timeout >/dev/null 2>&1; then
-		timeout 20 gh "$@"
+		timeout 20 "$SCRIPT_DIR/../lib/github/run-gh" "$@"
 	else
-		gh "$@"
+		"$SCRIPT_DIR/../lib/github/run-gh" "$@"
 	fi
 }
 
@@ -373,7 +373,7 @@ if [[ "$STEP" == "locate" ]]; then
 		for _attempt in 1 2 3; do
 			candidate_ids="$(
 				PR_NUMBER="$PR_NUMBER" CURRENT_RUN_ID="$current_run_id" \
-					gh api --paginate \
+					"$SCRIPT_DIR/../lib/github/run-gh" api --paginate \
 					"repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
 					--jq '
 						[.artifacts[]
@@ -395,7 +395,7 @@ if [[ "$STEP" == "locate" ]]; then
 				while IFS= read -r cand; do
 					[[ -z "$cand" ]] && continue
 					status="$(
-						gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${cand}" \
+						"$SCRIPT_DIR/../lib/github/run-gh" api "repos/${GITHUB_REPOSITORY}/actions/runs/${cand}" \
 							--jq '.status' 2>/dev/null || true
 					)"
 					if [[ "$status" == "completed" ]]; then

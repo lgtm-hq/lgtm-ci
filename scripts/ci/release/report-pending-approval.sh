@@ -74,7 +74,7 @@ validate_inputs() {
 # filter can use must(condition) and $env and $key.
 read_api() {
 	local what="$1" endpoint="$2" filter="$3" raw
-	if raw="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/${endpoint}")" &&
+	if raw="$("$SCRIPT_DIR/../lib/github/run-gh" api --paginate "repos/${GITHUB_REPOSITORY}/${endpoint}")" &&
 		jq -sce --arg env "$APPROVAL_ENVIRONMENT" --arg key "$TRACKING_KEY" \
 			"def must(c): if c then . else error(\"unexpected shape\") end;
 			def same_env: ascii_downcase == (\$env | ascii_downcase);
@@ -120,7 +120,7 @@ add_labels() {
 	for label in "${labels[@]+"${labels[@]}"}"; do
 		label="$(printf '%s\n' "$label" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 		[[ -n "$label" ]] || continue
-		gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --add-label "$label" >/dev/null 2>&1 ||
+		"$SCRIPT_DIR/../lib/github/run-gh" issue edit "$issue" --repo "$GITHUB_REPOSITORY" --add-label "$label" >/dev/null 2>&1 ||
 			log_warn "Could not add the label '${label}' to ${issue}"
 	done
 }
@@ -178,7 +178,7 @@ Until a reviewer decides, or GitHub fails the job after 30 days, the run stays u
 ## Next step
 
 Open the run and approve or reject the deployment. This issue closes itself when the attempt concludes successfully; any other ending is written here and the issue stays open."
-	if ! issue="$(gh issue create --repo "$GITHUB_REPOSITORY" \
+	if ! issue="$("$SCRIPT_DIR/../lib/github/run-gh" issue create --repo "$GITHUB_REPOSITORY" \
 		--title "fix(release): ${APPROVAL_ENVIRONMENT} approval pending for ${title} (${TRACKING_KEY})" \
 		--body "$body")"; then
 		log_error "Could not file the issue for run ${run}"
@@ -203,7 +203,7 @@ resolve_issue() {
 	# Success first: the review history spans re-runs, and a later rejection
 	# must not keep a green attempt's issue open.
 	if [[ "$conclusion" == success ]]; then
-		if ! gh issue close "$number" --repo "$GITHUB_REPOSITORY" --reason completed \
+		if ! "$SCRIPT_DIR/../lib/github/run-gh" issue close "$number" --repo "$GITHUB_REPOSITORY" --reason completed \
 			--comment "Resolved: [run ${run}]($(run_url "$run")) attempt ${attempt} concluded successfully." >/dev/null; then
 			log_error "Could not close issue #${number}"
 			return 1
@@ -232,12 +232,12 @@ resolve_issue() {
 		| {posted: any(.[]; .user.login == \"${BOT}\" and .user.type == \"Bot\"
 			and ((.body // \"\") | startswith(\"${tag}\")))}")" || return 1
 	if [[ "$(jq -r .posted <<<"$posted")" != true ]] &&
-		! gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "${tag}
+		! "$SCRIPT_DIR/../lib/github/run-gh" issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "${tag}
 ${outcome} Run: $(run_url "$run")" >/dev/null; then
 		log_error "Could not comment the outcome on issue #${number}"
 		return 1
 	fi
-	if ! gh issue edit "$number" --repo "$GITHUB_REPOSITORY" \
+	if ! "$SCRIPT_DIR/../lib/github/run-gh" issue edit "$number" --repo "$GITHUB_REPOSITORY" \
 		--body "${body/"${MARKER}:"/"${MARKER}-ended:"}
 
 ## Outcome

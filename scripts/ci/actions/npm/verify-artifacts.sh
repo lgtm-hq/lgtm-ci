@@ -65,7 +65,8 @@ if [[ "$SIGNER_WORKFLOW" != */.github/workflows/* ]]; then
 fi
 FILES="${FILES:-[]}"
 PACKAGES_DIR="${PACKAGES_DIR%/}"
-GH="${GH_CMD:-gh}"
+GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/github" && pwd)/run-chosen-gh"
+"${GH%run-chosen-gh}check-input" repository SIGNER_REPO "$SIGNER_REPO"
 NPM="${NPM_CMD:-npm}"
 
 normalize_order() {

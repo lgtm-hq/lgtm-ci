@@ -15,8 +15,10 @@
 
 set -euo pipefail
 
+RUN_GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib/github" && pwd)/run-gh"
 : "${GH_TOKEN:?GH_TOKEN is required}"
 : "${PR_NUMBER:?PR_NUMBER is required}"
+"$(dirname "${BASH_SOURCE[0]}")/../lib/github/check-input" pull-request PR_NUMBER "$PR_NUMBER"
 : "${PR_AUTHOR:?PR_AUTHOR is required}"
 : "${CODEOWNERS_PATH:?CODEOWNERS_PATH is required}"
 
@@ -69,7 +71,7 @@ random_index=$((RANDOM % count))
 selected="${owner_array[$random_index]}"
 
 echo "Selected assignee: $selected (from $count eligible CODEOWNERS)"
-gh pr edit "$PR_NUMBER" --add-assignee "$selected"
+"$RUN_GH" pr edit "$PR_NUMBER" --add-assignee "$selected"
 
 # Request a review from the selected CODEOWNER for bot-authored PRs
 # (e.g. version bumps, Renovate dependency updates)
@@ -77,10 +79,10 @@ if [[ "${PR_AUTHOR_TYPE:-}" == "Bot" ]]; then
 	if [[ "$selected" == "$PR_AUTHOR" ]]; then
 		echo "Bot-authored PR detected, but selected CODEOWNER is the PR author ($selected); skipping review request"
 	elif [[ "${REQUEST_CODEOWNER_REVIEW:-}" != "true" ]] &&
-		gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name' | grep -x 'release-bump' >/dev/null; then
+		"$RUN_GH" pr view "$PR_NUMBER" --json labels --jq '.labels[].name' | grep -x 'release-bump' >/dev/null; then
 		echo "Release-bump PR — review request handled by release workflow; skipping"
 	else
 		echo "Bot-authored PR detected, requesting review from $selected"
-		gh pr edit "$PR_NUMBER" --add-reviewer "$selected"
+		"$RUN_GH" pr edit "$PR_NUMBER" --add-reviewer "$selected"
 	fi
 fi

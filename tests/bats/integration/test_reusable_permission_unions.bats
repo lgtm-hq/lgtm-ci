@@ -261,7 +261,7 @@ pages: write"
 # declared — by reusable-publish-test-results-pages.yml now.
 @test "publish-test-results deletes stale Pages artifacts over the REST API" {
 	local script="${PROJECT_ROOT}/scripts/ci/actions/delete-run-pages-artifacts.sh"
-	assert_file_contains_literal "$script" "gh api --method DELETE"
+	assert_file_contains_literal "$script" 'run-gh" api --method DELETE'
 	assert_file_contains_literal "$script" "/actions/artifacts/"
 	run grep -q "GH_TOKEN" \
 		"${PROJECT_ROOT}/.github/actions/publish-test-results/action.yml"

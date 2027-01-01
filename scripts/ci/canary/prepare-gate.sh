@@ -57,7 +57,7 @@ CANARY_PREPARE_GATE_STEP_SCRIPTS=(
 #   - the step scripts above;
 #   - the canary's classifier: its entrypoint, scripts/ci/canary/ and the
 #     libraries the canary process sources (the signatures, log.sh, annotation.sh,
-#     github/output.sh and cosign.sh), so a pull request that edits them
+#     github/output.sh and cosign.sh) and github/run-gh, which starts gh, so a pull request that edits them
 #     cannot use this excuse on itself. A test walks every `source` and `.`
 #     from the entrypoint and scripts/ci/canary/ transitively and fails when
 #     a sourced file is not watched, so this list cannot fall behind.
@@ -70,6 +70,7 @@ CANARY_PREPARE_GATE_WATCHED=(
 	scripts/ci/lib/annotation.sh
 	scripts/ci/lib/cosign.sh
 	scripts/ci/lib/github/output.sh
+	scripts/ci/lib/github/run-gh
 	scripts/ci/lib/infra-signatures.sh
 	scripts/ci/lib/log.sh
 )

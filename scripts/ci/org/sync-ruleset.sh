@@ -133,7 +133,7 @@ if [[ -z "$payload_name" ]]; then
 	log_error "Payload has no .name; cannot verify ruleset identity"
 	exit 1
 fi
-if ! live_name="$(gh api "$ENDPOINT" --jq '.name')"; then
+if ! live_name="$("$SCRIPT_DIR/../lib/github/run-gh" api "$ENDPOINT" --jq '.name')"; then
 	log_error "Failed to fetch live ruleset ${ENDPOINT} for identity check"
 	exit 1
 fi
@@ -143,7 +143,7 @@ if [[ "$live_name" != "$payload_name" ]]; then
 fi
 
 log_info "Applying ruleset payload to ${ENDPOINT}"
-if ! gh api --method PUT "$ENDPOINT" --input - <<<"$sanitized" >/dev/null; then
+if ! "$SCRIPT_DIR/../lib/github/run-gh" api --method PUT "$ENDPOINT" --input - <<<"$sanitized" >/dev/null; then
 	log_error "Failed to update ${ENDPOINT}"
 	exit 1
 fi

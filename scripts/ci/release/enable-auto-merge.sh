@@ -18,6 +18,7 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 source "$LIB_DIR/log.sh"
 
 : "${PR_NUMBER:?PR_NUMBER is required}"
+"$LIB_DIR/github/check-input" pull-request PR_NUMBER "$PR_NUMBER"
 
 # Optional HEAD_SHA (#910): bind the merge to the head commit the
 # post-publication check verified; GitHub refuses it when the head differs.
@@ -31,5 +32,5 @@ if [[ -n "${HEAD_SHA:-}" ]]; then
 fi
 
 log_info "Enabling auto-merge (squash) for PR #$PR_NUMBER"
-gh pr merge "$PR_NUMBER" "${args[@]}"
+"$LIB_DIR/github/run-gh" pr merge "$PR_NUMBER" "${args[@]}"
 log_success "Auto-merge enabled for PR #$PR_NUMBER"

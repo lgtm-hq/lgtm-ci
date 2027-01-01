@@ -203,7 +203,7 @@ _PR_ROW='"\(.number)\t\(.head.ref)\t\(.html_url)\t\(.base.ref)"'
 # <select>; <query> is appended to the pulls URL.
 same_repo_prs() {
 	local query="$1" select="$2"
-	run_guarded gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100${query}" \
+	run_guarded "$LIB_DIR/github/run-gh" api --paginate "repos/${REPO}/pulls?state=open&per_page=100${query}" \
 		--jq ".[] | select(.head.repo.full_name == \"${REPO}\") | select(${select}) | ${_PR_ROW}"
 }
 
@@ -212,7 +212,7 @@ same_repo_prs() {
 # give status 1.
 read_default_branch() {
 	local name
-	name=$(run_guarded gh api "repos/${REPO}" --jq '.default_branch') || return 1
+	name=$(run_guarded "$LIB_DIR/github/run-gh" api "repos/${REPO}" --jq '.default_branch') || return 1
 	[[ -n "$name" && "$name" != null ]] || return 1
 	printf '%s\n' "$name"
 }
@@ -261,7 +261,7 @@ other_base_prs() {
 pr_is_still_ours() {
 	local number="$1" head="$2" now
 	[[ "$number" =~ ^[0-9]+$ && -n "${DEFAULT_BRANCH:-}" ]] || return 1
-	now=$(run_guarded gh api "repos/${REPO}/pulls/${number}" \
+	now=$(run_guarded "$LIB_DIR/github/run-gh" api "repos/${REPO}/pulls/${number}" \
 		--jq '"\(.state)\t\(.head.repo.full_name)\t\(.head.ref)\t\(.base.ref)"') || return 1
 	[[ "$now" == "open"$'\t'"${REPO}"$'\t'"${head}"$'\t'"${DEFAULT_BRANCH}" ]]
 }
@@ -289,7 +289,7 @@ branch_is_rewritable() {
 	local base="$1" branch="$2" err head others
 	BRANCH_HEAD_SEEN=""
 	err=$(mktemp)
-	if ! head=$(gh api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>"$err"); then
+	if ! head=$("$LIB_DIR/github/run-gh" api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>"$err"); then
 		if grep -qiE 'not found|HTTP 404' "$err"; then
 			rm -f "$err"
 			BRANCH_HEAD_SEEN=none
@@ -300,7 +300,7 @@ branch_is_rewritable() {
 	fi
 	rm -f "$err"
 	[[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
-	others=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq "
+	others=$("$LIB_DIR/github/run-gh" api "repos/${REPO}/compare/${base}...${head}" --jq "
 		def web: (.committer.login // \"\") == \"web-flow\" and .commit.verification.verified == true;
 		def ours: (.parents | length) == 1 and web and (.author.type // \"\") == \"Bot\"
 			and (.commit.message | contains(\"${BOT_COMMIT_MARKER}\"));
@@ -332,7 +332,7 @@ cleanup_pr_is_ours() {
 	local number="$1" head="$2" base="$3" files
 	[[ -n "${DEFAULT_BRANCH:-}" && "$base" == "$DEFAULT_BRANCH" ]] || return 1
 	[[ "$head" != "$CLEANUP_BRANCH" ]] || return 0
-	files=$(gh api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
+	files=$("$LIB_DIR/github/run-gh" api --paginate "repos/${REPO}/pulls/${number}/files?per_page=100" \
 		--jq '.[].filename' 2>/dev/null) || return 1
 	[[ "$files" == "$COMMIT_PATH_SHOWN" ]]
 }
@@ -356,7 +356,7 @@ REPO_NODE_ID=""
 resolve_repo_node_id() {
 	local repo_id
 	[[ -z "$REPO_NODE_ID" ]] || return 0
-	repo_id=$(run_guarded gh api "repos/${REPO}" --jq '.node_id') || return 1
+	repo_id=$(run_guarded "$LIB_DIR/github/run-gh" api "repos/${REPO}" --jq '.node_id') || return 1
 	[[ -n "$repo_id" && "$repo_id" != null ]] || return 1
 	REPO_NODE_ID="$repo_id"
 }
@@ -370,7 +370,7 @@ delete_branch_at() {
 	local branch="$1" sha="$2"
 	[[ -n "$REPO_NODE_ID" ]] || return 1
 	# shellcheck disable=SC2016 # GraphQL variables, not shell
-	run_guarded gh api graphql \
+	run_guarded "$LIB_DIR/github/run-gh" api graphql \
 		-f query='mutation($repo: ID!, $name: GitRefname!, $before: GitObjectID!, $after: GitObjectID!) { updateRefs(input: {repositoryId: $repo, refUpdates: [{name: $name, beforeOid: $before, afterOid: $after}]}) { clientMutationId } }' \
 		-f repo="$REPO_NODE_ID" -f name="refs/heads/${branch}" -f before="$sha" \
 		-f after=0000000000000000000000000000000000000000 >/dev/null
@@ -380,7 +380,7 @@ delete_branch_at() {
 # refused delete does not say why, so the head is read again.
 branch_moved_from() {
 	local branch="$1" sha="$2" now
-	now=$(gh api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>/dev/null) || return 1
+	now=$("$LIB_DIR/github/run-gh" api "repos/${REPO}/branches/${branch}" --jq '.commit.sha' 2>/dev/null) || return 1
 	[[ "$now" =~ ^[0-9a-f]{40}$ && "$now" != "$sha" ]]
 }
 
@@ -422,7 +422,7 @@ close_cleanup_prs() {
 			github_annotation "::warning::Cleanup PR ${keep} was closed or retargeted during this run, or could not be read again, so no other PR was closed in its favour"
 			return 0
 		fi
-		if run_guarded gh pr close "$number" --repo "$REPO" --comment "$comment" >/dev/null; then
+		if run_guarded "$LIB_DIR/github/run-gh" pr close "$number" --repo "$REPO" --comment "$comment" >/dev/null; then
 			log_plain "[INFO] Closed cleanup PR #${number} (${head})"
 		else
 			github_annotation "::warning::Could not close the earlier cleanup PR #${number}; close it by hand"
@@ -472,7 +472,7 @@ close_prs_of_deleted_file() {
 		return 0
 	fi
 	err=$(mktemp)
-	if gh api -X GET "repos/${REPO}/contents/${COMMIT_PATH_SHOWN}" -f "ref=${default_branch}" >/dev/null 2>"$err"; then
+	if "$LIB_DIR/github/run-gh" api -X GET "repos/${REPO}/contents/${COMMIT_PATH_SHOWN}" -f "ref=${default_branch}" >/dev/null 2>"$err"; then
 		rm -f "$err"
 		return 0
 	fi
@@ -835,7 +835,7 @@ fi
 # Resolved before the suppression file is edited, so a failed lookup leaves
 # the checkout as it was.
 if ! DEFAULT_BRANCH=$(read_default_branch) ||
-	! BASE_SHA=$(run_guarded gh api "repos/${REPO}/branches/${DEFAULT_BRANCH}" --jq '.commit.sha') ||
+	! BASE_SHA=$(run_guarded "$LIB_DIR/github/run-gh" api "repos/${REPO}/branches/${DEFAULT_BRANCH}" --jq '.commit.sha') ||
 	[[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
 	log_plain "[ERROR] Could not resolve the default branch head of ${REPO}"
 	exit 1
@@ -918,7 +918,7 @@ if [[ "$DIFF_STATUS" -eq 1 ]]; then
 	# version the base holds. If the default branch changed the file since
 	# checkout (or the run is on another ref), stop instead of clobbering it.
 	LOCAL_BLOB=$(git rev-parse "HEAD:${COMMIT_PATH}" 2>/dev/null || true)
-	BASE_BLOB=$(gh api "repos/${REPO}/contents/${COMMIT_PATH}?ref=${BASE_SHA}" --jq '.sha' 2>/dev/null || true)
+	BASE_BLOB=$("$LIB_DIR/github/run-gh" api "repos/${REPO}/contents/${COMMIT_PATH}?ref=${BASE_SHA}" --jq '.sha' 2>/dev/null || true)
 	if [[ -z "$LOCAL_BLOB" || "$LOCAL_BLOB" != "$BASE_BLOB" ]]; then
 		log_plain "[ERROR] ${COMMIT_PATH} on ${DEFAULT_BRANCH} (${BASE_SHA}) differs from the checked-out version; rerun on the current ${DEFAULT_BRANCH}"
 		exit 1
@@ -938,7 +938,7 @@ Detected by the weekly vuln-suppression-check workflow."
 	# can be compared; a deletion is always committed again.
 	SAME_EDIT=false
 	if [[ -n "$CURRENT_PR_URL" && -f "$OSV_TOML" ]]; then
-		BRANCH_BLOB=$(gh api "repos/${REPO}/contents/${COMMIT_PATH}?ref=${BRANCH}" --jq '.sha' 2>/dev/null || true)
+		BRANCH_BLOB=$("$LIB_DIR/github/run-gh" api "repos/${REPO}/contents/${COMMIT_PATH}?ref=${BRANCH}" --jq '.sha' 2>/dev/null || true)
 		EDIT_BLOB=$(git hash-object -- "$OSV_TOML")
 		if [[ -n "$BRANCH_BLOB" && "$BRANCH_BLOB" == "$EDIT_BLOB" ]]; then
 			SAME_EDIT=true
@@ -1090,7 +1090,7 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 		PR_URL="$CURRENT_PR_URL"
 		github_annotation "::warning::The cleanup branch ${BRANCH} has commits besides the check's own, so the title and body of ${PR_URL} were left unchanged"
 	elif [[ -n "$CURRENT_PR_URL" ]]; then
-		if ! run_guarded gh pr edit "$CURRENT_PR_URL" --repo "$REPO" \
+		if ! run_guarded "$LIB_DIR/github/run-gh" pr edit "$CURRENT_PR_URL" --repo "$REPO" \
 			--title "$COMMIT_HEADLINE" --body "$PR_BODY" >/dev/null; then
 			log_plain "[ERROR] Could not update the title and body of ${CURRENT_PR_URL}; its branch has the current edit"
 			exit 1
@@ -1107,7 +1107,7 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 		PR_URL=""
 		PR_CREATE_EXIT=0
 		PR_CREATE_LOG=$(mktemp)
-		PR_URL=$(gh pr create \
+		PR_URL=$("$LIB_DIR/github/run-gh" pr create \
 			--repo "$REPO" \
 			--head "$BRANCH" \
 			--base "$DEFAULT_BRANCH" \
@@ -1177,7 +1177,7 @@ gone or fixed. See [what this check can and cannot see](https://github.com/lgtm-
 			# Before each label: a label is added by a call of its own, and the
 			# PR (also one found after a failed create) can change in between.
 			stop_unless_pr_is_ours "$PR_URL" "no more labels were added and no other PR was closed"
-			if ! run_guarded gh pr edit "$PR_URL" --repo "$REPO" --add-label "$label" >/dev/null; then
+			if ! run_guarded "$LIB_DIR/github/run-gh" pr edit "$PR_URL" --repo "$REPO" --add-label "$label" >/dev/null; then
 				log_plain "[WARN] Could not add label '$label' to $PR_URL (missing in ${REPO}?); continuing"
 			fi
 		done

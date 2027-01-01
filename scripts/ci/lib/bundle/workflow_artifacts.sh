@@ -23,6 +23,7 @@
 readonly _LGTM_CI_BUNDLE_WORKFLOW_ARTIFACTS_LOADED=1
 # shellcheck source=../annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
+RUN_GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../github" && pwd)/run-gh"
 
 # Load manifest JSON from inline JSON or a .json/.yaml/.yml file path.
 # Sets BUNDLE_MANIFEST_JSON.
@@ -77,7 +78,7 @@ bundle_load_manifest() {
 # find_report.py says which runs count, and in which order they are asked.
 # Usage: bundle_find_report WORKFLOW_KEY ARTIFACT_NAME COMMIT_SHA FALLBACK_REF REQUIRE_SUCCESS
 bundle_find_report() {
-	python3 -I "$(dirname "${BASH_SOURCE[0]}")/find_report.py" --gh gh --workflow "$1" --artifact "$2" \
+	python3 -I "$(dirname "${BASH_SOURCE[0]}")/find_report.py" --gh "$RUN_GH" --workflow "$1" --artifact "$2" \
 		--commit "$3" --branch "$4" --require-success "${5:-true}"
 }
 
@@ -148,7 +149,7 @@ bundle_download_artifact() {
 
 	# No suffix: mktemp on macOS fills only an X at the end of the name.
 	temp_zip="$(mktemp "${TMPDIR:-/tmp}/bundle-artifact.XXXXXX")"
-	if ! with_request_errors gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" >"$temp_zip"; then
+	if ! with_request_errors "$RUN_GH" api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" >"$temp_zip"; then
 		log_error "Failed to download artifact ${artifact_id}"
 		rm -f "$temp_zip"
 		return 1

@@ -37,7 +37,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 api_module = importlib.import_module("tool_pin_api")
-gh_api, gh = api_module.gh_api, api_module.gh
+gh_api, gh, RUN_GH = api_module.gh_api, api_module.gh, api_module.RUN_GH
 describe_commits, TRAILER = api_module.describe_commits, api_module.TRAILER
 
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -61,7 +61,7 @@ def merge(api: Api, run: Run, env: dict[str, str]) -> str | None:
         return f"{env['DEFAULT_BRANCH']} moved to {tip} after the checks"
     run(
         [
-            "gh",
+            RUN_GH,
             "pr",
             "merge",
             number,
@@ -129,7 +129,7 @@ def main(command: str, api: Api = gh_api, run: Run = gh) -> int:
             return 1
         run(
             [
-                "gh",
+                RUN_GH,
                 "pr",
                 "merge",
                 env["PR_NUMBER"],

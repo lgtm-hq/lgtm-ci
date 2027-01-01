@@ -38,7 +38,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/github/output.sh"
 : "${SOURCE_RUN_ID:?SOURCE_RUN_ID is required}"
 : "${SOURCE_WORKFLOW:?SOURCE_WORKFLOW is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-GH="${GH_CMD:-gh}"
+GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/github" && pwd)/run-chosen-gh"
 
 fail() {
 	echo "ERROR: $*" >&2
