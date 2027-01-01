@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.135.3] - 2027-01-01
+
+### Changed
+
+- **reports**: give every message one structure (#2233) (1e41d37)
+
+### Fixed
+
+- **enterprise**: ask the GitHub server of the run, with its own token (#2228) (fc001d0)
+
 ## [0.135.2] - 2027-01-01
 
 ### Fixed
@@ -4510,7 +4520,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.3...HEAD
+[0.135.3]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...v0.135.3
 [0.135.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.1...v0.135.2
 [0.135.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.0...v0.135.1
 [0.135.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...v0.135.0
