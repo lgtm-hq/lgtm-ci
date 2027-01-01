@@ -22,6 +22,10 @@
 #   EVENT_PR_NUMBER - PR number from event context
 #   EVENT_ISSUE_NUMBER - Issue number from event context
 #   MARKER - Unique marker for this comment
+#   LGTM_CI_REQUIRE_POSTER - "true" fails before any write when the account of the
+#     token is not known, where upsert would post a second comment (#2241)
+#   LGTM_CI_EARLIER_FIRST_LINE - First line of a comment this account wrote before
+#     it used this script (#2241); such a comment is taken over, with the marker
 #   MODE - Comment mode: upsert, create, or update
 #   DELETE_ON_EMPTY - Whether to delete comment if body is empty
 #   HISTORY - "true" (default) keeps earlier runs in a "Previous runs" archive
@@ -345,6 +349,7 @@ resolve_poster() {
 	fi
 	POSTER_LOGIN=""
 	POSTER_ID=""
+	[[ "${LGTM_CI_REQUIRE_POSTER:-}" != "true" ]] || { github_annotation "::error::post-pr-comment: could not determine the account this token posts as (GraphQL viewer: ${reason}); nothing is written" && exit 1; }
 	github_annotation "::warning::post-pr-comment: could not determine the account this token posts as (GraphQL viewer: ${reason}); no existing comment is updated or deleted (upsert posts a new comment, update and delete-on-empty skip)"
 }
 
@@ -754,9 +759,10 @@ body_is_empty() {
 	[[ -z "${COMMENT_BODY:+x}" && "$BODY_OVERSIZED" != "true" ]]
 }
 
+[[ "${LGTM_CI_REQUIRE_POSTER:-}" != "true" ]] || resolve_poster
 # create mode with a body never reads existing comments.
 if [[ "$MODE" != "create" ]] || body_is_empty; then
-	resolve_poster
+	[[ -n "${POSTER_LOGIN:-}" ]] || resolve_poster
 
 	# Read every page of comments. A listing miss would post a duplicate or,
 	# with history, lose the archive, so a listing error fails the step.
@@ -764,7 +770,7 @@ if [[ "$MODE" != "create" ]] || body_is_empty; then
 		--paginate \
 		-H "Accept: application/vnd.github+json" \
 		"/repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments?per_page=100" |
-		jq -s 'add // []'); then
+		jq -s 'if length > 0 and all(type == "array") then add else error("invalid comments response") end'); then
 		github_annotation "::error::Could not list comments on PR #${PR_NUMBER}; refusing to post without knowing which comment is ours"
 		exit 1
 	fi
@@ -773,11 +779,12 @@ if [[ "$MODE" != "create" ]] || body_is_empty; then
 	# POSTER_ID and opened by the marker line exactly (a trailing CR is
 	# tolerated). Empty when the identity is unknown.
 	OWN_COMMENTS_JSON=$(jq -c --arg marker "$MARKER_TAG" --arg login "$POSTER_LOGIN" \
-		--arg id "$POSTER_ID" '
+		--arg id "$POSTER_ID" --arg earlier "${LGTM_CI_EARLIER_FIRST_LINE:-}" '
 		if $login == "" or $id == "" then [] else
 			[.[] | select(((.user.login // "") == $login)
-				and (((.user.id // "") | tostring) == $id)
-				and (((.body // "") | split("\n")[0] | rtrimstr("\r")) == $marker))]
+				and (((.user.id // "") | tostring) == $id))
+				| ((.body // "") | split("\n")) as [$first] | ($first // "" | rtrimstr("\r")) as $first
+				| select($first == $marker or ($first != "" and $first == $earlier)) | .body |= ([$marker] + split("\n")[1:] | join("\n"))]
 		end' <<<"$COMMENTS_JSON")
 fi
 if [[ -n "${LGTM_CI_ONLY_OVER_FAILURE:-}" ]]; then

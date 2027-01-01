@@ -73,6 +73,8 @@ CHILD_ENV = {
     # Caller-controlled review shape; run-ai-review.sh validates both (#1954).
     "AI_REVIEW_DEPTH",
     "AI_REVIEW_STRICTNESS",
+    "HISTORY",
+    "HISTORY_LIMIT",
 }
 
 

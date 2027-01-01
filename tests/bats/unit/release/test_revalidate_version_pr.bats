@@ -433,6 +433,8 @@ during_the_wait() {
 	run grep -F "pr close 42 " "$RS_GH/calls.log"
 	assert_output --partial "GitHub missed a push to \`release/v1.1.0\`. The branch is at ${HEAD}, and this pull request stayed at ${BEHIND}"
 	assert_output --partial "/actions/runs/555"
+	# A later step finds this comment by its first line too (#2241).
+	assert_equal "$(jq -r '.[].body' "$RS_GH/comments-42.json" | head -1)" "<!-- lgtm-ci:version-pr-closed -->"
 }
 
 @test "#2219 with supersede the new PR is published from exactly the head that was proven" {

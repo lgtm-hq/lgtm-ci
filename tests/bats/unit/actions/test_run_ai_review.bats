@@ -247,9 +247,9 @@ write_hanging_lintro() {
 }
 
 # Mock gh: records every call with its GH_TOKEN; answers the pulls/N size
-# lookup with $1; the comment-list lookup applies the real --jq filter to
-# the JSON array in $2 (default: no comments). $3 = "patch-fails" makes
-# PATCH exit 1 (403 shape). Writes exit 0.
+# lookup with $1; the comment list is the JSON array in $2 (default: no
+# comments). $3 = "patch-fails" makes PATCH exit 1 (403 shape), "no-account"
+# the question for the account. A write keeps its text in the file "posted".
 _mock_gh_comment() {
 	local diff_lines="$1" comments_json="${2:-[]}" patch_mode="${3:-}"
 	local mock_bin="${BATS_TEST_TMPDIR}/bin"
@@ -260,21 +260,22 @@ _mock_gh_comment() {
 printf '%s\n' "\$@" >>"${BATS_TEST_TMPDIR}/gh-calls"
 echo "token=\${GH_TOKEN:-}" >>"${BATS_TEST_TMPDIR}/gh-calls"
 echo "--" >>"${BATS_TEST_TMPDIR}/gh-calls"
-if [[ " \$* " == *" --method PATCH "* ]]; then
-	[[ "${patch_mode}" == "patch-fails" ]] && exit 1
+if [[ " \$* " == *" -X PATCH "* && "${patch_mode}" == "patch-fails" ]]; then
+	exit 1
+fi
+if [[ " \$* " == *" -X "* ]]; then
+	for word; do [[ "\$word" != body=* ]] || printf '%s\n' "\${word#body=}" >"${BATS_TEST_TMPDIR}/posted"; done
+	echo '{"id": 4242, "html_url": "https://github.com/comment"}'
 	exit 0
 fi
-if [[ " \$* " == *" --method "* ]]; then
+if [[ "\$2" == graphql ]]; then
+	[[ "${patch_mode}" == "no-account" ]] && exit 1
+	echo '{"data": {"viewer": {"login": "lintro-review[bot]", "databaseId": 99}}}'
 	exit 0
 fi
 if [[ " \$* " == *"/issues/"*"/comments?per_page="* ]]; then
 	[[ " \$* " == *" --paginate "* ]] || { echo "comment lookup must paginate" >&2; exit 1; }
-	jq_filter=""
-	while [[ \$# -gt 0 ]]; do
-		if [[ "\$1" == "--jq" ]]; then jq_filter="\$2"; fi
-		shift
-	done
-	jq -r "\$jq_filter" "${BATS_TEST_TMPDIR}/comments.json"
+	cat "${BATS_TEST_TMPDIR}/comments.json"
 	exit 0
 fi
 echo "${diff_lines}"
@@ -284,8 +285,8 @@ EOF
 	export PATH="${mock_bin}:$PATH"
 }
 
-BOT_MARKER_COMMENT='[{"id":4242,"user":{"type":"Bot","login":"lintro-review[bot]"},"body":"<!-- lintro-ai-review-incomplete -->\n:warning: old"}]'
-USER_MARKER_COMMENT='[{"id":7,"user":{"type":"User","login":"someone"},"body":"<!-- lintro-ai-review-incomplete -->\nspoof"}]'
+BOT_MARKER_COMMENT='[{"id":4242,"user":{"id":99,"type":"Bot","login":"lintro-review[bot]"},"body":"<!-- lintro-ai-review-incomplete -->\n:warning: old"}]'
+USER_MARKER_COMMENT='[{"id":7,"user":{"id":8,"type":"User","login":"someone"},"body":"<!-- lintro-ai-review-incomplete -->\nspoof"}]'
 
 @test "run: timed-out review is neutral (exit 0) when non-blocking" {
 	command -v timeout >/dev/null || skip "GNU timeout not installed"
@@ -310,11 +311,11 @@ USER_MARKER_COMMENT='[{"id":7,"user":{"type":"User","login":"someone"},"body":"<
 	run awk -v RS='--\n' '/pulls\/1/' "${BATS_TEST_TMPDIR}/gh-calls"
 	assert_output --partial "token=workflow-token"
 	refute_output --partial "token=app-token"
-	run awk -v RS='--\n' '/--method/' "${BATS_TEST_TMPDIR}/gh-calls"
+	run awk -v RS='--\n' '/-X/' "${BATS_TEST_TMPDIR}/gh-calls"
 	assert_output --partial "POST"
 	assert_output --partial "repos/x/y/issues/1/comments"
-	assert_output --partial "lintro-ai-review-incomplete"
 	assert_output --partial "token=app-token"
+	assert_equal "$(head -1 "${BATS_TEST_TMPDIR}/posted")" "<!-- lgtm-ci:ai-review -->"
 }
 
 @test "run: timed-out review updates its existing PR comment instead of adding one" {
@@ -324,10 +325,112 @@ USER_MARKER_COMMENT='[{"id":7,"user":{"type":"User","login":"someone"},"body":"<
 	_mock_gh_comment 1900 "$BOT_MARKER_COMMENT"
 	run run_review LINTRO_BIN="$bin" BLOCKING=false REVIEW_TIMEOUT_SECONDS=1 GITHUB_TOKEN=app-token
 	assert_success
-	run awk -v RS='--\n' '/--method/' "${BATS_TEST_TMPDIR}/gh-calls"
+	run awk -v RS='--\n' '/-X/' "${BATS_TEST_TMPDIR}/gh-calls"
 	assert_output --partial "PATCH"
 	assert_output --partial "repos/x/y/issues/comments/4242"
 	refute_output --partial "POST"
+	# A notice from before #2241 is taken over and kept as the earlier run.
+	run cat "${BATS_TEST_TMPDIR}/posted"
+	assert_line --index 0 "<!-- lgtm-ci:ai-review -->"
+	assert_output --partial "AI review did not complete: the review step hit its 1s bound"
+	assert_output --partial "Previous runs (1)"
+	assert_line ":warning: old"
+	refute_output --partial "lintro-ai-review-incomplete"
+}
+
+@test "run: a complete review settles the notice that is there, and makes none (#2241)" {
+	local bin code
+	for code in 0 1; do
+		_mock_gh_comment 10 "$BOT_MARKER_COMMENT"
+		bin="$(write_fake_lintro "$(success_json)" "" "$code")"
+		run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+		assert_success
+		run cat "${BATS_TEST_TMPDIR}/posted"
+		assert_line --index 0 "<!-- lgtm-ci:ai-review -->"
+		assert_line "AI review completed. What it found is in the review itself."
+		assert_line ":warning: old"
+		refute_output --regexp "[Aa]pprove"
+		rm "${BATS_TEST_TMPDIR}/posted"
+
+		_mock_gh_comment 10
+		run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+		assert_success
+		[[ ! -e "${BATS_TEST_TMPDIR}/posted" ]]
+	done
+}
+
+@test "run: without a known account nothing is posted, and it is said once (#2241)" {
+	local bin
+	_mock_gh_comment 10 "$BOT_MARKER_COMMENT" no-account
+	bin="$(write_fake_lintro "$(success_json)" "" 0)"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_success
+	[[ ! -e "${BATS_TEST_TMPDIR}/posted" ]]
+	assert_equal "$(grep -c '^::warning::could not post the comment about the AI review on PR #1' <<<"$output")" 1
+
+	_mock_gh_comment 5000 "$BOT_MARKER_COMMENT" no-account
+	STEP=run run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token MAX_DIFF_LINES=2000
+	assert_success
+	assert_output --partial "AI review did not complete"
+	[[ ! -e "${BATS_TEST_TMPDIR}/posted" ]]
+	assert_equal "$(grep -c '^::warning::could not post the comment about the AI review on PR #1' <<<"$output")" 1
+}
+
+@test "run: review_comment strips AI provider credentials from post-pr-comment on upsert and update (#2241)" {
+	_mock_gh_comment 5000 "$BOT_MARKER_COMMENT"
+	# Record provider env vars seen by gh during comment posting.
+	local gh_bin="${BATS_TEST_TMPDIR}/bin/gh"
+	sed -i.bak '2a\
+echo "leaked=${ANTHROPIC_API_KEY:-}|${OPENAI_API_KEY:-}|${GOOGLE_API_KEY:-}|${CODEX_HOME:-}" >>"'"${BATS_TEST_TMPDIR}"'/leaked-env"
+' "$gh_bin"
+	local bin
+	bin="$(write_fake_lintro "$(success_json)" "" 0)"
+
+	# Upsert path (size skip)
+	STEP=run run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token MAX_DIFF_LINES=2000 \
+		ANTHROPIC_API_KEY=sk-ant-secret OPENAI_API_KEY=sk-openai-secret GOOGLE_API_KEY=goog-secret CODEX_HOME=/tmp/codex-secret
+	assert_success
+	[[ -e "${BATS_TEST_TMPDIR}/posted" ]]
+	run grep -F "secret" "${BATS_TEST_TMPDIR}/leaked-env"
+	assert_failure
+
+	# Update path (clean review settling an older notice)
+	rm -f "${BATS_TEST_TMPDIR}/posted" "${BATS_TEST_TMPDIR}/leaked-env"
+	_mock_gh_comment 10 "$BOT_MARKER_COMMENT"
+	sed -i.bak '2a\
+echo "leaked=${ANTHROPIC_API_KEY:-}|${OPENAI_API_KEY:-}|${GOOGLE_API_KEY:-}|${CODEX_HOME:-}" >>"'"${BATS_TEST_TMPDIR}"'/leaked-env"
+' "$gh_bin"
+	STEP=run run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token \
+		ANTHROPIC_API_KEY=sk-ant-secret OPENAI_API_KEY=sk-openai-secret GOOGLE_API_KEY=goog-secret CODEX_HOME=/tmp/codex-secret
+	assert_success
+	[[ -e "${BATS_TEST_TMPDIR}/posted" ]]
+	run grep -F "secret" "${BATS_TEST_TMPDIR}/leaked-env"
+	assert_failure
+}
+
+@test "bounded: without timeout on the runner a command just runs, and its status stays (#2241)" {
+	local code want got rc
+	code="$(sed -n '/^bounded() {$/,/^}$/p' "$SCRIPT")"
+	[[ -n "$code" ]]
+	for want in 0 3; do
+		# Standard output alone, and no BASH_ENV: with coverage a child shell can print
+		# its trace.
+		rc=0
+		got="$(env -u BASH_ENV PATH=/nowhere "$BASH" -c "$code"$'\n'"bounded 5 \"\$BASH\" -c 'echo ran; exit $want'" 2>/dev/null)" || rc=$?
+		assert_equal "$rc $got" "$want ran"
+	done
+}
+
+@test "run: a review that is not complete leaves the notice as it is (#2241)" {
+	_mock_gh_comment 10 "$BOT_MARKER_COMMENT"
+	local bin json
+	json="$(success_json | jq '.coverage = {complete: false, covered_at_head: 1, eligible: 2}')"
+	bin="$(write_fake_lintro "$json" "" 0)"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	assert_failure
+	bin="$(write_fake_lintro "" "boom" 2)"
+	run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token
+	[[ ! -e "${BATS_TEST_TMPDIR}/posted" ]]
 }
 
 @test "run: a marker comment from a non-bot user is ignored and a fresh one is posted" {
@@ -337,23 +440,23 @@ USER_MARKER_COMMENT='[{"id":7,"user":{"type":"User","login":"someone"},"body":"<
 	_mock_gh_comment 1900 "$USER_MARKER_COMMENT"
 	run run_review LINTRO_BIN="$bin" BLOCKING=false REVIEW_TIMEOUT_SECONDS=1 GITHUB_TOKEN=app-token
 	assert_success
-	run awk -v RS='--\n' '/--method/' "${BATS_TEST_TMPDIR}/gh-calls"
+	run awk -v RS='--\n' '/-X/' "${BATS_TEST_TMPDIR}/gh-calls"
 	assert_output --partial "POST"
 	refute_output --partial "PATCH"
 	refute_output --partial "issues/comments/7"
 }
 
-@test "run: a failed PATCH falls back to posting a new comment" {
+@test "run: a failed edit is a warning and adds no second comment" {
 	command -v timeout >/dev/null || skip "GNU timeout not installed"
 	local bin
 	bin="$(write_hanging_lintro)"
 	_mock_gh_comment 1900 "$BOT_MARKER_COMMENT" patch-fails
 	run run_review LINTRO_BIN="$bin" BLOCKING=false REVIEW_TIMEOUT_SECONDS=1 GITHUB_TOKEN=app-token
 	assert_success
-	refute_output --partial "could not post"
-	run awk -v RS='--\n' '/--method/' "${BATS_TEST_TMPDIR}/gh-calls"
+	assert_output --partial "::warning::could not post the comment about the AI review on PR #1"
+	run awk -v RS='--\n' '/-X/' "${BATS_TEST_TMPDIR}/gh-calls"
 	assert_output --partial "PATCH"
-	assert_output --partial "POST"
+	refute_output --partial "POST"
 }
 
 @test "run: a review that ignores SIGTERM is killed and still timed-out, not broken" {
@@ -514,7 +617,7 @@ USER_MARKER_COMMENT='[{"id":7,"user":{"type":"User","login":"someone"},"body":"<
 	assert_output --partial "outcome=skipped-size"
 	run awk -v RS='--\n' '/pulls\/1/' "${BATS_TEST_TMPDIR}/gh-calls"
 	assert_output --partial "token=workflow-token"
-	run awk -v RS='--\n' '/--method/' "${BATS_TEST_TMPDIR}/gh-calls"
+	run awk -v RS='--\n' '/-X/' "${BATS_TEST_TMPDIR}/gh-calls"
 	assert_output --partial "repos/x/y/issues/1/comments"
 	assert_output --partial "token=app-token"
 }
@@ -1011,4 +1114,36 @@ write_argv_lintro() {
 	assert_output --partial "::warning::lintro review ran without the PR head tree"
 	run cat "$summary"
 	assert_output --partial "AI review checkout: none (no tree, degraded)"
+}
+
+@test "run: review_comment forwards explicit HISTORY=false and HISTORY_LIMIT overrides (#2241)" {
+	_mock_gh_comment 5000 "$BOT_MARKER_COMMENT"
+	local bin
+	bin="$(write_fake_lintro "$(success_json)" "" 0)"
+
+	STEP=run run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token MAX_DIFF_LINES=2000 HISTORY=false
+	assert_success
+	run cat "${BATS_TEST_TMPDIR}/posted"
+	refute_output --partial "Previous runs"
+	refute_output --partial "lgtm-ci:history:latest"
+
+	# Build two real history entries across runs 10 and 20, then settle in run 30 with HISTORY_LIMIT=1.
+	_mock_gh_comment 5000 "[]"
+	STEP=run run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token MAX_DIFF_LINES=1000 GITHUB_RUN_ID=10 GITHUB_RUN_NUMBER=10 HISTORY=true
+	assert_success
+	local after_run10 after_run20
+	after_run10="$(jq -cn --arg body "$(cat "${BATS_TEST_TMPDIR}/posted")" '[{id:4242,user:{id:99,type:"Bot",login:"lintro-review[bot]"},body:$body}]')"
+
+	_mock_gh_comment 5000 "$after_run10"
+	STEP=run run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token MAX_DIFF_LINES=2000 GITHUB_RUN_ID=20 GITHUB_RUN_NUMBER=20 HISTORY=true
+	assert_success
+	after_run20="$(jq -cn --arg body "$(cat "${BATS_TEST_TMPDIR}/posted")" '[{id:4242,user:{id:99,type:"Bot",login:"lintro-review[bot]"},body:$body}]')"
+
+	_mock_gh_comment 10 "$after_run20"
+	STEP=run run run_review LINTRO_BIN="$bin" BLOCKING=false GITHUB_TOKEN=app-token GITHUB_RUN_ID=30 GITHUB_RUN_NUMBER=30 HISTORY=true HISTORY_LIMIT=1
+	assert_success
+	run cat "${BATS_TEST_TMPDIR}/posted"
+	assert_output --partial "Previous runs (1)"
+	assert_output --partial "max-diff-lines=2000"
+	refute_output --partial "max-diff-lines=1000"
 }

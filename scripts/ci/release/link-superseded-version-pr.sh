@@ -4,7 +4,8 @@
 #
 # revalidate-version-pr.sh retired an obsolete version PR before the
 # replacement existed, so its closing comment could only name the release
-# branch. This step adds the replacement's number once it is published.
+# branch. This step writes the replacement's number into that comment once it
+# is published; the pull request gets no second comment (#2241).
 #
 # The retired PR is read again and must still be the workflow's own (author,
 # head branch, base) before the comment is written. A failure here is a
@@ -41,13 +42,7 @@ source "$LIB_DIR/release_state.sh"
 # shellcheck source=../lib/release_prs.sh
 source "$LIB_DIR/release_prs.sh"
 
-: "${SUPERSEDED_PR:=}"
-: "${SUPERSEDED_VERSION:=}"
-: "${PR_NUMBER:=}"
-: "${NEXT_VERSION:=}"
-: "${DEFAULT_BRANCH:=}"
-: "${RELEASE_AUTHOR:=}"
-: "${BRANCH_PREFIX:=}"
+: "${SUPERSEDED_PR:=}" "${SUPERSEDED_VERSION:=}" "${PR_NUMBER:=}" "${NEXT_VERSION:=}" "${DEFAULT_BRANCH:=}" "${RELEASE_AUTHOR:=}" "${BRANCH_PREFIX:=}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 
 # Warn and finish green: see the header for why this never fails the run.
@@ -85,10 +80,17 @@ if ! quietly rs_own_pr_detail "$REPO" "$SUPERSEDED_PR" "$RELEASE_AUTHOR" \
 	"${BRANCH_PREFIX}${SUPERSEDED_VERSION}" "$DEFAULT_BRANCH"; then
 	give_up "pull request #${SUPERSEDED_PR} could not be read as the workflow's own version PR."
 fi
-BODY="Replaced by #${PR_NUMBER}, the version PR for ${NEXT_VERSION}."
-if ! quietly rs_gh_read "superseded PR not linked" "could not comment on pull request #${SUPERSEDED_PR}" \
-	pr comment "$SUPERSEDED_PR" --repo "$REPO" --body "$BODY"; then
-	give_up "the comment on #${SUPERSEDED_PR} could not be written."
-fi
+# This takes the place of the closing comment, so it says why too. A PR of the same
+# version was retired because GitHub missed a push (#2219).
+WHY="the changes on \`${DEFAULT_BRANCH}\` need a higher bump than ${SUPERSEDED_VERSION}"
+[[ "$NEXT_VERSION" != "$SUPERSEDED_VERSION" ]] || WHY="GitHub missed a push to its branch \`${BRANCH_PREFIX}${NEXT_VERSION}\`"
+BODY="Replaced by #${PR_NUMBER}, the version PR for ${NEXT_VERSION}: ${WHY}, so this pull request must not merge. Auto-merge was turned off before it was closed."
+# Only the closing comment is edited. When it is not found, no second one is made.
+# The file goes at the end in any case; that it cannot be removed is no failure.
+TAKEN="$(mktemp)" || give_up "there is no temporary file for the comment on #${SUPERSEDED_PR}."
+trap 'rm -f -- "$TAKEN" 2>/dev/null || true' EXIT
+quietly env GITHUB_OUTPUT="$TAKEN" GITHUB_REPOSITORY="$REPO" STEP=post MODE=update HISTORY=false \
+	MARKER="$RS_CLOSED_MARKER" PR_NUMBER="$SUPERSEDED_PR" BODY_FROM_INPUT="$BODY" bash "$SCRIPT_DIR/../actions/post-pr-comment.sh" || true
+grep -qx "action-taken=updated" "$TAKEN" || give_up "the comment on #${SUPERSEDED_PR} could not be written."
 log_info "Linked retired version PR #${SUPERSEDED_PR} to its replacement #${PR_NUMBER}"
 rs_output "linked" "true"

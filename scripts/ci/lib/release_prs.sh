@@ -353,7 +353,9 @@ rs_hold_auto_merge_off() {
 # commits it has checked (#2219); an empty one matches nothing and closes nothing.
 # Somebody made a draft on purpose, and what replaces it would be open for merging.
 # Same read-then-write window as the hold.
+# The comment has a marker, so a later step edits it and adds no second one (#2241).
 # Usage: rs_close_own_pr <repo> <number> <author> <branch> <base> <comment> <head-sha> <branch-sha>
+readonly RS_CLOSED_MARKER=version-pr-closed
 rs_close_own_pr() {
 	local repo="$1" number="$2" author="$3" branch="$4" base="$5" comment="$6" head="$7" at="$8"
 	local detail state merged now draft live
@@ -371,7 +373,7 @@ rs_close_own_pr() {
 		return 1
 	fi
 	rs_gh_read "version PR close failed" "could not close version PR #${number}" \
-		pr close "$number" --repo "$repo" --comment "$comment" >/dev/null
+		pr close "$number" --repo "$repo" --comment "<!-- lgtm-ci:${RS_CLOSED_MARKER} -->"$'\n'"$comment" >/dev/null
 }
 
 # Hold auto-merge off on every own version PR in <rows> (lines of

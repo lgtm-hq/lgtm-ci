@@ -244,6 +244,11 @@ ALLOWED_UNGUARDED: dict[StepKey, str] = {
                 ("Publish security audit comment",),
             ),
             (
+                "reusable-release-version-pr.yml",
+                "version-pr",
+                ("Link superseded version PR",),
+            ),
+            (
                 "reusable-semantic-pr-title.yml",
                 "semantic-title",
                 (

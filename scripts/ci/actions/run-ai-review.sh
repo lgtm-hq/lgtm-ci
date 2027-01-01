@@ -99,6 +99,7 @@ readonly REVIEW_STATUS_KILLED=137
 # kill-after grace (30s), up to four 20s gh calls, artifact upload, and
 # post hooks (~110s worst case). 240s leaves ~2 minutes for slow checkouts.
 readonly REVIEW_CAP_MARGIN_SECONDS=240
+# First line of a notice from before #2241, which is taken over.
 readonly REVIEW_NOTICE_MARKER="<!-- lintro-ai-review-incomplete -->"
 # GNU timeout -v writes this to its own stderr when its deadline fires — the
 # only evidence that distinguishes the wrapper's 124/137 from lintro's own.
@@ -205,14 +206,19 @@ summarize_review_shape() {
 	fi
 }
 
-# gh with a short bound so a stuck API call cannot eat the cap margin.
+# A command with a bound, so a stuck API call cannot eat the cap margin. Without
+# GNU timeout on the runner it has none, as before.
+# Usage: bounded <seconds> <command>...
+bounded() {
+	command -v timeout >/dev/null 2>&1 || {
+		"${@:2}"
+		return
+	}
+	timeout -k 5 "$@"
+}
 bounded_gh() {
 	command -v gh >/dev/null 2>&1 || return 1
-	if command -v timeout >/dev/null 2>&1; then
-		timeout 20 "$SCRIPT_DIR/../lib/github/run-gh" "$@"
-	else
-		"$SCRIPT_DIR/../lib/github/run-gh" "$@"
-	fi
+	bounded 20 env -u GITHUB_TOKEN -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_REVIEW_API_KEY -u OPENAI_API_KEY -u OPENAI_REVIEW_API_KEY -u CODEX_API_KEY -u CODEX_AUTH_JSON -u CODEX_HOME -u GOOGLE_API_KEY -u GEMINI_API_KEY -u CURSOR_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN HOME="${TMPDIR:-/tmp}" "$SCRIPT_DIR/../lib/github/run-gh" "$@"
 }
 
 # additions+deletions for the PR via the workflow token; empty on failure
@@ -227,8 +233,22 @@ pr_diff_lines() {
 	return 0
 }
 
-# Warn, add a step-summary line, and post (or update in place) a best-effort
-# PR comment as the bot (App token) so the author sees why no review landed.
+# Post the one notice of the review as the bot (App token), through the shared
+# script in a clean environment free of provider credentials: it edits only a
+# comment this account wrote and keeps earlier runs (#2241). When the account
+# is not known, it writes nothing and warns. Best effort, bounded where GNU
+# timeout is there; never fails.
+# Usage: review_comment <upsert|update> <text> <summary>
+review_comment() {
+	[[ -n "${GITHUB_TOKEN:-}" ]] || return 0
+	bounded 60 env -i PATH="$PATH" HOME="${TMPDIR:-/tmp}" TMPDIR="${TMPDIR:-/tmp}" RUNNER_TEMP="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" \
+		GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-}" GITHUB_SERVER_URL="${GITHUB_SERVER_URL:-}" GITHUB_RUN_ID="${GITHUB_RUN_ID:-}" GITHUB_RUN_NUMBER="${GITHUB_RUN_NUMBER:-}" GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-}" GITHUB_SHA="${GITHUB_SHA:-}" GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
+		PR_NUMBER="${PR_NUMBER:-}" GH_TOKEN="$GITHUB_TOKEN" STEP=post MARKER=ai-review MODE="$1" BODY_FROM_INPUT="$2" HISTORY="${HISTORY:-true}" HISTORY_LIMIT="${HISTORY_LIMIT:-3}" HISTORY_SUMMARY="$3" LGTM_CI_EARLIER_FIRST_LINE="$REVIEW_NOTICE_MARKER" LGTM_CI_REQUIRE_POSTER=true GITHUB_OUTPUT=/dev/null \
+		bash "$SCRIPT_DIR/post-pr-comment.sh" >/dev/null 2>&1 ||
+		github_annotation "::warning::could not post the comment about the AI review on PR #${PR_NUMBER}"
+}
+
+# Warn, add a step-summary line, and say on the PR why no review landed.
 # Never fails. $3 is "true" when the job is about to fail (blocking); $4
 # replaces the default "split the PR" hint when size is not the cause.
 notice_review_not_completed() {
@@ -241,29 +261,7 @@ notice_review_not_completed() {
 	local body="AI review did not complete: ${reason}${size}. ${effect} ${hint}"
 	github_annotation "::warning::${body}"
 	lintro_summary_append "> :warning: ${body}"
-	[[ -n "${GITHUB_TOKEN:-}" ]] || return 0
-	local comments="repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments"
-	local comment_body="${REVIEW_NOTICE_MARKER}
-:warning: ${body}"
-	# Update in place only a comment the bot itself wrote: anyone can post
-	# the marker, and a PATCH on their comment would 403. The endpoint is
-	# oldest-first only (it ignores direction=), so page through under the
-	# 20s bound; the filter runs per page and head keeps the first hit.
-	local existing
-	existing="$(
-		GH_TOKEN="$GITHUB_TOKEN" MARKER="$REVIEW_NOTICE_MARKER" \
-			bounded_gh api --paginate "${comments}?per_page=100" \
-			--jq 'map(select(.user.type == "Bot" and (.body | startswith(env.MARKER)))) | .[0].id // empty' 2>/dev/null |
-			head -n1 || true
-	)"
-	if [[ "$existing" =~ ^[0-9]+$ ]]; then
-		GH_TOKEN="$GITHUB_TOKEN" bounded_gh api --method PATCH \
-			"repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" \
-			-f body="$comment_body" >/dev/null 2>&1 && return 0
-	fi
-	GH_TOKEN="$GITHUB_TOKEN" bounded_gh api --method POST "$comments" \
-		-f body="$comment_body" >/dev/null 2>&1 ||
-		github_annotation "::warning::could not post the not-completed comment on PR #${PR_NUMBER}"
+	review_comment upsert ":warning: ${body}" "not completed"
 }
 
 # Record a not-completed outcome (lintro did not run, so exit-code is 0),
@@ -581,6 +579,12 @@ if [[ "$STEP" == "run" ]]; then
 	summarize_review_shape "$out_file"
 
 	echo "ai-review: outcome=${outcome} exit=${exit_code} verdict=${verdict:-<none>} error-kind=${error_kind:-<none>} blocking=${blocking}"
+
+	# A complete review settles the notice of an earlier run. It says nothing
+	# about what the review found, and is no approval.
+	if [[ "$outcome" == "reviewed" || "$outcome" == "findings" ]]; then
+		review_comment update "AI review completed. What it found is in the review itself." "completed"
+	fi
 
 	fail_job=false
 	if [[ "$outcome" == "broken" ]]; then
