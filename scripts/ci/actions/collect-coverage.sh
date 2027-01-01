@@ -68,8 +68,7 @@ require_conversion_supported() {
 # reason goes to the log.
 # Usage: coverage_readable FILE
 coverage_readable() {
-	COVERAGE_FILES="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" COVERAGE_PERCENT="" GITHUB_OUTPUT="" \
-		python3 -I "$SCRIPT_DIR/results_report.py" coverage
+	COVERAGE_FILES="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" GITHUB_OUTPUT="" python3 -I "$SCRIPT_DIR/results_report.py" coverage --inputs "COVERAGE_FILES"
 }
 
 # A report nobody can read (#1692) is refused before the merge, which would

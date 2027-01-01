@@ -208,7 +208,7 @@ def each_file(given: Given, base: str) -> dict[str, Record]:
         whole = Path(os.path.normpath(given.root / path))
         inside = whole.is_relative_to(folder)
         name = whole.relative_to(folder).as_posix() if inside else given.shown(path)
-        found[name] = record(Given({**given.env, "TESTS_FILES": str(path)}))
+        found[name] = record(given.but(TESTS_FILES=str(path)))
     return found
 
 

@@ -13,7 +13,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import product
 from os.path import join
@@ -22,12 +22,33 @@ from typing import Any, TypeVar
 
 from .declare import MAX_MEMBERS, SHORT, Group, Word, bounded
 from .model import Leg
+from .place import SUMMARY
 
 Kind = TypeVar("Kind", bound=Word)
 NUMBER = re.compile(r"0*([0-9]{1,3}(?:\.[0-9]{1,30})?)")
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 # What GitHub refuses in the name of an artifact, and blanks that somebody trims.
 UNNAMED = re.compile(r'[":<>|*?\\/\x00-\x1f]|^ |  | $')
+
+#: What the runner and the system say. GitHub lets nobody change its own ones.
+RUNNER = (
+    "GITHUB_EVENT_NAME",
+    "GITHUB_EVENT_PATH",
+    "GITHUB_OUTPUT",
+    "GITHUB_REPOSITORY",
+    "GITHUB_RUN_ATTEMPT",
+    "GITHUB_RUN_ID",
+    "GITHUB_SERVER_URL",
+    "GITHUB_SHA",
+    SUMMARY,
+    "GITHUB_WORKSPACE",
+    "RUNNER_TEMP",
+    "RUNNER_TOOL_CACHE",
+    "RUNNER_WORKSPACE",
+    # A job can set these two. They only hide folders in texts: ``folders.py``.
+    "HOME",
+    "TMPDIR",
+)
 
 
 class Misuse(ValueError):
@@ -36,13 +57,29 @@ class Misuse(ValueError):
 
 @dataclass(frozen=True)
 class Given:
-    """The environment of a command."""
+    """The environment of a command, and the names it can read from it."""
 
     env: Mapping[str, str]
+    known: frozenset[str] | None = None
+
+    def raw(self, name: str) -> str:
+        """Return a value as it is; empty when it is not set.
+
+        Raises:
+            LookupError: The name is in no list of ``inputs.py``, so that a step that
+                names its inputs could not give it.
+        """
+        if self.known is not None and name not in self.known and name not in RUNNER:
+            raise LookupError(name)
+        return self.env.get(name, "")
 
     def text(self, name: str) -> str:
         """Return a value without blanks around it; empty when it is not set."""
-        return self.env.get(name, "").strip()
+        return self.raw(name).strip()
+
+    def but(self, **env: str) -> Given:
+        """Return the same with other values for some names."""
+        return replace(self, env={**self.env, **env})
 
     def need(self, name: str, about: str) -> str:
         """Return a value the command cannot do without."""
@@ -151,7 +188,7 @@ class Given:
 
     def artifact(self) -> str:
         """Return ``RESULT_NAME``, the name of the artifact of this job's result."""
-        name = self.env.get("RESULT_NAME", "")
+        name = self.raw("RESULT_NAME")
         if UNNAMED.search(name) or len(name) > SHORT:
             raise Misuse(
                 f"the result of this job cannot be called {name[:80]!r}: at most "

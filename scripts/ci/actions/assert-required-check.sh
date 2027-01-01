@@ -71,7 +71,7 @@ if [[ -n "${RESULTS_DIR:-}" ]]; then
 	fi
 	# Which results count, and how many, is decided in one place (#2123):
 	# docs/contract/results-v2-accepted.md.
-	if ! python3 -I "$SCRIPT_DIR/results_report.py" require; then
+	if ! RESULTS_DIR="$RESULTS_DIR" RESULTS_LIST="${RESULTS_LIST:-}" EXPECTED_COUNT="${EXPECTED_COUNT:-}" python3 -I "$SCRIPT_DIR/results_report.py" require --inputs "RESULTS_DIR RESULTS_LIST EXPECTED_COUNT"; then
 		write_gate_outputs 1 failed
 		exit 1
 	fi

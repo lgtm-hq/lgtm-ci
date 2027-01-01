@@ -832,7 +832,9 @@ jobs:
         env:
           # GitHub may refuse it, and nobody wants to know that after the tests.
           RESULT_NAME: ${{ inputs.coverage-artifact-name }}-results-tests
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+          --inputs "RESULT_NAME"
       - name: Collect coverage
         id: collect
         uses: ./.lgtm-ci-tooling/.github/actions/collect-coverage
@@ -906,7 +908,13 @@ jobs:
           ARTIFACTS: >-
             coverage | ${{ inputs.coverage-artifact-name }}
             | ${{ steps.upload-coverage.outputs.artifact-url }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+          --inputs "RESULT_NAME RESULTS_V2_OUTPUT COMMENT_TITLE RESULTS_SOURCE_VERSION STARTED_AT
+          JOB_STATUS JOB_CHECK_RUN_ID REPORT_CALL COMMENT_FIELDS RESULTS_RUNNER TOOL STEPS
+          COVERAGE FILES_FROM COVERAGE_FILES COVERAGE_THRESHOLD COVERAGE_THRESHOLD_LINES
+          COVERAGE_THRESHOLD_BRANCHES COVERAGE_THRESHOLD_FUNCTIONS COVERAGE_THRESHOLD_STATEMENTS
+          ARTIFACTS"
       - name: Upload test record
         # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
@@ -924,7 +932,9 @@ jobs:
           RESULT: ${{ steps.test-record.outputs.result }}
           # A step after the record can have failed: the page then says so.
           JOB_STATUS: ${{ job.status }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT JOB_STATUS"
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

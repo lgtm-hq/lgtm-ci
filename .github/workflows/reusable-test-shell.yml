@@ -951,7 +951,9 @@ jobs:
         env:
           # GitHub may refuse it, and nobody wants to know that after the tests.
           RESULT_NAME: ${{ inputs.artifact-prefix }}-results-tests
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+          --inputs "RESULT_NAME"
       - name: Run BATS tests
         if: ${{ !inputs.coverage }}
         id: test
@@ -1086,7 +1088,13 @@ jobs:
           ARTIFACTS: >-
             coverage | ${{ inputs.artifact-prefix }}-coverage
             | ${{ steps.upload-coverage-report.outputs.artifact-url }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+          --inputs "REPORT_CALL COMMENT_FIELDS RESULT_NAME RESULTS_V2_OUTPUT COMMENT_TITLE
+          RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL TOOL_VERSION TESTS_FORMAT TESTS_FILES
+          FLAKY_TESTS EXIT_CODE INTERRUPTED STARTED_AT JOB_STATUS JOB_CHECK_RUN_ID STEPS COVERAGE
+          COVERAGE_FILES COVERAGE_TOOL COVERAGE_NOT_MEASURED COVERAGE_ON_EMPTY COVERAGE_THRESHOLD
+          ARTIFACTS"
       - name: Upload test record
         # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
@@ -1104,7 +1112,9 @@ jobs:
           RESULT: ${{ steps.test-record.outputs.result }}
           # A step after the record can have failed: the page then says so.
           JOB_STATUS: ${{ job.status }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT JOB_STATUS"
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
@@ -2437,7 +2447,9 @@ jobs:
         env:
           # GitHub may refuse it, and nobody wants to know that after the tests.
           RESULT_NAME: ${{ inputs.artifact-prefix }}-shard-record-${{ matrix.shard }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py start
+          --inputs "RESULT_NAME"
       - name: Run BATS tests with coverage
         id: coverage-run
         timeout-minutes: 20
@@ -2618,7 +2630,13 @@ jobs:
           ARTIFACTS: >-
             coverage | ${{ inputs.artifact-prefix }}-coverage-${{ inputs.comment-marker }}-shard-${{ matrix.shard }}
             | ${{ steps.upload-coverage-report.outputs.artifact-url }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py write
+          --inputs "REPORT_CALL COMMENT_FIELDS SHARDS MATRIX_KEY MATRIX_JSON MATRIX_VALUE
+          RESULT_NAME RESULTS_V2_OUTPUT COMMENT_TITLE RESULTS_RUNNER RESULTS_SOURCE_VERSION TOOL
+          TOOL_VERSION TESTS_FORMAT TESTS_FILES FLAKY_TESTS EXIT_CODE INTERRUPTED STARTED_AT
+          JOB_STATUS JOB_CHECK_RUN_ID STEPS COVERAGE COVERAGE_FILES COVERAGE_TOOL
+          COVERAGE_NOT_MEASURED ARTIFACTS"
       - name: Upload test record
         # The name is the identity of the result: nobody else may have it.
         if: always() && steps.test-record.outcome == 'success'
@@ -2636,7 +2654,9 @@ jobs:
           RESULT: ${{ steps.test-record.outputs.result }}
           # A step after the record can have failed: the page then says so.
           JOB_STATUS: ${{ job.status }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT JOB_STATUS"
       - name: Dump resource monitor
         if: always()
         continue-on-error: true
@@ -3473,7 +3493,11 @@ jobs:
           ARTIFACTS: >-
             coverage | ${{ inputs.artifact-prefix }}-coverage
             | ${{ steps.upload-merged-coverage.outputs.artifact-url }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+          --inputs "REPORT_CALL COMMENT_FIELDS TOOL SHARDS MATRIX_KEY MATRIX_JSON JOB_RESULT
+          RESULTS_DIR RESULTS_LIST RESULT_NAME RESULTS_V2_OUTPUT COVERAGE COVERAGE_ON_EMPTY
+          COVERAGE_THRESHOLD COMMENT_TITLE ARTIFACTS"
       - name: Upload test record
         # The name is the identity of the result: nobody else may have it.
         if: always() && steps.report.outcome == 'success'
@@ -3541,7 +3565,9 @@ jobs:
         env:
           PASSED: ${{ steps.report.outputs.passed }}
           RESULT: ${{ steps.report.outputs.result }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT"
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

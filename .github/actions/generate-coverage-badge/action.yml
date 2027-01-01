@@ -60,7 +60,9 @@ runs:
         FILES_FROM: ${{ inputs.working-directory }}
         COVERAGE_FILES: ${{ inputs.coverage-file }}
         COVERAGE_PERCENT: ${{ inputs.coverage-percent }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" coverage
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" coverage
+        --inputs "FILES_FROM COVERAGE_FILES COVERAGE_PERCENT"
 
     - name: Generate badge
       id: generate

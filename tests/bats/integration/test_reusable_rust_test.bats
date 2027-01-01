@@ -104,7 +104,7 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-rust-test.yml"
 		/^  aggregate:/ { in_job = 1 }
 		/^  [a-zA-Z0-9_-]+:/ && !/^  aggregate:/ { in_job = 0 }
 		in_job && /wait-for-artifacts\.sh/ { wait = NR }
-		in_job && /results_report\.py report$/ { report = NR }
+		in_job && /results_report\.py report( |$)/ { report = NR }
 		in_job && /GH_TOKEN: \$\{\{ github\.token \}\}/ { token = 1 }
 		in_job && /EXPECTED_COUNT: \$\{\{ needs\.prepare\.outputs\.matrix-count \}\}/ { count = 1 }
 		# No download of its own: of two artifacts with one name it would take one.

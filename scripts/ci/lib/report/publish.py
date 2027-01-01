@@ -90,7 +90,7 @@ def entries(given: Given) -> Found:
     """
     known = bool(given.text("REPORT_CALL"))
     if given.text("JOB_RESULT") == "unknown":
-        given = Given({**given.env, "JOB_RESULT": ""})
+        given = given.but(JOB_RESULT="")
     if not (known or given.text("RESULTS_DIR")):
         return Found(*adopt.entries(given))
     found = accepted(given, given.jobs() if known else None)
@@ -231,7 +231,7 @@ def options(given: Given) -> Options:
     most = given.whole("MAX_FAILED_TESTS", 10**6)
     return Options(
         title=given.text("COMMENT_TITLE"),
-        comment_fields=given.env.get("COMMENT_FIELDS", ""),
+        comment_fields=given.raw("COMMENT_FIELDS"),
         comment_extras=given.text("COMMENT_EXTRAS"),
         max_failed_tests=10 if most is None else most,
         report_url=given.text("REPORT_URL"),
@@ -269,7 +269,7 @@ def _stopped(given: Given) -> Record | None:
     )
     if not name:
         return None
-    own = Given({**given.env, "JOB_CHECK_RUN_ID": number})
+    own = given.but(JOB_CHECK_RUN_ID=number)
     return adopt.nothing(own, f"The job “{name}” failed, so no test ran")
 
 
@@ -305,7 +305,7 @@ def _merged(given: Given, arrived: Arrived) -> Coverage:
         if record.coverage.tool:
             tools.add(record.coverage.tool.name)
     if len(tools) == 1:
-        given = Given({**given.env, "COVERAGE_TOOL": tools.pop()})
+        given = given.but(COVERAGE_TOOL=tools.pop())
     broken = bounded(_list(wrong))[0]
     found = evidence.coverage(given, evidence.Found(tuple(files), broken=broken))
     states = {record.coverage.state for record in arrived.records.values()}

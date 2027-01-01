@@ -665,10 +665,10 @@ _lang_job_validates_prefix() {
 		run awk -v job="  ${job}:" '
 			$0 == job { in_job = 1; next }
 			in_job && /^  [a-zA-Z0-9_-]+:$/ { exit }
-			in_job && /results_report\.py (write|report)$/ && !record { record = NR }
+			in_job && /results_report\.py (write|report)( |$)/ && !record { record = NR }
 			in_job && /^      - name: Upload test record$/ { upload = NR; want = 1; next }
 			want && /^        if: / { always = /always\(\)/ || />-$/; want = 0 }
-			in_job && /results_report\.py gate$/ { gate = NR }
+			in_job && /results_report\.py gate( |$)/ { gate = NR }
 			END { exit !(record && upload && gate && always && record < upload && upload < gate) }
 		' "${WORKFLOW_DIR}/${wf}"
 		[[ "$status" -eq 0 ]] || fail "${wf}: ${job} does not write, upload and judge in this order"

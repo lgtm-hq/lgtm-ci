@@ -903,7 +903,14 @@ jobs:
           PAGE_PROOF: ${{ inputs.report-page }}
           COMMENT_TITLE: ${{ inputs.test-suite-name }}
           COMMENT_FIELDS: ${{ inputs.comment-fields }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py report
+          --inputs "REPORT_CALL TOOL MATRIX_KEY MATRIX_JSON JOB_RESULT STOPPED_JOB RESULTS_DIR
+          RESULTS_LIST JUNIT_DIR JUNIT_ARTIFACT JUNIT_SENTINEL JUNIT_PATH EXPECTED_COUNT
+          TESTS_PASSED TESTS_FAILED TESTS_TOTAL TESTS_SKIPPED TESTS_XFAILED TESTS_XPASSED
+          COVERAGE_PERCENT COVERAGE_FILES COVERAGE_THRESHOLD COVERAGE_THRESHOLD_LINES
+          COVERAGE_THRESHOLD_BRANCHES COVERAGE_THRESHOLD_FUNCTIONS COVERAGE_THRESHOLD_STATEMENTS
+          COMMENT_OUTPUT PAGE PAGE_PROOF COMMENT_TITLE COMMENT_FIELDS"
       - name: Detect PR number
         id: pr
         shell: bash
@@ -970,7 +977,9 @@ jobs:
           RESULT: >-
             ${{ steps.report.outputs.result }}${{ inputs.job-result == 'unknown'
             && '. The caller gave no job-result, so nothing explains it' || '' }}
-        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+        run: >-
+          python3 -I .lgtm-ci-tooling/scripts/ci/actions/results_report.py gate
+          --inputs "PASSED RESULT"
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

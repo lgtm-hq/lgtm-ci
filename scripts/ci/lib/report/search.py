@@ -55,7 +55,7 @@ def find(given: Given) -> evidence.Found:
         )
     if new:
         return evidence.find(
-            Given({**given.env, "COVERAGE_FILES": str(new[0])}), "COVERAGE_FILES", since
+            given.but(COVERAGE_FILES=str(new[0])), "COVERAGE_FILES", since
         )
     stale = [f"{given.shown(path)} is older than this run" for path in old[:1]]
     lost = f"this run wrote no {name} below {given.shown(folder)}. {ADVICE}"

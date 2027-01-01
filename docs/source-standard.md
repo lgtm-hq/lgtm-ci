@@ -168,7 +168,10 @@ way, and when Python reads from a copy of `os.environ`. It compares the value in
 default only where that stands in the script itself in the form above. A default that depends on
 the folder a script runs in, such as `$(pwd)`, stays in the script, and the step sets `""`.
 
-The report command `results_report.py` is not checked yet (#2207).
+The report command `results_report.py` keeps its plain names. Each step that starts it names its
+inputs with `--inputs`. Beside them it reads only what the runner and the system say, such as
+`GITHUB_OUTPUT` and `HOME` ([the commands](contract/results-v2-commands.md#name-the-inputs-of-a-step)).
+`tests/python/test_report_inputs.py` checks that list.
 
 A caller can set these for a whole job on purpose:
 

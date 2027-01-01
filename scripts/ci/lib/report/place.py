@@ -40,6 +40,8 @@ from .markup import (
 from .message import Box, Message, Part, Step, Value
 from .safe import At, inert, put
 
+#: Names the page of the run; its file may have text of earlier steps.
+SUMMARY = "GITHUB_STEP_SUMMARY"
 LIMIT = 60_000  # bytes; the budget the publishers keep under GitHub's limit
 TITLE_LIMIT = 200
 FOOTER_LIMIT = 500
@@ -82,7 +84,7 @@ def send(message: Message, env: Mapping[str, str], *, red: bool) -> None:
         red: Whether the step fails, which gives an error line.
     """
     whole = body(message)
-    for name in ("GITHUB_STEP_SUMMARY", "MESSAGE_FILE"):
+    for name in (SUMMARY, "MESSAGE_FILE"):
         if target := env.get(name):
             with Path(target).open("a", encoding="utf-8") as file:
                 file.write(whole)

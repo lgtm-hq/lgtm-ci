@@ -253,7 +253,9 @@ runs:
     - name: Note when the tests begin
       id: tests-start
       shell: bash
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" start
+        --inputs ""
 
     - name: Run Playwright
       id: run
@@ -303,7 +305,11 @@ runs:
         STEPS: |
           before-tests | Setup Playwright | ${{ steps.setup.outcome }}
           tests | Run Playwright | ${{ steps.run.outcome }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" write
+        --inputs "REPORT_CALL JOB_CHECK_RUN_ID RESULTS_V2_OUTPUT RESULTS_RUNNER
+        RESULTS_SOURCE_VERSION TOOL STARTED_AT EXIT_CODE FLAKY_TESTS PAGE COMMENT_TITLE
+        COMMENT_FIELDS RUNTIME INSTALLER TESTS_FORMAT TESTS_FILES STEPS"
 
     - name: Upload report
       # The run step's normalised reporter: ' HTML ' runs the HTML reporter.
@@ -321,7 +327,9 @@ runs:
       env:
         PASSED: ${{ steps.test-record.outputs.passed }}
         RESULT: ${{ steps.test-record.outputs.result }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+        --inputs "PASSED RESULT"
 
 branding:
   icon: "monitor"

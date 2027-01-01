@@ -115,7 +115,11 @@ runs:
         REPORT_URL: ${{ inputs['report-url'] }}
         COMMENT_OUTPUT: ${{ runner.temp }}/lgtm-ci-coverage-comment.md
         BODY_OUTPUT: "true"
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" report
+        --inputs "COVERAGE_FILES COVERAGE_THRESHOLD COVERAGE_THRESHOLD_LINES
+        COVERAGE_THRESHOLD_BRANCHES COVERAGE_THRESHOLD_FUNCTIONS COVERAGE_THRESHOLD_STATEMENTS
+        ONLY_MEASURED COMMENT_TITLE REPORT_URL COMMENT_OUTPUT BODY_OUTPUT"
 
     - name: Fail on a report that cannot be read
       if: steps.generate.outputs.status == 'error'
@@ -123,7 +127,9 @@ runs:
       env:
         PASSED: "false"
         RESULT: ${{ steps.generate.outputs.result }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" gate
+        --inputs "PASSED RESULT"
 
 branding:
   icon: "percent"

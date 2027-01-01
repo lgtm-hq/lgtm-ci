@@ -8,6 +8,7 @@ the workspace is reached through a link, and each tool wrote one of its two form
 
 from __future__ import annotations
 
+import json
 import ntpath
 import shutil
 from pathlib import Path
@@ -147,6 +148,33 @@ def test_a_changed_text_says_so(tmp_path: Path) -> None:
     assert_that(report).contains("Without the runner's folders here: message")
     assert_that(report).contains("the same test everywhere")
     assert_that(report.count("no file ~/.cache/x")).is_equal_to(1)
+
+
+@pytest.mark.parametrize("name", ["HOME", "TMPDIR"])
+@pytest.mark.parametrize("value", ["app", "../private"])
+def test_a_folder_that_is_given_by_a_relative_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    """The path it leads to is in no record, page or comment; its name is a word."""
+    work, private = tmp_path / "work", tmp_path / "private"
+    work.mkdir()
+    private.mkdir()
+    (work / "app").symlink_to(private)
+    monkeypatch.chdir(work)
+    message = f"no file {private}/cache/data in app and ../private"
+    case = f'<testcase name="t" classname="c"><failure message="{message}"/></testcase>'
+    (work / "junit.xml").write_text(f"<testsuite>{case}</testsuite>")
+    more = {"TESTS_FORMAT": "junit", "TESTS_FILES": "junit.xml", "EXIT_CODE": "1"}
+    page = {"GITHUB_STEP_SUMMARY": str(work / "page.md"), name: value}
+    workflow = run.Workflow(work, **page)
+    workflow.write(**more)
+    texts = [workflow.report(JOB_RESULT="failure"), (work / "page.md").read_text()]
+    record = json.loads((work / "records/job/results.v2.json").read_text("utf-8"))
+    texts.append(json.dumps(record, ensure_ascii=False))
+    sign = {"HOME": "~", "TMPDIR": "…"}[name]
+    for text in texts:
+        assert_that(text).does_not_contain(str(private))
+        assert_that(text).contains(f"no file {sign}/cache/data in app and ../private")
 
 
 def test_an_empty_text_is_neither_shown_nor_marked(tmp_path: Path) -> None:

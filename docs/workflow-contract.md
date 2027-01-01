@@ -302,6 +302,8 @@ steps:
 
 ## [The commands that write a record and a report (#2123)](contract/results-v2-commands.md)
 
+### [Name the inputs of a step](contract/results-v2-commands.md#name-the-inputs-of-a-step)
+
 ### [Whether a run is red](contract/results-v2-commands.md#whether-a-run-is-red)
 
 ### [Variables of `write` and `report`](contract/results-v2-commands.md#variables-of-write-and-report)

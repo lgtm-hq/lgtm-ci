@@ -79,7 +79,11 @@ runs:
         COVERAGE_THRESHOLD_FUNCTIONS: ${{ inputs.threshold-functions }}
         COVERAGE_THRESHOLD_STATEMENTS: ${{ inputs.threshold-statements }}
         FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
-      run: python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" coverage
+      run: >-
+        python3 -I "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/results_report.py" coverage
+        --inputs "COVERAGE_PERCENT COVERAGE_FILES COVERAGE_THRESHOLD COVERAGE_THRESHOLD_LINES
+        COVERAGE_THRESHOLD_BRANCHES COVERAGE_THRESHOLD_FUNCTIONS COVERAGE_THRESHOLD_STATEMENTS
+        FAIL_ON_ERROR"
 
 branding:
   icon: "check-circle"

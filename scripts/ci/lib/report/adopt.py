@@ -81,7 +81,7 @@ def _with(given: Given, **env: str) -> Given:
         "JOB_STATUS": "",
         "STEPS": "",
     }
-    return Given({**given.env, **own, **env})
+    return given.but(**{**own, **env})
 
 
 def _junit(given: Given, folder: Path) -> Found:
