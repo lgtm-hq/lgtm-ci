@@ -371,7 +371,29 @@ _entry_runs() {
 	HISTORY_LIMIT=three _compose 100 1 aaaaaaaaaaaa "body"
 
 	assert_failure
-	assert_output --partial "HISTORY_LIMIT must be a non-negative integer"
+	assert_output --partial "HISTORY_LIMIT must be a non-negative integer, got 'three'"
+}
+
+@test "post-pr-comment-history: rejects a history-limit too large to count with (#2241)" {
+	local limit
+	for limit in 1000000000 18446744073709551617; do
+		HISTORY_LIMIT="$limit" _compose 100 1 aaaaaaaaaaaa "body"
+
+		assert_failure
+		assert_output --partial "HISTORY_LIMIT must be a non-negative integer of at most nine digits, got '${limit}'"
+	done
+}
+
+@test "post-pr-comment-history: the largest history-limit and one with a leading zero count (#2241)" {
+	local limit
+	_advance 100 1 aaaaaaaaaaaa "body 100"
+	_advance 200 1 bbbbbbbbbbbb "body 200"
+	for limit in 999999999 08; do
+		HISTORY_LIMIT="$limit" _compose 300 1 cccccccccccc "body 300"
+
+		assert_success
+		assert_equal "$(_entry_runs "$output")" "200,100"
+	done
 }
 
 # =============================================================================
@@ -611,6 +633,84 @@ _comment() {
 	assert_output --partial "Skipped: no existing comment to update"
 	run grep -cE -- '-X (POST|PATCH)' "$GH_CALLS"
 	assert_output "0"
+}
+
+@test "post-pr-comment: without a choice earlier runs are kept, up to three (#2241)" {
+	_setup_gh_stub
+	local run unset_or_empty
+	for unset_or_empty in "-u HISTORY -u HISTORY_LIMIT" "HISTORY= HISTORY_LIMIT="; do
+		GH_LIST_JSON="[$(_comment 7 "$(printf '%s\n%s' "$MARKER_LINE" "before the upgrade")")]"
+		for run in 101 102 103 104 105; do
+			# shellcheck disable=SC2086 # two words each, on purpose
+			run env $unset_or_empty STEP=post EVENT_NAME=pull_request GITHUB_RUN_ID="$run" \
+				EVENT_PULL_REQUEST_HEAD_REPO_FULL_NAME=lgtm-hq/consumer \
+				BODY_FROM_INPUT="result of $run" bash "$POSTER"
+			assert_success
+			assert_output --partial "Updated comment 99"
+			GH_LIST_JSON="[$(_comment 7 "$(cat "$GH_BODY")")]"
+			[[ "$run" != 101 ]] || grep -qF "before the upgrade" "$GH_BODY"
+		done
+		run cat "$GH_BODY"
+		assert_line --index 2 "result of 105"
+		assert_line "<details><summary>🕘 Previous runs (3)</summary>"
+		assert_equal "$(_entry_runs "$output")" "104,103,102"
+	done
+	run grep -cE -- '-X (POST|DELETE)' "$GH_CALLS"
+	assert_output "0"
+}
+
+# The bash of this system when it is macOS's 3.2, first on PATH as on a Mac runner.
+_old_bash_first() {
+	# shellcheck disable=SC2016 # the old bash expands it
+	/bin/bash -c '((BASH_VERSINFO[0] < 4))' || skip "/bin/bash is not older than 4"
+	mkdir -p "${BATS_TEST_TMPDIR}/old"
+	ln -s /bin/bash "${BATS_TEST_TMPDIR}/old/bash"
+	export PATH="${BATS_TEST_TMPDIR}/old:$PATH"
+}
+
+@test "post-pr-comment: old bash keeps earlier runs as the new one does (#2241)" {
+	_setup_gh_stub
+	local run new="" kind
+	export LGTM_CI_HISTORY_NOW=2027-01-01T00:00:00Z
+	for kind in new old; do
+		[[ "$kind" == new ]] || _old_bash_first
+		export GH_LIST_JSON='[]'
+		for run in 101 102 103 102 104 105; do
+			export GITHUB_RUN_ID="$run" HISTORY_SUMMARY="run <$run>"
+			_post "$(printf '%s\n' "## Result $run" "<details><summary>in</summary>" "é 🕘" "</details>" "" "---" "")"
+			assert_success
+			refute_output --partial "unbound variable"
+			GH_LIST_JSON="[$(_comment 7 "$(cat "$GH_BODY")")]"
+		done
+		[[ "$kind" == old ]] || new="$(cat "$GH_BODY")"
+	done
+	assert_equal "$(cat "$GH_BODY")" "$new"
+	assert_equal "$(_entry_runs "$new")" "104,103,102"
+}
+
+@test "post-pr-comment: the scripts use nothing that the bash of macOS lacks (#2241)" {
+	# The test above runs only where that bash is; this one runs everywhere.
+	run grep -nE '^[^#]*(mapfile|readarray|declare -[a-zA-Z]*A|local -n|\[-[0-9]+\]|\$\{[A-Za-z_0-9]+(,,?|\^\^?)[^}]*\}|\|&|&>>)' "$POSTER" "$HELPER"
+	assert_failure
+	assert_output ""
+}
+
+@test "post-pr-comment: an invalid history-limit deletes nothing (#2241)" {
+	_setup_gh_stub
+	export DELETE_ON_EMPTY="true" GH_LIST_JSON
+	GH_LIST_JSON="[$(_comment 7 "$(printf '%s\n%s' "$MARKER_LINE" "old")")]"
+	local limit
+	for limit in 1000000000 lots -1; do
+		HISTORY_LIMIT="$limit" _post ""
+
+		assert_failure
+		assert_output --partial "::error::post-pr-comment: HISTORY_LIMIT must be a non-negative integer of at most nine digits, got '${limit}'; nothing is deleted"
+	done
+	run grep -cE -- '-X (POST|PATCH|DELETE)' "$GH_CALLS"
+	assert_output "0"
+	HISTORY_LIMIT=lots _post "" false
+	assert_success
+	assert_output --partial "Deleted comment 7"
 }
 
 @test "post-pr-comment: HISTORY=false is unchanged byte for byte" {

@@ -24,7 +24,8 @@
 #   MARKER - Unique marker for this comment
 #   MODE - Comment mode: upsert, create, or update
 #   DELETE_ON_EMPTY - Whether to delete comment if body is empty
-#   HISTORY - "true" keeps earlier runs in a "Previous runs" archive (#1346)
+#   HISTORY - "true" (default) keeps earlier runs in a "Previous runs" archive
+#             (#1346); "false" overwrites the comment
 #   HISTORY_LIMIT - Earlier runs kept with HISTORY=true (default 3; 0 = unlimited)
 #   HISTORY_SUMMARY - Optional one-line text for this run's archived entry
 #   GITHUB_SHA, EVENT_PULL_REQUEST_HEAD_SHA - Commit stamped on the result
@@ -282,11 +283,11 @@ case "$COMMENT_BODY" in
 "$MARKER_TAG") COMMENT_BODY="" ;;
 "$MARKER_TAG"$'\n'*) COMMENT_BODY="${COMMENT_BODY#"$MARKER_TAG"$'\n'}" ;;
 esac
-COMMENT_BODY="${COMMENT_BODY//"$NAMESPACE"/"< !-- lgtm-ci:"}"
+COMMENT_BODY="${COMMENT_BODY//"$NAMESPACE"/< !-- lgtm-ci:}"
 
 HISTORY_ENABLED=false
 DELETE_DUPLICATES=false
-if [[ "${HISTORY:-false}" == "true" ]]; then
+if [[ "${HISTORY:-true}" == "true" ]]; then
 	HISTORY_ENABLED=true
 fi
 
@@ -805,6 +806,11 @@ leave_to_newer_commit
 # Handle empty body
 if body_is_empty; then
 	if [[ "$DELETE_ON_EMPTY" == "true" && -n "$EXISTING_COMMENT_ID" ]]; then
+		# The composer, which refuses such a limit, does not run here (#2241).
+		if [[ "$HISTORY_ENABLED" == "true" && ! "${HISTORY_LIMIT:-3}" =~ ^[0-9]{1,9}$ ]]; then
+			github_annotation "::error::post-pr-comment: HISTORY_LIMIT must be a non-negative integer of at most nine digits, got '${HISTORY_LIMIT}'; nothing is deleted"
+			exit 1
+		fi
 		# Overlapping runs can each create a marker comment, so delete every
 		# own match on every page, archive included. An overlapping run may
 		# already have deleted one; that DELETE gets a 404 because the
@@ -900,8 +906,17 @@ if [[ "$MODE" == "create" || "$MODE" == "upsert" ||
 			# as sent. The last step before the result itself is replaced is
 			# the result alone: no archive and no size note.
 			FULL_BODY=$(compose_history "${HISTORY_SUMMARY:-}" "$FIELDS_STAMP" true)
-			if prepare_payload; then
+			LEFT_OUT="the earlier runs do"
+			if ! prepare_payload; then
+				# Then without the stamp, as with history off (#2241).
+				trailing_trimmed "$COMMENT_BODY"
+				FULL_BODY="${MARKER_TAG}"$'\n'"${TRIMMED_TEXT}"
+				LEFT_OUT="the earlier runs and the history stamp do"
+				prepare_payload || LEFT_OUT=""
+			fi
+			if [[ -n "$LEFT_OUT" ]]; then
 				FITS=true
+				echo "post-pr-comment: ${LEFT_OUT} not fit beside this result and are left out"
 			fi
 		fi
 		if [[ "$FITS" != "true" ]]; then

@@ -21,7 +21,7 @@
 - `upstream-result` (string, optional, default `""`) — Optional upstream job result (success, failure, cancelled, skipped) rendered as a status line under the heading; empty omits it
 - `summary` (string, optional, default `""`) — Optional inline markdown summary prepended to the comment
 - `summary-file` (string, optional, default `""`) — Optional path to a markdown summary file (takes precedence over `summary` when it exists and is non-empty)
-- `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the artifact preview comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
+- `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the artifact preview comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `comment-fields` (string, optional, default `""`) — Optional labelled values shown under the comment's heading, one "Label: value" per line (e.g. "Environment: staging"); a value that is an https:// address is shown as a link. A bad line becomes a note in the comment and a warning, never a failure. Rules: docs/comment-fields.md (#1677)
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).

@@ -802,12 +802,12 @@ _load_bytes() {
 @test "old bash: the non-history paths that create no temp file exit cleanly" {
 	# Before bash 4.4 an empty array is "unbound" under set -u, which the
 	# post step's cleanup must not trip over. Runs where the system bash is
-	# that old (macOS's 3.2); the history composer itself needs bash 4.
+	# that old (macOS's 3.2). With history: test_post_pr_comment_history.bats.
 	local old_bash=/bin/bash
 	[[ -x "$old_bash" ]] && "$old_bash" -c '((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4)))' ||
 		skip "no bash older than 4.4 at /bin/bash"
 	run env STEP=post EVENT_NAME=pull_request EVENT_PULL_REQUEST_HEAD_REPO_FULL_NAME=lgtm-hq/consumer \
-		BODY_FROM_INPUT="### FAILED" "$old_bash" "$POSTER"
+		HISTORY=false BODY_FROM_INPUT="### FAILED" "$old_bash" "$POSTER"
 	assert_success
 	refute_output --partial "unbound variable"
 	run env STEP=post EVENT_NAME=pull_request EVENT_PULL_REQUEST_HEAD_REPO_FULL_NAME=fork/consumer \

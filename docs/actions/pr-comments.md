@@ -174,7 +174,7 @@ included) just before it posts:
   sent as `jq` encodes it, with one replacement character per malformed
   sequence, where the GitHub CLI (Go's JSON encoder) wrote one per malformed
   byte. Valid text is identical, and up to 65,536 bytes nothing changes.
-- **History first.** With `history: "true"`, archive entries are dropped,
+- **History first.** With history on, archive entries are dropped,
   oldest first, until the whole body fits; if none fits, the result is
   posted alone, with no archive and no note; only a result too large on its
   own is replaced by the notice (see [Run history](#run-history-history-1346));
@@ -251,27 +251,26 @@ becomes a note, never a failure. Rules, limits and messages:
 
 ### Run history (`history`, #1346)
 
-By default every run overwrites the marker comment, so it shows the latest
-push only. With `history: "true"` the latest result stays on top and earlier
-results fold into one collapsible **🕘 Previous runs** archive below it.
+By default the latest result stays on top and earlier results fold into one
+collapsible **🕘 Previous runs** archive below it. With `history: "false"` every
+run overwrites the marker comment, so it shows the latest push only.
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/post-pr-comment@<sha> # vX.Y.Z
   with:
     marker: "python-test-results"
     file: test-summary.md
-    history: "true"
-    history-limit: "3"
+    history-limit: "5"
     history-summary: "42 passed, 1 failed · 91.2% cov"
 ```
 
 <!-- markdownlint-disable MD013 -- input reference table -->
 
-| Input             | Default   | Purpose                                                                                  |
-| ----------------- | --------- | ---------------------------------------------------------------------------------------- |
-| `history`         | `"false"` | `"true"` keeps earlier runs in the archive; `"false"` overwrites as before               |
-| `history-limit`   | `"3"`     | Earlier runs kept; `0` = unlimited within the size budget                                |
-| `history-summary` | `""`      | One-line text on this run's archived entry; without it the entry shows run metadata only |
+| Input             | Default  | Purpose                                                                                  |
+| ----------------- | -------- | ---------------------------------------------------------------------------------------- |
+| `history`         | `"true"` | `"true"` keeps earlier runs in the archive; `"false"` overwrites the comment             |
+| `history-limit`   | `"3"`    | Earlier runs kept, at most nine digits; `0` = unlimited within the size budget           |
+| `history-summary` | `""`     | One-line text on this run's archived entry; without it the entry shows run metadata only |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -314,8 +313,9 @@ How it works:
   be sent (invalid UTF-8 grows when encoded). The latest result is never cut.
   So, as in [Size limit](#size-limit-1705): archive entries are dropped,
   oldest first, until the whole body fits; if none fits, the result is
-  posted alone, with no archive and no note; only a result too large on its
-  own is replaced by the notice.
+  posted alone, with no archive and no note; if only its stamp is too much, it
+  is posted without that too, and the log says what was left out. Only a result
+  too large on its own is replaced by the notice.
 - **Untrusted text.** Every `<!-- lgtm-ci:` in a body is neutralised
   (`< !--`), the `lgtm-ci:history:*` sentinels included, so test names or
   failure output can neither forge archive structure nor carry another

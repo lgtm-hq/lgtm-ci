@@ -2,18 +2,20 @@
 
 <!-- Begin guidance -->
 
-Every PR comment publisher overwrites its marker comment on each run unless
-`comment-history: true` is set. With it, the latest result stays on top and
-earlier runs fold into a collapsible **🕘 Previous runs** archive; see
+Every PR comment publisher edits its marker comment in place. The latest result
+stays on top and up to three earlier runs fold into a collapsible
+**🕘 Previous runs** archive (the default since #2241). Set
+`comment-history: false` to overwrite the comment on each run instead; the next
+update then drops an archive that is already there. See
 [post-pr-comment run history](../actions/pr-comments.md#run-history-history-1346)
 for the format, ordering, size budget and race behaviour.
 
 <!-- markdownlint-disable MD013 -- input reference table -->
 
-| Input                   | Purpose                                                                  |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `comment-history`       | Keep earlier runs in the archive under the latest result                 |
-| `comment-history-limit` | Earlier runs kept; `0` = unlimited within the 60,000-byte comment budget |
+| Input                   | Default | Purpose                                                                  |
+| ----------------------- | ------- | ------------------------------------------------------------------------ |
+| `comment-history`       | `true`  | Keep earlier runs in the archive under the latest result                 |
+| `comment-history-limit` | `3`     | Earlier runs kept; `0` = unlimited within the 60,000-byte comment budget |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -37,10 +39,10 @@ Both inputs are accepted by:
   `reusable-validate.yml`.
 
 `reusable-semantic-pr-title.yml` (its failure comment is deleted on success)
-does not take them. The default stays `false` for now. Enable history on test,
-coverage, quality and security comments first; the file breakdown is already
-cumulative over the PR, and artifact preview links expire with the artifact, so
-their archives add little.
+does not take them. Two suites that post on one pull request need two markers:
+with one marker they share one comment. The file breakdown is already cumulative
+over the PR, and artifact preview links expire with the artifact, so their
+archives add little; turn them off where they are in the way.
 
 ```yaml
 jobs:
@@ -52,8 +54,7 @@ jobs:
       pull-requests: write
     with:
       coverage: true
-      comment-history: true
-      comment-history-limit: 5
+      comment-history-limit: 5 # or comment-history: false for no archive
 ```
 
 ## PR comment fields (`comment-fields`, #1677)

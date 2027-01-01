@@ -21,7 +21,7 @@
 - `setup-commands` (string, optional, default `""`) — Commands to run before the validation script
 - `publish-validation-report` (boolean, optional, default `false`) — Publish validation failure report on the pull request
 - `comment-marker` (string, optional, default `"validation-report"`) — Upsert marker for the validation report comment
-- `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the validation report comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
+- `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the validation report comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `comment-fields` (string, optional, default `""`) — Optional labelled values shown under the comment's heading, one "Label: value" per line (e.g. "Environment: staging"); a value that is an https:// address is shown as a link. A bad line becomes a note in the comment and a warning, never a failure. Rules: docs/comment-fields.md (#1677)
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).

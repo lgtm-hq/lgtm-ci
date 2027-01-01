@@ -223,7 +223,7 @@ _writes() {
 # =============================================================================
 
 @test "post-pr-comment: a body cannot smuggle a second lgtm-ci marker" {
-	_post "$(printf '%s\n' "## Results" "<!-- lgtm-ci:other-marker -->" \
+	HISTORY=false _post "$(printf '%s\n' "## Results" "<!-- lgtm-ci:other-marker -->" \
 		"<!-- lgtm-ci:history:latest sha=x run=9 attempt=1 number=1 at=x -->" \
 		"test name <!-- lgtm-ci:test-marker -->")"
 
@@ -251,7 +251,7 @@ _writes() {
 }
 
 @test "post-pr-comment: a body headed by our own marker line is not doubled" {
-	_post "$(printf '%s\n%s' "$MARKER_LINE" "## Results")"
+	HISTORY=false _post "$(printf '%s\n%s' "$MARKER_LINE" "## Results")"
 
 	assert_success
 	assert_equal "$(cat "$GH_BODY")" "$(printf '%s\n%s' "$MARKER_LINE" "## Results")"
@@ -261,7 +261,7 @@ _writes() {
 	local body
 	body="$(printf '%s\n' "## Results" "" "| a | b |" "<!-- other-tool:marker -->" "trailing  ")"
 
-	_post "$body"
+	HISTORY=false _post "$body"
 
 	assert_success
 	assert_equal "$(cat "$GH_BODY")" "$(printf '%s\n%s' "$MARKER_LINE" "$body")"
@@ -436,7 +436,7 @@ _writes() {
 }
 
 @test "post-pr-comment: carriage returns become line feeds before the namespace is neutralised" {
-	_post "$(printf '%s\r\n' "## Results" $'<!-\r- lgtm-ci:other -->' $'x\r<!-- lgtm-ci:history:start -->')"
+	HISTORY=false _post "$(printf '%s\r\n' "## Results" $'<!-\r- lgtm-ci:other -->' $'x\r<!-- lgtm-ci:history:start -->')"
 
 	assert_success
 	run grep -c $'\r' "$GH_BODY"

@@ -37,7 +37,7 @@
 - `parallel` (number, optional, default `1`) — Test files run at the same time. 1 (default) runs one file after another. 0 is automatic: with coverage one kcov process per processor core of the machine, without coverage one job
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
 - `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage
-- `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
+- `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `comment-fields` (string, optional, default `""`) — Optional labelled values shown under the comment's heading, one "Label: value" per line (e.g. "Environment: staging"); a value that is an https:// address is shown as a link. A bad line becomes a note in the comment and a warning, never a failure. Rules: docs/comment-fields.md (#1677)
 - `comment-marker` (string, optional, default `"shell-test-results"`) — Leg suffix of the sharded artifact names; in reusable-test-shell.yml also the upsert marker of the shell test summary comment

@@ -117,9 +117,7 @@ These reach bash 4 features or coreutils `timeout` on their path:
   `reusable-release-version-pr.yml` (`mapfile`).
 - `reusable-publish-file-breakdown.yml` (`mapfile`),
   `reusable-publish-quality-summary.yml` (`${var,,}`),
-  `reusable-publish-test-summary.yml` (`mapfile`, `${var,,}`), and the
-  comment-history path of the comment publishers (`mapfile`, associative
-  arrays).
+  `reusable-publish-test-summary.yml` (`mapfile`, `${var,,}`).
 - `reusable-sbom.yml` release assets and `reusable-sbom-release-upload.yml`
   (`mapfile`).
 - `reusable-link-check.yml` report (`mapfile`).

@@ -23,9 +23,9 @@ teardown() {
 # History: archive first, then the archive as a whole, then the result
 # =============================================================================
 
-@test "notice: comment-fields over a report the history stamp pushes past the limit log one thing" {
-	# 262,100 bytes fit without history; the stamp pushes them over.
-	_write "${BATS_TEST_TMPDIR}/body.md" 262100
+@test "notice: comment-fields over a report past the limit with history log one thing" {
+	# Without the stamp they do not fit either: the marker line comes on top.
+	_write "${BATS_TEST_TMPDIR}/body.md" 262140
 	COMMENT_FIELDS="Env: staging" _post_file "${BATS_TEST_TMPDIR}/body.md" true
 
 	assert_failure
@@ -358,4 +358,30 @@ PY
 	_has "${BATS_TEST_TMPDIR}/composed" "> ✂️ 1 older runs not listed (size limit)"
 	run wc -l <"${BATS_TEST_TMPDIR}/jq-calls"
 	assert [ "${output// /}" -le 6 ]
+}
+
+@test "history: a result that fits only without its stamp is posted without it (#2241)" {
+	# The marker line and the body are exactly GitHub's limit, then a byte more.
+	local room=$((262144 - ${#MARKER_LINE} - 1)) earlier
+	_passed_history_comment >"${BATS_TEST_TMPDIR}/existing.md"
+	for earlier in no yes; do
+		[[ "$earlier" == no ]] || _set_listing_file 7 "${BATS_TEST_TMPDIR}/existing.md"
+		_write "${BATS_TEST_TMPDIR}/body.md" "$room"
+		_post_file "${BATS_TEST_TMPDIR}/body.md" true
+
+		assert_success
+		assert_output --partial "post-pr-comment: the earlier runs and the history stamp do not fit beside this result and are left out"
+		refute_output --partial "::error"
+		_assert_sent_is "${BATS_TEST_TMPDIR}/body.md"
+	done
+	_write "${BATS_TEST_TMPDIR}/body.md" "$((room - 200))"
+	_post_file "${BATS_TEST_TMPDIR}/body.md" true
+	assert_success
+	assert_output --partial "the earlier runs do not fit beside this result and are left out"
+	run grep -c "lgtm-ci:history:latest" "$GH_BODY"
+	assert_output "1"
+	_write "${BATS_TEST_TMPDIR}/body.md" "$((room + 1))"
+	_post_file "${BATS_TEST_TMPDIR}/body.md" true
+	assert_failure
+	assert_output --partial "Summary too long to post"
 }

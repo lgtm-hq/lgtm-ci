@@ -48,7 +48,7 @@
 - `working-directory` (string, optional, default `"."`) — Working directory for running tests
 - `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version
 - `comment-marker` (string, optional, default `"python-test-results"`) — Upsert marker for the Python test summary comment
-- `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
+- `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the test summary comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `comment-fields` (string, optional, default `""`) — Optional labelled values shown under the comment's heading, one "Label: value" per line (e.g. "Environment: staging"); a value that is an https:// address is shown as a link. A bad line becomes a note in the comment and a warning, never a failure. Rules: docs/comment-fields.md (#1677)
 - `artifact-prefix` (string, optional, default `"python"`) — Namespace for this call's artifacts (&lt;prefix&gt;-coverage, &lt;prefix&gt;-results-&lt;version&gt;); give a second call in the same run its own prefix so the two calls' coverage and result summaries do not overwrite each other (#1091). Must match \[A-Za-z0-9\_.\]+ ('-' separates prefix from the rest of the name)
