@@ -27,7 +27,7 @@ runs:
         REGISTRY: ${{ inputs.registry }}
         DOCKERHUB_USERNAME: ${{ inputs.dockerhub-username }}
         DOCKERHUB_TOKEN: ${{ inputs.dockerhub-token }}
-      run: ./scripts/ci/actions/docker-login.sh
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/docker-login.sh"
 
     - name: Login to GHCR
       if: inputs.registry == 'ghcr.io'
