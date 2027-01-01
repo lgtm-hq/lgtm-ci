@@ -22,7 +22,7 @@ inputs:
 outputs:
   artifact-id:
     description: "ID of the uploaded artifact"
-    value: ${{ steps.upload.outputs.artifact_id }}
+    value: ${{ steps.upload.outputs.artifact_id || steps.preview.outputs.artifact-id }}
   file-count:
     description: "Number of files in the deployment"
     value: ${{ steps.prepare.outputs.file-count }}
@@ -38,6 +38,9 @@ runs:
       env:
         SERVER_LACKS: >-
           This action does not run on GitHub Enterprise Server. It uses
+          actions/upload-artifact and actions/download-artifact v4 and later, which no
+          server version up to 3.23 has
+          (https://github.com/actions/upload-artifact#ghes-support);
           actions/upload-pages-artifact v3 and later, which no server version up to 3.23
           has
           (https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml).
@@ -64,7 +67,20 @@ runs:
         SOURCE_PATH: ${{ inputs.source-path }}
       run: $SCRIPTS_DIR/ci/actions/deploy-pages.sh
 
+    - name: Upload the site of a pull request
+      # Nothing is published there, so it is an ordinary ZIP that people can open (#2203).
+      id: preview
+      if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+      # Pinned to SHA for supply chain security
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: ${{ inputs.source-path }}
+        name: ${{ inputs.artifact-name }}
+        retention-days: 7
+        if-no-files-found: error
+        overwrite: true
     - name: Delete stale Pages artifacts from prior run attempts
+      if: steps.preview.outcome == 'skipped'
       # Self-heal `gh run rerun --failed`: remove any same-run github-pages
       # artifact so deploy-pages sees exactly one at deploy time (#415).
       shell: bash
@@ -77,6 +93,7 @@ runs:
 
     - name: Upload Pages artifact
       id: upload
+      if: steps.preview.outcome == 'skipped'
       # Pinned to SHA for supply chain security
       uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
       with:

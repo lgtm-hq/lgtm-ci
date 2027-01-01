@@ -44,6 +44,7 @@ its inputs, secrets, outputs and examples.
 - [`reusable-publish-quality-summary`](reference/reusable-publish-quality-summary.md)
 - [`reusable-publish-rust-release`](reference/reusable-publish-rust-release.md)
 - [`reusable-publish-security-audit-comment`](reference/reusable-publish-security-audit-comment.md)
+- [`reusable-publish-site-comment`](reference/reusable-publish-site-comment.md)
 - [`reusable-publish-test-results-pages`](reference/reusable-publish-test-results-pages.md)
 - [`reusable-publish-test-summary`](reference/reusable-publish-test-summary.md)
 - [`reusable-quality-lint`](reference/reusable-quality-lint.md)

@@ -54,6 +54,61 @@ Typical Model B destinations include `coverage`, `playwright`, `lighthouse`,
 Both paths upload a **full site artifact** per deployment. Each deploy replaces
 the entire published site with that artifact.
 
+## Who can read the site
+
+A repository that is not public can have a site that everybody reads: on GitHub's Pro and Team
+plans it always is. So `reusable-deploy-pages` asks GitHub as the last thing before it publishes
+(#2175):
+
+| Repository          | Site                           | What happens                                         |
+| ------------------- | ------------------------------ | ---------------------------------------------------- |
+| public              | public                         | it is published, as always                           |
+| private or internal | only for people with access    | it is published                                      |
+| private or internal | public, or GitHub does not say | it stops, until the call has `confirm-public: pages` |
+
+Only a clear "not public" from GitHub counts as such. No answer, or no site yet, stops too, each
+with a message of its own. Whether the repository is public is asked as well, on every attempt and
+up to three times within half a minute: what the run was told when it began can be old. So while
+GitHub's API is down **a public site is not published either**; run the job again later. With
+`confirm-public: pages` it goes out without that answer, because anyone may read it then, and so does
+a site that GitHub calls limited to people with access.
+
+Two gaps remain. GitHub can change who reads a site in the seconds between the answer and the
+deployment; the message after it asks again and warns. And a run that is pinned to a version before
+v0.136.0 has no safeguard, also when it is started again.
+
+**Only events that need write access publish:** `push`, `workflow_dispatch`, `schedule`, `release`,
+`create`, `delete`, `repository_dispatch`, `registry_package`, `page_build`, `public`,
+`branch_protection_rule`, and `workflow_run` after one of them in this repository. Any other stops
+with `deploy trigger refused`, because a pull request or a comment can cause it. So does
+`deployment`: a preview service makes one for the commit of a pull request. The workflow that also
+builds takes [fewer](#triggers-the-deployer-accepts).
+
+**On a pull request** the same workflow looks and publishes nothing. It says what is on the site,
+who will be able to read it and where the built site can be downloaded, and it is red there
+already when the confirmation is missing. The action `deploy-pages` uploads an ordinary ZIP for 7
+days then. Call the workflow without an `if:` for that. GitHub compares the rights of every job
+with those of the call when a run starts, so the call keeps `pages: write` and `id-token: write`;
+the job that runs on a pull request has neither.
+
+**As a comment** the same text comes from `reusable-publish-site-comment`, a small workflow of its
+own, so that only a caller who wants it grants `pull-requests: write`. Give it the output
+`site-facts` of the publishing job. It is the number of an artifact with facts and no text, so no
+other job can post words with it. After the merge the same comment says "Published". Nothing is
+posted when the pull request is closed or has a newer commit, or when it is not clear which one was
+merged: a run that no push has started needs `current-commit` for that. A public repository has no
+such message. A whole example for a private project:
+[deploy-pages-private.yml](../examples/deploy-pages-private.yml).
+
+There is no preview to open in the browser. It would share its address with the real site, so
+scripts of a change nobody has reviewed could read what the real site keeps in a visitor's browser
+([#2203](https://github.com/lgtm-hq/lgtm-ci/issues/2203)).
+
+> [!WARNING]
+> **These do not ask yet** and publish as before: `reusable-deploy-site-with-reports`, and the action
+> `publish-test-results` with the workflows that use it: `reusable-publish-test-results-pages`,
+> `reusable-test-python-publish` and `reusable-test-node-publish`.
+
 ## Migrating off the in-workflow publish jobs (#770)
 
 `reusable-coverage.yml` and `reusable-test-e2e-matrix.yml` used to carry their

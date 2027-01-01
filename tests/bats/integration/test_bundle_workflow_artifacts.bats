@@ -228,7 +228,7 @@ _assert_trigger_refused() {
 
 @test "deploy trigger: the check reads only the github context and the commit-sha input" {
 	# No secret, no token and no caller input other than commit-sha reaches
-	# the step, in either job.
+	# the step, in either job. This workflow builds, so it has no MORE_EVENTS.
 	run awk '
 		/^      - name: / { in_step = 0; in_env = 0 }
 		/^      - name: Refuse an untrusted deploy trigger$/ { in_step = 1; steps++ }
@@ -236,11 +236,12 @@ _assert_trigger_refused() {
 		in_step && in_env && /^        [a-z-]+:/ { in_env = 0 }
 		in_step && in_env {
 			keys++
+			if ($0 == "          MORE_EVENTS: \"\"") { none++; next }
 			if ($0 !~ /: \$\{\{ (github\.(event_name|repository|repository_id|event\.workflow_run\.[a-z_.]+)|inputs\.commit-sha) \}\}$/) {
 				bad = 1
 			}
 		}
-		END { exit !(steps == 2 && keys == 16 && !bad) }
+		END { exit !(steps == 2 && keys == 18 && none == 2 && !bad) }
 	' "$DEPLOY_WORKFLOW"
 	assert_success
 }

@@ -8,7 +8,8 @@ environments, names, patterns and outputs are those of the file, evaluated with
 commands fails.
 
 - A step whose ``run:`` calls the report commands is executed as it stands, in a
-  workspace that holds the tooling where the workflow checks it out.
+  workspace that holds the tooling where the workflow checks it out, and of it only
+  the folders the workflow takes (``tooling_checkout``).
 - Uploads and downloads of artifacts work on a store of this run, by the real names
   and patterns, and the script that collects results reads that store as it stands.
 - Everything a test cannot run (set-up, checkouts, the test tool) is a stand-in:
@@ -29,11 +30,12 @@ from pathlib import Path
 from typing import Any
 
 import publisher_run as base
+import tooling_checkout
 import yaml
 from artifact_store import Store
 from report_run import command
 
-TOOLING = ".lgtm-ci-tooling"
+TOOLING = tooling_checkout.TOOLING
 COMMANDS = "results_report.py"
 #: Every name that a report can read.
 NAMES = frozenset({*command.PLACES}.union(*command.inputs.KNOWN.values()))
@@ -48,6 +50,7 @@ SCRIPTS = (
     "generate-coverage-badge.sh",
     "make-results-download-dir.sh",
     "merge-playwright-reports.sh",
+    "pages_site.py",
     "pr_title.py",
     "prepare-semantic-pr-lists.sh",
     "prepare-junit-download.sh",
@@ -236,7 +239,6 @@ class Scene:
         workspace, temp = place / "work", place / "temp"
         workspace.mkdir(parents=True)
         temp.mkdir()
-        (workspace / TOOLING).symlink_to(base.PROJECT_ROOT)
         if before:
             before(workspace)
         context |= {
@@ -337,6 +339,12 @@ class Scene:
         self, step: Mapping[str, Any], done: Done, number: int, uses: str
     ) -> tuple[str, dict[str, str]]:
         """Do what an action does that is ours or about an artifact."""
+        if (folders := tooling_checkout.wanted(step)) is not None:
+            (done.workspace / TOOLING).unlink(missing_ok=True)
+            (done.workspace / TOOLING).symlink_to(tooling_checkout.laid(folders))
+            return "success", {}
+        if uses.startswith("./") and not (done.workspace / uses).is_dir():
+            raise base.WiringError(f"{uses} is not in the checkout of the job")
         if uses.endswith(UPLOADER):
             return self._nested(step, done, number), {}
         if "-artifact@" not in uses:
@@ -346,12 +354,17 @@ class Scene:
             outcome = self._upload(options, done.workspace)
             link = f"https://github.com/octo-org/octo-repo/{len(self.store)}"
             sent = outcome == "success" and options["name"] in self.store
-            return outcome, {"artifact-url": link} if sent else {}
+            number_ = (
+                str(1_000 + list(self.store).index(options["name"])) if sent else ""
+            )
+            return outcome, (
+                {"artifact-url": link, "artifact-id": number_} if sent else {}
+            )
         return self._download(options, done.workspace), {}
 
     def _nested(self, step: Mapping[str, Any], done: Done, number: int) -> str:
         """Run the action that uploads a record, in the job it is used in."""
-        folder = base.PROJECT_ROOT / ".github/actions" / UPLOADER
+        folder = (done.workspace / str(step["uses"])).resolve()
         document = yaml.safe_load((folder / "action.yml").read_text("utf-8"))
         own = ("steps.", "inputs.")
         context = {k: v for k, v in done.context.items() if not k.startswith(own)}
@@ -382,6 +395,8 @@ class Scene:
         """Execute the command of a step in the workspace."""
         temp = Path(done.context["runner.temp"])
         output = temp / f"output-{number}"
+        tooling = (done.workspace / TOOLING).resolve()
+        tooling = tooling if tooling.is_dir() else base.PROJECT_ROOT
         path = f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"
         if WAIT in run:
             path = self.store.install(temp / "bin") + path
@@ -393,7 +408,7 @@ class Scene:
             "HOME": self.callers.get("HOME", str(temp)),
             "RUNNER_TEMP": str(temp),
             SHORT: str(temp / "page.md"),
-            "SCRIPTS_DIR": str(base.PROJECT_ROOT / "scripts"),
+            "SCRIPTS_DIR": str(tooling / "scripts"),
             "GITHUB_RUN_ATTEMPT": str(self.context["github.run_attempt"]),
         }
         os.utime(Path(given["GITHUB_EVENT_PATH"]).parent, (STAMPED, STAMPED))
@@ -450,7 +465,12 @@ class Scene:
     def _download(self, options: Mapping[str, str], workspace: Path) -> str:
         """Lay artifacts down as the action does; a name that is missing fails it."""
         target = workspace / options.get("path", ".")
-        if "name" in options:
+        if "artifact-ids" in options:
+            number = int(options["artifact-ids"]) - 1_000
+            found = list(self.store)[number : number + 1] if number >= 0 else []
+            if not found:
+                return "failure"
+        elif "name" in options:
             found = [name for name in self.store if name == options["name"]]
             if not found:
                 return "failure"

@@ -5,7 +5,9 @@ Apply changes starting with the oldest applicable release.
 
 ## v0.120 and later
 
-- [v0.136](v0.136.md) — **Breaking.** The pin check is red when GitHub gave no answer. Read it when
+- [v0.136](v0.136.md) — **Breaking** for a private repository with a public site: confirm it
+  once with `confirm-public: pages`. Pages are no longer published from a pull request or
+  while GitHub's API is down. The pin check is red when GitHub gave no answer. Read it when
   your runners cannot reach GitHub, or you use actions from private repositories.
 - [v0.135](v0.135.md) — **Breaking.** One record and one report for every test run. Read
   the new record instead of the old summary files, and drop `coverage-artifact-name`.

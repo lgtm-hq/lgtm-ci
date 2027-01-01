@@ -212,9 +212,10 @@ PRE_MINT_BLOCKS = {
     "validate-python-pm-inputs": frozenset(
         {"PYTHON_PACKAGE_MANAGER", "EXTRAS", "CACHE_MODE"},
     ),
-    # reusable-deploy-site-with-reports.yml (#1739): judges the triggering
-    # event and repository and fails, before the caller checkout; reads no
-    # token. Every value is from the github context or the commit-sha input.
+    # reusable-deploy-site-with-reports.yml (#1739), reusable-deploy-pages.yml
+    # (#2203): judges the triggering event and repository and fails, before the
+    # caller checkout; reads no token. Every value is from the github context, the
+    # commit-sha input or a literal.
     "refuse-untrusted-deploy-trigger": frozenset(
         {
             "EVENT_NAME",
@@ -225,6 +226,7 @@ PRE_MINT_BLOCKS = {
             "RUN_EVENT",
             "RUN_HEAD_SHA",
             "COMMIT_SHA",
+            "MORE_EVENTS",
         },
     ),
     # Right after the caller checkout of the lint job and the release jobs

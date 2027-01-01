@@ -47,6 +47,14 @@ on:
         required: false
         type: string
         default: ""
+      confirm-public:
+        description: >-
+          "pages" confirms that the site of a repository that is not public may
+          be read by anyone. Needed only then, once; a site that only people
+          with access to the repository can read needs nothing (#2175)
+        required: false
+        type: string
+        default: ""
       runner-image:
         description: >-
           Runner label override. Empty (default) resolves to the org variable
@@ -112,6 +120,12 @@ on:
       page-url:
         description: "URL of the deployed GitHub Pages site"
         value: ${{ jobs.deploy.outputs.page-url }}
+      site-facts:
+        description: >-
+          Number of the artifact with what is known about the site, for the input of the
+          same name of reusable-publish-site-comment. Empty when there is nothing to
+          post, as in a public repository (#2203).
+        value: ${{ jobs.deploy.outputs.site-facts || jobs.site.outputs.site-facts }}
     secrets:
       LGTM_CI_TOOLING_TOKEN:
         description: >-
@@ -158,21 +172,24 @@ env:
   # lgtm-ci-egress-presets:end
 
 jobs:
-  deploy:
-    name: Deploy to GitHub Pages
+  site:
+    # Looks and never publishes (#2203). It has no right to, also where the caller had to
+    # grant it: GitHub compares the rights of every job with those of the call at the
+    # start. A push of a public repository does not need it.
+    name: Check the site
+    if: >-
+      contains(fromJSON('["pull_request", "pull_request_target", "merge_group"]'), github.event_name)
+      || github.event.repository.visibility != 'public'
     runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
-      pages: write
-      id-token: write
-
-    environment:
-      name: ${{ inputs.environment }}
-      url: ${{ steps.deployment.outputs.page_url }}
+      pages: read
 
     outputs:
-      page-url: ${{ steps.deployment.outputs.page_url }}
+      facts: ${{ steps.keep.outputs.artifact-id }}
+      site-facts: ${{ steps.look.outputs.news == 'true' && steps.keep.outputs.artifact-id || '' }}
+      server-stop: ${{ steps.server-stop.outputs.stopped }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -193,7 +210,10 @@ jobs:
         env:
           SERVER_LACKS: >-
             This workflow does not run on GitHub Enterprise Server. It uses
-            actions/deploy-pages v4 and later, which no server version up to 3.23 has
+            actions/upload-artifact and actions/download-artifact v4 and later, which no
+            server version up to 3.23 has
+            (https://github.com/actions/upload-artifact#ghes-support); actions/deploy-pages
+            v4 and later, which no server version up to 3.23 has
             (https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js).
             Read more: docs/catalog.md, Platforms, in the repository of this workflow.
         run: |
@@ -666,13 +686,786 @@ jobs:
           tooling-ref-override: ${{ inputs.tooling-ref }}
           tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
           workflow-sha: ${{ job.workflow_sha }}
-          # check-pages-commit-current.sh sources scripts/ci/lib/annotation.sh.
           sparse-checkout-extra: |
-            scripts/ci/lib
+            scripts/ci/
           tooling-token: >-
             ${{ (secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' || secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '')
             && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
             || secrets.LGTM_CI_TOOLING_TOKEN }}
+      - name: Download the built site
+        # Its files are counted and never opened.
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/lgtm-ci-site
+      - name: Look who could read the site
+        # Red when a repository that is not public would publish a site for everybody and
+        # nobody confirmed it (#2175).
+        id: look
+        timeout-minutes: 3
+        shell: bash
+        env:
+          STAGE: >-
+            ${{ contains(fromJSON('["pull_request", "pull_request_target", "merge_group"]'),
+            github.event_name) && 'change' || 'deploy' }}
+          CONFIRM_PUBLIC: ${{ inputs.confirm-public }}
+          GH_TOKEN: ${{ github.token }}
+          SITE_DIR: ${{ runner.temp }}/lgtm-ci-site
+          DOWNLOAD_URL: >-
+            ${{ steps.download.outcome == 'success' && format('{0}/{1}/actions/runs/{2}#artifacts',
+            github.server_url, github.repository, github.run_id) || '' }}
+          FACTS_FILE: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
+          # Nothing when it is not known: a run by hand or by the clock can build another.
+          SITE_COMMIT: >-
+            ${{ github.event.pull_request.head.sha || inputs.current-commit
+            || github.event.workflow_run.head_sha
+            || github.event_name == 'push' && github.sha || '' }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look
+      - name: Keep the facts about the site
+        # For the comment and the deploy job. Only its number is an output: GitHub drops an output that
+        # has a secret in it, and the address of a site has the name of its owner (#2203).
+        id: keep
+        if: ${{ !cancelled() && steps.look.outcome != 'skipped' }}
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-name }}-facts-site-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Recheck harden-runner agent
+        # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
+        if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}
+        timeout-minutes: 1
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
+          HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
+          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
+        run: |
+          # lgtm-ci-inline:begin recheck-harden-runner-agent
+          # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because not
+          # every job checks the tooling out, and job steps can change it.
+          # Recheck of the harden-runner agent, before each irreversible publish
+          # step (#1551) and at job end (#1203). Source:
+          # scripts/ci/bootstrap/recheck-harden-runner-agent.sh
+          case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
+            github-hosted/Linux) ;;
+            self-hosted/?* | github-hosted/?*) exit 0 ;; # Reported by the startup step.
+            *)
+              echo "::error title=unknown runner::RUNNER_ENVIRONMENT and RUNNER_OS are required"
+              exit 1
+              ;;
+          esac
+          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
+            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
+            exit 0
+          fi
+          stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
+          stopped+=" enforcing mid-job; steps after it ran unhardened"
+          if ! systemctl is-active --quiet agent.service; then
+            # Detail only: the verdict above is is-active. systemctl show failing
+            # leaves the detail empty.
+            unit="$(systemctl show agent.service \
+              -p ActiveState,SubState,Result,ExecMainStatus 2> /dev/null)" || unit=""
+            unit="${unit//$'\n'/ }"
+            echo "$stopped (agent.service is not active${unit:+: $unit})"
+            exit 1
+          fi
+          # Which agent the verify step proved, from its step output (#1668).
+          case "${HARDEN_RUNNER_AGENT:-}" in
+            standard) ;;
+            ebpf)
+              if [[ "${LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT:-}" != true ]]; then
+                echo "::error title=harden-runner agent refused::the eBPF fallback agent is" \
+                  "running but LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT is not true"
+                exit 1
+              fi
+              # Its block-mode lines must still be there, and no other policy or revert
+              # line of its own may have appeared since (the v1.9.5 binary has
+              # "deny-list applied", "failed to apply ...", "Reverted changes" and
+              # "Error in Initialization"). Any job step can write agent.log by now, so
+              # this cannot prove enforcement: a step can only make it fail.
+              log="${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log"
+              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+              for proof in '\[buildInfo\] name=AgentAlpha ' '.*NetMode:ebpf[ }]' \
+                '\[tracerManager\] block-policy applied$'; do
+                if ! grep -qE -m 1 "^${stamp}${proof}" "$log" 2> /dev/null; then
+                  echo "$stopped (agent.log no longer shows the eBPF agent's block mode)"
+                  exit 1
+                fi
+              done
+              policy="^${stamp}\[tracerManager\] ([a-z-]+-policy applied|deny-list"
+              policy+=" applied|failed to apply )"
+              others="$(grep -E "$policy" "$log" 2> /dev/null |
+                grep -vE "^${stamp}\[tracerManager\] block-policy applied\$")" || others=""
+              if [[ -n "$others" ]]; then
+                echo "$stopped (the eBPF agent applied a policy other than block)"
+                exit 1
+              fi
+              if grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+                "$log" 2> /dev/null; then
+                echo "$stopped (agent.log reports that the eBPF agent reverted)"
+                exit 1
+              fi
+              echo "harden-runner eBPF agent is still active in block mode (accepted" \
+                "because LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT is true)"
+              exit 0
+              ;;
+            *)
+              echo "::error title=harden-runner agent unproven::the verify step did not" \
+                "record which agent it verified (steps.verify-harden-runner.outputs.agent)"
+              exit 1
+              ;;
+          esac
+          # A revert in progress leaves the unit active but has already restored DNS.
+          resolved="${HARDEN_RUNNER_ROOT:-}/etc/systemd/resolved.conf"
+          if ! grep -qxF 'DNS=127.0.0.1' "$resolved" 2> /dev/null; then
+            echo "$stopped (resolved.conf no longer uses the agent's DNS proxy: revert" \
+              "in progress or DNS changed by a step)"
+            exit 1
+          fi
+          echo "harden-runner agent is still active and enforcing DNS"
+          # lgtm-ci-inline:end recheck-harden-runner-agent
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: site
+    if: >-
+      !cancelled()
+      && (needs.site.outputs.server-stop == 'true'
+      || contains(fromJSON('["success", "skipped"]'), needs.site.result))
+      && !contains(fromJSON('["pull_request", "pull_request_target", "merge_group"]'), github.event_name)
+    runs-on: ${{ inputs.runner-image || vars.LGTM_CI_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    outputs:
+      page-url: ${{ steps.deployment.outputs.page_url }}
+      site-facts: >-
+        ${{ (steps.ended.outputs.news || steps.look.outputs.news) == 'true'
+        && steps.keep.outputs.artifact-id || '' }}
+
+    env:
+      # lgtm-ci-inline:begin tooling-app-flags
+      # Generated from scripts/ci/bootstrap/tooling-app-flags.yml by
+      # sync_inline_blocks.py: edit the source, not this copy. Inline because job
+      # env: entries cannot call a script.
+      # Tooling App secrets present? A step `if:` cannot read secrets (#1622).
+      LGTM_CI_TOOLING_APP_ID_SET: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' }}
+      LGTM_CI_TOOLING_APP_KEY_SET: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '' }}
+      # lgtm-ci-inline:end tooling-app-flags
+
+    steps:
+      # lgtm-ci-server-stop:begin
+      # Generated from the catalogue by sync_inline_blocks.py: do not edit.
+      - name: Stop on GitHub Enterprise Server
+        id: server-stop
+        shell: bash
+        env:
+          SERVER_LACKS: >-
+            This workflow does not run on GitHub Enterprise Server. It uses
+            actions/upload-artifact and actions/download-artifact v4 and later, which no
+            server version up to 3.23 has
+            (https://github.com/actions/upload-artifact#ghes-support); actions/deploy-pages
+            v4 and later, which no server version up to 3.23 has
+            (https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js).
+            Read more: docs/catalog.md, Platforms, in the repository of this workflow.
+        run: |
+          # lgtm-ci-inline:begin stop-on-enterprise-server
+          # Generated from scripts/ci/bootstrap/stop-on-enterprise-server.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it is
+          # the first step, before any checkout.
+          # github.com and Enterprise Cloud (*.ghe.com) pass. So does an empty address,
+          # which says nothing: the runner of a server always sets its own. Only the host
+          # counts, in any case; a job that waits reads `stopped` instead of asking again.
+          host="${GITHUB_SERVER_URL:-}"
+          host="${host#*://}"
+          host="${host%%[/?#]*}"
+          shopt -s nocasematch
+          case "${host%:443}" in
+            "" | github.com | ?*.ghe.com) ;;
+            *)
+              text="${SERVER_LACKS:-This does not run on GitHub Enterprise Server.}"
+              text="${text//%/%25}"
+              text="${text//$'\r'/%0D}"
+              echo "::error title=Not available on GitHub Enterprise Server::${text//$'\n'/%0A}"
+              [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "stopped=true" >> "$GITHUB_OUTPUT"
+              exit 1
+              ;;
+          esac
+          # lgtm-ci-inline:end stop-on-enterprise-server
+      # lgtm-ci-server-stop:end
+      - name: Harden runner
+        if: runner.os == 'Linux' || runner.environment == 'self-hosted'
+        # Pinned to SHA for supply chain security
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          # Composed from inputs and the literal map in env only: harden-runner's
+          # pre hook runs before any step, so nothing computed later can reach it.
+          allowed-endpoints: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-pages'],
+            inputs.allowed-endpoints) }}
+      - name: Verify harden-runner agent
+        id: verify-harden-runner
+        # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
+        shell: bash
+        env:
+          EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
+          EGRESS_POLICY_INPUT: ${{ inputs.egress-policy }}
+          LGTM_CI_EGRESS_POLICY: ${{ vars.LGTM_CI_EGRESS_POLICY }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
+        run: |
+          # lgtm-ci-inline:begin verify-harden-runner-agent
+          # Generated from scripts/ci/bootstrap/verify-harden-runner-agent.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs after harden-runner, before any checkout.
+          # harden-runner exits 0 when its agent fails to start (#1203). Source:
+          # scripts/ci/bootstrap/verify-harden-runner-agent.sh
+          if [[ "${EGRESS_POLICY_INPUT:-}" != block || ! "${EGRESS_POLICY:-}" =~ ^(block|audit)$ ]]; then
+            printf '::error title=egress-policy rejected::egress-policy %q (effective %q) is not' \
+              "${EGRESS_POLICY_INPUT:-}" "${EGRESS_POLICY:-}"
+            echo " accepted. Keep egress-policy: block; to opt out of blocking, set the" \
+              "repository or organisation variable LGTM_CI_EGRESS_POLICY to audit"
+            exit 1
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            line="${LGTM_CI_EGRESS_POLICY:-}"
+            line="egress is not enforced (LGTM_CI_EGRESS_POLICY=${line//[^A-Za-z]/?}):"
+            line+=" any step can send data to any host, and where the agent runs it may"
+            line+=" report DNS names and connections to StepSecurity"
+            echo "::warning title=egress not enforced::$line"
+            [[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            [[ -z "${GITHUB_OUTPUT:-}" ]] || echo egress=audit >> "$GITHUB_OUTPUT"
+          fi
+          case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
+            github-hosted/Linux) ;;
+            self-hosted/?*)
+              # A public repository on a self-hosted runner is never intended (#1552):
+              # fork pull requests could run there. Empty (no payload) is not public.
+              # No exemption for GitHub Enterprise Server (owner decision): a public
+              # repository there must be made internal or private to run.
+              if [[ "${REPOSITORY_PRIVATE:-}" == false ]]; then
+                echo "::error title=public repository on self-hosted runner::a public" \
+                  "repository must not run on a self-hosted runner (RUNNER_OS=${RUNNER_OS}):" \
+                  "fork pull requests could run code there. Use a GitHub-hosted runner" \
+                  "(check the runner variable or runner-image input), or make the" \
+                  "repository internal or private"
+                exit 1
+              fi
+              line="harden-runner egress enforcement not verified; this job may run"
+              line+=" without enforcement (RUNNER_ENVIRONMENT=${RUNNER_ENVIRONMENT},"
+              line+=" RUNNER_OS=${RUNNER_OS})"
+              echo "::warning title=hardening not verified::$line"
+              if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+                echo "$line" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit 0
+              ;;
+            github-hosted/?*)
+              echo "::notice title=hardening not verified::harden-runner is not verified on" \
+                "this runner (${RUNNER_ENVIRONMENT} ${RUNNER_OS}); no egress enforcement claimed"
+              exit 0
+              ;;
+            *)
+              echo "::error title=unknown runner::RUNNER_ENVIRONMENT and RUNNER_OS are required"
+              exit 1
+              ;;
+          esac
+          root="${HARDEN_RUNNER_ROOT:-}"
+          failed="::error title=harden-runner agent failed::"
+          reason=""
+          if [[ -e "$root/.dockerenv" || -e "$root/run/.containerenv" ]]; then
+            reason="container job"
+          elif [[ -z "${USER:-}" ]]; then
+            reason="no USER, e.g. ubuntu-slim"
+          elif ! command -v systemctl > /dev/null; then
+            reason="no systemd"
+          elif [[ ! -e "$root/etc/systemd/system/agent.service" ]]; then
+            reason="agent not installed (API 409 unavailable, skip-harden-runner property,"
+            reason+=" or install error)"
+          fi
+          if [[ "$EGRESS_POLICY" == audit ]]; then
+            if [[ -n "$reason" ]]; then
+              echo "::warning title=harden-runner unavailable::no harden-runner agent ($reason)"
+            elif ! grep -qE '"egress_policy":"(audit|block)"' "$root/home/agent/agent.json" 2> /dev/null; then
+              echo "${failed}the agent configuration does not carry egress_policy audit or block"
+              exit 1
+            fi
+            exit 0
+          fi
+          if [[ -n "$reason" ]]; then
+            echo "::error title=harden-runner unavailable::harden-runner agent unavailable" \
+              "on this runner ($reason): use a supported GitHub-hosted Linux runner"
+            exit 1
+          fi
+          status_file="$root/home/agent/agent.status"
+          # Match only the agent's own messages: WriteLog prefixes each line with
+          # "Mon, 02 Jan 2006 15:04:05 GMT:", and root-process arguments it logs must
+          # not match. An argument with a newline could still forge a line, but no job
+          # step has run yet.
+          agent_log="$root/home/agent/agent.log"
+          stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
+          stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
+          # Print the agent's own start-up errors (#1669); never changes the verdict.
+          agent_errors() (
+            export LC_ALL=C
+            set +e +o pipefail
+            if [[ ! -e "$agent_log" ]]; then
+              echo "agent.log is missing; no agent start-up error to show"
+              exit 0
+            fi
+            if [[ ! -f "$agent_log" || ! -r "$agent_log" ]]; then
+              echo "agent.log is not a readable file; no agent start-up error to show"
+              exit 0
+            fi
+            unsafe='[^[:alnum:] .,:;_=/@()+-]'
+            shown=0
+            while IFS= read -r line; do
+              line="${line:0:512}"
+              printf 'verify-harden-runner-agent: agent.log: %s\n' "${line//$unsafe/?}"
+              shown=$((shown + 1))
+            done < <(grep -aE -m 20 "^${stamp}(Error .*|Reverted changes)\$" \
+              < <(head -c 1048576 -- "$agent_log" 2> /dev/null)) 2> /dev/null
+            if ((shown == 0)); then
+              echo "agent.log has no agent start-up error line"
+            fi
+          )
+          deadline=$(($(date +%s) + 60))
+          while true; do
+            if ! systemctl is-active --quiet agent.service; then
+              agent_errors || true
+              echo "${failed}agent.service is not active; egress is not enforced"
+              exit 1
+            fi
+            status=""
+            if [[ -e "$status_file" ]] && ! status="$(< "$status_file")"; then
+              echo "${failed}cannot read /home/agent/agent.status"
+              exit 1
+            fi
+            case "$status" in
+              Initialized) break ;;
+              "") ;; # Not written yet: file creation can precede the status write.
+              *)
+                printf '%sunexpected agent status %q\n' "$failed" "$status"
+                exit 1
+                ;;
+            esac
+            if (($(date +%s) >= deadline)); then
+              echo "${failed}agent.status is not Initialized after 60s"
+              exit 1
+            fi
+            sleep 1
+          done
+          # The agent writes Initialized before it reads its setup error channel, so a
+          # setup error can revert it just after: settle, then look again.
+          sleep "${HARDEN_RUNNER_SETTLE_SECONDS:-3}"
+          if ! systemctl is-active --quiet agent.service; then
+            agent_errors || true
+            echo "${failed}agent.service stopped just after Initialized; egress is not enforced"
+            exit 1
+          fi
+          # Only the standard agent is trusted (#1668): refuse harden-runner's eBPF
+          # fallback agent, then require the standard agent's build info. grep exit 2
+          # (unreadable log) fails closed here and below.
+          if [[ ! -e "$agent_log" ]]; then
+            echo "${failed}/home/agent/agent.log is missing; the agent build is unproven"
+            exit 1
+          fi
+          agent=standard
+          grep_status=0
+          grep -qE "^${stamp}\[buildInfo\] name=AgentAlpha( |\$)" "$agent_log" ||
+            grep_status=$?
+          case "$grep_status" in
+            0)
+              # Opt-in (#1668): only the exact value true accepts the eBPF agent, and
+              # only with its own evidence of block mode below.
+              if [[ "${LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT:-}" != true ]]; then
+                echo "::error title=harden-runner agent refused::harden-runner installed its" \
+                  "eBPF fallback agent; only the standard agent is trusted"
+                exit 1
+              fi
+              agent=ebpf
+              ;;
+            1) ;;
+            *)
+              echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
+              exit 1
+              ;;
+          esac
+          standard="^${stamp}\[buildInfo\] tag=v[0-9][^ ]* commit=[0-9a-f]{40} branch=[^ ]+ ?\$"
+          ebpf="^${stamp}\[buildInfo\] name=AgentAlpha branch=[^ ]+ tag=v[0-9][^ ]*"
+          ebpf+=" commit=[0-9a-f]{40}\$"
+          build="$standard"
+          [[ "$agent" == standard ]] || build="$ebpf"
+          grep_status=0
+          builds="$(grep -E "^${stamp}\[buildInfo\]" "$agent_log")" || grep_status=$?
+          if ((grep_status > 1)); then
+            echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
+            exit 1
+          fi
+          if [[ -z "$builds" ]] || grep -qvE "$build" <<< "$builds"; then
+            echo "${failed}agent.log does not identify the ${agent} agent; egress" \
+              "enforcement is unproven"
+            exit 1
+          fi
+          # One agent start only: exactly one build record, and it is the log's first
+          # record. A log that spans two starts could lend the first start's evidence
+          # to the agent now running.
+          first="$(grep -m 1 -E "^${stamp}" "$agent_log")" || first=""
+          if [[ "$builds" == *$'\n'* || "$builds" != "$first" ]]; then
+            echo "${failed}agent.log does not start with exactly one build record of the" \
+              "${agent} agent; egress enforcement is unproven"
+            exit 1
+          fi
+          if [[ "$agent" == ebpf ]]; then
+            # The eBPF agent's own evidence of block mode replaces resolved.conf, which
+            # it never changes: every feature-flag line it logs has NetMode:ebpf, and
+            # its tracer logs "block-policy applied", which can follow Initialized by
+            # a second (fixture run 44396392356), so wait for it within 30s. Any other
+            # policy line of its tracer (the v1.9.5 binary also has "deny-list
+            # applied" and "failed to apply ..."), a missing piece or an unreadable log
+            # fails, and the policy lines are read again after the last is-active.
+            modes="$(grep -E "^${stamp}.*NetMode:" "$agent_log")" || modes=""
+            if [[ -z "$modes" ]] || grep -qvE 'NetMode:ebpf[ }]' <<< "$modes"; then
+              echo "${failed}the eBPF agent does not report NetMode:ebpf; egress" \
+                "enforcement is unproven"
+              exit 1
+            fi
+            policy_re="^${stamp}\[tracerManager\] ([a-z-]+-policy applied|deny-list"
+            policy_re+=" applied|failed to apply )"
+            block_re="^${stamp}\[tracerManager\] block-policy applied\$"
+            # Print block, other, none or unreadable.
+            ebpf_policy() {
+              local lines status=0
+              lines="$(grep -E "$policy_re" "$agent_log")" || status=$?
+              if ((status > 1)); then
+                echo unreadable
+              elif [[ -z "$lines" ]]; then
+                echo none
+              elif grep -qvE "$block_re" <<< "$lines"; then
+                echo other
+              else
+                echo block
+              fi
+            }
+            # Succeed on block; otherwise print why and fail.
+            ebpf_policy_ok() {
+              case "$1" in
+                block) return 0 ;;
+                other)
+                  echo "${failed}the eBPF agent applied a policy other than block; egress" \
+                    "is not enforced"
+                  ;;
+                none)
+                  echo "${failed}the eBPF agent did not log block-policy applied within 30s;" \
+                    "egress enforcement is unproven"
+                  ;;
+                *)
+                  echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
+                  ;;
+              esac
+              return 1
+            }
+            deadline=$(($(date +%s) + 30))
+            policy="$(ebpf_policy)"
+            while [[ "$policy" == none ]] && (($(date +%s) < deadline)); do
+              sleep 1
+              policy="$(ebpf_policy)"
+            done
+            ebpf_policy_ok "$policy" || exit 1
+            if ! systemctl is-active --quiet agent.service; then
+              agent_errors || true
+              echo "${failed}agent.service stopped while the eBPF agent was checked;" \
+                "egress is not enforced"
+              exit 1
+            fi
+            # A policy logged during the wait or the is-active check counts too.
+            ebpf_policy_ok "$(ebpf_policy)" || exit 1
+          fi
+          grep_status=1
+          if [[ -e "$agent_log" ]]; then
+            grep_status=0
+            grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
+              "$agent_log" || grep_status=$?
+          fi
+          case "$grep_status" in
+            0)
+              agent_errors || true
+              echo "${failed}agent.log reports a reverted initialization; egress is not enforced"
+              exit 1
+              ;;
+            1) ;;
+            *)
+              echo "${failed}cannot read /home/agent/agent.log; egress enforcement is unproven"
+              exit 1
+              ;;
+          esac
+          # Without a subscription the agent turns a private repository's block into
+          # audit, notes it in annotation.log and still reports Initialized.
+          annotations="$root/home/agent/annotation.log"
+          grep_status=1
+          if [[ -e "$annotations" ]]; then
+            grep_status=0
+            grep -q 'subscription is required' "$annotations" || grep_status=$?
+          fi
+          case "$grep_status" in
+            0)
+              echo "::error title=StepSecurity subscription required::private repository" \
+                "without a StepSecurity subscription: the agent downgraded block to audit." \
+                "Resolve the repository's StepSecurity subscription (another runner will" \
+                "not help), or opt out of blocking with the variable LGTM_CI_EGRESS_POLICY" \
+                "set to audit:" \
+                "https://github.com/lgtm-hq/lgtm-ci/blob/main/docs/workflow-contract.md#egress-opt-out-variable"
+              exit 1
+              ;;
+            1) ;;
+            *)
+              echo "${failed}cannot read /home/agent/annotation.log; egress-policy is unproven"
+              exit 1
+              ;;
+          esac
+          agent_json="$root/home/agent/agent.json"
+          if [[ ! -e "$agent_json" ]]; then
+            echo "${failed}/home/agent/agent.json is missing; egress-policy block is unproven"
+            exit 1
+          fi
+          if ! grep -q '"egress_policy":"block"' "$agent_json"; then
+            echo "${failed}the agent configuration does not carry egress_policy block"
+            exit 1
+          fi
+          if [[ "$agent" == standard ]] &&
+            ! grep -qxF 'DNS=127.0.0.1' "$root/etc/systemd/resolved.conf" 2> /dev/null; then
+            echo "${failed}resolved.conf does not use the agent's DNS proxy; egress is not enforced"
+            exit 1
+          fi
+          # The recheck steps read which agent was verified from this step's output,
+          # which no later step can change.
+          if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+            printf 'agent=%s\n' "$agent" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$agent" == ebpf ]]; then
+            echo "::warning title=harden-runner eBPF agent accepted::harden-runner's eBPF" \
+              "fallback agent was accepted because LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT" \
+              "is true; it logged NetMode:ebpf and block-policy applied"
+          fi
+          echo "harden-runner agent is active and initialized with egress-policy block"
+          # lgtm-ci-inline:end verify-harden-runner-agent
+      - name: Fail on unknown egress-preset
+        # harden-runner's pre hook already ran with whatever the selector
+        # resolved; an unknown name yields an empty baseline, which would
+        # surface later as an opaque network error. Fail here by name (#913).
+        if: >-
+          (inputs.allowed-endpoints-mode == 'append' || inputs.allowed-endpoints == '')
+          && fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'github-pages'] == null
+        shell: bash
+        env:
+          EGRESS_PRESET: ${{ inputs.egress-preset }}
+        run: |
+          # lgtm-ci-inline:begin fail-unknown-egress-preset
+          # Generated from scripts/ci/bootstrap/fail-unknown-egress-preset.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs after harden-runner, before any checkout.
+          echo "::error title=unknown egress-preset::not a preset - '${EGRESS_PRESET}'"
+          exit 1
+          # lgtm-ci-inline:end fail-unknown-egress-preset
+      - name: Refuse an untrusted deploy trigger
+        # Before the checkout and the site (#1739, #2203). No if: it runs for every event,
+        # and a refusal fails the job before anything is published. A site that a pull
+        # request has built must not go out. See docs/pages-publishing.md.
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          RUN_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_HEAD_REPOSITORY_ID: ${{ github.event.workflow_run.head_repository.id }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          # Nothing is checked out from it here; "current-commit" has a check of its own.
+          COMMIT_SHA: ""
+          # Only somebody with write access can cause these, and nothing is built here.
+          MORE_EVENTS: >-
+            release create delete repository_dispatch registry_package page_build public
+            branch_protection_rule
+        run: |
+          # lgtm-ci-inline:begin refuse-untrusted-deploy-trigger
+          # Generated from scripts/ci/bootstrap/refuse-untrusted-deploy-trigger.sh by
+          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
+          # runs before any checkout and must not be loaded from the commit it judges.
+          # Byte semantics for the character classes and ${value:0:100} below.
+          LC_ALL=C
+          unsafe='[^A-Za-z0-9._/-]'
+          # Print a value for a message, quoted, cut to 100 bytes and with every byte
+          # outside the safe set as ?.
+          shown() {
+          	local value="${1:0:100}"
+          	printf "'%s'" "${value//$unsafe/?}"
+          }
+          refuse() {
+          	printf '::error title=deploy trigger refused::%s. This job stops before its checkout\n' "$1"
+          	exit 1
+          }
+          event="${EVENT_NAME:-}"
+          repository="${REPOSITORY:-}"
+          repository_id="${REPOSITORY_ID:-}"
+          run_repository="${RUN_HEAD_REPOSITORY:-}"
+          run_repository_id="${RUN_HEAD_REPOSITORY_ID:-}"
+          run_event="${RUN_EVENT:-}"
+          run_sha="${RUN_HEAD_SHA:-}"
+          commit="${COMMIT_SHA:-}"
+          name_re='^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$'
+          id_re='^[1-9][0-9]{0,18}$'
+          sha_re='^([0-9a-f]{40}|[0-9a-f]{64})$'
+          direct="push, workflow_dispatch or schedule"
+          [[ -z "${MORE_EVENTS:-}" ]] || direct="push, workflow_dispatch, schedule, ${MORE_EVENTS// /, }"
+          trusted() { [[ "$1" =~ ^[a-z_]+$ && " push workflow_dispatch schedule ${MORE_EVENTS:-} " == *" $1 "* ]]; }
+
+          [[ "$repository" =~ $name_re ]] ||
+          	refuse "this repository's name $(shown "$repository") is missing or malformed"
+          case "$event" in
+          workflow_run)
+          	[[ "$repository_id" =~ $id_re ]] ||
+          		refuse "this repository's id $(shown "$repository_id") is missing or malformed"
+          	if [[ ! "$run_repository" =~ $name_re || ! "$run_repository_id" =~ $id_re ]]; then
+          		line="the triggering run names no usable head repository (name $(shown "$run_repository"),"
+          		line+=" id $(shown "$run_repository_id")); a run whose origin is unknown is not trusted"
+          		refuse "$line"
+          	fi
+          	if [[ "$run_repository" != "$repository" || "$run_repository_id" != "$repository_id" ]]; then
+          		line="the triggering run's head repository $(shown "$run_repository") (id"
+          		line+=" $(shown "$run_repository_id")) is not this repository $(shown "$repository") (id"
+          		line+=" $(shown "$repository_id")); a run from a fork or another repository is not trusted,"
+          		line+=" whatever its branch is called"
+          		refuse "$line"
+          	fi
+          	if ! trusted "$run_event"; then
+          		line="the triggering run was started by the event $(shown "$run_event"); only a run"
+          		line+=" started by ${direct} is trusted"
+          		refuse "$line"
+          	fi
+          	[[ "$run_sha" =~ $sha_re ]] ||
+          		refuse "the triggering run's head commit $(shown "$run_sha") is missing or malformed"
+          	if [[ -n "$commit" && "$commit" != "$run_sha" ]]; then
+          		line="commit-sha $(shown "$commit") is not the triggering run's head commit"
+          		line+=" $(shown "$run_sha"); pass github.event.workflow_run.head_sha or leave commit-sha empty"
+          		refuse "$line"
+          	fi
+          	printf 'deploy trigger accepted: workflow_run in %s (triggering run: %s, head commit %s)\n' \
+          		"$repository" "$run_event" "$run_sha"
+          	;;
+          *)
+          	if trusted "$event"; then
+          		printf 'deploy trigger accepted: %s in %s\n' "$event" "$repository"
+          		exit 0
+          	fi
+          	line="the event $(shown "$event") is not one this workflow deploys for; it accepts"
+          	line+=" ${direct}, and workflow_run after one of them in this repository"
+          	refuse "$line"
+          	;;
+          esac
+          # lgtm-ci-inline:end refuse-untrusted-deploy-trigger
+      - name: Checkout repository
+        # Pinned to SHA for supply chain security
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # lgtm-ci-inline:begin tooling-app-mint
+      # Generated from scripts/ci/bootstrap/tooling-app-mint.yml by
+      # sync_inline_blocks.py: edit the source, not this copy. Inline because they
+      # mint the token the tooling checkout uses.
+      - name: Check tooling App credential
+        id: tooling-app-target
+        # Only when a tooling consumer will run and an App secret is set (#1622).
+        if: >-
+          env.LGTM_CI_TOOLING_APP_NEEDED != 'false'
+          && (env.LGTM_CI_TOOLING_APP_ID_SET == 'true' || env.LGTM_CI_TOOLING_APP_KEY_SET == 'true')
+        shell: bash
+        env:
+          TOOLING_REPOSITORY: ${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}
+          SHAPE: ^([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9._-]+)$
+          INCOMPLETE: >-
+            ::error title=incomplete tooling App credential::pass both
+            LGTM_CI_TOOLING_APP_CLIENT_ID and LGTM_CI_TOOLING_APP_PRIVATE_KEY, or neither
+          UNREADABLE: >-
+            ::error title=unreadable tooling repository::cannot split the tooling
+            repository into an owner and a name
+        run: |
+          [[ "${LGTM_CI_TOOLING_APP_ID_SET}" == "${LGTM_CI_TOOLING_APP_KEY_SET}" ]] || { echo "${INCOMPLETE}"; exit 1; }
+          [[ "${TOOLING_REPOSITORY}" =~ ${SHAPE} ]] || { echo "${UNREADABLE}"; exit 1; }
+          printf 'owner=%s\nrepository=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >> "${GITHUB_OUTPUT}"
+      - name: Mint tooling App token
+        id: tooling-app-token
+        # Tooling repository only, asks for contents: read only (#1622).
+        if: steps.tooling-app-target.outputs.repository != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.LGTM_CI_TOOLING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
+          owner: ${{ steps.tooling-app-target.outputs.owner }}
+          repositories: ${{ steps.tooling-app-target.outputs.repository }}
+          permission-contents: read
+      # lgtm-ci-inline:end tooling-app-mint
+      - name: Checkout lgtm-ci tooling
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}
+          path: .lgtm-ci-tooling
+          ref: ${{ job.workflow_sha || inputs.tooling-ref || 'tooling-ref-required' }}
+          sparse-checkout: |
+            .github/actions/checkout-and-harden
+          sparse-checkout-cone-mode: true
+          # App requested: the minted token or a sentinel that cannot
+          # authenticate, never a weaker fallback (#1622).
+          token: >-
+            ${{ (secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' || secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '')
+            && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
+            || secrets.LGTM_CI_TOOLING_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Checkout and harden
+        id: egress
+        uses: ./.lgtm-ci-tooling/.github/actions/checkout-and-harden
+        with:
+          tooling-ref: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
+          tooling-repository: ${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}
+          tooling-ref-override: ${{ inputs.tooling-ref }}
+          tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}
+          workflow-sha: ${{ job.workflow_sha }}
+          # check-pages-commit-current.sh sources scripts/ci/lib/annotation.sh.
+          sparse-checkout-extra: |
+            scripts/ci/
+          tooling-token: >-
+            ${{ (secrets.LGTM_CI_TOOLING_APP_CLIENT_ID != '' || secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY != '')
+            && (steps.tooling-app-token.outputs.token || 'no-tooling-app-token')
+            || secrets.LGTM_CI_TOOLING_TOKEN }}
+      - name: Fetch what is known about the site
+        # How much is on it, which the other job has counted. Without it that is not said.
+        if: needs.site.outputs.facts != ''
+        continue-on-error: true
+        # Pinned to SHA for supply chain security
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.site.outputs.facts }}
+          path: ${{ runner.temp }}/lgtm-ci-site-earlier
       - name: Check the commit is still current
         # Inside the serialised publish job, on every attempt (#1918): a run
         # admitted late, or a deploy-only retry, must not publish a site that
@@ -687,6 +1480,25 @@ jobs:
           MODE: enforce
           GH_TOKEN: ${{ github.token }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/check-pages-commit-current.sh
+      - name: Look who could read the site
+        # The last thing that is read before the site goes out, on every attempt: a
+        # repository that is not public publishes only what GitHub calls limited, or what
+        # the caller confirmed (#2175). GitHub can still be told otherwise in between.
+        id: look
+        timeout-minutes: 3
+        shell: bash
+        env:
+          STAGE: deploy
+          CONFIRM_PUBLIC: ${{ inputs.confirm-public }}
+          GH_TOKEN: ${{ github.token }}
+          EARLIER_FACTS: ${{ runner.temp }}/lgtm-ci-site-earlier/facts.json
+          FACTS_FILE: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
+          # Nothing when it is not known: a run by hand or by the clock can build another.
+          SITE_COMMIT: >-
+            ${{ github.event.pull_request.head.sha || inputs.current-commit
+            || github.event.workflow_run.head_sha
+            || github.event_name == 'push' && github.sha || '' }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look
       - name: Recheck harden-runner agent before Deploy to GitHub Pages
         # Pre-publish tripwire (#1551): a stopped agent skips the next step.
         if: ${{ success() && steps.verify-harden-runner.outcome == 'success' }}
@@ -790,6 +1602,39 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: ${{ inputs.artifact-name }}
+      - name: Say how it ended
+        id: ended
+        if: >-
+          !cancelled() && steps.look.outcome == 'success'
+          && steps.deployment.outcome != 'skipped'
+        timeout-minutes: 3
+        shell: bash
+        env:
+          STAGE: ${{ steps.deployment.outcome == 'success' && 'published' || 'failed' }}
+          CONFIRM_PUBLIC: ${{ inputs.confirm-public }}
+          GH_TOKEN: ${{ github.token }}
+          EARLIER_FACTS: ${{ runner.temp }}/lgtm-ci-site-earlier/facts.json
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+          FACTS_FILE: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
+          # Nothing when it is not known: a run by hand or by the clock can build another.
+          SITE_COMMIT: >-
+            ${{ github.event.pull_request.head.sha || inputs.current-commit
+            || github.event.workflow_run.head_sha
+            || github.event_name == 'push' && github.sha || '' }}
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look
+      - name: Keep the facts about the site
+        # For the comment. Only its number is an output: GitHub drops an output that
+        # has a secret in it, and the address of a site has the name of its owner (#2203).
+        id: keep
+        if: ${{ !cancelled() && steps.look.outcome != 'skipped' }}
+        # Pinned to SHA for supply chain security
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-name }}-facts-deploy-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

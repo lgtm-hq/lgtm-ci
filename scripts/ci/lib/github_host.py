@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -96,6 +97,44 @@ def api_url() -> str:
     if address == PUBLIC or address.endswith(".ghe.com"):
         return address.replace("https://", "https://api.", 1)
     return f"{address}/api/v3"
+
+
+def own(endpoint: str, token: str, accept: str = "json") -> tuple[int, bytes]:
+    """Return the status and the body of an answer of the run's server.
+
+    It needs no ``gh``, and the token is not handed on to another server. What may pass
+    is asked up to three times, within about half a minute.
+
+    Args:
+        endpoint: The path below the address of the API.
+        token: The token of the run.
+        accept: "json", or "raw" for the content of a file.
+
+    Returns:
+        The status, 0 when there was no answer, and the body.
+    """
+    request = urllib.request.Request(
+        f"{api_url()}/{endpoint}",
+        headers={
+            "User-Agent": "github-host",
+            "Accept": f"application/vnd.github{'.raw' if accept == 'raw' else ''}+json",
+        },
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
+    status = 0
+    for wait in (2, 5, 0):
+        try:
+            opener = urllib.request.build_opener()
+            with opener.open(request, timeout=8) as answer:
+                return answer.status, bytes(answer.read())
+        except urllib.error.HTTPError as error:
+            status = error.code
+            if status < 500 and status != 429:
+                break
+        except (OSError, http.client.HTTPException):
+            status = 0
+        time.sleep(wait)
+    return status, b""
 
 
 def public(endpoint: str, seconds: float = SECONDS) -> bytes:
