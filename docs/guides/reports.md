@@ -24,8 +24,8 @@ workflow that runs the tests, and it needs no manifest file and no site:
 
 ```yaml
 coverage-page:
-  needs: test # calls reusable-test-python.yml with coverage-format: html, upload-coverage: true
-  if: github.event_name == 'push'
+  needs: test # calls reusable-test-python.yml with coverage: true, coverage-format: html, upload-coverage: true
+  if: github.ref == 'refs/heads/main' && github.event_name == 'push'
   uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@<sha>
   permissions:
     contents: read

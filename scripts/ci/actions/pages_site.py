@@ -181,22 +181,44 @@ def _open(number: str, commit: str) -> str:
     return "" if same else "the pull request has a newer commit"
 
 
+PULL_PAGE = 100
+MAX_PULL_PAGES = 10
+
+
 def _merged(commit: str) -> tuple[str, str]:
     """Return the pull request whose merge made the commit, or why there is none."""
     if not commit:
         return "", "it is not known which commit the site was built from"
-    status, body = _ask(f"/commits/{commit}/pulls?per_page=100")
-    if status != 200:
-        return "", "GitHub did not answer"
-    found = json.loads(body)
-    fit = [
-        one["number"]
-        for one in (found if isinstance(found, list) else [])
-        if isinstance(one, dict)
-        and isinstance(one.get("number"), int)
-        and one.get("merged_at")
-        and one.get("merge_commit_sha") == commit
-    ]
+    fit: list[int] = []
+    seen: set[int] = set()
+    for page in range(1, MAX_PULL_PAGES + 1):
+        suffix = f"&page={page}" if page > 1 else ""
+        status, body = _ask(f"/commits/{commit}/pulls?per_page={PULL_PAGE}{suffix}")
+        if status != 200:
+            return "", "GitHub did not answer"
+        try:
+            found = json.loads(body)
+        except ValueError:
+            return "", "GitHub did not answer"
+        if not isinstance(found, list):
+            return "", "GitHub did not answer"
+        for one in found:
+            if not isinstance(one, dict):
+                continue
+            number = one.get("number")
+            if (
+                isinstance(number, int)
+                and not isinstance(number, bool)
+                and one.get("merged_at")
+                and one.get("merge_commit_sha") == commit
+                and number not in seen
+            ):
+                seen.add(number)
+                fit.append(number)
+        if len(found) < PULL_PAGE:
+            break
+    else:
+        return "", "too many pull requests fit this commit"
     if len(fit) == 1:
         return str(fit[0]), ""
     return "", f"{len(fit)} merged pull requests fit this commit"

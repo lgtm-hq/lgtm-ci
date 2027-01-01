@@ -220,8 +220,10 @@ def decide(asking: Asking, built: str, branch: str, own: int) -> str:
     if there is None or there == built:
         return "publish"
     said = asking.one(f"compare/{built}...{there}")
-    if said is None or said.get("status") in ("behind", "diverged"):
-        return "publish"  # not found is another line, too
+    if said is None:
+        raise UnclearError("GitHub could not compare the two commits")
+    if said.get("status") in ("behind", "diverged"):
+        return "publish"
     if said.get("status") == "ahead":
         return "overtaken"
     raise UnclearError("GitHub did not say which of the two commits is newer")

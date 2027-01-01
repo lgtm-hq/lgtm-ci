@@ -325,25 +325,19 @@ bundle_run_manifest() {
 		if [[ -z "$artifact" || "$artifact" == "null" ]]; then
 			log_error "Bundle ${bundle_id}: artifact is required"
 			((warnings++)) || true
-			if [[ "$strict" == "true" ]]; then
-				return 1
-			fi
+			[[ "$strict" != "true" ]] || return 1
 			continue
 		fi
 		if [[ -z "$dest" || "$dest" == "null" ]]; then
 			log_error "Bundle ${bundle_id}: dest is required"
 			((warnings++)) || true
-			if [[ "$strict" == "true" ]]; then
-				return 1
-			fi
+			[[ "$strict" != "true" ]] || return 1
 			continue
 		fi
 		if ! bundle_resolve_site_dest "$SITE_ROOT" "$dest" >/dev/null; then
 			log_warn "Bundle ${bundle_id}: invalid dest ${dest}"
 			((warnings++)) || true
-			if [[ "$strict" == "true" ]]; then
-				return 1
-			fi
+			[[ "$strict" != "true" ]] || return 1
 			continue
 		fi
 
@@ -373,20 +367,22 @@ bundle_run_manifest() {
 			continue
 		fi
 
-		python3 -I "$BUNDLE_PLACES" files "$staging_dir" "$SITE_ROOT" "$dest" || return 1
-		if bundle_copy_to_site "$staging_dir" "$SITE_ROOT" "$dest"; then
-			local copied
-			copied=$(find "$staging_dir" -type f 2>/dev/null | wc -l | tr -d ' ')
-			files_bundled=$((files_bundled + copied))
-			((applied++)) || true
-			log_success "Bundle ${bundle_id}: copied ${copied} file(s) to ${SITE_ROOT}/${dest}"
-		else
+		if [[ -z "$(ls -A "$staging_dir" 2>/dev/null || true)" ]]; then
 			log_warn "Bundle ${bundle_id}: no files copied to ${SITE_ROOT}/${dest}"
 			((warnings++)) || true
-			if [[ "$strict" == "true" ]]; then
-				return 1
-			fi
+			[[ "$strict" != "true" ]] || return 1
+			continue
 		fi
+		python3 -I "$BUNDLE_PLACES" files "$staging_dir" "$SITE_ROOT" "$dest" || return 1
+		if ! bundle_copy_to_site "$staging_dir" "$SITE_ROOT" "$dest"; then
+			log_error "Bundle ${bundle_id}: failed copying files to ${SITE_ROOT}/${dest}"
+			return 1
+		fi
+		local copied
+		copied=$(find "$staging_dir" -type f 2>/dev/null | wc -l | tr -d ' ')
+		files_bundled=$((files_bundled + copied))
+		((applied++)) || true
+		log_success "Bundle ${bundle_id}: copied ${copied} file(s) to ${SITE_ROOT}/${dest}"
 	done
 
 	set_github_output "files-bundled" "$files_bundled"

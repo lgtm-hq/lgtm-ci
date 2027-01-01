@@ -171,3 +171,29 @@ def test_the_summary_links_to_test_results_only_when_there_are_some(
     text = page.read_text("utf-8")
     assert_that(text).contains("/python/coverage/")
     assert_that("/python/tests/" in text).is_equal_to(bool(results))
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    ["reusable-test-node.yml", "reusable-test-node-run.yml"],
+)
+def test_node_coverage_upload_requires_staging_success(workflow: str) -> None:
+    """Failed staging must not upload pre-existing or partial directories."""
+    job_steps = steps(workflow, "test-vitest")
+    assert_that(job_steps["Stage coverage report"].get("id")).is_equal_to(
+        "stage-coverage"
+    )
+    assert_that(job_steps["Upload coverage report"]["if"]).contains(
+        "steps.stage-coverage.outcome == 'success'"
+    )
+
+
+def test_python_coverage_upload_rejects_empty_or_unexpected_report_path() -> None:
+    """Divergent older tooling without coverage-report must never upload './'."""
+    upload = steps("reusable-test-python.yml", "test")["Upload coverage report"]
+    condition = " ".join(str(upload["if"]).split())
+    assert_that(condition).contains(
+        "steps.run.outputs.coverage-report",
+        '"coverage.json"',
+        '"htmlcov"',
+    )

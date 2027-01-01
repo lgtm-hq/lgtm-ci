@@ -24,6 +24,7 @@ Sample caller layouts for lgtm-hq repositories. Copy and adapt into your
 | [release-recover.yml](release-recover.yml)                                     | Resume a partially published release from the original attested artifacts  |
 | [playwright-pipenv.yml](playwright-pipenv.yml)                                 | Playwright browsers and system packages for a pipenv project's own tests   |
 | [pytest-pipenv.yml](pytest-pipenv.yml)                                         | Test summary for a pipenv project that runs pytest itself, after services  |
+| [deploy-pages-private.yml](deploy-pages-private.yml)                           | GitHub Pages site from a private repository with public-site confirmation  |
 
 <!-- markdownlint-enable MD013 -->
 
