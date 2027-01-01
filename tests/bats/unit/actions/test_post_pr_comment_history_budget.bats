@@ -251,7 +251,7 @@ teardown() {
 
 	assert_success
 	assert_equal "$(cat "${BATS_TEST_TMPDIR}/composed")" "$(printf '%s\n%s\n%s' "$MARKER_LINE" \
-		"<!-- lgtm-ci:history:latest sha=abcdef1 run=200 attempt=1 number=2 at=${HISTORY_NOW} -->" "body 200")"
+		"<!-- lgtm-ci:history:latest sha=abcdef1 run=200 attempt=1 number=2 at=${LGTM_CI_HISTORY_NOW} -->" "body 200")"
 
 	_compose "${BATS_TEST_TMPDIR}/existing.md" "body 200" HISTORY_LATEST_ONLY=maybe
 	assert_failure

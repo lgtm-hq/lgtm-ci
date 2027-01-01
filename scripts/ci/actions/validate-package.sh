@@ -10,7 +10,7 @@ set -euo pipefail
 
 : "${STEP:?STEP is required}"
 : "${PACKAGE_TYPE:?PACKAGE_TYPE is required}"
-: "${PACKAGE_PATH:=.}"
+: "${LGTM_CI_PACKAGE_PATH=${PACKAGE_PATH:-.}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/actions.sh
@@ -24,29 +24,29 @@ detect)
 
 	case "$PACKAGE_TYPE" in
 	pypi)
-		if [[ -f "$PACKAGE_PATH/pyproject.toml" ]]; then
+		if [[ -f "$LGTM_CI_PACKAGE_PATH/pyproject.toml" ]]; then
 			log_success "Found pyproject.toml"
-		elif [[ -d "$PACKAGE_PATH" ]] && compgen -G "$PACKAGE_PATH/*.whl" >/dev/null; then
+		elif [[ -d "$LGTM_CI_PACKAGE_PATH" ]] && compgen -G "$LGTM_CI_PACKAGE_PATH/*.whl" >/dev/null; then
 			log_success "Found wheel files in dist directory"
-		elif [[ -d "$PACKAGE_PATH" ]] && compgen -G "$PACKAGE_PATH/*.tar.gz" >/dev/null; then
+		elif [[ -d "$LGTM_CI_PACKAGE_PATH" ]] && compgen -G "$LGTM_CI_PACKAGE_PATH/*.tar.gz" >/dev/null; then
 			log_success "Found sdist files in dist directory"
 		else
 			die "No pyproject.toml or distribution files found"
 		fi
 		;;
 	npm)
-		if [[ -f "$PACKAGE_PATH/package.json" ]]; then
+		if [[ -f "$LGTM_CI_PACKAGE_PATH/package.json" ]]; then
 			log_success "Found package.json"
 		else
-			die "No package.json found at $PACKAGE_PATH"
+			die "No package.json found at $LGTM_CI_PACKAGE_PATH"
 		fi
 		;;
 	gem)
-		gemspec=$(find "$PACKAGE_PATH" -maxdepth 1 -name "*.gemspec" -print -quit 2>/dev/null || true)
+		gemspec=$(find "$LGTM_CI_PACKAGE_PATH" -maxdepth 1 -name "*.gemspec" -print -quit 2>/dev/null || true)
 		if [[ -n "$gemspec" ]]; then
 			log_success "Found gemspec: $gemspec"
 		else
-			die "No gemspec found at $PACKAGE_PATH"
+			die "No gemspec found at $LGTM_CI_PACKAGE_PATH"
 		fi
 		;;
 	*)
@@ -65,18 +65,18 @@ validate)
 	case "$PACKAGE_TYPE" in
 	pypi)
 		# Extract version and name
-		if [[ -f "$PACKAGE_PATH/pyproject.toml" ]]; then
-			version=$(extract_pypi_version "$PACKAGE_PATH") || true
-			name=$(extract_pypi_name "$PACKAGE_PATH") || true
+		if [[ -f "$LGTM_CI_PACKAGE_PATH/pyproject.toml" ]]; then
+			version=$(extract_pypi_version "$LGTM_CI_PACKAGE_PATH") || true
+			name=$(extract_pypi_name "$LGTM_CI_PACKAGE_PATH") || true
 		fi
 
 		# Validate dist files if they exist
-		if [[ -d "$PACKAGE_PATH/dist" ]]; then
-			if validate_pypi_package "$PACKAGE_PATH/dist"; then
+		if [[ -d "$LGTM_CI_PACKAGE_PATH/dist" ]]; then
+			if validate_pypi_package "$LGTM_CI_PACKAGE_PATH/dist"; then
 				valid="true"
 				# Extract name/version from wheel if not already set
 				if [[ -z "$name" ]] || [[ -z "$version" ]]; then
-					wheel_file=$(find "$PACKAGE_PATH/dist" -name "*.whl" -print -quit 2>/dev/null || true)
+					wheel_file=$(find "$LGTM_CI_PACKAGE_PATH/dist" -name "*.whl" -print -quit 2>/dev/null || true)
 					if [[ -n "$wheel_file" ]]; then
 						# Wheel filename format: {name}-{version}(-{build})?-{python}-{abi}-{platform}.whl
 						wheel_basename=$(basename "$wheel_file")
@@ -90,12 +90,12 @@ validate)
 					fi
 				fi
 			fi
-		elif [[ -d "$PACKAGE_PATH" ]] && compgen -G "$PACKAGE_PATH/*.whl" >/dev/null; then
-			if validate_pypi_package "$PACKAGE_PATH"; then
+		elif [[ -d "$LGTM_CI_PACKAGE_PATH" ]] && compgen -G "$LGTM_CI_PACKAGE_PATH/*.whl" >/dev/null; then
+			if validate_pypi_package "$LGTM_CI_PACKAGE_PATH"; then
 				valid="true"
 				# Extract name/version from wheel if not already set
 				if [[ -z "$name" ]] || [[ -z "$version" ]]; then
-					wheel_file=$(find "$PACKAGE_PATH" -maxdepth 1 -name "*.whl" -print -quit 2>/dev/null || true)
+					wheel_file=$(find "$LGTM_CI_PACKAGE_PATH" -maxdepth 1 -name "*.whl" -print -quit 2>/dev/null || true)
 					if [[ -n "$wheel_file" ]]; then
 						wheel_basename=$(basename "$wheel_file")
 						# Extract name (first segment before -)
@@ -116,16 +116,16 @@ validate)
 		fi
 		;;
 	npm)
-		if validate_npm_package "$PACKAGE_PATH"; then
-			name=$(grep -E '^[[:space:]]*"name"[[:space:]]*:' "$PACKAGE_PATH/package.json" | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
-			version=$(extract_npm_version "$PACKAGE_PATH") || true
+		if validate_npm_package "$LGTM_CI_PACKAGE_PATH"; then
+			name=$(grep -E '^[[:space:]]*"name"[[:space:]]*:' "$LGTM_CI_PACKAGE_PATH/package.json" | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
+			version=$(extract_npm_version "$LGTM_CI_PACKAGE_PATH") || true
 			valid="true"
 		fi
 		;;
 	gem)
-		if validate_gem_package "$PACKAGE_PATH"; then
-			version=$(extract_gem_version "$PACKAGE_PATH") || true
-			gemspec=$(find "$PACKAGE_PATH" -maxdepth 1 -name "*.gemspec" -print -quit 2>/dev/null || true)
+		if validate_gem_package "$LGTM_CI_PACKAGE_PATH"; then
+			version=$(extract_gem_version "$LGTM_CI_PACKAGE_PATH") || true
+			gemspec=$(find "$LGTM_CI_PACKAGE_PATH" -maxdepth 1 -name "*.gemspec" -print -quit 2>/dev/null || true)
 			if [[ -n "$gemspec" ]]; then
 				name=$(grep -E '\.(name)[[:space:]]*=' "$gemspec" | head -1 | sed 's/.*=[[:space:]]*["\x27]\([^"\x27]*\)["\x27].*/\1/' || true)
 			fi

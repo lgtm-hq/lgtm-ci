@@ -13,12 +13,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=./analyze.sh
 source "$SCRIPT_DIR/analyze.sh"
 
-# Column budget for wrapping generated changelog list items. Defaults to the
+# Wrap a markdown list item to <= CHANGELOG_LINE_LENGTH columns. Defaults to the
 # strictest consumer gate (markdownlint MD013 / prettier printWidth = 88) so
 # generated CHANGELOG.md lines pass consumer lint without a formatting pass.
-: "${CHANGELOG_LINE_LENGTH:=88}"
-
-# Wrap a markdown list item to <= CHANGELOG_LINE_LENGTH columns.
 #
 # Uses greedy word wrapping with a two-space continuation indent, producing
 # output byte-identical to prettier's `proseWrap: always` and accepted by
@@ -29,7 +26,7 @@ source "$SCRIPT_DIR/analyze.sh"
 # Usage: wrap_changelog_line "- **scope**: long description (abc1234)"
 wrap_changelog_line() {
 	local line="${1:-}"
-	local width="${CHANGELOG_LINE_LENGTH:-88}"
+	local width="${LGTM_CI_CHANGELOG_LINE_LENGTH-${CHANGELOG_LINE_LENGTH:-88}}"
 	local indent="  "
 
 	local flattened="${line//$'\n'/ }"

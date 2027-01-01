@@ -50,7 +50,7 @@ validate_pypi_package() {
 		fi
 		log_success "twine check passed"
 	else
-		if [[ "${VALIDATE_STRICT:-false}" == "true" ]]; then
+		if [[ "${LGTM_CI_VALIDATE_STRICT-${VALIDATE_STRICT:-false}}" == "true" ]]; then
 			log_error "twine and uv unavailable; cannot validate distribution (VALIDATE_STRICT=true)"
 			return 1
 		fi

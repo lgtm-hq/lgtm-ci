@@ -33,9 +33,9 @@ generate)
 	: "${LABEL:=coverage}"
 	: "${RED_THRESHOLD:=50}"
 	: "${YELLOW_THRESHOLD:=80}"
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 	if [[ -z "$COVERAGE_PERCENT" ]]; then
 		log_error "Nothing was measured: neither coverage-file nor coverage-percent gives a coverage"
 		exit 1

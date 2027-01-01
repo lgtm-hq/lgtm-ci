@@ -30,6 +30,7 @@ RUN_GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../github" && pwd)/run-gh"
 # Usage: bundle_load_manifest "$ARTIFACT_BUNDLE_MANIFEST"
 bundle_load_manifest() {
 	local manifest_input="${1:?manifest input is required}"
+	BUNDLE_MANIFEST_JSON="" # never a variable of the calling job (#2207)
 
 	if [[ -f "$manifest_input" ]]; then
 		case "$manifest_input" in

@@ -314,7 +314,8 @@ def _cache_key(args: argparse.Namespace, env: Mapping[str, str], system: str) ->
     Returns:
         0.
     """
-    os_release = Path(env.get("OS_RELEASE_FILE", "/etc/os-release"))
+    plain = env.get("OS_RELEASE_FILE", "/etc/os-release")
+    os_release = Path(env.get("LGTM_CI_OS_RELEASE_FILE", plain))
     os_part = os_fragment(system, os_release, platform.mac_ver()[0])
     arch_part = arch_fragment(env, platform.machine())
     key = cache_key(

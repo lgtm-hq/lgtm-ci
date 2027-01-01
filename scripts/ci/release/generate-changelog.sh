@@ -46,7 +46,7 @@ source "$LIB_DIR/python.sh"
 : "${VERSION:=}"
 : "${FORMAT:=full}"
 : "${OUTPUT_FILE:=}"
-: "${CATALOG_RELEASE_NOTES:=false}"
+: "${LGTM_CI_CATALOG_RELEASE_NOTES=${CATALOG_RELEASE_NOTES:-false}}"
 
 # Get from_ref if not specified
 if [[ -z "$FROM_REF" ]]; then
@@ -67,7 +67,7 @@ CHANGELOG=$(generate_changelog "$FROM_REF" "$TO_REF" "$VERSION" "$FORMAT")
 # Support-catalog changes for callers (#1082): merged into the same Keep a
 # Changelog sections as the commit bullets, so the release section says which
 # entries changed tier and which inputs were deprecated or removed.
-if [[ "$CATALOG_RELEASE_NOTES" == "true" && -n "$FROM_REF" ]]; then
+if [[ "$LGTM_CI_CATALOG_RELEASE_NOTES" == "true" && -n "$FROM_REF" ]]; then
 	CATALOG_NOTES=$(run_python "$CATALOG_DIR/release_notes.py" \
 		--repo-root . --base "$FROM_REF" --head "$TO_REF")
 	if [[ -n "$CATALOG_NOTES" ]]; then

@@ -232,8 +232,8 @@ BODY_FILE_KIND=""
 # path: only the snapshot, checked above.
 case "$BODY_SNAPSHOT_STATE" in
 "")
-	if [[ "${FILE_PROVIDED:-}" == "true" ]]; then
-		COMMENT_BODY="${BODY_FROM_FILE:-}"
+	if [[ "${LGTM_CI_FILE_PROVIDED=${FILE_PROVIDED:-}}" == "true" ]]; then
+		COMMENT_BODY="${LGTM_CI_BODY_FROM_FILE=${BODY_FROM_FILE:-}}"
 	else
 		COMMENT_BODY="${BODY_FROM_INPUT:-}"
 	fi
@@ -452,7 +452,7 @@ render_comment_fields() {
 		return 0
 	fi
 	if COMMENT_FIELDS_RUN_URL="$FIELDS_RUN_URL" comment_fields render --env COMMENT_FIELDS \
-		--style "${COMMENT_FIELDS_STYLE:-block}" --out "${dir}/block" --stamp "${dir}/stamp" &&
+		--style "${LGTM_CI_COMMENT_FIELDS_STYLE=${COMMENT_FIELDS_STYLE:-block}}" --out "${dir}/block" --stamp "${dir}/stamp" &&
 		[[ -f "${dir}/block" ]]; then
 		FIELDS_BLOCK="$(cat "${dir}/block" 2>/dev/null)" || FIELDS_BLOCK=""
 		FIELDS_STAMP="$(cat "${dir}/stamp" 2>/dev/null)" || FIELDS_STAMP=""
@@ -509,9 +509,9 @@ compose_history() {
 			HISTORY_LIMIT="${HISTORY_LIMIT:-3}" \
 			HISTORY_SUMMARY="$1" \
 			HISTORY_FIELDS="$2" \
-			HISTORY_MAX_BYTES="${HISTORY_MAX_BYTES:-60000}" \
+			LGTM_CI_HISTORY_MAX_BYTES="${LGTM_CI_HISTORY_MAX_BYTES=${HISTORY_MAX_BYTES:-60000}}" \
 			HISTORY_LATEST_ONLY="${3:-false}" \
-			HISTORY_NOW="$HISTORY_NOW" \
+			LGTM_CI_HISTORY_NOW="$LGTM_CI_HISTORY_NOW" \
 			HEAD_SHA="${EVENT_PULL_REQUEST_HEAD_SHA:-${GITHUB_SHA:-unknown}}" \
 			RUN_ID="$RUN_ID" \
 			RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-1}" \
@@ -745,7 +745,7 @@ body_is_empty() {
 # that could hide the result of the newer commit.
 leave_to_newer_commit() {
 	local ours="${EVENT_PULL_REQUEST_HEAD_SHA:-}" head
-	[[ "${SKIP_OUTDATED_COMMIT:-}" == "true" && -n "$ours" ]] || return 0
+	[[ "${LGTM_CI_SKIP_OUTDATED_COMMIT=${SKIP_OUTDATED_COMMIT:-}}" == "true" && -n "$ours" ]] || return 0
 	head=$("$SCRIPT_DIR/../lib/github/run-gh" api -H "Accept: application/vnd.github+json" --jq .head.sha \
 		"/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}") || head=""
 	if [[ ! "$head" =~ ^[0-9a-f]{40,64}$ ]]; then
@@ -871,7 +871,7 @@ if [[ "$HISTORY_ENABLED" == "true" ]]; then
 	TEMP_FILES+=("$NEW_BODY_FILE")
 	RUN_ID="${GITHUB_RUN_ID:-0}"
 	RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
-	HISTORY_NOW="${HISTORY_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+	LGTM_CI_HISTORY_NOW="${LGTM_CI_HISTORY_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 	if [[ "$BODY_OVERSIZED" != "true" ]]; then
 		printf '%s\n' "$COMMENT_BODY" >"$NEW_BODY_FILE"
 		compose_result

@@ -17,8 +17,8 @@ set -euo pipefail
 : "${REGISTRY:?REGISTRY is required}"
 : "${PACKAGE:?PACKAGE is required}"
 : "${VERSION:?VERSION is required}"
-: "${MAX_WAIT:=600}"
-: "${TEST_PYPI:=false}"
+: "${LGTM_CI_MAX_WAIT=${MAX_WAIT:-600}}"
+: "${LGTM_CI_TEST_PYPI=${TEST_PYPI:-false}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
@@ -32,7 +32,7 @@ check)
 
 	case "$REGISTRY" in
 	pypi)
-		if check_pypi_availability "$PACKAGE" "$VERSION" "$TEST_PYPI"; then
+		if check_pypi_availability "$PACKAGE" "$VERSION" "$LGTM_CI_TEST_PYPI"; then
 			available="true"
 		fi
 		;;
@@ -61,12 +61,12 @@ check)
 	;;
 
 wait)
-	log_info "Waiting for $PACKAGE@$VERSION on $REGISTRY (max ${MAX_WAIT}s)..."
+	log_info "Waiting for $PACKAGE@$VERSION on $REGISTRY (max ${LGTM_CI_MAX_WAIT}s)..."
 
 	start_time=$(date +%s)
 	available="false"
 
-	if wait_for_package "$REGISTRY" "$PACKAGE" "$VERSION" "$MAX_WAIT" "$TEST_PYPI"; then
+	if wait_for_package "$REGISTRY" "$PACKAGE" "$VERSION" "$LGTM_CI_MAX_WAIT" "$LGTM_CI_TEST_PYPI"; then
 		available="true"
 	fi
 

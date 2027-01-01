@@ -54,31 +54,31 @@ source "$SCRIPT_DIR/../lib/testing/playwright_reporter.sh"
 # Before, `JUnit` fell through to the JSON default here while GitHub
 # expressions read it as junit, and `html,junit` ran JSON that the parse step
 # then refused, publishing zero totals (#1474).
-REPORTER=$(playwright_effective_reporter "${REPORTER:-}")
+LGTM_CI_REPORTER=$(playwright_effective_reporter "${LGTM_CI_REPORTER=${REPORTER:-}}")
 
 case "$STEP" in
 cache-key)
 	# Browser cache key and path (#1433): OS, architecture, the installed
 	# Playwright version, install mode and browsers. An empty key (version,
 	# OS or architecture unknown) makes the action skip the cache.
-	: "${WORKING_DIRECTORY:=.}"
-	: "${PLAYWRIGHT_BROWSER:=chromium}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
+	: "${LGTM_CI_PLAYWRIGHT_BROWSER=${PLAYWRIGHT_BROWSER:-chromium}}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 	pm_require >/dev/null || exit $?
 	mode="$(playwright_install_option BROWSER_INSTALL_MODE full full headless-shell)" || exit 2
 
 	pw_version="$(pm_exec playwright --version 2>/dev/null | awk '{print $NF; exit}' || true)"
 	# The key and path, shared with install-playwright-browsers
 	# (playwright_step_cache_key, #1800).
-	playwright_step_cache_key "$PLAYWRIGHT_BROWSER" "$mode" "${pw_version:-}"
+	playwright_step_cache_key "$LGTM_CI_PLAYWRIGHT_BROWSER" "$mode" "${pw_version:-}"
 	;;
 
 setup)
-	: "${WORKING_DIRECTORY:=.}"
-	: "${PLAYWRIGHT_BROWSER:=chromium}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
+	: "${LGTM_CI_PLAYWRIGHT_BROWSER=${PLAYWRIGHT_BROWSER:-chromium}}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	pm_require >/dev/null || exit $?
 
@@ -98,23 +98,23 @@ setup)
 	# helper (#1432). Shared with install-playwright-browsers
 	# (playwright_step_setup, #1800).
 	pm_exec_argv playwright || exit $?
-	playwright_step_setup "$PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
+	playwright_step_setup "$LGTM_CI_PLAYWRIGHT_BROWSER" "${PM_EXEC_ARGV[@]}"
 
 	log_success "Playwright setup complete"
 	;;
 
 run)
-	: "${PROJECT:=}"
-	: "${PLAYWRIGHT_BROWSER:=chromium}"
-	: "${REPORTER:=json}"
-	: "${SHARD:=}"
+	: "${LGTM_CI_PROJECT=${PROJECT:-}}"
+	: "${LGTM_CI_PLAYWRIGHT_BROWSER=${PLAYWRIGHT_BROWSER:-chromium}}"
+	: "${LGTM_CI_REPORTER=${REPORTER:-json}}"
+	: "${LGTM_CI_SHARD=${SHARD:-}}"
 	: "${EXTRA_ARGS:=}"
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
 	# The normalised reporter, for the action's HTML report upload gate.
-	set_github_output "reporter" "$REPORTER"
+	set_github_output "reporter" "$LGTM_CI_REPORTER"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	pm_require >/dev/null || exit $?
 
@@ -123,19 +123,19 @@ run)
 	PLAYWRIGHT_ARGS+=("test")
 
 	# Add project if specified
-	if [[ -n "$PROJECT" ]]; then
-		PLAYWRIGHT_ARGS+=("--project=$PROJECT")
+	if [[ -n "$LGTM_CI_PROJECT" ]]; then
+		PLAYWRIGHT_ARGS+=("--project=$LGTM_CI_PROJECT")
 	fi
 
 	# Add browser filter (only if not using project)
-	if [[ -z "$PROJECT" ]] && [[ "$PLAYWRIGHT_BROWSER" != "all" ]]; then
-		PLAYWRIGHT_ARGS+=("--project=$PLAYWRIGHT_BROWSER")
+	if [[ -z "$LGTM_CI_PROJECT" ]] && [[ "$LGTM_CI_PLAYWRIGHT_BROWSER" != "all" ]]; then
+		PLAYWRIGHT_ARGS+=("--project=$LGTM_CI_PLAYWRIGHT_BROWSER")
 	fi
 
 	# Add reporter. *_OUTPUT_FILE outranks *_OUTPUT_NAME in Playwright, so an
 	# inherited value would silently redirect the sidecar the parse step reads.
 	unset PLAYWRIGHT_JSON_OUTPUT_FILE PLAYWRIGHT_JUNIT_OUTPUT_FILE
-	case "$REPORTER" in
+	case "$LGTM_CI_REPORTER" in
 	json)
 		PLAYWRIGHT_ARGS+=("--reporter=json")
 		export PLAYWRIGHT_JSON_OUTPUT_NAME="playwright-results.json"
@@ -162,8 +162,8 @@ run)
 	esac
 
 	# Add sharding if specified
-	if [[ -n "$SHARD" ]]; then
-		PLAYWRIGHT_ARGS+=("--shard=$SHARD")
+	if [[ -n "$LGTM_CI_SHARD" ]]; then
+		PLAYWRIGHT_ARGS+=("--shard=$LGTM_CI_SHARD")
 	fi
 
 	# Add extra args
@@ -171,7 +171,7 @@ run)
 		if [[ "$EXTRA_ARGS" == *--reporter* ]]; then
 			# Playwright keeps only the last --reporter flag, so this replaces
 			# the reporter input's set (and its report/sidecar outputs).
-			github_annotation "::warning title=reporter::extra-args passes --reporter; it overrides reporter=${REPORTER} and may drop the ${REPORTER} output" >&2
+			github_annotation "::warning title=reporter::extra-args passes --reporter; it overrides reporter=${LGTM_CI_REPORTER} and may drop the ${LGTM_CI_REPORTER} output" >&2
 		fi
 		read -ra EXTRA_ARRAY <<<"$EXTRA_ARGS"
 		PLAYWRIGHT_ARGS+=("${EXTRA_ARRAY[@]}")
@@ -182,7 +182,7 @@ run)
 	exit_code=0
 	pm_exec playwright "${PLAYWRIGHT_ARGS[@]}" || exit_code=$?
 
-	case "$REPORTER" in
+	case "$LGTM_CI_REPORTER" in
 	json)
 		if [[ -f "playwright-results.json" ]]; then
 			set_github_output "report-path" "playwright-results.json"

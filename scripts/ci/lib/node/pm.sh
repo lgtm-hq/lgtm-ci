@@ -61,13 +61,14 @@ pm_require() {
 # the result as "${PM_INSTALL_FLAGS[@]}", never unquoted.
 # Usage: pm_install_flags || exit $?; npm ci ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}
 pm_install_flags() {
-	local manager spec var input flag value omit=--omit=dev
+	local manager spec var ours input flag value omit=--omit=dev
 	manager=$(pm_require) || return $?
 	[[ "$manager" == pnpm ]] && omit=--prod
 	PM_INSTALL_FLAGS=()
 	for spec in "OMIT_DEV:omit-dev:${omit}" IGNORE_SCRIPTS:ignore-scripts:--ignore-scripts; do
 		IFS=: read -r var input flag <<<"$spec"
-		value="${!var-false}"
+		ours="LGTM_CI_${var}"
+		value="${!ours-${!var-false}}"
 		case "$value" in
 		false) continue ;;
 		true) ;;

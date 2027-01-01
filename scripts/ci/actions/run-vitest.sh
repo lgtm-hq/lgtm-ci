@@ -36,10 +36,10 @@ source "$SCRIPT_DIR/../lib/node/pm.sh"
 
 case "$STEP" in
 setup)
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 	: "${COVERAGE:=false}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	pm_require >/dev/null || exit $?
 
@@ -59,13 +59,13 @@ setup)
 	;;
 
 run)
-	: "${TEST_PATH:=.}"
+	: "${LGTM_CI_TEST_PATH=${TEST_PATH:-}}"
 	: "${COVERAGE:=false}"
 	: "${COVERAGE_FORMAT:=json}"
 	: "${EXTRA_ARGS:=}"
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	pm_require >/dev/null || exit $?
 
@@ -74,8 +74,8 @@ run)
 	VITEST_ARGS+=("run")
 
 	# Add test path if not current directory
-	if [[ "$TEST_PATH" != "." ]]; then
-		VITEST_ARGS+=("$TEST_PATH")
+	if [[ "${LGTM_CI_TEST_PATH:-.}" != "." ]]; then
+		VITEST_ARGS+=("$LGTM_CI_TEST_PATH")
 	fi
 
 	# Add JSON reporter for parsing results

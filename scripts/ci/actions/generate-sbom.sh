@@ -28,7 +28,7 @@ generate)
 	: "${TARGET:?TARGET is required}"
 	: "${TARGET_TYPE:=dir}"
 	: "${FORMAT:=cyclonedx-json}"
-	: "${OUTPUT_FILE:=}"
+	: "${LGTM_CI_OUTPUT_FILE=${OUTPUT_FILE:-}}"
 
 	# Validate format
 	if ! validate_sbom_format "$FORMAT"; then
@@ -38,9 +38,9 @@ generate)
 	fi
 
 	# Determine output file if not specified
-	if [[ -z "$OUTPUT_FILE" ]]; then
+	if [[ -z "$LGTM_CI_OUTPUT_FILE" ]]; then
 		extension=$(get_sbom_extension "$FORMAT")
-		OUTPUT_FILE="sbom${extension}"
+		LGTM_CI_OUTPUT_FILE="sbom${extension}"
 	fi
 
 	# Validate local targets before resolve
@@ -57,21 +57,21 @@ generate)
 
 	log_info "Generating SBOM for: $SYFT_TARGET"
 	log_info "Format: $FORMAT"
-	log_info "Output: $OUTPUT_FILE"
+	log_info "Output: $LGTM_CI_OUTPUT_FILE"
 
 	# Generate SBOM
-	"${SBOM_SYFT_BIN:?Missing verified Syft path}" "$SYFT_TARGET" -o "$FORMAT=$OUTPUT_FILE"
+	"${SBOM_SYFT_BIN:?Missing verified Syft path}" "$SYFT_TARGET" -o "$FORMAT=$LGTM_CI_OUTPUT_FILE"
 
-	if [[ -f "$OUTPUT_FILE" ]]; then
-		log_success "SBOM generated: $OUTPUT_FILE"
-		log_info "Size: $(wc -c <"$OUTPUT_FILE" | tr -d ' ') bytes"
+	if [[ -f "$LGTM_CI_OUTPUT_FILE" ]]; then
+		log_success "SBOM generated: $LGTM_CI_OUTPUT_FILE"
+		log_info "Size: $(wc -c <"$LGTM_CI_OUTPUT_FILE" | tr -d ' ') bytes"
 
 		# Count components if jq is available and format is JSON
 		if command -v jq >/dev/null 2>&1 && [[ "$FORMAT" == *json* ]]; then
 			# Try CycloneDX (.components) first, then SPDX (.packages)
-			component_count=$(jq -r '.components | length // 0' "$OUTPUT_FILE" 2>/dev/null || echo "0")
+			component_count=$(jq -r '.components | length // 0' "$LGTM_CI_OUTPUT_FILE" 2>/dev/null || echo "0")
 			if [[ "$component_count" == "0" || "$component_count" == "null" ]]; then
-				component_count=$(jq -r '.packages | length // 0' "$OUTPUT_FILE" 2>/dev/null || echo "unknown")
+				component_count=$(jq -r '.packages | length // 0' "$LGTM_CI_OUTPUT_FILE" 2>/dev/null || echo "unknown")
 			fi
 			log_info "Components: $component_count"
 		fi
@@ -81,12 +81,12 @@ generate)
 	fi
 
 	# Set outputs
-	set_github_output "sbom-file" "$OUTPUT_FILE"
+	set_github_output "sbom-file" "$LGTM_CI_OUTPUT_FILE"
 	set_github_output "sbom-format" "$FORMAT"
 	;;
 
 summary)
-	: "${SBOM_FILE:=${OUTPUT_FILE:-}}"
+	: "${SBOM_FILE:=${LGTM_CI_OUTPUT_FILE=${OUTPUT_FILE:-}}}"
 	: "${FORMAT:=cyclonedx-json}"
 
 	if [[ ! -f "$SBOM_FILE" ]]; then

@@ -128,6 +128,15 @@ runs:
         COVERAGE_FORMAT: ${{ inputs.coverage-format }}
         EXTRA_ARGS: ${{ inputs.extra-args }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_COVERAGE_SOURCE: ""
+        LGTM_CI_JUNIT_REASONS: "true"
+        LGTM_CI_MARKERS: ""
+        LGTM_CI_PLAYWRIGHT_BROWSER: chromium
+        LGTM_CI_PROJECT: ""
+        LGTM_CI_REPORTER: ""
+        LGTM_CI_SHARD: ""
+        LGTM_CI_TEST_PATH: ""
       run: $SCRIPTS_DIR/ci/actions/run-tests.sh
       continue-on-error: true
 

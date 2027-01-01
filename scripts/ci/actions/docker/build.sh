@@ -44,7 +44,7 @@ source "$SCRIPT_DIR/../../lib/docker.sh"
 : "${LABELS:=}"
 : "${CACHE_FROM:=}"
 : "${CACHE_TO:=}"
-: "${BUILD_LOG:=${RUNNER_TEMP:-/tmp}/docker-build.log}"
+: "${LGTM_CI_BUILD_LOG=${BUILD_LOG:-${RUNNER_TEMP:-/tmp}/docker-build.log}}"
 
 # Validate required inputs
 if [[ -z "$IMAGE_NAME" ]]; then
@@ -177,9 +177,9 @@ log_info "Running: ${safe_cmd[*]}"
 # for blocked-egress signatures. The log is best-effort diagnostics: take the
 # build's own exit code from PIPESTATUS[0] (not the pipeline status) so a tee
 # failure (e.g. unwritable BUILD_LOG) can never misreport the build result.
-mkdir -p "$(dirname "$BUILD_LOG")" 2>/dev/null || true
+mkdir -p "$(dirname "$LGTM_CI_BUILD_LOG")" 2>/dev/null || true
 set +e
-"${BUILD_CMD[@]}" 2>&1 | tee "$BUILD_LOG"
+"${BUILD_CMD[@]}" 2>&1 | tee "$LGTM_CI_BUILD_LOG"
 exit_code=${PIPESTATUS[0]}
 set -e
 

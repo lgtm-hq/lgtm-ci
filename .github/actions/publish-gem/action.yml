@@ -66,6 +66,8 @@ runs:
         STEP: publish
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         GEM_FILE: ${{ steps.build.outputs.gem-file }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_GEMSPEC: ""
       run: $SCRIPTS_DIR/ci/actions/publish-gem.sh
 
     - name: Generate summary
@@ -77,6 +79,9 @@ runs:
         GEM_FILE: ${{ steps.build.outputs.gem-file }}
         DRY_RUN: ${{ inputs.dry-run }}
         PUBLISHED: ${{ steps.publish.outputs.published || 'false' }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_GEMSPEC: ""
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: $SCRIPTS_DIR/ci/actions/publish-gem.sh
 
 branding:

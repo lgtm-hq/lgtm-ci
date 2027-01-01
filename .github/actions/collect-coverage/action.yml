@@ -85,6 +85,8 @@ runs:
       env:
         STEP: detect
         SEARCH_DIR: ${{ inputs.search-dir }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: $SCRIPTS_DIR/ci/actions/collect-coverage.sh
 
     - name: Merge coverage
@@ -99,6 +101,8 @@ runs:
         OUTPUT_FORMAT: ${{ inputs.output-format }}
         MERGE_STRATEGY: ${{ inputs.merge-strategy }}
         OUTPUT_FILE: ${{ inputs.output-file }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: $SCRIPTS_DIR/ci/actions/collect-coverage.sh
 
     - name: Generate summary

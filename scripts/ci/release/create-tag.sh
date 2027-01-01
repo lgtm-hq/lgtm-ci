@@ -43,8 +43,8 @@ source "$LIB_DIR/release/existing_tag.sh"
 : "${MESSAGE:=}"
 : "${PUSH:=false}"
 : "${FROM_REF:=}"
-: "${VERSION_SOURCE:=commit}"
-: "${VERSION_FILE:=Cargo.toml}"
+: "${LGTM_CI_VERSION_SOURCE=${VERSION_SOURCE:-commit}}"
+: "${LGTM_CI_VERSION_FILE=${VERSION_FILE:-Cargo.toml}}"
 
 # Clean version (remove v prefix if present, we'll add TAG_PREFIX)
 CLEAN_VERSION="${VERSION#v}"

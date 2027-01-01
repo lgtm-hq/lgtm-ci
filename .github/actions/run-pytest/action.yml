@@ -141,6 +141,8 @@ runs:
       shell: bash
       env:
         STEP: uv-version
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Setup Python
@@ -152,6 +154,9 @@ runs:
         CACHE_OS: ${{ runner.os }}
         CACHE_ARCH: ${{ runner.arch }}
         PYTHON_VERSION: ${{ inputs.python-version }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_OS_RELEASE_FILE: /etc/os-release
+        LGTM_CI_PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Get Python version
@@ -249,6 +254,8 @@ runs:
         STEP: setup
         COVERAGE: ${{ inputs.coverage }}
         PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-pytest.sh"
 
     - name: Prune uv cache
@@ -257,6 +264,8 @@ runs:
       env:
         STEP: prune
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     # A file from before this moment is left over and never read (#2123).
@@ -278,6 +287,9 @@ runs:
         EXTRA_ARGS: ${{ inputs.extra-args }}
         JUNIT_REASONS: ${{ inputs.junit-reasons }}
         PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_COVERAGE_SOURCE: ""
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-pytest.sh"
       continue-on-error: true
 

@@ -16,7 +16,7 @@ if [[ -z "${override}" ]]; then
 	exit 0
 fi
 
-resolved="${WORKFLOW_SHA:-}"
+resolved="${LGTM_CI_WORKFLOW_SHA=${WORKFLOW_SHA:-}}"
 msg="tooling-ref is no longer required; remove it to track the workflow pin automatically"
 if [[ -n "${resolved}" && "${override}" != "${resolved}" ]]; then
 	msg="${msg} (override ${override} differs from workflow pin ${resolved})"

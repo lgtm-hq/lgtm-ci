@@ -79,7 +79,7 @@ HISTORY_LIMIT="${HISTORY_LIMIT:-3}"
 HISTORY_SUMMARY="${HISTORY_SUMMARY:-}"
 HISTORY_FIELDS="${HISTORY_FIELDS:-}"
 [[ "$HISTORY_FIELDS" =~ ^[A-Za-z0-9+/=]*$ && ${#HISTORY_FIELDS} -le 4096 ]] || HISTORY_FIELDS=""
-HISTORY_MAX_BYTES="${HISTORY_MAX_BYTES:-60000}"
+LGTM_CI_HISTORY_MAX_BYTES="${LGTM_CI_HISTORY_MAX_BYTES=${HISTORY_MAX_BYTES:-60000}}"
 # GitHub's limit on a comment body: 262,144 bytes of UTF-8 (#1705). The budget
 # never goes above it, whatever HISTORY_MAX_BYTES says.
 COMMENT_MAX_BYTES=262144
@@ -93,7 +93,7 @@ RUN_ATTEMPT="${RUN_ATTEMPT:-1}"
 RUN_NUMBER="${RUN_NUMBER:-0}"
 RUN_URL="${RUN_URL:-}"
 
-for pair in "HISTORY_LIMIT=$HISTORY_LIMIT" "HISTORY_MAX_BYTES=$HISTORY_MAX_BYTES" \
+for pair in "HISTORY_LIMIT=$HISTORY_LIMIT" "HISTORY_MAX_BYTES=$LGTM_CI_HISTORY_MAX_BYTES" \
 	"RUN_ID=$RUN_ID" "RUN_ATTEMPT=$RUN_ATTEMPT" "RUN_NUMBER=$RUN_NUMBER"; do
 	if [[ ! "${pair#*=}" =~ ^[0-9]+$ ]]; then
 		github_annotation "::error::post-pr-comment-history: ${pair%%=*} must be a non-negative integer, got '${pair#*=}'" >&2
@@ -101,10 +101,10 @@ for pair in "HISTORY_LIMIT=$HISTORY_LIMIT" "HISTORY_MAX_BYTES=$HISTORY_MAX_BYTES
 	fi
 done
 # Compared as text first, so no value can overflow the arithmetic.
-HISTORY_MAX_BYTES="${HISTORY_MAX_BYTES#"${HISTORY_MAX_BYTES%%[!0]*}"}"
-HISTORY_MAX_BYTES="${HISTORY_MAX_BYTES:-0}"
-if ((${#HISTORY_MAX_BYTES} > ${#COMMENT_MAX_BYTES})) || ((HISTORY_MAX_BYTES > COMMENT_MAX_BYTES)); then
-	HISTORY_MAX_BYTES=$COMMENT_MAX_BYTES
+LGTM_CI_HISTORY_MAX_BYTES="${LGTM_CI_HISTORY_MAX_BYTES#"${LGTM_CI_HISTORY_MAX_BYTES%%[!0]*}"}"
+LGTM_CI_HISTORY_MAX_BYTES="${LGTM_CI_HISTORY_MAX_BYTES:-0}"
+if ((${#LGTM_CI_HISTORY_MAX_BYTES} > ${#COMMENT_MAX_BYTES})) || ((LGTM_CI_HISTORY_MAX_BYTES > COMMENT_MAX_BYTES)); then
+	LGTM_CI_HISTORY_MAX_BYTES=$COMMENT_MAX_BYTES
 fi
 if [[ "$HISTORY_LATEST_ONLY" != "true" && "$HISTORY_LATEST_ONLY" != "false" ]]; then
 	github_annotation "::error::post-pr-comment-history: HISTORY_LATEST_ONLY must be true or false, got '${HISTORY_LATEST_ONLY}'" >&2
@@ -116,8 +116,8 @@ if [[ ! -f "$NEW_BODY_FILE" ]]; then
 fi
 # Sentinel fields are space-delimited; a value with whitespace would not parse back.
 [[ -n "$HEAD_SHA" && "$HEAD_SHA" =~ ^[^[:space:]]+$ ]] || HEAD_SHA="unknown"
-HISTORY_NOW="${HISTORY_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-[[ "$HISTORY_NOW" =~ ^[^[:space:]]+$ ]] || HISTORY_NOW="unknown"
+LGTM_CI_HISTORY_NOW="${LGTM_CI_HISTORY_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+[[ "$LGTM_CI_HISTORY_NOW" =~ ^[^[:space:]]+$ ]] || LGTM_CI_HISTORY_NOW="unknown"
 
 SENTINEL="<!-- lgtm-ci:history"
 START_LINE="${SENTINEL}:start -->"
@@ -378,7 +378,7 @@ OUT_BODY=""
 OUT_RUN=0
 
 promote_incoming() {
-	OUT_STAMP="$(stamp_line "$HEAD_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$RUN_NUMBER" "$HISTORY_NOW" \
+	OUT_STAMP="$(stamp_line "$HEAD_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$RUN_NUMBER" "$LGTM_CI_HISTORY_NOW" \
 		"$new_summary_b64" "$HISTORY_FIELDS")"
 	OUT_BODY="$new_body"
 	OUT_RUN=$RUN_ID
@@ -392,7 +392,7 @@ if [[ "$has_latest" == "true" ]]; then
 		OUT_BODY="$(neutralise "$L_BODY")"
 		OUT_RUN=$L_RUN
 		add_entry "$RUN_ID" "$RUN_ATTEMPT" "$(render_entry "$HEAD_SHA" "$RUN_ID" "$RUN_ATTEMPT" \
-			"$RUN_NUMBER" "$HISTORY_NOW" "$new_summary" "$new_body" "$HISTORY_FIELDS")"
+			"$RUN_NUMBER" "$LGTM_CI_HISTORY_NOW" "$new_summary" "$new_body" "$HISTORY_FIELDS")"
 	elif ((L_RUN == RUN_ID && L_ATTEMPT > RUN_ATTEMPT)); then
 		# A stale attempt of the run already shown: nothing to add.
 		OUT_STAMP="$(stamp_line "$L_SHA" "$L_RUN" "$L_ATTEMPT" "$L_NUMBER" "$L_AT" \
@@ -503,7 +503,7 @@ within_limit() {
 
 # Whether TEXT fits the archive budget and GitHub's limit.
 fits() {
-	((${#1} <= HISTORY_MAX_BYTES)) && within_limit "$1"
+	((${#1} <= LGTM_CI_HISTORY_MAX_BYTES)) && within_limit "$1"
 }
 
 # The bytes jq's encoding adds to TEXT (invalid UTF-8 grows into U+FFFD);
@@ -561,7 +561,7 @@ candidate_fits() {
 	local growth idx
 	CANDIDATE_EXACT=true
 	compose_size "$@"
-	((COMPOSE_SIZE <= HISTORY_MAX_BYTES && COMPOSE_SIZE <= COMMENT_MAX_BYTES)) || return 1
+	((COMPOSE_SIZE <= LGTM_CI_HISTORY_MAX_BYTES && COMPOSE_SIZE <= COMMENT_MAX_BYTES)) || return 1
 	((COMPOSE_SIZE > COMMENT_FIELD_MAX_BYTES)) || return 0
 	if [[ -z "$BASE_GROWTH" ]]; then
 		BASE_GROWTH="$(encoding_growth "${MARKER_TAG}"$'\n'"${OUT_STAMP}"$'\n'"${OUT_BODY}")" || {

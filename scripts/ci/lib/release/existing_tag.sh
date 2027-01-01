@@ -28,10 +28,10 @@ source "$_EXISTING_TAG_DIR/../cargo/version.sh"
 # Usage: version_at_commit <commit>
 version_at_commit() {
 	local commit="$1" subject manifest resolved status=0
-	case "$VERSION_SOURCE" in
+	case "${LGTM_CI_VERSION_SOURCE-${VERSION_SOURCE-}}" in
 	cargo)
 		manifest=$(mktemp)
-		git show "${commit}:${VERSION_FILE}" >"$manifest" &&
+		git show "${commit}:${LGTM_CI_VERSION_FILE-${VERSION_FILE-}}" >"$manifest" &&
 			resolved=$(parse_cargo_version "$manifest") || status=1
 		rm -f "$manifest"
 		((status == 0)) || return 1

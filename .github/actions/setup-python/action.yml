@@ -116,6 +116,8 @@ runs:
       shell: bash
       env:
         STEP: uv-version
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Setup Python
@@ -127,6 +129,9 @@ runs:
         CACHE_OS: ${{ runner.os }}
         CACHE_ARCH: ${{ runner.arch }}
         PYTHON_VERSION: ${{ inputs.python-version }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_OS_RELEASE_FILE: /etc/os-release
+        LGTM_CI_PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
     - name: Get Python version
@@ -226,6 +231,8 @@ runs:
       env:
         STEP: prune
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_PYTHON_PACKAGE_MANAGER: ${{ inputs.package-manager }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-python.sh"
 
 branding:

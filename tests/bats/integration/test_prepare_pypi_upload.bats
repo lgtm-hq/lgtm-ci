@@ -251,7 +251,7 @@ YAML
 	run awk '
 		/^    - name:/ { step = "" }
 		/STEP: (select-dist|validate-dist|verify-attestations|extract-dist-metadata)/ { step = $2 }
-		/SELECTED_DIST_DIR:/ { print step }
+		/^ +SELECTED_DIST_DIR:/ { print step }
 	' "$action"
 	assert_output "validate-dist
 verify-attestations

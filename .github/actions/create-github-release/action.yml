@@ -76,6 +76,12 @@ runs:
         FILES: ${{ inputs.files }}
         REPO: ${{ inputs.repo }}
         GH_TOKEN: ${{ inputs.token }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_ARTIFACT_PATH: ""
+        LGTM_CI_CHANGELOG_LINE_LENGTH: "88"
+        LGTM_CI_CHECKSUMS: "false"
+        LGTM_CI_FILE_PATTERNS: ""
+        LGTM_CI_IMMUTABLE_ASSETS: "false"
       run: $SCRIPTS_DIR/ci/release/create-github-release.sh
 
 branding:

@@ -71,7 +71,7 @@ pytest_pm_coverage() {
 #       carrying that report's old timestamp, so the report is read only
 #       when this run rewrote it).
 pytest_junit_choose() {
-	local answer plan="" path="" why="" reasons="${JUNIT_REASONS:-true}" off_why=""
+	local answer plan="" path="" why="" reasons="${LGTM_CI_JUNIT_REASONS=${JUNIT_REASONS:-true}}" off_why=""
 	local temp=/tmp temp_source=/tmp junit_dir=""
 	if [[ -n "${RUNNER_TEMP:-}" ]]; then
 		temp="$RUNNER_TEMP"
@@ -166,9 +166,9 @@ pytest_junit_written() {
 
 case "$STEP" in
 setup)
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	pytest_pm_coverage
 	log_info "Checking pytest installation..."
@@ -199,7 +199,6 @@ setup)
 	fi
 
 	# Install coverage plugin if needed
-	: "${COVERAGE:=false}"
 	if [[ "$COVERAGE" == "true" ]]; then
 		if ! uv run --frozen python -c "import pytest_cov" 2>/dev/null; then
 			log_info "Installing pytest-cov..."
@@ -212,27 +211,27 @@ setup)
 
 run)
 	pytest_pm_coverage
-	: "${TEST_PATH:=tests}"
+	: "${LGTM_CI_TEST_PATH=${TEST_PATH:-}}"
 	: "${COVERAGE:=false}"
 	: "${COVERAGE_FORMAT:=json}"
-	: "${COVERAGE_SOURCE:=}"
-	: "${MARKERS:=}"
+	: "${LGTM_CI_COVERAGE_SOURCE=${COVERAGE_SOURCE:-}}"
+	: "${LGTM_CI_MARKERS=${MARKERS:-}}"
 	: "${EXTRA_ARGS:=}"
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	# Build pytest command
 	PYTEST_ARGS=()
-	PYTEST_ARGS+=("$TEST_PATH")
+	PYTEST_ARGS+=("${LGTM_CI_TEST_PATH:-tests}")
 
 	# Add JSON report for parsing results
 	PYTEST_ARGS+=("--json-report" "--json-report-file=pytest-results.json")
 
 	# Add coverage options
 	if [[ "$COVERAGE" == "true" ]]; then
-		if [[ -n "$COVERAGE_SOURCE" ]]; then
-			PYTEST_ARGS+=("--cov=$COVERAGE_SOURCE" "--cov-report=term")
+		if [[ -n "$LGTM_CI_COVERAGE_SOURCE" ]]; then
+			PYTEST_ARGS+=("--cov=$LGTM_CI_COVERAGE_SOURCE" "--cov-report=term")
 		else
 			PYTEST_ARGS+=("--cov" "--cov-report=term")
 		fi
@@ -255,8 +254,8 @@ run)
 	fi
 
 	# Add markers if specified
-	if [[ -n "$MARKERS" ]]; then
-		PYTEST_ARGS+=("-m" "$MARKERS")
+	if [[ -n "$LGTM_CI_MARKERS" ]]; then
+		PYTEST_ARGS+=("-m" "$LGTM_CI_MARKERS")
 	fi
 
 	# Add extra args

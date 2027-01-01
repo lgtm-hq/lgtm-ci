@@ -30,7 +30,7 @@ source "$SCRIPT_DIR/../lib/cosign.sh"
 case "$STEP" in
 sign)
 	: "${FILES:?FILES is required}"
-	: "${SIGNATURES_DIR:=${RUNNER_TEMP:-/tmp}/cosign-signatures}"
+	: "${LGTM_CI_SIGNATURES_DIR=${SIGNATURES_DIR:-${RUNNER_TEMP:-/tmp}/cosign-signatures}}"
 
 	cosign_validate_retry_bounds
 
@@ -38,7 +38,7 @@ sign)
 		die "cosign not found. Install via sigstore/cosign-installer action."
 	fi
 
-	mkdir -p "$SIGNATURES_DIR"
+	mkdir -p "$LGTM_CI_SIGNATURES_DIR"
 
 	# Expand glob patterns into file list
 	file_list=()
@@ -66,8 +66,8 @@ sign)
 		# Normalize path: strip leading ./ and ../ segments to avoid dotfile names,
 		# then replace / with __ to avoid collisions across directories
 		sanitized="$(echo "$file" | sed 's|^\(\.\./\)*||; s|^\./||; s|^/||; s|/|__|g')"
-		sig_file="${SIGNATURES_DIR}/${sanitized}.sig"
-		cert_file="${SIGNATURES_DIR}/${sanitized}.pem"
+		sig_file="${LGTM_CI_SIGNATURES_DIR}/${sanitized}.sig"
+		cert_file="${LGTM_CI_SIGNATURES_DIR}/${sanitized}.pem"
 
 		log_info "Signing: $file"
 
@@ -102,13 +102,13 @@ sign)
 	# Set outputs
 	set_github_output_multiline "signatures" "$signatures"
 	set_github_output "certificate" "$certificate"
-	set_github_output "signatures-dir" "$SIGNATURES_DIR"
+	set_github_output "signatures-dir" "$LGTM_CI_SIGNATURES_DIR"
 	set_github_output "signed-count" "$signed_count"
 	;;
 
 upload-release)
 	: "${RELEASE_TAG:?RELEASE_TAG is required}"
-	: "${SIGNATURES_DIR:=${RUNNER_TEMP:-/tmp}/cosign-signatures}"
+	: "${LGTM_CI_SIGNATURES_DIR=${SIGNATURES_DIR:-${RUNNER_TEMP:-/tmp}/cosign-signatures}}"
 
 	# gh reads a repository as [HOST/]OWNER/REPO and sends its token to the
 	# host a host part names, so the repository input must be exactly
@@ -120,20 +120,20 @@ upload-release)
 		exit 1
 	fi
 
-	if [[ ! -d "$SIGNATURES_DIR" ]]; then
-		die "Signatures directory not found: $SIGNATURES_DIR"
+	if [[ ! -d "$LGTM_CI_SIGNATURES_DIR" ]]; then
+		die "Signatures directory not found: $LGTM_CI_SIGNATURES_DIR"
 	fi
 
 	log_info "Uploading signatures to release: $RELEASE_TAG"
 
 	# Collect .sig and .pem files, guarding against empty glob expansion
 	upload_files=()
-	for f in "${SIGNATURES_DIR}"/*.sig "${SIGNATURES_DIR}"/*.pem; do
+	for f in "${LGTM_CI_SIGNATURES_DIR}"/*.sig "${LGTM_CI_SIGNATURES_DIR}"/*.pem; do
 		[[ -f "$f" ]] && upload_files+=("$f")
 	done
 
 	if [[ ${#upload_files[@]} -eq 0 ]]; then
-		log_warning "No .sig or .pem files found in ${SIGNATURES_DIR}, skipping upload"
+		log_warning "No .sig or .pem files found in ${LGTM_CI_SIGNATURES_DIR}, skipping upload"
 	else
 		with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" release upload "$RELEASE_TAG" --repo "$repository" --clobber "${upload_files[@]}"
 		log_success "Signatures uploaded to release $RELEASE_TAG"

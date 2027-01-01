@@ -108,6 +108,8 @@ runs:
         TARGET: ${{ steps.target.outputs.path }}
         TARGET_TYPE: ${{ inputs.target-type }}
         SCAN_GRYPE_VERSION: ${{ inputs.grype-version }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_SARIF_FILE: ${{ runner.temp }}/grype-results.sarif
       run: $SCRIPTS_DIR/ci/actions/scan-vulnerabilities.sh
 
     - name: Upload SARIF to GitHub Security

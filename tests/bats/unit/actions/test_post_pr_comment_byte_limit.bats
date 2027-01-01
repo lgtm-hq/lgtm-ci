@@ -204,7 +204,7 @@ _history_expected() {
 	jq -j '.[0].body' "$GH_LIST_FILE" |
 		env NEW_BODY_FILE="${BATS_TEST_TMPDIR}/expected-new" MARKER_TAG="$MARKER_LINE" HISTORY_LIMIT=3 \
 			HISTORY_SUMMARY="" HISTORY_FIELDS="" HISTORY_MAX_BYTES=60000 HISTORY_LATEST_ONLY=false \
-			HISTORY_NOW="$HISTORY_NOW" HEAD_SHA="$EVENT_PULL_REQUEST_HEAD_SHA" RUN_ID=200 RUN_ATTEMPT=1 \
+			LGTM_CI_HISTORY_NOW="$LGTM_CI_HISTORY_NOW" HEAD_SHA="$EVENT_PULL_REQUEST_HEAD_SHA" RUN_ID=200 RUN_ATTEMPT=1 \
 			RUN_NUMBER=2 RUN_URL="$RUN_URL_200" bash "$HELPER" >"${BATS_TEST_TMPDIR}/expected"
 	# The poster posts the composer's output without its final newline.
 	printf '%s' "$(cat "${BATS_TEST_TMPDIR}/expected")" >"${BATS_TEST_TMPDIR}/expected"

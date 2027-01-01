@@ -25,7 +25,7 @@ verify)
 	: "${TARGET_TYPE:=file}"
 	: "${OWNER:=${GITHUB_REPOSITORY_OWNER:-}}"
 	: "${REPO:=}"
-	: "${VERIFICATION_OUTPUT:=${RUNNER_TEMP:-/tmp}/attestation-verification.json}"
+	: "${LGTM_CI_VERIFICATION_OUTPUT=${VERIFICATION_OUTPUT:-${RUNNER_TEMP:-/tmp}/attestation-verification.json}}"
 
 	if [[ -z "$OWNER" ]]; then
 		log_error "OWNER is required (set OWNER or GITHUB_REPOSITORY_OWNER)"
@@ -66,7 +66,7 @@ verify)
 
 	# Run verification (separate stdout JSON from stderr errors)
 	verify_exit_code=0
-	with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" "${GH_ARGS[@]}" >"$VERIFICATION_OUTPUT" || verify_exit_code=$?
+	with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" "${GH_ARGS[@]}" >"$LGTM_CI_VERIFICATION_OUTPUT" || verify_exit_code=$?
 
 	verified="false"
 	signer_identity=""
@@ -76,8 +76,8 @@ verify)
 		log_success "Attestation verified successfully"
 
 		# Parse signer identity from output
-		if command -v jq >/dev/null 2>&1 && [[ -f "$VERIFICATION_OUTPUT" ]]; then
-			signer_identity=$(jq -r '.[0].verificationResult.signature.certificate.subjectAlternativeName // ""' "$VERIFICATION_OUTPUT" 2>/dev/null || echo "")
+		if command -v jq >/dev/null 2>&1 && [[ -f "$LGTM_CI_VERIFICATION_OUTPUT" ]]; then
+			signer_identity=$(jq -r '.[0].verificationResult.signature.certificate.subjectAlternativeName // ""' "$LGTM_CI_VERIFICATION_OUTPUT" 2>/dev/null || echo "")
 		fi
 	else
 		log_error "Attestation verification failed"
@@ -86,22 +86,22 @@ verify)
 	# Set outputs
 	set_github_output "verified" "$verified"
 	set_github_output "signer-identity" "$signer_identity"
-	set_github_output "verification-output" "$VERIFICATION_OUTPUT"
+	set_github_output "verification-output" "$LGTM_CI_VERIFICATION_OUTPUT"
 
 	exit $verify_exit_code
 	;;
 
 parse)
-	: "${VERIFICATION_OUTPUT:=${RUNNER_TEMP:-/tmp}/attestation-verification.json}"
+	: "${LGTM_CI_VERIFICATION_OUTPUT=${VERIFICATION_OUTPUT:-${RUNNER_TEMP:-/tmp}/attestation-verification.json}}"
 
-	if [[ ! -f "$VERIFICATION_OUTPUT" ]]; then
-		log_warn "Verification output not found: $VERIFICATION_OUTPUT"
+	if [[ ! -f "$LGTM_CI_VERIFICATION_OUTPUT" ]]; then
+		log_warn "Verification output not found: $LGTM_CI_VERIFICATION_OUTPUT"
 		exit 0
 	fi
 
 	if ! command -v jq >/dev/null 2>&1; then
 		log_warn "jq not available, skipping parse"
-		cat "$VERIFICATION_OUTPUT"
+		cat "$LGTM_CI_VERIFICATION_OUTPUT"
 		exit 0
 	fi
 
@@ -112,7 +112,7 @@ parse)
 		"Digest: \(.verificationResult.statement.subject[0].digest.sha256 // "unknown")",
 		"Build Type: \(.verificationResult.statement.predicateType // "unknown")",
 		"Signer: \(.verificationResult.signature.certificate.subjectAlternativeName // "unknown")"
-	' "$VERIFICATION_OUTPUT" 2>/dev/null || cat "$VERIFICATION_OUTPUT"
+	' "$LGTM_CI_VERIFICATION_OUTPUT" 2>/dev/null || cat "$LGTM_CI_VERIFICATION_OUTPUT"
 	;;
 
 summary)

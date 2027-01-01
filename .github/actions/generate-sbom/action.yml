@@ -74,6 +74,7 @@ runs:
         TARGET: ${{ inputs.target }}
         TARGET_TYPE: ${{ inputs.target-type }}
         OUTPUT_FILE: ${{ inputs.output-file }}
+        SBOM_TOOLING_STAGE: ""
       run: python3 -I "$SCRIPTS_DIR/ci/actions/sbom_output.py" check
 
     # lgtm-ci's own checkout is not part of the caller's software (#1999).
@@ -113,6 +114,8 @@ runs:
       env:
         SBOM_TOOLING_STAGE: ${{ steps.tooling.outputs.stage }}
         OUTPUT_FILE: ${{ steps.request.outputs.output-file }}
+        TARGET: ""
+        TARGET_TYPE: ""
       run: python3 -I "${SBOM_TOOLING_STAGE}/sbom_output.py" publish
 
     # Before any step that uses the tooling again. Also removes the private
@@ -133,6 +136,8 @@ runs:
         STEP: summary
         SBOM_FILE: ${{ steps.request.outputs.output-file }}
         FORMAT: ${{ inputs.format }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_OUTPUT_FILE: ""
       run: $SCRIPTS_DIR/ci/actions/generate-sbom.sh
 
 branding:

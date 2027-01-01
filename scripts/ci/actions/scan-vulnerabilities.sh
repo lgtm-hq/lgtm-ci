@@ -176,7 +176,7 @@ counts)
 sarif)
 	: "${TARGET:?TARGET is required}"
 	: "${TARGET_TYPE:=sbom}"
-	: "${SARIF_FILE:=${RUNNER_TEMP:-/tmp}/grype-results.sarif}"
+	: "${LGTM_CI_SARIF_FILE=${SARIF_FILE:-${RUNNER_TEMP:-/tmp}/grype-results.sarif}}"
 
 	# Resolve target for grype
 	if ! GRYPE_TARGET=$(resolve_scan_target "$TARGET" "$TARGET_TYPE"); then
@@ -203,11 +203,11 @@ sarif)
 	fi
 
 	# Run grype with SARIF output (never fail here, just generate report)
-	"$GRYPE_BIN" "$GRYPE_TARGET" -o sarif >"$SARIF_FILE" 2>/dev/null || true
+	"$GRYPE_BIN" "$GRYPE_TARGET" -o sarif >"$LGTM_CI_SARIF_FILE" 2>/dev/null || true
 
-	if [[ -f "$SARIF_FILE" ]]; then
-		log_success "SARIF report generated: $SARIF_FILE"
-		set_github_output "sarif-file" "$SARIF_FILE"
+	if [[ -f "$LGTM_CI_SARIF_FILE" ]]; then
+		log_success "SARIF report generated: $LGTM_CI_SARIF_FILE"
+		set_github_output "sarif-file" "$LGTM_CI_SARIF_FILE"
 	else
 		log_warn "Failed to generate SARIF report"
 	fi

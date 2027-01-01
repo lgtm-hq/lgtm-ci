@@ -132,7 +132,7 @@ _PY_PM_NAME=Pipenv
 # uv) and print the normalised name.
 # Usage: manager=$(py_pm_validate) || exit $?
 py_pm_validate() {
-	local manager="${1-${PYTHON_PACKAGE_MANAGER-}}"
+	local manager="${1-${LGTM_CI_PYTHON_PACKAGE_MANAGER-${PYTHON_PACKAGE_MANAGER-}}}"
 	case "${manager:-uv}" in
 	uv | pipenv | poetry)
 		printf '%s\n' "${manager:-uv}"

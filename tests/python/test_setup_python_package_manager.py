@@ -56,8 +56,15 @@ PYTEST_SCENARIOS = [
     {"coverage": c, "platform": p} for c in ("true", "false") for p in PLATFORMS
 ]
 # Step (by its STEP variable) -> env keys and step keys the package-manager
-# work adds to it. Anything else that differs from the golden file fails.
+# work adds to it, and the names it sets so that no variable of the caller's job
+# reaches it (#2207). Anything else that differs from the golden file fails.
 UV_ADDITIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "uv-version": (frozenset({"LGTM_CI_PYTHON_PACKAGE_MANAGER"}), frozenset()),
+    "python-install": (
+        frozenset({"LGTM_CI_PYTHON_PACKAGE_MANAGER", "LGTM_CI_OS_RELEASE_FILE"}),
+        frozenset(),
+    ),
+    "prune": (frozenset({"LGTM_CI_PYTHON_PACKAGE_MANAGER"}), frozenset()),
     "python-version": (
         frozenset({"PYTHON_PACKAGE_MANAGER", "PYTHON_VERSION"}),
         frozenset(),
@@ -66,8 +73,20 @@ UV_ADDITIONS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"PYTHON_PACKAGE_MANAGER", "PYTHON_VERSION"}),
         frozenset({"id"}),
     ),
-    "setup": (frozenset({"PYTHON_PACKAGE_MANAGER"}), frozenset()),
-    "run": (frozenset({"PYTHON_PACKAGE_MANAGER"}), frozenset()),
+    "setup": (
+        frozenset({"PYTHON_PACKAGE_MANAGER", "LGTM_CI_WORKING_DIRECTORY"}),
+        frozenset(),
+    ),
+    "run": (
+        frozenset(
+            {
+                "PYTHON_PACKAGE_MANAGER",
+                "LGTM_CI_COVERAGE_SOURCE",
+                "LGTM_CI_WORKING_DIRECTORY",
+            }
+        ),
+        frozenset(),
+    ),
 }
 # run-pytest's deps step read a hard-coded empty EXTRAS when the golden file
 # was captured and reads its install-extras input now (#2004). The value is
