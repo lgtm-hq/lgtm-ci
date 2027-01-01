@@ -359,7 +359,7 @@ def test_workflow_file_check_runs_only_without_the_permission(workflow: str) -> 
     assert_that(references).is_equal_to([CHECK_STEP])
 
 
-# The publication step of a supersede caller (#1870).
+# The one publication step (#2219).
 SCRIPT_PUBLICATION = "Publish version PR from the validated head"
 
 
@@ -380,7 +380,7 @@ def test_workflow_file_check_sits_between_updates_and_publish(workflow: str) -> 
     ]
     assert_that(len(writers)).is_greater_than_or_equal_to(3)
     assert_that(max(writers)).is_less_than(check)
-    publish = step_index(steps=steps, name="Create or update version PR")
+    publish = step_index(steps=steps, name=SCRIPT_PUBLICATION)
     # The exact steps between the check and publication. None of them writes
     # to the working tree. A step added here must be reviewed for that, and a
     # writer belongs before the check.
@@ -404,15 +404,5 @@ def test_workflow_file_check_sits_between_updates_and_publish(workflow: str) -> 
             # commit into .git; it never touches the work tree or the index
             # (test_publish_version_pr.bats).
             f"Recheck harden-runner agent before {SCRIPT_PUBLICATION}",
-            SCRIPT_PUBLICATION,
-            # Fails on a tooling-ref older than the stash script (#1622):
-            # one echo, writes nothing.
-            "Refuse a tooling-ref without the tooling stash script",
-            # Packs the tooling into runner.temp and removes it from the
-            # workspace (#1622): writes nothing the PR could commit.
-            "Move tooling checkout out of the workspace before PR creation",
-            # Generated agent recheck (#1551): reads systemd state and
-            # resolved.conf from runner.temp, writes nothing.
-            "Recheck harden-runner agent before Create or update version PR",
         ],
     )

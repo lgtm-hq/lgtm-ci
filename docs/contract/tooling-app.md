@@ -117,22 +117,9 @@ jobs:
   2.327.0 or newer.
 - **A token lasts at most an hour.** A job that runs longer than that and has
   a tooling consumer late in the job fails that checkout on an expired token.
-  No reusable has one: the `version-pr` job of
-  `reusable-release-version-pr.yml`, which used to check the tooling out
-  again under `always()` after "Create or update version PR", now moves it
-  out of the workspace into a tarball under `runner.temp` before that step
-  (`scripts/ci/release/stash-tooling-checkout.sh`, which records the
-  tarball's SHA-256 as a step output) and puts it back afterwards with the
-  workflow-owned `verify-extract-hook-tooling` block. That block copies the
-  tarball once into a private directory, checks the digest of the copy and
-  extracts only from it, refuses a non-regular file and any absolute, `..`
-  or link member, and never runs code from it. If the restore fails, no
-  later step in the job runs anything from `.lgtm-ci-tooling`. The digest
-  catches changes between steps and accidental changes, not a hostile action
-  in the same job, which could already alter `PATH` or `BASH_ENV` through
-  `GITHUB_ENV`; the old second checkout had the same exposure. The job checks
-  out and mints once. Digests use `sha256sum` when present, else
-  `shasum -a 256`.
+  No reusable has one: the `version-pr` job of `reusable-release-version-pr.yml`
+  keeps its one checkout to the end, because publishing does not touch the work
+  tree.
 - **What may reach the mint.** The action reads every `INPUT_PERMISSION-*`
   variable in its environment as a requested permission, and the check step
   before it is a bash script. The validator refuses the known ways in, and an

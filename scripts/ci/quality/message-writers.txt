@@ -214,7 +214,6 @@ scripts/ci/release/report-release-failure.sh: issue, page
 scripts/ci/release/resolve-release-base.sh: error line
 scripts/ci/release/revalidate-version-pr.sh: error line
 scripts/ci/release/run-version-update-hook.sh: error line, page
-scripts/ci/release/stash-tooling-checkout.sh: error line
 scripts/ci/release/tool-pin-release-gate.py: error line
 scripts/ci/release/tool-pin-release-write.py: error line
 scripts/ci/release/update-floating-tag.sh: error line

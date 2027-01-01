@@ -139,12 +139,11 @@ BLOCKS: dict[str, Block] = {
         copies=1,
         reason="it runs before the repository checkout, which needs its token",
     ),
-    # The hook tooling in the version-update-hook job, and the tooling the
-    # version-pr job moved out before PR creation (#1622), both in
+    # The hook tooling in the version-update-hook job of
     # reusable-release-version-pr.yml.
     "verify-extract-hook-tooling": Block(
         script="scripts/ci/bootstrap/verify-extract-hook-tooling.sh",
-        copies=2,
+        copies=1,
         reason=("it puts the tooling on disk and must not run code from it"),
     ),
     # The optional tooling App credential (#1622): the presence flags in the
@@ -182,7 +181,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=181,
+        copies=180,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

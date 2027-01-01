@@ -279,7 +279,7 @@ _header_list() {
 	done
 	for name in 'Run repo-specific version update script' 'Verify published version PR' \
 		'Download version update changes' 'Apply version update changes' \
-		'Publish version PR from the validated head' 'Create or update version PR'; do
+		'Publish version PR from the validated head'; do
 		grep -Fxq "      - name: $name" "$reusable"
 		grep -Fq "\"$name\"" "$proof"
 	done

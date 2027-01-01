@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Detect whether a version PR is already in the merge queue
 #
-# peter-evans/create-pull-request cannot update a branch whose PR sits in a
-# merge queue ("Branches queued for merging cannot be updated"). Detect that
+# GitHub refuses to update a branch whose PR sits in a merge queue ("Branches queued for merging cannot be updated"). Detect that
 # state before the update and emit a skip signal so the workflow stays green.
 #
 # Why skip (not dequeue/requeue or per-run branch names):

@@ -107,10 +107,8 @@ REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 readonly LOGIN_RE='^[A-Za-z0-9][A-Za-z0-9_-]*(\[bot\])?$'
 
 emit() {
-	set_github_output "proceed" "$1"
-	set_github_output "reason" "$2"
-	echo "proceed=$1"
-	echo "reason=$2"
+	rs_output "proceed" "$1"
+	rs_output "reason" "$2"
 }
 
 lower() {
@@ -269,8 +267,7 @@ if [[ -n "$CANDIDATES" ]]; then
 	emit "true" "open-candidate"
 	# The run goes on for these pull requests only: the later steps compare
 	# the open own PRs with this list and stop when it no longer matches.
-	set_github_output "candidates" "$CANDIDATES"
-	echo "candidates=$CANDIDATES"
+	rs_output "candidates" "$CANDIDATES"
 	exit 0
 fi
 if [[ -n "$OWN" ]]; then

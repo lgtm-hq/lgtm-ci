@@ -61,5 +61,4 @@ tree="$(GIT_INDEX_FILE="$index" rs_local_git write-tree)" ||
 rs_valid_sha "$tree" || fail "write-tree returned '${tree}'"
 
 log_info "Prepared tree: ${tree}"
-set_github_output "tree" "$tree"
-echo "tree=${tree}"
+rs_output "tree" "$tree"

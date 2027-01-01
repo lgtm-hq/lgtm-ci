@@ -133,14 +133,10 @@ if [[ "$WINDOW_REASON" == "open-candidate" ]]; then
 fi
 
 emit() {
-	set_github_output "pr-exists" "false"
-	set_github_output "pr-number" "$1"
-	set_github_output "pr-url" "$2"
-	set_github_output "pr-version" "$3"
-	echo "pr-exists=false"
-	echo "pr-number=$1"
-	echo "pr-url=$2"
-	echo "pr-version=$3"
+	rs_output "pr-exists" "false"
+	rs_output "pr-number" "$1"
+	rs_output "pr-url" "$2"
+	rs_output "pr-version" "$3"
 }
 
 if ((COUNT == 0)); then
@@ -193,10 +189,8 @@ elif [[ "$PR_VERSION" != "$NEXT_VERSION" ]]; then
 		fi
 		log_info "Version PR #${PR_NUMBER} for ${PR_VERSION} is obsolete: this run computed ${NEXT_VERSION}; it is retired before the replacement is published"
 		emit "" "" ""
-		set_github_output "obsolete-pr-number" "$PR_NUMBER"
-		set_github_output "obsolete-pr-version" "$PR_VERSION"
-		echo "obsolete-pr-number=$PR_NUMBER"
-		echo "obsolete-pr-version=$PR_VERSION"
+		rs_output "obsolete-pr-number" "$PR_NUMBER"
+		rs_output "obsolete-pr-version" "$PR_VERSION"
 		exit 0
 	fi
 	CONFLICT="other-version"
@@ -208,8 +202,7 @@ if [[ -n "$CONFLICT" ]]; then
 	if [[ "${DEFER_CONFLICTS:-false}" == "true" ]]; then
 		log_warn "Own version PR conflict (${CONFLICT}); deferred to the version-pr job"
 		emit "" "" ""
-		set_github_output "pr-conflict" "true"
-		echo "pr-conflict=true"
+		rs_output "pr-conflict" "true"
 		exit 0
 	fi
 	HELD=""

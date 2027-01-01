@@ -440,7 +440,6 @@
     "tests/bats/unit/release/test_revalidate_version_pr.bats": 18.087,
     "tests/bats/unit/release/test_run_version_update_hook.bats": 3.733,
     "tests/bats/unit/release/test_select_app_credential.bats": 0.141,
-    "tests/bats/unit/release/test_stash_tooling_checkout.bats": 53.946,
     "tests/bats/unit/release/test_update_floating_tag.bats": 1.54,
     "tests/bats/unit/release/test_validate_hook_inputs.bats": 3.469,
     "tests/bats/unit/release/test_validate_version_update_script.bats": 0.577,

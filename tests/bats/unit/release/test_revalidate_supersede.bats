@@ -142,6 +142,8 @@ call_line() {
 	assert_failure
 	assert_output --partial "::error title=version PR modified::version PR #41 holds 2 commits"
 	assert_output --partial "Its branch was not changed"
+	# What the message says is enough: a branch that stays would stop the next run.
+	assert_output --partial "close it, delete or rename its branch, then re-run all jobs"
 	refute_output --partial "publish=true"
 	assert_equal "$(calls '^pr close')" ""
 	# The red exit still disarms it: a modified stale PR must not auto-merge.
@@ -212,7 +214,7 @@ call_line() {
 		>"$RS_GH/queue-41.json"
 	run_revalidate BUMP_CHANGE=supersede
 	assert_failure
-	assert_output --partial "::error title=version PR queued::obsolete version PR #41 for 1.0.1 is in the merge queue"
+	assert_output --partial "::error title=version PR queued::version PR #41 is in the merge queue"
 	refute_output --partial "publish=true"
 	assert_equal "$(calls '^pr close')" ""
 }
@@ -224,7 +226,8 @@ call_line() {
 		>"$RS_GH/queue-41.next.json"
 	run_revalidate BUMP_CHANGE=supersede
 	assert_failure
-	assert_output --partial "::error title=version PR queued::obsolete version PR #41 for 1.0.1 entered the merge queue while it was being retired"
+	assert_output --partial "::error title=version PR queued::version PR #41 is in the merge queue and can still merge from it"
+	assert_output --partial "not removed from the queue or closed"
 	refute_output --partial "publish=true"
 	assert_equal "$(calls '^pr close')" ""
 	# The hold itself took effect before the second queue read.
@@ -415,13 +418,62 @@ call_line() {
 	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
 }
 
-@test "without the opt-in a same-version PR is refreshed without reading its commits, as before" {
-	rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" >/dev/null
+@test "#2219 without the opt-in a same-version PR is refreshed only when it is the workflow's own" {
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0")"
 	run_revalidate
 	assert_success
 	assert_line "publish=true"
 	assert_line "pr-number=43"
-	assert_equal "$(calls '/commits')" ""
+	assert_line "expected-head=${head}"
+	pr_commit 43 "$head" "fix: by hand" alice alice
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=version PR modified::"
+}
+
+@test "#2219 a higher bump: a person's commit on the old branch that its PR does not show: nothing is closed" {
+	local theirs
+	open_patch_pr on
+	theirs="$(rs_push_release_branch 1.0.1 "$PATCH_BASE" "a person's change")"
+	rs_commit_json "$theirs" "fix: by hand" alice alice >"$RS_GH/commit-${theirs}.json"
+	run_revalidate BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "::error title=release branch moved::branch release/v1.0.1 exists at ${theirs} while version PR #41 is at ${PATCH_HEAD}"
+	refute_output --partial "publish=true"
+	assert_equal "$(calls '^pr close')" ""
+	assert_equal "$(jq -r '[.state, (.auto_merge | tostring)] | join(" ")' "$RS_GH/pr-41.json")" "open null"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.0.1)" "$theirs"
+}
+
+@test "#2219 a higher bump: the workflow's own push that GitHub missed does not block the new version" {
+	open_patch_pr on
+	rs_push_release_branch 1.0.1 "$BASE" "the push GitHub missed" >/dev/null
+	run_revalidate BUMP_CHANGE=supersede
+	assert_success
+	assert_line "publish=true"
+	assert_line "superseded-pr=41"
+	assert_equal "$(jq -r .state "$RS_GH/pr-41.json")" "closed"
+}
+
+@test "#2219 a higher bump: the old branch is gone: nothing is closed" {
+	open_patch_pr
+	git -C "$RS_REMOTE" update-ref -d refs/heads/release/v1.0.1
+	run_revalidate BUMP_CHANGE=supersede
+	assert_failure
+	assert_output --partial "release/v1.0.1 is at no commit, not at a commit that was checked"
+	assert_equal "$(calls '^pr close')" ""
+}
+
+@test "#2219 a caller that does not say which commits it checked closes nothing" {
+	local commits
+	open_patch_pr
+	for commits in "" "'$PATCH_HEAD'" "'' ''" "'$PATCH_HEAD' ''" "'' '$PATCH_HEAD'"; do
+		run bash -euc 'cd "$RS_WORK"; for lib in log github release_state release_prs; do source "$0/scripts/ci/lib/$lib.sh"; done
+			eval "rs_close_own_pr \"$RS_REPO\" 41 \"$RS_BOT\" release/v1.0.1 main closing $1"' "$PROJECT_ROOT" "$commits"
+		assert_failure
+		assert_equal "$(calls '^pr close')" ""
+	done
 }
 
 # --- publish guard -----------------------------------------------------------

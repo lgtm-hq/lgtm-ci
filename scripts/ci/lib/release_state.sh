@@ -427,6 +427,12 @@ rs_valid_baseline() {
 	[[ "$1" == ?*@* ]] && rs_valid_sha "${1##*@}"
 }
 
+# Write one step output and show it in the log. Usage: rs_output <name> <value>
+rs_output() {
+	set_github_output "$1" "$2"
+	echo "$1=$2"
+}
+
 # Print the commit branch <branch> points at on origin, read live. Returns 0
 # with the SHA, 1 when origin has no such branch, 2 (after a failure) when
 # origin or its reply cannot be read.

@@ -35,7 +35,7 @@ WINDOW = "Decide release window"
 VERSION = "Calculate next version"
 PR_CHECK = "Check existing version PR"
 REVALIDATE = "Revalidate before publishing"
-PUBLISH = "Create or update version PR"
+PUBLISH = "Publish version PR from the validated head"
 VERIFY = "Verify published version PR"
 LINK = "Link superseded version PR"
 ENABLE = "Enable auto-merge"
@@ -132,17 +132,11 @@ def test_without_the_inputs_the_guards_get_the_refusing_defaults() -> None:
     assert_that(_render(env["PUBLISH_GUARD"], DEFAULTS)).is_equal_to("false")
 
 
-@pytest.mark.parametrize("superseded", ["", "41"])
-def test_without_supersede_the_link_step_never_runs(superseded: str) -> None:
-    """No caller without ``bump-change: supersede`` reaches the link step.
-
-    Args:
-        superseded: The revalidation's ``superseded-pr`` output.
-    """
+def test_without_a_retired_pr_the_link_step_never_runs() -> None:
+    """There is nothing to link, whatever was published."""
     context = DEFAULTS | {
-        "steps.revalidate.outputs.superseded-pr": superseded,
+        "steps.revalidate.outputs.superseded-pr": "",
         "steps.publish-pr.outputs.pull-request-number": "43",
-        "steps.stash-tooling.outputs.digest": "",
     }
     assert_that(_runs("version-pr", LINK, context)).is_false()
 
@@ -231,14 +225,9 @@ def test_every_step_that_builds_or_publishes_needs_a_computed_version() -> None:
         if name.startswith(("Recheck harden-runner", "Notice skipped queued")):
             continue
         assert_that(condition).described_as(name).contains(needs_version)
-    # Review, auto-merge and the link all hang off a published or verified PR:
-    # the action's for most callers, the publication script's for a
-    # supersede caller, who is the only one with a PR to link.
+    # Review, auto-merge and the link all hang off a published or verified PR.
     verify = " ".join(str(_step("version-pr", VERIFY)["if"]).split())
-    assert_that(verify).contains(
-        "steps.create-pr.outputs.pull-request-number",
-        "steps.publish-pr.outputs.pull-request-number",
-    )
+    assert_that(verify).contains("steps.publish-pr.outputs.pull-request-number")
     link = " ".join(str(_step("version-pr", LINK)["if"]).split())
     assert_that(link).contains("steps.publish-pr.outputs.pull-request-number")
     enable = " ".join(str(_step("version-pr", ENABLE)["if"]).split())
@@ -385,7 +374,8 @@ def test_the_obsolete_pr_is_retired_in_the_last_step_before_publication() -> Non
         ("supersede", "41", "43", True),
         ("supersede", "", "43", False),
         ("supersede", "41", "", False),
-        ("refuse", "41", "43", False),
+        ("refuse", "41", "43", True),
+        ("refuse", "", "43", False),
     ],
 )
 def test_the_link_step_runs_only_after_a_retirement_and_a_publication(
@@ -406,7 +396,6 @@ def test_the_link_step_runs_only_after_a_retirement_and_a_publication(
         "inputs.bump-change": bump_change,
         "steps.revalidate.outputs.superseded-pr": superseded,
         "steps.publish-pr.outputs.pull-request-number": published,
-        "steps.stash-tooling.outputs.digest": "",
     }
     assert_that(_runs("version-pr", LINK, context)).is_equal_to(expected)
 
@@ -417,27 +406,12 @@ def test_the_link_step_still_runs_after_a_failed_post_publication_check() -> Non
         "inputs.bump-change": "supersede",
         "steps.revalidate.outputs.superseded-pr": "41",
         "steps.publish-pr.outputs.pull-request-number": "43",
-        "steps.stash-tooling.outputs.digest": "",
         "job.status": "failure",
     }
     assert_that(_runs("version-pr", LINK, context)).is_true()
     assert_that(
         _runs("version-pr", LINK, context | {"job.status": "cancelled"})
     ).is_false()
-
-
-def test_the_link_step_needs_a_restored_tooling_checkout() -> None:
-    """Like every post-publication tooling step, it never runs a failed restore."""
-    context = DEFAULTS | {
-        "inputs.bump-change": "supersede",
-        "steps.revalidate.outputs.superseded-pr": "41",
-        "steps.publish-pr.outputs.pull-request-number": "43",
-        "steps.stash-tooling.outputs.digest": "abc",
-        "steps.restore-tooling.outcome": "failure",
-    }
-    assert_that(_runs("version-pr", LINK, context)).is_false()
-    restored = context | {"steps.restore-tooling.outcome": "success"}
-    assert_that(_runs("version-pr", LINK, restored)).is_true()
 
 
 def test_the_link_step_sits_between_verification_and_auto_merge() -> None:

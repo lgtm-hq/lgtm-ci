@@ -3,29 +3,22 @@
 # Purpose: Publish the version PR from exactly the branch state the
 # revalidation saw (#1870)
 #
-# For callers that set bump-change: supersede, and for a run outside its
-# release window that keeps an open version PR current; every other run keeps
-# the create-pull-request action. That action writes the release branch with
-# whatever is there at that moment and opens a pull request when it finds
-# none: it cannot be told which head to expect or that it must not create
-# one. This step makes the same signed commit and moves the branch only if
-# it is still in the state EXPECTED_HEAD names:
+# The one way to publish, for every caller (#2219). It makes a signed commit and
+# moves the branch only if it is still in the state EXPECTED_HEAD names:
 #
 #   1. The prepared tree is uploaded through the API (one blob per changed
 #      file, then the tree) and GitHub's tree must come back as PREPARED_TREE.
 #   2. The commit is created through the API on BASE_SHA with the App's
-#      token and no custom author or committer, so GitHub signs it, exactly
-#      as create-pull-request does with sign-commits. Nothing points at it
-#      yet. GitHub's reply must say verified: true. Anything else (false, a
-#      missing or malformed verification) stops here, on every server: the
-#      branch is not written ("release commit not signed"). A later run
-#      could not tell an unsigned commit from one a person wrote with the
-#      bot's name, so none is ever published. A server that does not sign
-#      the commits an App creates (GitHub Enterprise Server without web
-#      commit signing) cannot use this step.
+#      token and no custom author or committer, so GitHub signs it. Nothing
+#      points at it yet. GitHub's reply must say verified: true, or this stops
+#      ("release commit not signed"): a later run could not tell an unsigned
+#      commit from one a person wrote with the bot's name. Only on a server that
+#      does not sign may it be unsigned, with the id of the App's bot account
+#      (release_supersede.sh).
 #   3. The commit is fetched and checked again (parent, tree). With PR_NUMBER
 #      the pull request is read: it must still be the workflow's own, open,
-#      at EXPECTED_HEAD. The branch is then pushed with
+#      at EXPECTED_HEAD. No other pull request may be open from the branch,
+#      into whatever base. The branch is then pushed with
 #      --force-with-lease=<branch>:<expected>. The server takes the update
 #      only while the branch is at <expected> ("absent": only while the
 #      branch does not exist), under its own lock: create-only, or
@@ -69,7 +62,7 @@
 #   SUPERSEDED_PR - superseded-pr output of revalidate-version-pr.sh
 #   REPO          - owner/name (default: GITHUB_REPOSITORY)
 #
-# Outputs (named as the create-pull-request action names them):
+# Outputs:
 #   pull-request-number, pull-request-url, pull-request-head-sha,
 #   pull-request-operation (created | updated),
 #   pull-request-commits-verified, failure-reason (on failure)
@@ -87,6 +80,8 @@ source "$LIB_DIR/github.sh"
 source "$LIB_DIR/release_state.sh"
 # shellcheck source=../lib/release_prs.sh
 source "$LIB_DIR/release_prs.sh"
+# shellcheck source=../lib/release_supersede.sh
+source "$LIB_DIR/release_supersede.sh"
 
 : "${BASE_SHA:=}"
 : "${PREPARED_TREE:=}"
@@ -102,11 +97,6 @@ source "$LIB_DIR/release_prs.sh"
 : "${SUPERSEDED_PR:=}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
-
-output() {
-	set_github_output "$1" "$2"
-	echo "$1=$2"
-}
 
 if ! rs_valid_sha "$BASE_SHA" || ! rs_valid_sha "$PREPARED_TREE" || ! rs_valid_version "$NEXT_VERSION" ||
 	[[ -z "$BRANCH" || -z "$DEFAULT_BRANCH" ]] || ! rs_local_git check-ref-format "refs/heads/${BRANCH}"; then
@@ -149,6 +139,9 @@ if ! BASE_TREE="$(rs_local_git rev-parse --verify --quiet "${BASE_SHA}^{tree}")"
 	rs_fail "prepared tree unreadable" "the release base ${BASE_SHA} or the prepared tree ${PREPARED_TREE} is not in the checkout"
 	exit 1
 fi
+
+# Before anything is sent: without the id a later run could not prove this commit.
+rs_learn_bot "$RELEASE_AUTHOR" || exit 1
 
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
@@ -225,12 +218,12 @@ if ! rs_valid_sha "$COMMIT" ||
 	rs_fail "release commit failed" "GitHub's reply for the release commit does not name the prepared tree on the release base. Nothing was published"
 	exit 1
 fi
-if [[ "$VERIFIED" != "true" ]]; then
+if [[ "$VERIFIED" != "true" ]] && ! [[ -n "$RS_APP_ACCOUNT" && "$VERIFIED" == "false" && "$SIGNATURE" == "unsigned" ]]; then
 	# Never published (#1870): a later run proves a version PR its own by
 	# GitHub's verified signature and by nothing else.
 	rs_fail "release commit not signed" "GitHub did not report release commit ${COMMIT} as verified (verified: ${VERIFIED:-unreadable}, reason: ${SIGNATURE:-none given})." \
 		"${BRANCH} was not written and nothing was published. This publication needs a server that signs the commits an App creates through the API:" \
-		"github.com does; on GitHub Enterprise Server turn on web commit signing, or do not use bump-change: supersede or a release window"
+		"github.com does. On GitHub Enterprise Server turn on web commit signing. Then re-run all jobs of this run"
 	exit 1
 fi
 
@@ -286,6 +279,9 @@ if [[ -n "$PR_NUMBER" ]]; then
 		exit 1
 	fi
 fi
+# The last read before the write (#2219): the lease compares the commit, and does
+# not see a pull request that somebody opened from this branch into any base.
+rs_refuse_branch_collision "$REPO" "$DEFAULT_BRANCH" "$BRANCH" "$RELEASE_AUTHOR" || exit 1
 # --porcelain: one status line per ref on stdout, "<flag> TAB <from>:<to> TAB
 # <summary>". The exit status alone does not say the branch was written: when
 # it already points at COMMIT, git prints "=" (up to date), sends nothing,
@@ -315,8 +311,8 @@ if [[ "$PUSHED" != "true" ]]; then
 	exit 1
 fi
 log_info "${BRANCH} moved from ${EXPECTED_HEAD} to ${COMMIT}"
-output "pull-request-head-sha" "$COMMIT"
-output "pull-request-commits-verified" "$VERIFIED"
+rs_output "pull-request-head-sha" "$COMMIT"
+rs_output "pull-request-commits-verified" "$VERIFIED"
 
 # --- 4. the pull request ------------------------------------------------------
 
@@ -326,7 +322,7 @@ if [[ -n "$PR_NUMBER" ]]; then
 	# replaced: this path never creates one.
 	require_open_own_pr "after ${BRANCH} was moved to ${COMMIT}" \
 		"Look at ${BRANCH}, then re-run all jobs of this run" >/dev/null || exit 1
-	output "pull-request-number" "$PR_NUMBER"
+	rs_output "pull-request-number" "$PR_NUMBER"
 	jq -n --arg title "$TITLE" --arg body "$PR_BODY" '{title: $title, body: $body}' >"$WORK/pr.json"
 	rs_gh_read "version PR update failed" "could not update version PR #${PR_NUMBER}" \
 		api --method PATCH "repos/${REPO}/pulls/${PR_NUMBER}" --input "$WORK/pr.json" >/dev/null || exit 1
@@ -341,11 +337,11 @@ else
 		rs_fail "version PR creation failed" "GitHub's reply for the new version PR holds no number"
 		exit 1
 	fi
-	output "pull-request-number" "$PR_NUMBER"
+	rs_output "pull-request-number" "$PR_NUMBER"
 	OPERATION="created"
 fi
-output "pull-request-url" "${SERVER_URL}/${REPO}/pull/${PR_NUMBER}"
-output "pull-request-operation" "$OPERATION"
+rs_output "pull-request-url" "${SERVER_URL}/${REPO}/pull/${PR_NUMBER}"
+rs_output "pull-request-operation" "$OPERATION"
 
 jq -n --arg labels "$PR_LABELS" \
 	'{labels: ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)))}' >"$WORK/labels.json"

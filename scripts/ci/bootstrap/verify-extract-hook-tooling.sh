@@ -2,11 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Verify the packed hook tooling tarball's digest and extract it
 #
-# Source of truth for two inline steps in reusable-release-version-pr.yml:
-# "Verify and extract lgtm-ci tooling" in the version-update-hook job
-# (#1451, #1450), and "Restore tooling for post-PR steps" in the version-pr
-# job, which puts back the tooling that scripts/ci/release/
-# stash-tooling-checkout.sh moved out before PR creation (#1622). It stays
+# Source of truth for the inline step "Verify and extract lgtm-ci tooling" in the
+# version-update-hook job of reusable-release-version-pr.yml (#1451, #1450). It stays
 # inline because the tooling is not on disk yet: this is what puts it there,
 # so it must not run code from the tarball it checks.
 # scripts/ci/bootstrap/sync_inline_blocks.py copies the lines between the
@@ -24,8 +21,7 @@
 # shasum -a 256.
 #
 # Environment variables:
-#   TARBALL         - Path to the tarball (from pack-hook-tooling.sh or
-#                     stash-tooling-checkout.sh)
+#   TARBALL         - Path to the tarball (from pack-hook-tooling.sh)
 #   EXPECTED_DIGEST - Its SHA-256 as the packing step output it (64 lowercase
 #                     hex chars)
 #   RUNNER_TEMP     - Parent of the private copy, which is removed on exit

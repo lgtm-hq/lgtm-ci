@@ -119,15 +119,6 @@ composite and the guard always come from the workflow's own commit even when
 `reusable-release-recover*` (an explicit, deliberately different pin) and the
 bootstrap-fallback flow in `reusable-validate-lintro-version` are exempt.
 
-**Minimum `tooling-ref` for `reusable-release-version-pr.yml` (#1622).** Its
-`version-pr` job runs `scripts/ci/release/stash-tooling-checkout.sh` from the
-tooling tree before PR creation. A tooling ref older than the release that
-added that script lacks it, so a caller that pins an older `tooling-ref`
-(with `tooling-ref-allow-divergence: true`, or on GHES where `tooling-ref` is
-required) fails before the PR is created, at the step "Refuse a tooling-ref
-without the tooling stash script". Pin a `tooling-ref` at or after the
-release that ships the reusable you call.
-
 The mandatory Docker readiness helper is a separate checkout of the workflow's
 own immutable revision. Its identity guard, checkout and barrier run only on
 GitHub-hosted Linux and fail closed if that identity is missing. All three skip

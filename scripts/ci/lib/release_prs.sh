@@ -153,31 +153,33 @@ rs_retry_transient() {
 	return "$status"
 }
 
-# List open pull requests into <base>, validated. The base filter is applied
-# by the API and checked again here. Prints one row per PR:
-#   <number> <author> <head-repo|-> <head-ref> <head-sha>
-# Usage: rows="$(rs_list_open_prs <repo> <base>)" || return 1
+# List open pull requests, validated: those into base branch <name>, or with
+# <field> "head" those from branch <name> of this repository into any base. The
+# filter is applied by the API and checked again here. Prints one row per PR:
+#   <number> <author> <head-repo|-> <head-ref> <head-sha> <base-ref>
+# Usage: rows="$(rs_list_open_prs <repo> base|head <name>)" || return 1
 rs_list_open_prs() {
-	local repo="$1" base="$2" encoded raw rows
+	local repo="$1" field="$2" name="$3" encoded raw rows
 	[[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || {
 		rs_fail "repository unknown" "'${repo}' is not owner/name"
 		return 1
 	}
-	encoded="$(jq -rn --arg b "$base" '$b | @uri')" || {
-		rs_fail "pull request lookup failed" "could not encode the base branch name"
+	[[ "$field" == "base" ]] || encoded="${repo%%/*}:"
+	encoded="$(jq -rn --arg b "${encoded:-}${name}" '$b | @uri')" || {
+		rs_fail "pull request lookup failed" "could not encode the branch name"
 		return 1
 	}
 	raw="$(rs_gh_read "pull request lookup failed" "could not list open pull requests of ${repo}" \
-		api --paginate "repos/${repo}/pulls?state=open&base=${encoded}&per_page=100")" || return
+		api --paginate "repos/${repo}/pulls?state=open&${field}=${encoded}&per_page=100")" || return
 	# --paginate prints one JSON array per page; every element is checked.
 	if ! jq -e --slurp "length > 0 and all(.[]; type == \"array\" and all(.[]; ${RS_PR_SHAPE}))" \
 		<<<"$raw" >/dev/null 2>&1; then
 		rs_fail "pull request lookup unreadable" "the open pull request list of ${repo} has a malformed page or entry"
 		return 1
 	fi
-	if ! rows="$(jq -r --slurp --arg base "$base" '
-		add | .[] | select(.base.ref == $base)
-		| [(.number | tostring), .user.login, (.head.repo.full_name // "-"), .head.ref, .head.sha] | join(" ")
+	if ! rows="$(jq -r --slurp --arg field "$field" --arg name "$name" --arg repo "$repo" '
+		add | .[] | select(.[$field].ref == $name and ($field == "base" or .head.repo.full_name == $repo))
+		| [(.number | tostring), .user.login, (.head.repo.full_name // "-"), .head.ref, .head.sha, .base.ref] | join(" ")
 		' <<<"$raw")"; then
 		rs_fail "pull request lookup unreadable" "could not read the open pull request list of ${repo}"
 		return 1
@@ -199,8 +201,8 @@ rs_own_version_prs() {
 		rs_fail "release identity unknown" "'${author}' is not a release App bot login"
 		return 1
 	}
-	rows="$(rs_list_open_prs "$repo" "$base")" || return
-	while read -r number login head_repo ref sha; do
+	rows="$(rs_list_open_prs "$repo" base "$base")" || return
+	while read -r number login head_repo ref sha _; do
 		[[ -n "$number" ]] || continue
 		[[ "$login" == "$author" && "$head_repo" == "$repo" && "$ref" == "$prefix"* ]] || continue
 		version="${ref#"$prefix"}"
@@ -263,17 +265,18 @@ rs_require_same_candidates() {
 	return 1
 }
 
-# Fail when a pull request that is not the workflow's own sits on the
-# release branch of this repository into <base>: the publication action
-# would update it regardless of its author.
+# Fail when a pull request that is not the workflow's own into <base> is open
+# from the release branch of this repository, whatever its base is (#2219):
+# moving the branch would change it. A lease does not see it, it compares the
+# commit only.
 # Usage: rs_refuse_branch_collision <repo> <base> <branch> <author>
 rs_refuse_branch_collision() {
-	local repo="$1" base="$2" branch="$3" author="$4" rows number login head_repo ref sha
-	rows="$(rs_list_open_prs "$repo" "$base")" || return 1
-	while read -r number login head_repo ref sha; do
+	local repo="$1" base="$2" branch="$3" author="$4" rows number login into
+	rows="$(rs_list_open_prs "$repo" head "$branch")" || return 1
+	while read -r number login _ _ _ into; do
 		[[ -n "$number" ]] || continue
-		if [[ "$head_repo" == "$repo" && "$ref" == "$branch" && "$login" != "$author" ]]; then
-			rs_fail "release branch occupied" "pull request #${number} by ${login} is open from ${branch} into ${base};" \
+		if [[ "$login" != "$author" || "$into" != "$base" ]]; then
+			rs_fail "release branch occupied" "pull request #${number} by ${login} is open from ${branch} into ${into};" \
 				"publishing would change it. Close it or move it to another branch, then re-run all jobs of this run"
 			return 1
 		fi
@@ -281,7 +284,7 @@ rs_refuse_branch_collision() {
 }
 
 # Read one pull request, validated. Prints:
-#   <author> <head-repo|-> <head-ref> <base-ref> <state> <merged> <head-sha> <auto-merge on|off>
+#   <author> <head-repo|-> <head-ref> <base-ref> <state> <merged> <head-sha> <ready|draft|unknown> <auto-merge on|off>
 # Usage: detail="$(rs_pr_detail <repo> <number>)" || exit 1
 rs_pr_detail() {
 	local repo="$1" number="$2" raw detail
@@ -295,7 +298,8 @@ rs_pr_detail() {
 			and (.merged | type == \"boolean\")
 			and has(\"auto_merge\") and (.auto_merge == null or (.auto_merge | type == \"object\"))
 		then [.user.login, (.head.repo.full_name // \"-\"), .head.ref, .base.ref, .state,
-			(.merged | tostring), .head.sha, (if .auto_merge == null then \"off\" else \"on\" end)]
+			(.merged | tostring), .head.sha,
+			(if .draft == false then \"ready\" elif .draft == true then \"draft\" else \"unknown\" end), (if .auto_merge == null then \"off\" else \"on\" end)]
 			| join(\" \")
 		else error(\"malformed\") end
 		" <<<"$raw" 2>/dev/null)"; then
@@ -344,11 +348,28 @@ rs_hold_auto_merge_off() {
 }
 
 # Close own PR <number> with <comment> after checking it is still the
-# workflow's own. Same read-then-write window as the hold.
-# Usage: rs_close_own_pr <repo> <number> <author> <branch> <base> <comment>
+# workflow's own, still open at <head-sha>, no draft, and its branch on origin at
+# <branch-sha>: both are the last reads before the close. Every caller says which
+# commits it has checked (#2219); an empty one matches nothing and closes nothing.
+# Somebody made a draft on purpose, and what replaces it would be open for merging.
+# Same read-then-write window as the hold.
+# Usage: rs_close_own_pr <repo> <number> <author> <branch> <base> <comment> <head-sha> <branch-sha>
 rs_close_own_pr() {
-	local repo="$1" number="$2" author="$3" branch="$4" base="$5" comment="$6"
-	rs_own_pr_detail "$repo" "$number" "$author" "$branch" "$base" >/dev/null || return 1
+	local repo="$1" number="$2" author="$3" branch="$4" base="$5" comment="$6" head="$7" at="$8"
+	local detail state merged now draft live
+	detail="$(rs_own_pr_detail "$repo" "$number" "$author" "$branch" "$base")" || return 1
+	read -r _ _ _ _ state merged now draft _ <<<"$detail"
+	live="$(rs_remote_branch_head "$branch")" || live="no commit"
+	if [[ "$state" != "open" || "$now" != "$head" || "$live" != "$at" ]]; then
+		rs_fail "release branch moved" "version PR #${number} is now ${state} (merged=${merged}) at ${now}, not open at ${head:-no commit}, or ${branch} is at ${live}, not at ${at:-a commit that was checked};" \
+			"it was not closed. Look at what is on ${branch}, then re-run all jobs of this run"
+		return 1
+	fi
+	if [[ "$draft" != "ready" ]]; then
+		rs_fail "version PR is a draft" "version PR #${number} is a draft, or GitHub did not say whether it is one;" \
+			"it was not closed. Mark it as ready for review, or close it, then re-run all jobs of this run"
+		return 1
+	fi
 	rs_gh_read "version PR close failed" "could not close version PR #${number}" \
 		pr close "$number" --repo "$repo" --comment "$comment" >/dev/null
 }
@@ -415,7 +436,7 @@ rs_hold_one_outside_queue() {
 	fi
 	if [[ "$queued" != "false" ]]; then
 		rs_fail "version PR queued" "version PR #${number} is in the merge queue and can still merge from it;" \
-			"it was not removed from the queue. Remove it from the queue by hand if it must not ship"
+			"it was not removed from the queue or closed. Remove it from the queue by hand if it must not ship, then re-run all jobs of this run"
 		return 1
 	fi
 }
@@ -568,7 +589,7 @@ rs_handover() {
 		read -r number version sha <<<"$own"
 		rs_hold_one_outside_queue "$repo" "$number" "$author" "$prefix$version" "$base" || return 1
 		detail="$(rs_own_pr_detail "$repo" "$number" "$author" "$prefix$version" "$base")" || return 1
-		[[ "$detail" == *" open false $sha off" ]] || return 1
+		[[ "$detail" == *" open false $sha "*" off" ]] || return 1
 		live="$(rs_remote_branch_head "$prefix$version")" || return 1
 		[[ "$live" == "$sha" ]] || return 1
 	fi

@@ -11,11 +11,9 @@ input defaults, against the same projection of the workflow before the fold
 (``fixtures/release_version_pr_fold/*.pre-1356.yml.txt``, verbatim from
 ``7c9bf5ab`` except that the dead ``inputs.egress-policy != 'audit'``
 clause is gone from its egress-preset guards, as #1203 removed it from
-every workflow once audit is rejected, and that its version-pr job moves the
-tooling out before PR creation and restores it from a digest-checked tarball
-afterwards instead of removing and checking it out again, refuses a
-tooling-ref without the stash script, and runs later tooling steps only after
-a successful restore, as #1622 changed it, and that its inline steps are
+every workflow once audit is rejected, and that its version-pr job publishes
+through the one script of #2219, beside which the tooling stays where it is,
+and that its inline steps are
 script calls or generated copies with their headers, as #1624 changed every
 workflow, and that both computing jobs resolve the live base first, check the
 existing PR after the version, revalidate before publishing and verify the
@@ -431,46 +429,24 @@ SUMMARY_WINDOW_ENV = {
 }
 
 
-# The review round of #1870 added three more opt-in steps, none of which can
-# run under the defaults: "Record release baseline" in both computing jobs,
-# and for a supersede caller the publication script with its agent recheck,
-# in place of the create-pull-request action. What they hand on is empty
-# there: the baseline and the window's candidates reach the PR check and the
-# revalidation as empty values, prepare gains one more output, and the steps
-# that read the publication's pull request number read the action's first
-# and the script's second, which is always empty.
+# "Record release baseline" runs for every caller since #2219, in both computing jobs.
+# What it hands on reaches the revalidation, the version-pr job and prepare's outputs;
+# the window's candidates reach the PR check and the revalidation as empty values.
 BASELINE_STEP = "Record release baseline"
+# Runs only when the tooling is older than the workflow (#2219).
+OLD_TOOLING_STEP = "Refuse tooling older than this workflow"
 PUBLISH_STEP = "Publish version PR from the validated head"
-PUBLISH_RECHECK = f"Recheck harden-runner agent before {PUBLISH_STEP}"
-PUBLISH_NUMBER = "steps.publish-pr.outputs.pull-request-number"
-PUBLISH_READERS = ("Verify published version PR", "Hold auto-merge off after a failure")
 CANDIDATE_ENV = {
     "WINDOW_REASON": "<steps.window.outputs.reason>",
     "WINDOW_CANDIDATES": "<steps.window.outputs.candidates>",
 }
 BASELINE_OUTPUT = "steps.baseline.outputs.baseline"
-STASH_GUARD_STEP = "Refuse a tooling-ref without the tooling stash script"
-# The second review round of #1870 bound a run outside its release window to
-# the version PR it saw. Such a run publishes through the script as well, so
-# the action and the steps around it carry one more clause; prepare hands its
-# window reason and candidates on; the revalidation learns the caller's bump
-# mode; and the post-publication check is told whether a verified signature
-# is required. Under the defaults the window step never runs, so its reason
-# is always empty: the clause is true, the two outputs are empty, the bump
-# mode is the input's unchanged default and the signature is not required.
+# prepare hands its window reason and candidates on; under the defaults the window step
+# never runs, so both are empty.
 WINDOW_REASON_OUTPUT = "steps.window.outputs.reason"
 WINDOW_CANDIDATES_OUTPUT = "steps.window.outputs.candidates"
-NOT_OUTSIDE_WINDOW = (
-    f"(inputs.release-window == '' || {WINDOW_REASON_OUTPUT} != 'open-candidate')"
-)
-NOT_SUPERSEDE = f"inputs.bump-change != 'supersede' && {NOT_OUTSIDE_WINDOW} && "
-# The agent recheck in front of the action carries the clause too; this
-# projection does not hold the generated recheck steps
-# (test_harden_runner_verify_contract.py pins each to its publish step).
-ACTION_STEPS = (
-    "Move tooling checkout out of the workspace before PR creation",
-    "Create or update version PR",
-)
+# The link step runs only when this run retired a PR (#2219).
+RETIRED_OUTPUT = "steps.revalidate.outputs.superseded-pr"
 VERIFY_STEP = "Verify published version PR"
 
 
@@ -495,7 +471,25 @@ def _without_empty_column(table: list[str], path: str) -> list[str]:
     ]
 
 
+def _strip_link_and_baseline(projection: dict[str, Any]) -> None:
+    """Drop the link, which needs a retired PR, and the record of the baseline."""
+    jobs = projection["jobs"]
+    link = _steps(projection, "version-pr")[LINK_STEP]
+    for row in link["if"]:
+        assert_that(row.split(",")).does_not_contain(f"{RETIRED_OUTPUT}=")
+    jobs["version-pr"]["steps"].remove(link)
+    old = _steps(projection, "version-pr")[OLD_TOOLING_STEP]
+    for row in old["if"]:
+        assert_that(row.split(",")).contains("steps.baseline.outputs.calculation=")
+    jobs["version-pr"]["steps"].remove(old)
+    for job in COMPUTING_JOBS:
+        step = _steps(projection, job)[BASELINE_STEP]
+        assert_that(step["env"].pop("ONE_TAG")).is_equal_to("false")
+        jobs[job]["steps"].remove(step)
+
+
 def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
+    _strip_link_and_baseline(projection)
     for job in COMPUTING_JOBS:
         steps = _steps(projection, job)
         assert_that(steps).does_not_contain_key(WINDOW_STEP, LINK_STEP, BASELINE_STEP)
@@ -512,6 +506,9 @@ def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
     assert_that(outputs.pop("release-baseline")).is_equal_to(
         "${{ " + BASELINE_OUTPUT + " }}",
     )
+    assert_that(outputs.pop("release-calculation")).is_equal_to(
+        "${{ steps.baseline.outputs.calculation }}",
+    )
     assert_that(outputs.pop("window-reason")).is_equal_to(
         "${{ " + WINDOW_REASON_OUTPUT + " }}",
     )
@@ -519,7 +516,6 @@ def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
         "${{ " + WINDOW_CANDIDATES_OUTPUT + " }}",
     )
     steps = _steps(projection, "version-pr")
-    assert_that(steps).does_not_contain_key(PUBLISH_STEP, PUBLISH_RECHECK)
     # The job token reads successor runs only. Pin the additions before
     # comparing all other env values and permissions with the frozen job.
     permissions = projection["jobs"]["version-pr"]["permissions"]
@@ -554,24 +550,12 @@ def _strip_release_window(projection: dict[str, Any]) -> dict[str, Any]:
     assert_that(revalidate.pop("RELEASE_BASELINE")).is_equal_to(
         f"<{BASELINE_OUTPUT}>",
     )
+    assert_that(revalidate.pop("CALCULATION_BASELINE")).is_equal_to(
+        "<steps.baseline.outputs.calculation>",
+    )
     for name, placeholder in CANDIDATE_ENV.items():
         assert_that(revalidate.pop(name)).is_equal_to(placeholder)
     assert_that(revalidate.pop("BUMP_MODE")).is_equal_to("auto-from-commits")
-    assert_that(steps[VERIFY_STEP]["env"].pop("REQUIRE_SIGNED")).is_equal_to("false")
-    # The action and the steps around it run for every run that is not
-    # outside a release window; the reason is empty under the defaults.
-    for name in ACTION_STEPS:
-        steps[name]["if"] = _without_empty_column(
-            steps[name]["if"],
-            WINDOW_REASON_OUTPUT,
-        )
-    for name in PUBLISH_READERS:
-        steps[name]["if"] = _without_empty_column(steps[name]["if"], PUBLISH_NUMBER)
-    # The stash-script guard renders raw (it calls hashFiles): its leading
-    # clause, true for every caller but a supersede one, is dropped as text.
-    guard = steps[STASH_GUARD_STEP]
-    assert_that(guard["if"]).starts_with(f"raw: {NOT_SUPERSEDE}")
-    guard["if"] = guard["if"].replace(NOT_SUPERSEDE, "", 1)
     summary = steps[SUMMARY_STEP]["env"]
     for name, placeholder in SUMMARY_WINDOW_ENV.items():
         assert_that(summary.pop(name)).is_equal_to(placeholder)
@@ -697,10 +681,10 @@ def test_default_pr_body_keeps_an_empty_changelog_empty(
         step = next(
             s
             for s in workflow["jobs"]["version-pr"]["steps"]
-            if s.get("name") == "Create or update version PR"
+            if s.get("name") == PUBLISH_STEP
         )
         context = _context(workflow) | {"steps.changelog.outputs.changelog": ""}
-        return str(evaluator.render(step["with"]["body"], _Placeholders(context)))
+        return str(evaluator.render(step["env"]["PR_BODY"], _Placeholders(context)))
 
     assert body(current) == body(baseline)
     assert "_No changelog entries._" not in body(current)
@@ -756,17 +740,17 @@ def test_changelog_false_marks_the_pr_body(
 ) -> None:
     """The PR body says there is no changelog instead of leaving a gap."""
     step = _steps(project(evaluator, current, changelog=False), "version-pr")[
-        "Create or update version PR"
+        PUBLISH_STEP
     ]
     template = next(
         s
         for s in current["jobs"]["version-pr"]["steps"]
-        if s.get("name") == "Create or update version PR"
-    )["with"]["body"]
+        if s.get("name") == PUBLISH_STEP
+    )["env"]["PR_BODY"]
     empty = {"steps.changelog.outputs.changelog": ""}
     context = _Placeholders(_context(current, changelog=False) | empty)
     assert "_No changelog entries._" in evaluator.render(template, context)
-    assert "<steps.changelog.outputs.changelog>" in step["with"]["body"]
+    assert "<steps.changelog.outputs.changelog>" in step["env"]["PR_BODY"]
 
 
 MANIFESTS = '{"package.json":"npm","VERSION":"raw"}'
