@@ -85,7 +85,13 @@ and show its report on the page of the run. All but `reusable-test-e2e.yml` and
 `reusable-test-e2e-matrix.yml` also post or update a pull request comment via
 `reusable-publish-test-summary.yml` when `pull-requests: write` is granted.
 
-The comment and the page say the same, `comment-fields` included. Coverage is a
+The comment is on a page of the run too, byte for byte and with `comment-fields`:
+on that of the only test job, of the job that collects several, or of the job that
+posts it. Only the line feed at the end is missing in the comment. The posting job
+leaves its page out when it is proven that this attempt has the same report on
+another one; in every doubt it writes it. Without comments two things are only an
+error line: a job that fails after its report was written, and a matrix that could
+not be prepared. Coverage is a
 section of its own when it was measured, and a report that is missing is named.
 See [What the comment says](../workflow-contract.md#what-the-comment-says).
 

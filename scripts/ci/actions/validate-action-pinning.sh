@@ -190,29 +190,12 @@ cache_set() {
 	TAG_SHA_CACHE_VALUES+=("$value")
 }
 
-transitive_audit_seen() {
-	local cache_key="$1"
-	local seen
-
-	if [[ ${#TRANSITIVE_AUDIT_KEYS[@]} -eq 0 ]]; then
-		return 1
-	fi
-
-	for seen in "${TRANSITIVE_AUDIT_KEYS[@]}"; do
-		if [[ "$seen" == "$cache_key" ]]; then
-			return 0
-		fi
-	done
-	return 1
-}
-
 # =============================================================================
 # Scan workflow files
 # =============================================================================
 TAG_SHA_CACHE_KEYS=()
 TAG_SHA_CACHE_VALUES=()
 RESOLVED_TAG_SHA=""
-TRANSITIVE_AUDIT_KEYS=()
 
 offender_count=0
 offender_details=()
@@ -253,14 +236,21 @@ queue_pin_verification() {
 queue_transitive_audit() {
 	local action_name="$1"
 	local pinned_sha="$2"
-	local cache_key="${action_name}@${pinned_sha}"
+	local entry="${action_name}|${pinned_sha}"
 
-	if transitive_audit_seen "$cache_key"; then
-		return 0
-	fi
+	[[ " ${TRANSITIVE_AUDIT_QUEUE[*]-} " != *" ${entry} "* ]] || return 0
+	TRANSITIVE_AUDIT_QUEUE+=("$entry")
+}
 
-	TRANSITIVE_AUDIT_KEYS+=("$cache_key")
-	TRANSITIVE_AUDIT_QUEUE+=("${action_name}|${pinned_sha}")
+# Fill the cache for both queues with few requests (#2231). What is not answered here is
+# asked alone below. cached_folder has the manifests.
+look_up_queues() {
+	local key value
+	cached_folder="$(mktemp -d)"
+	trap 'rm -rf -- "$cached_folder"' EXIT
+	while IFS=$'\t' read -r key value; do
+		cache_set "$key" "$value"
+	done < <(printf '%s\n' "$@" | python3 -I "$SCRIPT_DIR/../lib/action_lookup.py" "$cached_folder")
 }
 
 # A runner looks for an action on its own server first, then on github.com. That one
@@ -347,6 +337,7 @@ fetch_action_yaml_at_sha() {
 	local subpath="$4"
 	local manifest_name manifest_path
 
+	manifest_path="$(cache_get "${org}/${repo}@${sha}:${subpath}")" && cat "$manifest_path" && return
 	for manifest_name in action.yml action.yaml; do
 		manifest_path="$manifest_name"
 		if [[ -n "$subpath" ]]; then
@@ -593,6 +584,10 @@ scan_file() {
 for file in "${yaml_files[@]}"; do
 	scan_file "$file"
 done
+
+if ((${#PIN_VERIFY_QUEUE[@]} + ${#TRANSITIVE_AUDIT_QUEUE[@]} > 0)); then
+	look_up_queues ${PIN_VERIFY_QUEUE[@]+"${PIN_VERIFY_QUEUE[@]}"} ${TRANSITIVE_AUDIT_QUEUE[@]+"${TRANSITIVE_AUDIT_QUEUE[@]}"}
+fi
 
 if [[ "$INPUT_VERIFY_TAGS" == "true" && ${#PIN_VERIFY_QUEUE[@]} -gt 0 ]]; then
 	log_info "Verifying ${#PIN_VERIFY_QUEUE[@]} Renovate version comment(s) against pinned SHAs..."

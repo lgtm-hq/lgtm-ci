@@ -2392,6 +2392,8 @@ jobs:
       contents: read
     outputs:
       passed: ${{ needs.test.result == 'success' && steps.report.outputs.passed == 'true' }}
+      # A digest of this job's page, for the job that posts the comment (#2209).
+      report-page: ${{ steps.report.outputs.page }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -3074,5 +3076,7 @@ jobs:
       stopped-job: >-
         ${{ needs.prepare.result == 'failure'
         && format('Prepare Node Matrix | {0}', needs.prepare.outputs.check-run-id) || '' }}
+      # So that this very report is not on two pages.
+      report-page: ${{ needs.aggregate-tests.outputs.report-page }}
       tooling-ref: ${{ inputs.tooling-ref }}
       tooling-ref-allow-divergence: ${{ inputs.tooling-ref-allow-divergence }}

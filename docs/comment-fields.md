@@ -155,11 +155,11 @@ Each of these also raises one `::warning`. None of them fails the step.
 ## Where the block goes
 
 The poster (`scripts/ci/actions/post-pr-comment.sh`) inserts the block, so
-every comment gets it: the test summary, a summary the caller wrote, quality,
-security, file breakdown, artifact previews and reports (`raw` ones included),
-link check and validate. The page of the run shows the same rows for tests and
-coverage. In the comment about the title of a pull request the fields are rows of
-its details, and the page of the run has them too (#2209).
+every comment gets it: a test summary the caller wrote, quality, security, file
+breakdown, artifact previews and reports (`raw` ones included), link check and
+validate. In the report of tests and coverage, and in the message about the title
+of a pull request, the fields are rows of the details instead. That text is made
+once, for the comment and for the page of the run (#2209).
 
 - The block sits directly under the body's first heading: the first line that
   is not blank and not a one-line HTML comment, when it is a `#` to `######`
@@ -216,7 +216,8 @@ pull request ends.
 
 `scripts/ci/lib/comment_fields.py` renders three styles, for the three test
 report formats of #1678. Callers get `block` only, until `comment-format`
-selects the others.
+selects the others. The poster takes `none` in `COMMENT_FIELDS_STYLE` for a text
+that has the fields: it adds nothing, and the log and the history stay the same.
 
 - `block`: one quoted line per field, `> **Label:** value`.
 - `compact`: one line, `**Label:** value · **Label:** value`; a note is

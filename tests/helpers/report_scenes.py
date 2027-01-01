@@ -290,6 +290,7 @@ def play(
     language: str,
     *cases: str,
     stands: Mapping[str, Stand] | None = None,
+    collector: Mapping[str, Stand] | None = None,
     **inputs: Any,
 ) -> Play:
     """Run a workflow with one test job for each case.
@@ -299,6 +300,7 @@ def play(
         language: Which workflow.
         cases: The states of the tool's real runs, one for each version.
         stands: What other steps of the test jobs do.
+        collector: What steps of the job that collects a matrix do.
         inputs: Inputs of the caller, with underscores.
 
     Returns:
@@ -315,8 +317,18 @@ def play(
         done = scene.job(own.test, steps, **values)
         if done:
             tests.append(done)
-    collected = scene.job(own.collect) if own.collect else None
-    if language == "shell":
+    return _ended(scene, own, tests, collector)
+
+
+def _ended(
+    scene: Scene,
+    own: Language,
+    tests: list[Done],
+    collector: Mapping[str, Stand] | None,
+) -> Play:
+    """Run what follows the tests: the jobs that collect, and the one that posts."""
+    collected = scene.job(own.collect, collector) if own.collect else None
+    if own is LANGUAGES["shell"]:
         for name in ("shard-setup", "test-sharded", "aggregate"):
             scene.job(name)
     return Play(scene, tests, collected, scene.publish())
