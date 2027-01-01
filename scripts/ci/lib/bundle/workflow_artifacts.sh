@@ -23,8 +23,6 @@
 readonly _LGTM_CI_BUNDLE_WORKFLOW_ARTIFACTS_LOADED=1
 # shellcheck source=../annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
-readonly BUNDLE_WORKFLOW_RUNS_PER_PAGE=100
-readonly BUNDLE_WORKFLOWS_PER_PAGE=100
 
 # Load manifest JSON from inline JSON or a .json/.yaml/.yml file path.
 # Sets BUNDLE_MANIFEST_JSON.
@@ -75,88 +73,12 @@ bundle_load_manifest() {
 	fi
 }
 
-# Find a workflow run ID for a commit SHA.
-# Usage: bundle_find_workflow_run WORKFLOW_KEY COMMIT_SHA REQUIRE_SUCCESS
-bundle_find_workflow_run() {
-	local workflow_key="$1"
-	local commit_sha="$2"
-	local require_success="${3:-true}"
-
-	local workflow_match
-	local jq_filter
-	# shellcheck disable=SC2016
-	workflow_match='((.name | ascii_downcase) == ($wf | ascii_downcase)) or ((.path | split("/")[-1] | sub("\\.ya?ml$"; "") | ascii_downcase) == ($wf | ascii_downcase))'
-	if [[ "$require_success" == "false" ]]; then
-		jq_filter="first(.workflow_runs[] | select(${workflow_match} and (.conclusion == \"success\" or .conclusion == \"failure\" or .conclusion == \"cancelled\" or .conclusion == \"timed_out\")) | .id) // empty"
-	else
-		jq_filter="first(.workflow_runs[] | select(${workflow_match} and .conclusion == \"success\") | .id) // empty"
-	fi
-
-	gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${commit_sha}&per_page=${BUNDLE_WORKFLOW_RUNS_PER_PAGE}" |
-		jq -r --arg wf "$workflow_key" "$jq_filter"
-}
-
-# Resolve a workflow key (display name or file basename) to its workflow ID.
-# Usage: bundle_resolve_workflow_id WORKFLOW_KEY
-bundle_resolve_workflow_id() {
-	local workflow_key="$1"
-
-	local jq_filter
-	# shellcheck disable=SC2016
-	jq_filter='first((.workflows // [])[] | select(((.name | ascii_downcase) == ($wf | ascii_downcase)) or ((.path | split("/")[-1] | sub("\\.ya?ml$"; "") | ascii_downcase) == ($wf | ascii_downcase))) | .id) // empty'
-
-	gh api "repos/${GITHUB_REPOSITORY}/actions/workflows?per_page=${BUNDLE_WORKFLOWS_PER_PAGE}" |
-		jq -r --arg wf "$workflow_key" "$jq_filter"
-}
-
-# Find the latest workflow run on a fallback branch (e.g. main).
-#
-# Queries the per-workflow runs endpoint (server-side filtering) instead of
-# scanning one page of all branch runs: on a busy branch, a workflow whose
-# latest run is older than the newest page of runs would otherwise be missed
-# even though a usable run exists (#663).
-#
-# Usage: bundle_find_workflow_run_on_ref WORKFLOW_KEY FALLBACK_REF REQUIRE_SUCCESS
-bundle_find_workflow_run_on_ref() {
-	local workflow_key="$1"
-	local fallback_ref="$2"
-	local require_success="${3:-true}"
-
-	local workflow_id
-	workflow_id=$(bundle_resolve_workflow_id "$workflow_key")
-	if [[ -z "$workflow_id" ]]; then
-		return 0
-	fi
-
-	local jq_filter
-	if [[ "$require_success" == "false" ]]; then
-		# shellcheck disable=SC2016
-		jq_filter='first(.workflow_runs[] | select(.head_branch == $branch and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")) | .id) // empty'
-	else
-		# shellcheck disable=SC2016
-		jq_filter='first(.workflow_runs[] | select(.head_branch == $branch and .conclusion == "success") | .id) // empty'
-	fi
-
-	gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_id}/runs?branch=${fallback_ref}&per_page=${BUNDLE_WORKFLOW_RUNS_PER_PAGE}" |
-		jq -r --arg branch "$fallback_ref" "$jq_filter"
-}
-
-# Resolve artifact ID from a workflow run.
-# Usage: bundle_get_artifact_id RUN_ID ARTIFACT_NAME
-bundle_get_artifact_id() {
-	local run_id="$1"
-	local artifact_name="$2"
-
-	if [[ -z "$run_id" ]]; then
-		return 0
-	fi
-
-	# Degrade silently when the run has no matching artifact (warn handled by caller).
-	# shellcheck disable=SC2016
-	gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts" 2>/dev/null |
-		jq -r --arg name "$artifact_name" \
-			'first(.artifacts[] | select(.name == $name) | .id) // empty' \
-			2>/dev/null || true
+# Print "RUN_ID ARTIFACT_ID commit|branch" for the report a site may take, or nothing.
+# find_report.py says which runs count, and in which order they are asked.
+# Usage: bundle_find_report WORKFLOW_KEY ARTIFACT_NAME COMMIT_SHA FALLBACK_REF REQUIRE_SUCCESS
+bundle_find_report() {
+	python3 -I "$(dirname "${BASH_SOURCE[0]}")/find_report.py" --gh gh --workflow "$1" --artifact "$2" \
+		--commit "$3" --branch "$4" --require-success "${5:-true}"
 }
 
 # Validate zip member paths and types before extraction (zip-slip / symlink defense).
@@ -384,8 +306,8 @@ bundle_run_manifest() {
 	local applied=0
 	local index
 	for ((index = 0; index < bundle_count; index++)); do
-		local bundle_id workflow artifact dest require_success run_id artifact_id
-		local staging_dir staging_key="bundle-${index}" used_fallback=false
+		local bundle_id workflow artifact dest require_success run_id artifact_id found used
+		local staging_dir staging_key="bundle-${index}"
 
 		bundle_id=$(jq -r ".bundles[$index].id // \"bundle-${index}\"" <<<"$BUNDLE_MANIFEST_JSON")
 		workflow=$(jq -r ".bundles[$index].workflow" <<<"$BUNDLE_MANIFEST_JSON")
@@ -426,38 +348,19 @@ bundle_run_manifest() {
 			continue
 		fi
 
-		log_info "Bundle ${bundle_id}: resolving workflow ${workflow} for ${COMMIT_SHA}"
-		run_id=$(bundle_find_workflow_run "$workflow" "$COMMIT_SHA" "$require_success")
-
-		if [[ -z "$run_id" && -n "${FALLBACK_REF:-}" ]]; then
-			log_info "Bundle ${bundle_id}: no run for commit; trying ${FALLBACK_REF}"
-			run_id=$(bundle_find_workflow_run_on_ref "$workflow" "$FALLBACK_REF" "$require_success")
-			if [[ -n "$run_id" ]]; then
-				used_fallback=true
-			fi
-		fi
-
-		if [[ -z "$run_id" ]]; then
-			log_warn "Bundle ${bundle_id}: no workflow run found for ${workflow}"
+		log_info "Bundle ${bundle_id}: looking for ${artifact} of ${workflow} for ${COMMIT_SHA}"
+		if ! found=$(bundle_find_report "$workflow" "$artifact" "$COMMIT_SHA" "${FALLBACK_REF:-}" "$require_success") ||
+			[[ -z "$found" ]]; then
+			log_warn "Bundle ${bundle_id}: no workflow run found for ${workflow} that has ${artifact}"
 			((warnings++)) || true
 			if [[ "$strict" == "true" ]]; then
 				return 1
 			fi
 			continue
 		fi
-
-		if [[ "$used_fallback" == "true" ]]; then
+		read -r run_id artifact_id used <<<"$found"
+		if [[ "$used" == "branch" ]]; then
 			log_info "Bundle ${bundle_id}: using fallback run ${run_id} from ${FALLBACK_REF}"
-		fi
-
-		artifact_id=$(bundle_get_artifact_id "$run_id" "$artifact")
-		if [[ -z "$artifact_id" ]]; then
-			log_warn "Bundle ${bundle_id}: artifact ${artifact} not found in run ${run_id}"
-			((warnings++)) || true
-			if [[ "$strict" == "true" ]]; then
-				return 1
-			fi
-			continue
 		fi
 
 		staging_dir="${temp_root}/${staging_key}"
@@ -498,7 +401,6 @@ bundle_run_manifest() {
 	return 0
 }
 
-export -f bundle_load_manifest bundle_find_workflow_run
-export -f bundle_find_workflow_run_on_ref bundle_get_artifact_id
+export -f bundle_load_manifest bundle_find_report
 export -f bundle_validate_zip_members bundle_download_artifact
 export -f bundle_resolve_site_dest bundle_copy_to_site bundle_run_manifest

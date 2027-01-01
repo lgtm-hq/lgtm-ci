@@ -225,6 +225,14 @@ the same repository, including one on another branch.
   entry is missing.
 - `fallback-ref` (for example `main`) retries lookup on a branch when no run
   exists for `commit-sha`. Default is strict (no fallback).
+- A report comes only from a run that this repository started on its own code, by
+  `push`, `workflow_dispatch` or `schedule`, in this order, and only while its
+  artifact has not expired. When the newest run does not have it, the next one is
+  asked, up to 100 runs for each event, for the commit and again for
+  `fallback-ref`. So the workflow that **makes** a report has
+  to run on one of these three: one that runs only on `pull_request`,
+  `workflow_run`, `release` or `merge_group` gives the site no report, also with
+  `fallback-ref`. What starts the workflow that deploys the site is another matter.
 - `require_success: false` includes failed, cancelled, and timed-out runs
   (artifacts uploaded with `if: always()`).
 
