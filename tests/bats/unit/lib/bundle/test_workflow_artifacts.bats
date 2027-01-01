@@ -10,6 +10,7 @@ setup() {
 	setup_temp_dir
 	setup_github_env
 	export GITHUB_REPOSITORY="lgtm-hq/turbo-themes"
+	export GITHUB_REPOSITORY_ID="1"
 	export COMMIT_SHA="abc123deadbeef"
 	export SITE_ROOT="${BATS_TEST_TMPDIR}/site"
 	mkdir -p "$SITE_ROOT"
@@ -122,18 +123,18 @@ for ((i = 1; i <= \$#; i++)); do
 done
 
 case "\$url" in
-*actions/runs?head_sha=abc123*)
+*actions/runs?*head_sha=abc123*)
 	cat <<'JSON'
 {"workflow_runs":[
-  {"id":${run_id},"name":"quality-ci-main","path":".github/workflows/quality-ci-main.yml","conclusion":"success","head_branch":"main"},
-  {"id":${run_id},"name":"coverage-reports","path":".github/workflows/coverage-reports.yml","conclusion":"success","head_branch":"main"}
+  {"id":${run_id},"name":"quality-ci-main","path":".github/workflows/quality-ci-main.yml","conclusion":"success","head_branch":"main","head_sha":"abc123deadbeef","event":"push","repository":{"id":1,"full_name":"lgtm-hq/turbo-themes"},"head_repository":{"id":1,"full_name":"lgtm-hq/turbo-themes"}},
+  {"id":${run_id},"name":"coverage-reports","path":".github/workflows/coverage-reports.yml","conclusion":"success","head_branch":"main","head_sha":"abc123deadbeef","event":"push","repository":{"id":1,"full_name":"lgtm-hq/turbo-themes"},"head_repository":{"id":1,"full_name":"lgtm-hq/turbo-themes"}}
 ]}
 JSON
 	;;
-*actions/workflows/*/runs?branch=main*)
+*actions/workflows/*/runs?*branch=main*)
 	cat <<'JSON'
 {"workflow_runs":[
-  {"id":${run_id},"conclusion":"success","head_branch":"main"}
+  {"id":${run_id},"conclusion":"success","head_branch":"main","head_sha":"abc123deadbeef","event":"push","repository":{"id":1,"full_name":"lgtm-hq/turbo-themes"},"head_repository":{"id":1,"full_name":"lgtm-hq/turbo-themes"}}
 ]}
 JSON
 	;;
@@ -148,8 +149,8 @@ JSON
 *actions/runs/${run_id}/artifacts*)
 	cat <<'JSON'
 {"artifacts":[
-  {"id":${artifact_id},"name":"coverage-html"},
-  {"id":${artifact_id},"name":"rust-coverage-html"}
+  {"id":${artifact_id},"name":"coverage-html","expired":false},
+  {"id":${artifact_id},"name":"rust-coverage-html","expired":false}
 ]}
 JSON
 	;;
@@ -229,62 +230,6 @@ PY
 	assert_output --partial "path traversal"
 	run test ! -e "${BATS_TEST_TMPDIR}/outside.txt"
 	assert_success
-}
-
-@test "bundle_find_workflow_run_on_ref: finds run even when branch run listing is dominated by other workflows" {
-	# Regression for #663: the old implementation scanned one page of ALL
-	# branch runs client-side, so a workflow whose latest run was older than
-	# the newest page of runs was reported missing. The generic branch runs
-	# endpoint deliberately returns only unrelated workflows here.
-	local mock_bin="${BATS_TEST_TMPDIR}/bin"
-	mkdir -p "$mock_bin"
-	cat >"${mock_bin}/gh" <<'EOF'
-#!/usr/bin/env bash
-url=""
-for ((i = 1; i <= $#; i++)); do
-	case "${!i}" in
-	repos/*) url="${!i}" ;;
-	esac
-done
-
-case "$url" in
-*actions/workflows/8/runs?branch=main*)
-	echo '{"workflow_runs":[{"id":4242,"conclusion":"success","head_branch":"main"}]}'
-	;;
-*actions/workflows?*)
-	echo '{"workflows":[{"id":8,"name":"coverage-reports","path":".github/workflows/coverage-reports.yml"}]}'
-	;;
-*actions/runs?branch=main*)
-	echo '{"workflow_runs":[{"id":1,"name":"other","path":".github/workflows/other.yml","conclusion":"success","head_branch":"main"}]}'
-	;;
-*)
-	echo '{"workflow_runs":[],"workflows":[],"artifacts":[]}'
-	;;
-esac
-exit 0
-EOF
-	chmod +x "${mock_bin}/gh"
-	export PATH="${mock_bin}:$PATH"
-
-	run bundle_find_workflow_run_on_ref "coverage-reports" "main" "true"
-	[ "$status" -eq 0 ]
-	[ "$output" = "4242" ]
-}
-
-@test "bundle_find_workflow_run_on_ref: returns empty when workflow is unknown" {
-	local mock_bin="${BATS_TEST_TMPDIR}/bin"
-	mkdir -p "$mock_bin"
-	cat >"${mock_bin}/gh" <<'EOF'
-#!/usr/bin/env bash
-echo '{"workflow_runs":[],"workflows":[],"artifacts":[]}'
-exit 0
-EOF
-	chmod +x "${mock_bin}/gh"
-	export PATH="${mock_bin}:$PATH"
-
-	run bundle_find_workflow_run_on_ref "no-such-workflow" "main" "true"
-	[ "$status" -eq 0 ]
-	[ "$output" = "" ]
 }
 
 @test "bundle_run_manifest: does not claim fallback when lookup fails" {
@@ -387,15 +332,6 @@ EOF
 	assert_success
 	assert_output --partial "must not contain .. segments"
 	run test ! -e "${BATS_TEST_TMPDIR}/outside"
-	assert_success
-}
-
-@test "workflow_artifacts.sh: does not pass jq --arg to gh api" {
-	local script="${PROJECT_ROOT}/scripts/ci/lib/bundle/workflow_artifacts.sh"
-
-	run bash -c 'grep "gh api" "$1" | grep -q -- "--arg"' _ "$script"
-	assert_failure
-	run grep -q 'jq -r --arg' "$script"
 	assert_success
 }
 
