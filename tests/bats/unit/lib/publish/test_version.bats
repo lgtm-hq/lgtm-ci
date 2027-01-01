@@ -195,7 +195,9 @@ EOF
 
 @test "extract_npm_version: reads one line, also in a child shell" {
 	echo '{"engines": {"version": "9"}, "version": "2.1.0"}' >"$PKG_DIR/package.json"
-	run bash -c "source \"\$LIB_DIR/publish/version.sh\" && bash -uc 'extract_npm_version \"$PKG_DIR\"'"
+	# Without stderr: under kcov, the prompt of its trace reads BASH_SOURCE, which a
+	# shell started with -c does not have, and -u complains about that.
+	run bash -c "source \"\$LIB_DIR/publish/version.sh\" && bash -uc 'extract_npm_version \"$PKG_DIR\"' 2>/dev/null"
 	assert_success
 	assert_output "2.1.0"
 }
