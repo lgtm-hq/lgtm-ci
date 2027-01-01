@@ -215,7 +215,9 @@ Login to GHCR or Docker Hub based on the `registry` input.
     dockerhub-token: "" # required when registry is docker.io
 ```
 
-Used internally by `build-docker` and `reusable-docker.yml`.
+GHCR login uses `github.actor` and `github.token`, so the job needs `packages: read`, or
+`packages: write` to push. Without a supported registry, or without the Docker Hub credentials
+that it needs, the action fails before it logs in.
 
 ## docker-auth
 
