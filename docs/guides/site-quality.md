@@ -105,6 +105,9 @@ jobs:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate-action-pinning.yml@<sha>
     permissions:
       contents: read
+    # Needed only when you use actions from private repositories:
+    # secrets:
+    #   gh-token: ${{ secrets.YOUR_READ_TOKEN }}
 
   links:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-link-check.yml@<sha>

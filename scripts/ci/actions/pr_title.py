@@ -80,7 +80,8 @@ def main() -> int:
             passed = str(decision.passed).lower() if decision.verified else ""
             file.write(f"passed={passed}\n")
     message = pr_title.message(env.get("CHECK_NAME", ""), facts, decision, own)
-    place.send(message, env, red=not decision.passed)
+    page, comment = env.get(place.SUMMARY, ""), env.get("MESSAGE_FILE", "")
+    place.send(message, page, comment, red=not decision.passed)
     print("".join(f"{note}\n" for note in notes), end="")
     return 0 if decision.passed else 1
 

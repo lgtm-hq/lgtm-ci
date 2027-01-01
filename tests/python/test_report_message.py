@@ -159,15 +159,26 @@ def test_send_writes_the_same_bytes_to_every_place(
 ) -> None:
     """The page and the comment are one text; an error line is for a red step."""
     page, comment = tmp_path / "page", tmp_path / "comment"
-    env = {"GITHUB_STEP_SUMMARY": str(page), "MESSAGE_FILE": str(comment)}
     message = Message("T", Box.FAILED, "It is wrong", steps=(Step("Do this."),))
-    place.send(message, env, red=True)
+    place.send(message, str(page), str(comment), red=True)
     assert_that(page.read_bytes()).is_equal_to(comment.read_bytes())
     assert_that(page.read_text("utf-8")).is_equal_to(place.body(message))
     said = capsys.readouterr().out
     assert_that(said).ends_with("::error title=T::It is wrong. Do this.\n")
-    place.send(message, {}, red=False)
+    place.send(message, red=False)
     assert_that(capsys.readouterr().out).does_not_contain("::error")
+
+
+def test_the_page_alone_gets_an_aside_or_one_line(tmp_path: Path) -> None:
+    """The comment stays as it is, and a folder that is missing is made."""
+    page, comment = tmp_path / "new/page", tmp_path / "new/comment"
+    message = Message("T", Box.PASSED, "It is right")
+    whole = place.body(message)
+    place.send(message, str(page), str(comment), red=False, aside="Not posted.")
+    assert_that(comment.read_text("utf-8")).is_equal_to(whole)
+    place.send_line(message, str(page))
+    line = place.one_line(message)
+    assert_that(page.read_text("utf-8")).is_equal_to(f"{whole}\nNot posted.\n{line}")
 
 
 def test_fields_of_the_caller_are_facts() -> None:

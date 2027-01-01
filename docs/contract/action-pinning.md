@@ -34,15 +34,27 @@ by design.
 ## Tag verification (`verify-tags`)
 
 `verify-tags` defaults to **true**: each `sha # vX.Y.Z` pin is checked by
-resolving the commented tag through the GitHub API and comparing it to the
+resolving the commented tag with Git, or else the GitHub API, and comparing it to the
 pinned SHA. A comment that resolves to a different SHA (a lying pin) fails
-validation; a tag that cannot be resolved is reported as a warning, not a hard
-failure. This requires a `GH_TOKEN` for API access — the action falls back
+validation. So does a tag that GitHub gave no answer for, because nobody knows
+whether that pin is right; the report says why there is no answer and what to do.
+With `fail-on-error: false` the check stays green and says that it is not complete.
+This requires a `GH_TOKEN` for API access — the action falls back
 through the explicit `gh-token` input, a caller-set `GH_TOKEN` env var, then the
 workflow token.
 
 Offline/air-gapped runners, or environments where the GitHub API is
-unreachable, opt out with `verify-tags: false`.
+unreachable, opt out with `verify-tags: false` and leave `audit-transitive` off. The
+report then says that no version was compared.
+
+The report counts every place where a version is used:
+
+| Number                           | Meaning                                                                          | Red                               |
+| -------------------------------- | -------------------------------------------------------------------------------- | --------------------------------- |
+| Checked                          | GitHub said which commit the version names                                       | When it is another commit         |
+| No answer                        | GitHub was asked, and did not say                                                | Yes                               |
+| Not asked about                  | Your own server does not show the action, and its name is not sent to github.com | No, but the check is not complete |
+| Warnings about composite actions | From `audit-transitive`                                                          | No                                |
 
 ## Composite actions calling sibling lgtm-ci actions
 

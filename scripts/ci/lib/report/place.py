@@ -5,14 +5,15 @@
 both. ``error_line`` is the line GitHub shows on that page, ``log`` what the job log
 says; ``send`` writes them all. The test report is laid out with the same functions.
 
-``safe.put`` escapes every text for the spot where it stands in Markdown, ``_line`` for
-the log, where a line break or ``::error::`` in a title would be a command. A finished
-body is read once more: when something in it acts, it becomes one block of code.
+``safe.put`` escapes every text for the spot where it stands in Markdown, and
+``log_line`` for the log, where a line break or ``::error::`` in a title would be a
+command. A finished body is read once more: when something in it acts, it becomes one
+block of code.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeVar
@@ -53,8 +54,9 @@ ALERTS = {
     Box.NOTE: "NOTE",
 }
 ICONS = {Box.FAILED: "❌", Box.ATTENTION: "⚠️", Box.PASSED: "✅", Box.NOTE: "ℹ️"}
-# Rows of a part, and at last of the facts, when a message is too long.
-FEWER = (50, 10, 0)
+# Rows of every part, then none of it, and at last of the facts, when a message is too
+# long: the first row of each part stays as long as other rows can go.
+FEWER = ((50, 10, 1), (0,))
 FEWEST = (10, 5, 2)
 # Then the most characters of a text, and of a block of code.
 SHORTER = ((2_000, 10_000), (500, 2_000), (100, 500))
@@ -74,35 +76,35 @@ class Room:
 
 
 def send(
-    message: Message, env: Mapping[str, str], *, red: bool, aside: str = ""
+    message: Message, page: str = "", comment: str = "", *, red: bool, aside: str = ""
 ) -> None:
     """Write the message to every place of a step.
 
     Args:
         message: What there is to say.
-        env: The environment. ``GITHUB_STEP_SUMMARY`` names the page of the run and
-            ``MESSAGE_FILE`` the file a later step posts as the comment. The poster
-            drops the line break at the end of it; all other bytes are the same.
+        page: The file of the page of the run, or "" for none.
+        comment: The file a later step posts as the comment, or "". The poster drops
+            the line break at the end of it; all other bytes are the same.
         red: Whether the step fails, which gives an error line.
         aside: A sentence about the comment itself, for the page alone.
     """
     whole = body(message)
-    _add(env, "MESSAGE_FILE", whole)
-    _add(env, SUMMARY, f"{whole}\n{text(aside)}\n" if aside else whole)
+    _add(comment, whole)
+    _add(page, f"{whole}\n{text(aside)}\n" if aside else whole)
     print(log(message), end="")
     if red:
         print(error_line(message))
 
 
-def send_line(message: Message, env: Mapping[str, str]) -> None:
+def send_line(message: Message, page: str = "") -> None:
     """Write a message without news as one line on the page, and into the log."""
-    _add(env, SUMMARY, one_line(message))
+    _add(page, one_line(message))
     print(log(message), end="")
 
 
-def _add(env: Mapping[str, str], name: str, words: str) -> None:
-    """Add to the file a variable names, and make its folder."""
-    if target := env.get(name):
+def _add(target: str, words: str) -> None:
+    """Add to a file, and make its folder; an empty name is no file."""
+    if target:
         Path(target).parent.mkdir(parents=True, exist_ok=True)
         with Path(target).open("a", encoding="utf-8") as file:
             file.write(words)
@@ -146,8 +148,8 @@ def error_line(message: Message) -> str:
     said = [f"{message.result}.", message.said]
     if message.steps:
         said.append(_step_line(message.steps[0]))
-    data = _line(" ".join(filter(None, said)))
-    title = workflow_command.escape_command_data(_line(message.title))
+    data = log_line(" ".join(filter(None, said)))
+    title = workflow_command.escape_command_data(log_line(message.title))
     title = title.replace(":", "%3A").replace(",", "%2C")
     return f"::error title={title}::{workflow_command.escape_command_data(data)}"
 
@@ -158,7 +160,7 @@ def log(message: Message) -> str:
     lines += [f"- {message.said}"] if message.said else []
     lines += [f"- {label}: {value.text or value.url}" for label, value in message.facts]
     lines += [f"→ {_step_line(step)}" for step in message.steps]
-    return "".join(f"{_line(line)}\n" for line in lines)
+    return "".join(f"{log_line(line)}\n" for line in lines)
 
 
 def one_line(message: Message) -> str:
@@ -243,12 +245,12 @@ def _rooms(message: Message) -> Iterator[tuple[str, Room]]:
     """Yield less and less room: rows from the last part to the facts, then words."""
     room = Room(len(message.facts), tuple(len(part.rows) for part in message.parts))
     yield "", room
-    for index in reversed(range(len(message.parts))):
-        for fewer in FEWER:
-            if fewer < room.rows[index]:
-                rows = (*room.rows[:index], fewer, *room.rows[index + 1 :])
-                room = replace(room, rows=rows)
-                yield text(message.parts[index].title, NAME_LIMIT), room
+    last_first = range(len(message.parts) - 1, -1, -1)
+    for index, fewer in ((i, n) for most in FEWER for i in last_first for n in most):
+        if fewer < room.rows[index]:
+            rows = (*room.rows[:index], fewer, *room.rows[index + 1 :])
+            room = replace(room, rows=rows)
+            yield text(message.parts[index].title, NAME_LIMIT), room
     for fewer in FEWEST:
         if fewer < room.facts:
             room = replace(room, facts=fewer)
@@ -342,7 +344,7 @@ def _step_line(step: Step) -> str:
     return f"{step.say} {step.show.text}" if step.show else step.say
 
 
-def _line(words: str) -> str:
+def log_line(words: str) -> str:
     """Return words on one line that the runner never takes for a command.
 
     A command starts its line with ``::``, or stands anywhere in it as ``##[``.

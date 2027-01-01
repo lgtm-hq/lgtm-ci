@@ -242,7 +242,9 @@ def test_an_action_is_looked_for_as_a_runner_does(
     if then:
         assert_that(asked.read_text()).contains(f"repos/{name}/commits/v1.2.3")
         assert_that(asked.read_text()).does_not_contain(RUN)
-    assert_that(gh.code).described_as(gh.said).is_equal_to(0)
+    # Red without an answer; not for a name that is not sent to github.com (#2240).
+    silent = not known and not then and server == SERVERS[0]
+    assert_that(gh.code).described_as(gh.said).is_equal_to(int(silent))
     assert_that("could not resolve v1.2.3" in gh.said).is_not_equal_to(known or then)
     private = not known and server != SERVERS[0] and not then
     message = "and its name is not sent to github.com"

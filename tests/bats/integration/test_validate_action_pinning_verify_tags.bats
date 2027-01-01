@@ -107,7 +107,7 @@ jobs:
 	assert_output --partial "Verifying 1 Renovate version comment"
 }
 
-@test "validate-action-pinning: verify-tags warns when tag resolution returns null SHA" {
+@test "validate-action-pinning: verify-tags is red when tag resolution returns null SHA" {
 	local scan_dir="${BATS_TEST_TMPDIR}/workflows"
 	create_workflow "$scan_dir" "ci.yml" '
 name: CI
@@ -131,7 +131,7 @@ jobs:
 		export INPUT_SCAN_PATHS="'"$scan_dir"'"
 		bash "$SCRIPT" 2>&1
 	'
-	assert_success
+	assert_failure 1
 	assert_output --partial "could not resolve v4 via GitHub API"
 	assert_output --partial "verification warning"
 	refute_output --partial "All action references follow SHA pinning"

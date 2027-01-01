@@ -7,7 +7,7 @@ description: >-
 author: "lgtm-hq"
 inputs:
   enforce:
-    description: "Fail if pinning policy violations are found"
+    description: "Fail when a pin is wrong, or GitHub gave no answer about it"
     required: false
     default: "true"
   allow-tag-exceptions:
@@ -25,9 +25,9 @@ inputs:
   verify-tags:
     description: >-
       Verify Renovate version comments resolve to the pinned SHA via GitHub API.
-      Defaults to true so a lying `sha # vX.Y.Z` comment fails validation.
-      Offline/air-gapped or token-restricted callers can set this to false to
-      opt out of API tag resolution.
+      Defaults to true so a lying `sha # vX.Y.Z` comment fails validation, and
+      so does one GitHub gave no answer for (#2240). Offline/air-gapped callers
+      can set this to false; the report then says that nothing was compared.
     required: false
     default: "true"
   audit-transitive:
@@ -45,10 +45,10 @@ inputs:
 
 outputs:
   offenders:
-    description: "Count of pinning policy violations found"
+    description: "Count of pins that are wrong"
     value: ${{ steps.validate.outputs.offenders }}
   warnings:
-    description: "Count of transitive audit and tag-resolution warnings"
+    description: "Count of versions without an answer and of transitive audit warnings"
     value: ${{ steps.validate.outputs.warnings }}
 
 runs:
