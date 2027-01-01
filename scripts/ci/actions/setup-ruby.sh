@@ -20,9 +20,10 @@ ruby-version)
 	;;
 
 bundler-version)
-	version=$(bundle --version | awk '{print $3}')
+	# Bundler 4 prints only the number, older ones "Bundler version" before it.
+	version=$(bundle --version | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]/) { print $i; exit } }')
 	set_github_output version "$version"
-	echo "Bundler version: $version"
+	echo "Bundler version: ${version:-unknown, because bundle --version names none}"
 	;;
 
 bundle-config)

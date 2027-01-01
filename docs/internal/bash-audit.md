@@ -11,8 +11,8 @@ uv run python scripts/ci/quality/render_bash_audit.py --write
 
 ## Expected result
 
-**About 13,986 of 62,920 lines of Bash are expected to remain:**
-11,846 lines in the scripts that stay, and 10 for each of the
+**About 13,987 of 62,921 lines of Bash are expected to remain:**
+11,847 lines in the scripts that stay, and 10 for each of the
 214 ported or merged scripts whose path has to stay, because documents,
 workflows or scripts that stay name it. The old path then starts the new version.
 This is an estimate: a library that callers source needs more than that until it is
@@ -22,7 +22,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | -------- | ------------------------------------- | ------- | ------ |
 | `port`   | Port to Python                        | 220     | 50,733 |
 | `merge`  | Merge into another script, or inline  | 9       | 341    |
-| `keep`   | Keep in Bash, with tests              | 130     | 11,821 |
+| `keep`   | Keep in Bash, with tests              | 130     | 11,822 |
 | `glue`   | Untested glue, listed in the register | 2       | 25     |
 
 ## How to read the tables
@@ -156,7 +156,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | [setup-node.sh](../../scripts/ci/actions/setup-node.sh)                                                           | 236   | 24.2                                 | `test_setup_node.bats`                                                                                                                                                                                                                      | keep     | Calls Bun, npm and pnpm step by step through `lib/node/pm.sh`; little is parsed here.                                    |
 | [setup-package-manager.sh](../../scripts/ci/actions/setup-package-manager.sh)                                     | 122   | 5.6                                  | `test_setup_package_manager.bats`                                                                                                                                                                                                           | keep     | Runs the install command of the chosen package manager.                                                                  |
 | [setup-python.sh](../../scripts/ci/actions/setup-python.sh)                                                       | 269   | 1.3, 46.6 shared                     | `test_setup_python.bats`, `python/test_pm.bats` (2 scripts), `test_python_pm_actions.bats` (3 scripts), `test_python_pm_uv_golden.bats` (2 scripts), `test_composite_references.bats` (3 scripts), 5 more                                   | keep     | Installs Python itself, so it cannot depend on a ported version of it.                                                   |
-| [setup-ruby.sh](../../scripts/ci/actions/setup-ruby.sh)                                                           | 51    | not recorded                         | `test_setup_ruby_script.py`                                                                                                                                                                                                                 | keep     | Runs `ruby` and `bundle` commands.                                                                                       |
+| [setup-ruby.sh](../../scripts/ci/actions/setup-ruby.sh)                                                           | 52    | not recorded                         | `test_setup_ruby_script.py`                                                                                                                                                                                                                 | keep     | Runs `ruby` and `bundle` commands.                                                                                       |
 | [setup-rust.sh](../../scripts/ci/actions/setup-rust.sh)                                                           | 118   | 0.9, 7.8 shared                      | `test_setup_rust.bats`, `test_tool_pins.bats` (10 scripts), `test_installer_verification.bats` (11 scripts)                                                                                                                                 | keep     | Runs Rust commands and installs one pinned, verified tool.                                                               |
 | [shard-download.sh](../../scripts/ci/actions/shard-download.sh)                                                   | 159   | 3.2 shared                           | `test_shard_download.bats` (2 scripts)                                                                                                                                                                                                      | port     | Checks directory layouts and folds three outcomes into one. Its path has to stay.                                        |
 | [sign-artifact.sh](../../scripts/ci/actions/sign-artifact.sh)                                                     | 198   | 5.9, 3.2 shared                      | `actions/test_sign_artifact.bats`, `test_sign_artifact_upload.bats`, `integration/test_sign_artifact.bats`, `test_gh_release_repo_context.bats` (3 scripts)                                                                                 | port     | Collects files from patterns, signs with retries and writes a report. Its path has to stay.                              |
