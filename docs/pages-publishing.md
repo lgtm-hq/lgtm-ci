@@ -108,9 +108,8 @@ scripts of a change nobody has reviewed could read what the real site keeps in a
 ([#2203](https://github.com/lgtm-hq/lgtm-ci/issues/2203)).
 
 > [!WARNING]
-> **These do not ask yet** and publish as before: the action `publish-test-results`, and the workflows
-> that use it: `reusable-publish-test-results-pages`, `reusable-test-python-publish` and
-> `reusable-test-node-publish`.
+> **These do not ask yet** and publish as before: the action `publish-test-results`, and the workflow
+> that uses it, `reusable-publish-test-results-pages`.
 
 ## Migrating off the in-workflow publish jobs (#770)
 
@@ -404,8 +403,8 @@ each other's content.
 ## Multi-publisher limitation (Model A)
 
 If a repository runs **more than one** Model A publish workflow to the same GitHub Pages
-site in the same pipeline (for example `reusable-test-python-publish` deploying
-`python/` and `reusable-test-node-publish` deploying `vitest/` on one push),
+site in the same pipeline (for example one deploying `python/` and one deploying
+`vitest/` on one push),
 the shared concurrency group
 `pages-${{ github.repository }}-${{ github.ref }}` **queues** those jobs—but
 **does not merge** their artifacts. Each `upload-pages-artifact` +
@@ -433,10 +432,6 @@ artifact model cannot do that without an explicit merge step.
 
 ### Optional Model A merge (`merge-existing-site`)
 
-`reusable-test-python-publish` and `reusable-test-node-publish` do not pass
-`merge-existing-site` and have no input for it. The merge is available only to
-a job that calls the `publish-test-results` action itself.
-
 When a repository must keep **separate** Model A publish jobs (for example python
 then node on the same ref), enable merge on each such job after the first:
 
@@ -454,9 +449,3 @@ By default the prepare step mirrors `https://<owner>.github.io/<repo>/` with
 `wget`. That mirror can be **stale** (CDN/cache) and is unsuitable for private
 Pages without supplying `base-site-path`. Prefer **Model B**
 (`reusable-deploy-site-with-reports`) for monorepos that own the full site tree.
-
-## Isolated publish jobs
-
-`reusable-test-python-publish` and `reusable-test-node-publish` run in a fresh
-workspace. Checkout order must be: harden runner → caller repo → lgtm-ci tooling.
-See [workflow-contract.md](workflow-contract.md).

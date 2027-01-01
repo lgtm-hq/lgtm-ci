@@ -528,8 +528,6 @@ def test_a_wrong_word_is_told_and_nothing_goes_out(tmp_path: Path) -> None:
 LATER = {
     "actions/publish-test-results": "goes",
     "workflows/reusable-publish-test-results-pages": "goes",
-    "workflows/reusable-test-node-publish": "goes",
-    "workflows/reusable-test-python-publish": "goes",
 }
 GUARD = "python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look"
 

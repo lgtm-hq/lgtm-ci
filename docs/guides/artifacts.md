@@ -109,14 +109,6 @@ is only as good as the prefixes the caller passes. `pages-coverage-artifact-name
 is not derived from the prefix (its default is a published Pages contract, see
 above) and stays a per-call input of its own.
 
-`reusable-test-python-publish.yml` and `reusable-test-node-publish.yml` are
-consumers of these artifacts in a separate caller job
-(`reusable-test-python-publish.yml` downloads `<artifact-prefix>-coverage`;
-`reusable-test-node-publish.yml` downloads `<artifact-prefix>-coverage-*`). They
-take
-the same `artifact-prefix` input with the same defaults; a caller that sets it
-on the test call must pass the same value to the matching publish call.
-
 `tests/bats/integration/test_reusable_artifact_names.bats` asserts, per step
 block, that every upload name and download glob in these workflows is built
 from the input, that an upstream job validates it, that the default prefix
@@ -138,9 +130,7 @@ invisible to each other's download globs.
 - [`reusable-test-e2e-playwright`](../reference/reusable-test-e2e-playwright.md)
 - [`reusable-test-node`](../reference/reusable-test-node.md)
 - [`reusable-test-node-custom`](../reference/reusable-test-node-custom.md)
-- [`reusable-test-node-publish`](../reference/reusable-test-node-publish.md)
 - [`reusable-test-python`](../reference/reusable-test-python.md)
-- [`reusable-test-python-publish`](../reference/reusable-test-python-publish.md)
 - [`reusable-test-shell`](../reference/reusable-test-shell.md)
 
 [Back to Reusable Workflows](../reusable-workflows.md)

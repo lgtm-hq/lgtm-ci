@@ -295,7 +295,6 @@ def test_skips_caller_workflows_given_explicitly(
     [
         ("reusable-deploy-pages.yml", True),
         ("reusable-deploy-site-with-reports.yml", True),
-        ("reusable-test-node-publish.yml", True),
         ("reusable-docker-multiplatform-publish.yml", True),
         ("reusable-ai-review.yml", False),
         ("reusable-build-rust-binaries.yml", False),

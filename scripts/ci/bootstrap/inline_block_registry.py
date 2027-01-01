@@ -37,7 +37,7 @@ BLOCKS: dict[str, Block] = {
     # agent check of every reusable that takes egress-preset (#913, #1624).
     "fail-unknown-egress-preset": Block(
         script="scripts/ci/bootstrap/fail-unknown-egress-preset.sh",
-        copies=108,
+        copies=106,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The "Stop on GitHub Enterprise Server" step of every workflow that is
@@ -159,12 +159,12 @@ BLOCKS: dict[str, Block] = {
     # publishing reusables (26).
     "tooling-app-flags": Block(
         script="scripts/ci/bootstrap/tooling-app-flags.yml",
-        copies=116,
+        copies=114,
         reason=("job env: entries cannot call a script"),
     ),
     "tooling-app-mint": Block(
         script="scripts/ci/bootstrap/tooling-app-mint.yml",
-        copies=116,
+        copies=114,
         reason=("they mint the token the tooling checkout uses"),
     ),
     # One after every step-security/harden-runner step except the Scorecard
@@ -173,7 +173,7 @@ BLOCKS: dict[str, Block] = {
     # and the exemption.
     "verify-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/verify-harden-runner-agent.sh",
-        copies=140,
+        copies=138,
         reason=("it runs after harden-runner, before any checkout"),
     ),
     # The last step of every job that carries the verify step above (#1203),
@@ -182,7 +182,7 @@ BLOCKS: dict[str, Block] = {
     # test pins their positions and if:.
     "recheck-harden-runner-agent": Block(
         script="scripts/ci/bootstrap/recheck-harden-runner-agent.sh",
-        copies=181,
+        copies=177,
         reason="not every job checks the tooling out, and job steps can change it",
     ),
 }

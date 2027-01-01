@@ -54,7 +54,6 @@ shared resource on purpose. The groups that remain:
 | -------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `reusable-deploy-pages`                                                    | workflow                            | `pages-<repo>-<ref>`, queued                                                                                                                    | One Pages deploy at a time                                 |
 | `reusable-deploy-site-with-reports`                                        | workflow                            | `site-with-reports-<repo>-<ref>`, queued                                                                                                        | Whole runs of this workflow wait for each other            |
-| `reusable-test-node-publish`, `reusable-test-python-publish`               | workflow                            | `pages-<repo>-<ref>`, queued                                                                                                                    | Same Pages mutex for the publishing test wrappers          |
 | `reusable-publish-test-results-pages`                                      | job `publish`                       | `pages-<repo>-<ref>`, queued                                                                                                                    | Same Pages mutex                                           |
 | `reusable-publish-rust-release`                                            | jobs `verify-tag`, `github-release` | `release-<tag>`, queued                                                                                                                         | Rust release mutex                                         |
 | `reusable-release-auto-tag`, `reusable-release-version-pr`                 | one job each                        | per repository, queued                                                                                                                          | One tag or version PR writer at a time                     |
@@ -1120,15 +1119,11 @@ both use that value. Case and surrounding whitespace are ignored; `json`,
 `html` and `junit` are kept; any other value, `blob` and comma lists such as
 `html,junit` included, becomes `json`, which is the reporter the legs run.
 
-### Isolated Pages publish variants
+### Coverage on a site
 
-`reusable-test-node.yml` does not include a Pages publish job — use
-`reusable-test-node-publish.yml` in a separate caller job when you need
-coverage-badge / Pages publishing (same for Python:
-`reusable-test-python-publish.yml`). Both publish variants run in a
-**fresh workspace**; checkout order must be repo → lgtm-ci tooling → egress
-→ harden, or `actions/checkout` wipes `.lgtm-ci-tooling/`. See
-[pages-publishing.md](../pages-publishing.md) (Isolated publish jobs).
+The test workflows publish nothing. `reusable-deploy-site-with-reports.yml` takes the
+coverage artifact of the same run and puts it on GitHub Pages; see
+[the guide](../guides/reports.md).
 
 Multi-runtime matrices (`node-versions`, `python-versions`,
 `rust-toolchains`) are **compat mode only**: `coverage: false` and

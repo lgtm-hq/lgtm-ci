@@ -101,8 +101,7 @@ publishing CI reports; that document has the full comparison.
   once — for monorepos aggregating multiple CI reports.
 
 **Model A, report subtree**, is the `publish-test-results` action and the
-publish workflows built on it (`reusable-publish-test-results-pages.yml`,
-`reusable-test-python-publish.yml`, `reusable-test-node-publish.yml`); see
+publish workflow built on it (`reusable-publish-test-results-pages.yml`); see
 [testing.md](testing.md).
 
 All of them use official OIDC Pages actions, and every deployment waits in the

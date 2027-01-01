@@ -582,50 +582,6 @@ _lang_job_validates_prefix() {
 	assert_success
 }
 
-# The *-publish workflows are consumers in a separate caller job: they must
-# take the same input, validate it before the download, and download the
-# prefixed name/glob, or a non-default prefix on the producer strands the
-# Pages publish on a 404 (#1091).
-@test "reusable-test-*-publish: the publish consumers accept and apply the prefix" {
-	local entry wf prefix key expected value
-	for entry in \
-		"reusable-test-python-publish.yml|python|name|\${{ inputs.artifact-prefix }}-coverage" \
-		"reusable-test-node-publish.yml|node|pattern|\${{ inputs.artifact-prefix }}-coverage-!(*-shard-*)"; do
-		IFS='|' read -r wf prefix key expected <<<"$entry"
-		run awk '/^      artifact-prefix:$/{show=1;next} show&&/^      [a-z]/ {exit} show{print}' \
-			"${WORKFLOW_DIR}/${wf}"
-		assert_success
-		assert_output --partial "default: \"${prefix}\""
-		run _lang_job_validates_prefix "$wf" publish
-		assert_success
-		value="$(_lang_with_value "$wf" publish "Download coverage" "$key")"
-		[ "$value" = "$expected" ] || {
-			echo "${wf}: Download coverage ${key} is ${value}, expected ${expected}" >&2
-			return 1
-		}
-		# The validator precedes the download in the same job.
-		run awk '
-			/^  publish:$/ { in_job = 1 }
-			in_job && /validate-artifact-prefix\.sh$/ { v = NR }
-			in_job && /^      - name: Download coverage$/ { d = NR }
-			END { exit !(v && d && v < d) }
-		' "${WORKFLOW_DIR}/${wf}"
-		assert_success
-	done
-	# The Node merge script receives the prefix the glob was built from.
-	run awk '
-		/^      - name: Merge coverage report$/ { in_step = 1; next }
-		in_step && /^      - name: / { exit }
-		in_step && /^          ARTIFACT_PREFIX: \$\{\{ inputs\.artifact-prefix \}\}$/ { ok = 1 }
-		END { exit !ok }
-	' "${WORKFLOW_DIR}/reusable-test-node-publish.yml"
-	assert_success
-	run grep -nE "name: python-coverage$|pattern: node-coverage-\*$" \
-		"${WORKFLOW_DIR}/reusable-test-python-publish.yml" \
-		"${WORKFLOW_DIR}/reusable-test-node-publish.yml"
-	assert_failure
-}
-
 # Every job that runs a script sourcing results.sh validates against
 # schemas/results.v1.json, so its tooling checkout must list schemas/ (#1080).
 @test "workflows running results.v1 scripts check out schemas/" {

@@ -75,8 +75,6 @@ reusable-site-quality.yml
 reusable-test-e2e-matrix.yml
 reusable-test-e2e-playwright.yml
 reusable-test-e2e.yml
-reusable-test-node-publish.yml
-reusable-test-python-publish.yml
 reusable-test-python.yml
 reusable-test-rust-build.yml
 reusable-trivyignore-check.yml

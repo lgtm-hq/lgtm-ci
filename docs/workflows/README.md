@@ -34,23 +34,21 @@ standard summary comment when callers grant `pull-requests: write`.
 
 ### Testing — see [testing.md](testing.md)
 
-| Workflow                                  | Description                                          |
-| ----------------------------------------- | ---------------------------------------------------- |
-| `reusable-test-python.yml`                | Python tests (pytest) with optional coverage         |
-| `reusable-test-node.yml`                  | Node.js Vitest tests with optional coverage          |
-| `reusable-test-node-custom.yml`           | Node.js tests via caller-provided command            |
-| `reusable-test-shell.yml`                 | BATS shell tests with optional summaries             |
-| `reusable-test-e2e.yml`                   | E2E testing with Playwright                          |
-| `reusable-test-e2e-playwright.yml`        | Playwright E2E (smoke/a11y/full thin callers)        |
-| `reusable-test-e2e-matrix.yml`            | Matrix E2E testing with tag filtering                |
-| `reusable-publish-test-results-pages.yml` | Deploy a report artifact to GitHub Pages             |
-| `reusable-rust-build.yml`                 | Rust compile check                                   |
-| `reusable-rust-test.yml`                  | Rust tests (nextest) with optional coverage          |
-| `reusable-test-rust-build.yml`            | Low-noise Rust build-only check (no PR context)      |
-| `reusable-coverage.yml`                   | Unified coverage collection and thresholds           |
-| `reusable-publish-test-summary.yml`       | Shared test/coverage summary comment publisher       |
-| `reusable-test-node-publish.yml`          | Node tests + isolated Pages/coverage-badge publish   |
-| `reusable-test-python-publish.yml`        | Python tests + isolated Pages/coverage-badge publish |
+| Workflow                                  | Description                                     |
+| ----------------------------------------- | ----------------------------------------------- |
+| `reusable-test-python.yml`                | Python tests (pytest) with optional coverage    |
+| `reusable-test-node.yml`                  | Node.js Vitest tests with optional coverage     |
+| `reusable-test-node-custom.yml`           | Node.js tests via caller-provided command       |
+| `reusable-test-shell.yml`                 | BATS shell tests with optional summaries        |
+| `reusable-test-e2e.yml`                   | E2E testing with Playwright                     |
+| `reusable-test-e2e-playwright.yml`        | Playwright E2E (smoke/a11y/full thin callers)   |
+| `reusable-test-e2e-matrix.yml`            | Matrix E2E testing with tag filtering           |
+| `reusable-publish-test-results-pages.yml` | Deploy a report artifact to GitHub Pages        |
+| `reusable-rust-build.yml`                 | Rust compile check                              |
+| `reusable-rust-test.yml`                  | Rust tests (nextest) with optional coverage     |
+| `reusable-test-rust-build.yml`            | Low-noise Rust build-only check (no PR context) |
+| `reusable-coverage.yml`                   | Unified coverage collection and thresholds      |
+| `reusable-publish-test-summary.yml`       | Shared test/coverage summary comment publisher  |
 
 ### Publishing — see [publishing.md](publishing.md)
 
