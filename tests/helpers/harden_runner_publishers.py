@@ -250,6 +250,14 @@ ALLOWED_UNGUARDED: dict[StepKey, str] = {
         )
         for name in names
     },
+    (
+        "reusable-validate-action-pinning.yml",
+        "action-pinning",
+        "Validate action pinning",
+    ): (
+        "Only reads: action_lookup.py sends one GraphQL query for the manifests of the "
+        "pinned actions. The job token has contents: read (#2231)."
+    ),
 }
 
 # Publishing actions: a step that uses one is a publisher (see findings).
