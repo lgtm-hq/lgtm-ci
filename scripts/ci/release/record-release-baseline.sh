@@ -2,23 +2,21 @@
 # SPDX-License-Identifier: MIT
 # Purpose: Record the tag a version-PR run computes from (#1870)
 #
-# Only for callers that set release-window or bump-change: supersede. The
-# changelog and the "what is released already" checks of a run start at the
-# newest stable <tag-prefix>X.Y.Z tag reachable from the release base. The
-# automatic version (bump: auto-from-commits) does not: calculate-version.sh
-# starts at the newest stable tag named vX.Y.Z or bare X.Y.Z, whatever the
-# tag prefix is. This step reads both, the second with the calculation's own
-# selection, and requires them to be the same tag at the same commit (or
-# both absent). That one tag and the commit it peels to are the release
-# baseline ("none" when there is no tag), recorded right before the version
-# is computed and without a fetch in between, so the record is the tag state
-# the computation used.
+# For every caller (#2219). The changelog and the "what is released already" checks of
+# a run start at the newest stable <tag-prefix>X.Y.Z tag reachable from the release
+# base. The automatic version (bump: auto-from-commits) does not: calculate-version.sh
+# starts at the newest stable tag named vX.Y.Z or bare X.Y.Z, whatever the tag prefix
+# is. This step reads both, the second with the calculation's own selection, each with
+# the commit it peels to ("none" when there is no tag), right before the version is
+# computed and without a fetch in between, so the record is the tag state the
+# computation used. With bump: explicit no tag enters the version, and only the first
+# is read.
 #
-# When the two differ the step is red ("release baseline unsupported") and
-# nothing is computed: a prefix other than v beside v or bare tags, or the
-# default prefix v in a repository whose only version tags are bare. It is
-# never assumed that the prefix makes them the same tag. With bump: explicit
-# no tag enters the version, and the baseline is the tag family's alone.
+# With ONE_TAG=true (release-window or bump-change: supersede) they must be the same
+# tag at the same commit, or both absent. When they differ the step is red ("release
+# baseline unsupported") and nothing is computed: a prefix other than v beside v or bare
+# tags, or the default prefix v in a repository whose only version tags are bare. With
+# ONE_TAG=false two different tags are fine, and each is compared with itself later.
 #
 # revalidate-version-pr.sh reads the tags again right before publishing and
 # refuses when the baseline is no longer this one: a release that was tagged
@@ -37,10 +35,12 @@
 #   TAG_PREFIX        - Tag prefix (default: v)
 #   BUMP_MODE         - The caller's bump input: auto-from-commits (default)
 #                       or explicit
-#   EXPECTED_BASELINE - Baseline recorded by an earlier job ("" for none
-#                       handed over)
+#   ONE_TAG           - true (default) or false, see above
+#   EXPECTED_BASELINE, EXPECTED_CALCULATION - both as an earlier job recorded
+#                       them ("" for none handed over)
 #
-# Outputs: baseline ("<tag>@<commit>" or "none"), failure-reason (on failure)
+# Outputs: baseline and calculation ("<tag>@<commit>" or "none"; calculation is
+# "none" with bump: explicit, and never empty: the workflow tells older tooling by that), failure-reason (on failure)
 
 set -euo pipefail
 
@@ -57,21 +57,35 @@ source "$LIB_DIR/release_state.sh"
 TAG_PREFIX="${TAG_PREFIX-v}"
 : "${BUMP_MODE:=auto-from-commits}"
 : "${EXPECTED_BASELINE:=}"
+: "${EXPECTED_CALCULATION:=}"
+: "${ONE_TAG:=true}"
 
 if [[ -n "$EXPECTED_BASELINE" ]] && ! rs_valid_baseline "$EXPECTED_BASELINE"; then
 	rs_fail "release baseline unreadable" "the prepare job handed over '${EXPECTED_BASELINE}' as its release baseline"
 	exit 1
 fi
 rs_require_full_history || exit 1
-BASELINE="$(rs_run_baseline HEAD "$TAG_PREFIX" "$BUMP_MODE")" || exit 1
+if [[ "$ONE_TAG" == "true" ]]; then
+	BASELINE="$(rs_run_baseline HEAD "$TAG_PREFIX" "$BUMP_MODE")" || exit 1
+else
+	BASELINE="$(rs_release_baseline HEAD "$TAG_PREFIX")" || exit 1
+fi
+CALCULATION="none"
+if [[ "$BUMP_MODE" == "auto-from-commits" ]]; then
+	CALCULATION="$(rs_calculation_baseline HEAD)" || exit 1
+fi
 
-if [[ -n "$EXPECTED_BASELINE" && "$BASELINE" != "$EXPECTED_BASELINE" ]]; then
-	rs_fail "release baseline changed" "the newest ${TAG_PREFIX} release tag was ${EXPECTED_BASELINE} when the prepare job computed the version and is ${BASELINE} now;" \
+WHAT="newest ${TAG_PREFIX} release tag" WAS="$EXPECTED_BASELINE" NOW="$BASELINE"
+if [[ -z "$WAS" || "$WAS" == "$NOW" ]]; then
+	WHAT="tag the version starts at" WAS="$EXPECTED_CALCULATION" NOW="$CALCULATION"
+fi
+if [[ -n "$WAS" && "$WAS" != "$NOW" ]]; then
+	rs_fail "release baseline changed" "the ${WHAT} was ${WAS} when the prepare job computed the version and is ${NOW} now;" \
 		"the version update hook built its changes for the former. Nothing was published." \
 		"Re-run all jobs of this run (not only the failed jobs): it recomputes from the current tag"
 	exit 1
 fi
 
 log_info "Release baseline: ${BASELINE}"
-set_github_output "baseline" "$BASELINE"
-echo "baseline=${BASELINE}"
+rs_output "baseline" "$BASELINE"
+rs_output "calculation" "$CALCULATION"

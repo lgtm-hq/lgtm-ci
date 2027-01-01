@@ -5,17 +5,14 @@
 See the [version PR workflow](../reference/reusable-release-version-pr.md).
 
 Opt-in through `release-window` and `bump-change`
-([usage](../guides/release-window.md)). Under the default inputs the
-added steps ("Decide release window", "Record release baseline", "Publish
-version PR from the validated head" with its agent recheck, "Link superseded
-version PR") can never run, and what the existing steps gained is neutral:
-the version step's extra clause is true for an empty output, the PR check
-and the revalidation receive `BUMP_CHANGE=refuse`, `PUBLISH_GUARD=false`,
-the unchanged `bump` input and an empty baseline and candidate list, the
-publication action's extra clauses are true, the post-publication check
-receives `REQUIRE_SIGNED=false`, and the summary receives empty values.
-`tests/python/test_release_version_pr_fold.py` compares the workflow rendered
-with the defaults against the frozen pre-change projection, step by step.
+([usage](../guides/release-window.md)). The two inputs decide whether a run
+publishes. How it does so is the same for every caller (#2219): the baseline is
+recorded and compared, the release branch and the commit on it are checked, and
+`publish-version-pr.sh` is the only publisher. Under the default inputs "Decide
+release window" never runs, the PR check and the revalidation receive
+`BUMP_CHANGE=refuse` and `PUBLISH_GUARD=false`, and the baseline step receives
+`ONE_TAG=false`. `tests/python/test_release_version_pr_fold.py` compares the workflow
+rendered with the defaults against a frozen projection, step by step.
 
 **Window decision.** `decide-release-window.sh` runs in `prepare` and in
 `version-pr`, before the release base is resolved, and writes nothing. It
@@ -57,34 +54,33 @@ does not decide afresh after a hook:
   contradicts itself is red (`release-window-unreadable`) and never read as
   "prepare did not run".
 
-**Update only.** A run with `reason=open-candidate` never reaches the
-`create-pull-request` action, which opens a pull request when it finds none.
-For it, and for a `supersede` caller, "Revalidate before publishing" proves
-the own PR unmodified and outputs `expected-head`, and "Publish version PR
-from the validated head" does the write (see **Publication**). That step
+**Update only.** A run with `reason=open-candidate` updates the PR it was let
+through for and opens none. "Revalidate before publishing" proves that PR unmodified
+and outputs `expected-head`, and "Publish version PR from the validated head" does
+the write (see **Publication**). That step
 reads the PR right before it writes the branch and requires it open at
 `expected-head`; a PR closed since, with or without its branch, is red
 (`release-candidate-changed`) with nothing written and nothing opened. The
 script refuses an open-candidate run that names neither a PR to update nor
 a PR it retired.
 
-**Release baseline.** With either opt-in, `record-release-baseline.sh` runs
-right before "Calculate next version" in both jobs, with no token and no
-fetch in between, and outputs `baseline`: `<tag>@<commit>` for the newest
-stable `<tag-prefix>X.Y.Z` tag reachable from the release base, or `none`.
-With `bump: auto-from-commits` it also reads the tag the version is computed
-from, by the calculation's own selection (`rs_calculation_tag`: the newest
-stable tag named `vX.Y.Z` or bare `X.Y.Z` among the tags merged into the
-base, in git's descending version order of the names, whatever `tag-prefix`
-is), and requires it to be the same tag at the same commit, or both absent.
+**Release baseline.** For every caller `record-release-baseline.sh` runs right
+before "Calculate next version" in both jobs, with no token and no fetch in between.
+It outputs `baseline`, `<tag>@<commit>` for the newest stable `<tag-prefix>X.Y.Z` tag
+reachable from the release base, or `none`. With `bump: auto-from-commits` it also
+outputs `calculation`, the same for the tag the version is computed from, by the
+calculation's own selection (`rs_calculation_tag`: the newest stable tag named
+`vX.Y.Z` or bare `X.Y.Z` among the tags merged into the base, in git's descending
+version order of the names, whatever `tag-prefix` is). With either opt-in
+(`ONE_TAG=true`) the two must be the same tag at the same commit, or both absent.
 Any other combination is red (`release-baseline-unsupported`): a prefix
 other than `v` beside `v` or bare tags, or the default prefix in a
-repository whose only version tags are bare. With `bump: explicit` no tag
-enters the version and only the family's tag is read. `version-pr` refuses a
-baseline other than the one `prepare` recorded
-(`needs.prepare.outputs.release-baseline`), before it applies the hook's
-changes. The revalidation requires the baseline whenever `PUBLISH_GUARD` is
-on, mirrors the tags again and compares both readings with it; a tag that
+repository whose only version tags are bare. Without an opt-in they may differ. With
+`bump: explicit` no tag enters the version and only the family's tag is read.
+`version-pr` refuses readings other than those `prepare` recorded
+(`needs.prepare.outputs.release-baseline` and `release-calculation`), before it applies the hook's
+changes. The revalidation mirrors the tags again and compares each of the two with
+itself; a tag that
 appeared, moved or went away in either is red (`release-baseline-changed`),
 a bare tag that arrives on a fixed base included. The comparison runs after
 the checks of the version's own tag and of the default-branch tip, so a tag
@@ -128,38 +124,38 @@ one, equal to the PR head, whose message is `chore(release): version
 <version>` and nothing else, and which is proven to be the App's. It is
 checked before a PR is retired, before it is refreshed, before it is
 reported `unchanged`, and once more after publication before the PR is
-called `ready`. The proof is one thing only: `commit.verification.verified`
-is the boolean true, `author.login` is the release App's bot and
-`committer.login` is the bot or `web-flow`. GitHub verifies a signature
-against the committer, so a person's own signed commit that names the bot as
-author has that person as committer and is refused, and a commit created
-through the API with a custom author is not signed at all.
+called `ready`. The proof is `commit.verification.verified` as
+the boolean true, `author.login` as the release App's bot and `committer.login` as
+the bot or `web-flow`. GitHub verifies a signature against the committer, so a
+person's own signed commit that names the bot as author has that person as committer
+and is refused, and a commit created through the API with a custom author is not
+signed at all.
 
-Nothing else counts, on any server (`GITHUB_SERVER_URL` is not consulted):
-a commit with `verification.reason: unsigned`, a commit object without a
-`verification` field, a signature GitHub did not verify, and a pull request
-whose event list is empty or shows only the App are all refused
-(`version-pr-modified`). The event list is not read. An instance that does
-not sign the commits an App creates therefore has no version PR that this
-workflow will refresh, overwrite or retire.
+There is one exception (`rs_server_signs`). On a server other than github.com and
+`*.ghe.com`, a commit it reports with `verification.verified: false` and
+`verification.reason: unsigned` counts when `author.id` and `committer.id` are both
+the id of the bot account (`GET /users/{bot}`). This proof is weaker than a signature,
+and "Verify published version PR" says so in the log and the job summary.
+An id that cannot be read is red
+(`release-identity-unknown`). Every other reason, a commit object without a
+`verification` field and an empty event list prove nothing on any server
+(`version-pr-modified`). The event list is not read.
 
 A release branch with no open pull request is checked through
 `GET /repos/{owner}/{repo}/commits/{sha}` and accepted only with that same
 proof, with the release message alone and exactly one parent that is in the
 history of the release base; otherwise `release-branch-occupied`.
 
-**Publication.** A `supersede` caller, and a run with
-`reason=open-candidate`, publish through `publish-version-pr.sh` ("Publish
+**Publication.** Every run publishes through `publish-version-pr.sh` ("Publish
 version PR from the validated head"), with its own pre-publish agent
-recheck; the `create-pull-request` step and the tooling stash before it are
-skipped for them. The script uploads the prepared tree through the Git data
+recheck. The script uploads the prepared tree through the Git data
 API (blobs, then the tree, whose SHA must equal the prepared tree) and
 creates the commit through the API with no author or committer so GitHub
-signs it for the App. The reply must carry a `verification` object whose
-`verified` is the boolean true; anything else is red
-(`release-commit-not-signed`) before any ref points at the commit, with no
-warning path and no exception by host. It then fetches that commit, reads
-the pull request it is to update (own, open, at `expected-head`), and moves
+signs it for the App. The reply must pass the ownership proof, with the one
+exception above; anything else is red (`release-commit-not-signed`) before any ref
+points at the commit. It then fetches that commit, reads
+the pull request it is to update (own, open, at `expected-head`), checks that no
+other pull request is open from the branch, whatever its base is, and moves
 the branch with `git push --porcelain
 --force-with-lease=<branch>:<expected>`, where `<expected>` is the
 revalidation's `expected-head`: empty (the branch must not exist) or one
@@ -172,14 +168,11 @@ reads as a branch it did not write (`release-branch-moved`). Two
 publications of one tree on one base within the same second build that
 identical commit. It then reads the pull request again as own and open and
 updates it by number, or opens one when it had none to update, adds the
-labels, and outputs what the action outputs (`pull-request-number`,
-`pull-request-head-sha`, `pull-request-url`, `pull-request-operation`). It
-uses the endpoints, the token and the hosts the action uses with
-`sign-commits: true`, plus a `git push` to the repository itself.
+labels, and outputs `pull-request-number`, `pull-request-head-sha`,
+`pull-request-url` and `pull-request-operation`.
 
-"Verify published version PR" receives `REQUIRE_SIGNED=true` for the same
-runs: before it reports `ready`, which gates the review request and
-auto-merge, it applies the ownership proof to the published PR. A failure
+"Verify published version PR" applies the ownership proof to the published PR before
+it reports `ready`, which gates the review request and auto-merge. A failure
 there is red and turns auto-merge off.
 
 **Publish in flight.** With either opt-in, the revalidation lists the newest
@@ -202,7 +195,8 @@ newest ten are not looked at.
 | `urgent-release-misconfigured`                                                                                   | `urgent-release` without `release-window`, a value that is not a boolean, or an entry of `urgent-release-actors` that is not a login                                                                                                                  | fix the caller's inputs                                                                               |
 | `release-window-unknown`, `bump-change-unknown`, `bump-mode-unknown`                                             | an input value the workflow does not support                                                                                                                                                                                                          | use `scheduled` or leave empty; use `refuse` or `supersede`; use `auto-from-commits` or `explicit`    |
 | `release-window-unreadable`, `release-window-changed`                                                            | `version-pr` could not be bound to the window decision of `prepare`: it is missing, malformed or contradictory, or the two jobs decide differently. Nothing was done                                                                                  | re-run all jobs                                                                                       |
-| `version-pr-modified`                                                                                            | the own version PR holds a commit that is not proven to be the workflow's (a second commit, another message, another author, or no verified signature of the App, on any server). Its branch was not changed; auto-merge was turned off               | move those changes to the default branch through their own PR, close it and delete its branch, re-run |
+| `version-pr-modified`                                                                                            | the own version PR holds a commit that is not proven to be the workflow's (a second commit, another message, another author, or no verified signature of the App). Its branch was not changed; auto-merge was turned off                              | move those changes to the default branch through their own PR, close it and delete its branch, re-run |
+| `version-pr-is-a-draft`                                                                                          | the own version PR was to be closed (it is out of date, or its version is released already), and it is a draft, or GitHub did not say whether it is. It was not closed                                                                                | mark it as ready for review, or close it, then re-run all jobs                                        |
 | `version-pr-queued` (from "Check existing version PR" or "Revalidate before publishing")                         | the obsolete PR is in the merge queue and can still merge from it. It was not closed or dequeued, and nothing was built or published                                                                                                                  | remove it from the queue, then re-run all jobs                                                        |
 | `version-pr-armed` (from "Check existing version PR" in `prepare`)                                               | the obsolete PR has auto-merge on and the hook job would run beside it; this job cannot turn it off. Nothing was built; the hook did not start                                                                                                        | let the red run's hold job turn it off, or turn it off by hand; then re-run all jobs                  |
 | `obsolete-version-pr-merged`                                                                                     | the obsolete PR merged while it was being retired. Nothing was published                                                                                                                                                                              | re-run all jobs once its tag exists                                                                   |
@@ -213,9 +207,10 @@ newest ten are not looked at.
 | `release-baseline-unsupported`                                                                                   | with `bump: auto-from-commits`: the version would be computed from another tag than the family's newest one. Nothing was computed                                                                                                                     | use `bump: explicit`, or tag releases with the family's prefix                                        |
 | `release-baseline-unreadable`                                                                                    | the publish guard is on and no baseline, or a malformed one, reached the step                                                                                                                                                                         | re-run all jobs                                                                                       |
 | `release-candidate-changed`, `release-candidate-unknown`                                                         | the run is outside its window and the version PR it went on for is no longer the open one (or none was named): at the window step after a hook, at the PR check, at the revalidation, or right before the branch write. No pull request was created   | the next window, or an urgent dispatch                                                                |
-| `release-branch-occupied`                                                                                        | the release branch exists with no open version PR and its head is not provably an earlier release commit of the workflow. It was not overwritten and nothing was retired                                                                              | move what it holds elsewhere, delete or rename the branch, re-run all jobs                            |
+| `release-branch-occupied`                                                                                        | another PR is open from the release branch, into any base, or the branch has no open version PR and its head is not provably an earlier release commit of the workflow. It was not overwritten and nothing was retired                                | close that PR, move what the branch holds elsewhere, delete or rename the branch, re-run all jobs     |
 | `release-branch-moved`                                                                                           | the release branch is not in the state the revalidation saw (a commit was added, the branch was replaced, created or deleted, or it already holds the commit this run built). It was not overwritten and no pull request was opened or updated        | look at the branch, then re-run all jobs                                                              |
-| `release-commit-not-signed`                                                                                      | GitHub did not report the release commit as verified, or reported no verification. The branch was not written                                                                                                                                         | turn on web commit signing on the instance, or do not use the opt-in inputs there                     |
+| `release-commit-not-signed`                                                                                      | GitHub did not report the release commit as verified, or reported no verification. The branch was not written                                                                                                                                         | re-run all jobs; on another server look at the reason in the log                                      |
+| `release-identity-unknown`                                                                                       | the server does not sign and did not tell the id of the release App's bot account. The branch was not written                                                                                                                                         | re-run all jobs; if it stays, check that the App's bot account can be read                            |
 | `version-pr-not-open`                                                                                            | the pull request the publication was to update is closed. Its branch was not written, or was not followed by any pull request write; none was opened                                                                                                  | rerun scheduled or authorized urgent runs. For outside-window pushes, see below                       |
 | `prepared-tree-mismatch`, `release-commit-upload-failed`, `release-commit-failed`, `release-branch-write-failed` | the publication step could not store the prepared tree or the commit, or GitHub refused the branch update for another reason. The branch was not written                                                                                              | re-run all jobs                                                                                       |
 | `version-pr-creation-failed`, `version-pr-update-failed`, `version-pr-label-failed`                              | the branch was written and the pull request could not be opened, updated or labelled. "Hold auto-merge off after a failure" holds an own PR on the branch                                                                                             | rerun all jobs if a candidate remains open. If creation failed, see below                             |
@@ -226,7 +221,8 @@ the update. Wait for the next scheduled window or use an authorized urgent dispa
 For a scheduled or authorized urgent run, rerun all jobs.
 
 Green outcomes added: `outside-window` (no version PR is created), and a
-publication that reports `superseded-pr` with the retired PR's number. A
+publication that reports `superseded-pr` with the retired PR's number, also for a PR
+that stayed [behind its branch](release-state.md#version-pr-live-state). A
 failed "Link superseded version PR" is a warning (`superseded PR not
 linked`), not a red run: the closing comment already links the replacement's
 branch.
@@ -265,8 +261,8 @@ its tag exists; older ones are not seen. The calculation tag is read with
 the pattern and order of `latest_stable_tag`; a test pins the two together,
 but a runner whose global git configuration changes version ordering
 (`versionsort.suffix`) could make the calculation pick another tag than the
-one recorded here. The opt-in paths have run against a local git remote and
-a stubbed API only, not against GitHub or an external consumer.
+one recorded here. The opt-in paths, and a server that does not sign, have run
+against a local git remote and a stubbed API only.
 
 Canonical preset definitions live in `scripts/ci/lib/egress/presets.sh`;
 after editing them run `bash scripts/ci/egress/sync-workflow-presets.sh` so

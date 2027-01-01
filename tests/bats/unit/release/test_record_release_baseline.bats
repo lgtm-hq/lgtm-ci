@@ -190,6 +190,8 @@ calculation_tag() {
 	run_record BUMP_MODE=explicit
 	assert_success
 	assert_line "baseline=none"
+	# Never empty: the workflow takes that for tooling older than itself.
+	assert_line "calculation=none"
 }
 
 @test "an unknown bump mode is refused" {
@@ -247,4 +249,26 @@ calculation_tag() {
 	assert_equal "$(git -C "$RS_REMOTE" for-each-ref)" "$before_remote"
 	assert_equal "$(git -C "$RS_WORK" for-each-ref)" "$before_local"
 	assert_equal "$(cat "$RS_GH/calls.log")" ""
+}
+
+@test "#2219 with two tags that differ each is recorded, and nothing is refused" {
+	rs_land_tag cli-v3.0.0
+	rs_sync_work
+	run_record TAG_PREFIX=cli-v ONE_TAG=false
+	assert_success
+	assert_line "baseline=cli-v3.0.0@$(rs_remote_tip)"
+	assert_line "calculation=v1.0.0@${FIRST}"
+	# The same with a release window or supersede is refused, as before.
+	run_record TAG_PREFIX=cli-v
+	assert_failure
+	assert_output --partial "::error title=release baseline unsupported::"
+}
+
+@test "#2219 the tag the version starts at has moved on since prepare computed: red" {
+	rs_land_tag cli-v3.0.0
+	rs_land_tag v1.4.0
+	rs_sync_work
+	run_record TAG_PREFIX=cli-v ONE_TAG=false EXPECTED_BASELINE="cli-v3.0.0@$(rs_remote_tip)" EXPECTED_CALCULATION="v1.0.0@${FIRST}"
+	assert_failure
+	assert_output --partial "::error title=release baseline changed::the tag the version starts at was v1.0.0@${FIRST} when the prepare job computed the version and is v1.4.0@$(rs_remote_tip) now"
 }

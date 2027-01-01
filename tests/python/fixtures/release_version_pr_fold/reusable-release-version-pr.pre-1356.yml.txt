@@ -1714,7 +1714,15 @@ jobs:
           REASON: ${{ steps.mq-check.outputs.reason }}
         run: |
           echo "::notice::Skipping version PR branch update (reason=${REASON}, pr=${PR_NUMBER:-none})"
-      - name: Refuse a tooling-ref without the tooling stash script
+      - name: Publish version PR from the validated head
+        # The one way to publish, for every caller (#2219): a commit created
+        # through the API, so GitHub signs it, and a branch that moves only
+        # from the state the revalidation saw (expected-head: absent, or
+        # exactly that commit). A branch that changed since is left as it is
+        # and the step fails. Outside a release window (#1870) it updates
+        # the open version PR by its number and never opens one, except as
+        # the replacement of a PR this run retired. Runs lgtm-ci code only,
+        # from the prepared tree; the work tree stays as it is.
         # yamllint disable-line rule:line-length
         if: >-
           steps.guard.outputs.is-release-commit == 'false'
@@ -1723,47 +1731,27 @@ jobs:
           && steps.changes.outputs.has-pr-changes == 'true'
           && steps.mq-check.outputs.skip-branch-update != 'true'
           && steps.revalidate.outputs.publish == 'true'
-          && hashFiles('.lgtm-ci-tooling/scripts/ci/release/stash-tooling-checkout.sh') == ''
+        id: publish-pr
         shell: bash
-        # yamllint disable-line rule:line-length
-        run: echo "::error title=tooling-ref too old::the tooling-ref lacks scripts/ci/release/stash-tooling-checkout.sh (#1622); pin a newer tooling-ref"; exit 1
-      - name: Move tooling checkout out of the workspace before PR creation
-        id: stash-tooling
-        # yamllint disable-line rule:line-length
-        if: >-
-          steps.guard.outputs.is-release-commit == 'false'
-          && steps.check-pr.outputs.pr-exists == 'false'
-          && steps.version.outputs.release-needed == 'true'
-          && steps.changes.outputs.has-pr-changes == 'true'
-          && steps.mq-check.outputs.skip-branch-update != 'true'
-          && steps.revalidate.outputs.publish == 'true'
-        shell: bash
-        run: .lgtm-ci-tooling/scripts/ci/release/stash-tooling-checkout.sh
-      - name: Create or update version PR
-        # yamllint disable-line rule:line-length
-        if: >-
-          steps.guard.outputs.is-release-commit == 'false'
-          && steps.check-pr.outputs.pr-exists == 'false'
-          && steps.version.outputs.release-needed == 'true'
-          && steps.changes.outputs.has-pr-changes == 'true'
-          && steps.mq-check.outputs.skip-branch-update != 'true'
-          && steps.revalidate.outputs.publish == 'true'
-        id: create-pr
-        # yamllint disable-line rule:line-length
-        uses: peter-evans/create-pull-request@15733dbdfeedb4f7fdb73d13c6f5ac83b710fab8 # v8.1.2
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          sign-commits: true
-          branch: >-
-            ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{
-            steps.version.outputs.next-version }}
-          base: ${{ github.event.repository.default_branch }}
-          delete-branch: true
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ steps.base.outputs.base-sha }}
+          PREPARED_TREE: ${{ steps.prepared-tree.outputs.tree }}
+          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           # yamllint disable-line rule:line-length
-          title: >-
-            chore(release): version ${{
-            steps.version.outputs.next-version }}
-          body: |
+          BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
+          EXPECTED_HEAD: ${{ steps.revalidate.outputs.expected-head }}
+          PR_NUMBER: ${{ steps.revalidate.outputs.pr-number }}
+          # Outside the window: update that PR only; a new one only as the
+          # replacement of the PR the revalidation retired.
+          WINDOW_REASON: ${{ steps.window.outputs.reason }}
+          SUPERSEDED_PR: ${{ steps.revalidate.outputs.superseded-pr }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+          PR_LABELS: ${{ inputs.pr-labels }}
+          # The body of "Create or update version PR", word for word.
+          PR_BODY: |
             ## Release ${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
 
             This PR was automatically created by the release workflow.
@@ -1773,7 +1761,7 @@ jobs:
 
             ### Changelog
 
-            ${{ steps.changelog.outputs.changelog }}
+            ${{ steps.changelog.outputs.changelog || (!inputs.changelog && '_No changelog entries._' || '') }}
 
             ### What happens when this PR is merged?
 
@@ -1786,66 +1774,20 @@ jobs:
             > **Note**: Do not modify this PR manually. If changes are needed,
             > close it and let the workflow create a new one after those changes
             > land on the default branch.
-          # yamllint disable-line rule:line-length
-          commit-message: >-
-            chore(release): version ${{
-            steps.version.outputs.next-version }}
-          labels: ${{ inputs.pr-labels }}
-      - name: Restore tooling for post-PR steps
-        id: restore-tooling
-        if: always() && steps.stash-tooling.outputs.digest != ''
-        shell: bash
-        env:
-          TARBALL: ${{ runner.temp }}/tooling-stash/tooling.tar.gz
-          EXPECTED_DIGEST: ${{ steps.stash-tooling.outputs.digest }}
-        run: |
-          # lgtm-ci-inline:begin verify-extract-hook-tooling
-          # Generated from scripts/ci/bootstrap/verify-extract-hook-tooling.sh by
-          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
-          # puts the tooling on disk and must not run code from it.
-          refuse() {
-            echo "::error::$*"
-            exit 1
-          }
-          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]] || refuse "no tooling digest"
-          [[ -f "$TARBALL" && ! -L "$TARBALL" ]] || refuse "${TARBALL} is not a regular file"
-          private="$(mktemp -d "${RUNNER_TEMP:?}/tooling-verify.XXXXXX")"
-          trap 'rm -rf -- "$private"' EXIT
-          copy="${private}/tooling.tar.gz"
-          cp -- "$TARBALL" "$copy"
-          [[ -f "$copy" && ! -L "$copy" ]] || refuse "${TARBALL} did not copy as a regular file"
-          if command -v sha256sum > /dev/null 2>&1; then
-            actual="$(sha256sum < "$copy")"
-          else
-            actual="$(shasum -a 256 < "$copy")"
-          fi
-          [[ "${actual%% *}" == "$EXPECTED_DIGEST" ]] || refuse "${TARBALL}: digest check FAILED"
-          echo "${TARBALL}: OK"
-          names="$(tar -tzf "$copy")"
-          if grep -Eq '^/|(^|/)\.\.(/|$)' <<< "$names"; then
-            refuse "${TARBALL} has an absolute or .. member"
-          fi
-          listing="$(tar -tvzf "$copy")"
-          if grep -q '^[hl]' <<< "$listing"; then
-            refuse "${TARBALL} has a link member"
-          fi
-          mkdir .lgtm-ci-tooling
-          tar -xzf "$copy" --no-same-owner -C .lgtm-ci-tooling
-          # lgtm-ci-inline:end verify-extract-hook-tooling
+        run: .lgtm-ci-tooling/scripts/ci/release/publish-version-pr.sh
       - name: Verify published version PR
         if: >-
-          (steps.create-pr.outputs.pull-request-number != '' || steps.revalidate.outputs.outcome == 'unchanged')
+          (steps.publish-pr.outputs.pull-request-number != '' || steps.revalidate.outputs.outcome == 'unchanged')
           && steps.mq-check.outputs.queued != 'true'
           && !cancelled()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         id: verify-pr
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number }}
-          EXPECTED_HEAD: ${{ steps.create-pr.outputs.pull-request-head-sha || steps.revalidate.outputs.pr-head }}
+          PR_NUMBER: ${{ steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number }}
+          EXPECTED_HEAD: ${{ steps.publish-pr.outputs.pull-request-head-sha || steps.revalidate.outputs.pr-head }}
           BASE_SHA: ${{ steps.base.outputs.base-sha }}
           NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
@@ -1859,7 +1801,6 @@ jobs:
         if: >-
           steps.verify-pr.outputs.ready == 'true'
           && !cancelled()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         id: pr-author
         shell: bash
         env:
@@ -1871,7 +1812,6 @@ jobs:
         if: >-
           steps.verify-pr.outputs.ready == 'true'
           && !cancelled()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -1890,7 +1830,6 @@ jobs:
             !inputs.auto-merge-patch-only
             || steps.version.outputs.bump-type == 'patch'
           )
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -1902,7 +1841,6 @@ jobs:
       - name: Write summary
         if: >-
           always()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           IS_RELEASE: ${{ steps.guard.outputs.is-release-commit }}
@@ -1910,8 +1848,8 @@ jobs:
           RELEASE_NEEDED: ${{ steps.version.outputs.release-needed }}
           NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           BUMP_TYPE: ${{ steps.version.outputs.bump-type }}
-          PR_URL: ${{ steps.create-pr.outputs.pull-request-url }}
-          PR_OP: ${{ steps.create-pr.outputs.pull-request-operation }}
+          PR_URL: ${{ steps.publish-pr.outputs.pull-request-url }}
+          PR_OP: ${{ steps.publish-pr.outputs.pull-request-operation }}
           ECOSYSTEMS: ${{ inputs.ecosystems }}
           REVALIDATE_STEP: ${{ steps.revalidate.outcome }}
           PUBLISH_OUTCOME: ${{ steps.revalidate.outputs.outcome }}
@@ -1927,15 +1865,14 @@ jobs:
       - name: Hold auto-merge off after a failure
         if: >-
           failure()
-          && ((steps.create-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number) != ''
-          || steps.create-pr.outcome == 'failure')
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
+          && ((steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number) != ''
+          || steps.publish-pr.outcome == 'failure')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number }}
+          PR_NUMBER: ${{ steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number }}
           BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
           BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
           RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]

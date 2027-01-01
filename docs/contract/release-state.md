@@ -44,6 +44,25 @@ a first attempt can take over. Pushes without a release window can hand over to
 pushes, and scheduled runs to scheduled runs. Other cases, including an
 unreadable queue or an unconfirmed successor, keep the red result below.
 
+**A version PR that stays behind its branch.** GitHub can miss a push: the branch
+moves, and the PR keeps its earlier commit for good (#2219). "Revalidate before
+publishing" then waits 30 seconds once, before it reads the default branch, the
+tags and the releases. The head of the branch must be the workflow's own signed
+release commit. A PR that has caught up is refreshed as usual. One that has not is
+closed with a comment, after its auto-merge was turned off and when neither it nor
+its branch has moved. The run publishes a new PR from exactly the commit it has
+checked, for every caller through "Publish version PR from the validated head", and
+links it on the closed one. Approvals stay on the closed PR, so the new one may need
+a fresh one. A title, a text, labels and reviewers that somebody set by hand are not
+carried over either. A draft is not replaced: the run is red with
+`version-pr-is-a-draft`.
+
+A commit by anybody else is never overwritten: the run is red with
+`release-branch-moved`, and its message says what to do with the branch. Running all
+jobs again does not help there until the branch is gone. The last look and the
+closing are two requests. A push between them finds its PR closed, but its commit
+stays on the branch, and the run is red.
+
 **Release commits are recognised by subject only**: `chore(release): version
 X.Y.Z`, optionally followed by the PR number in parentheses, `(#n)`. Squash
 merges (either squash-title setting: the version PR's title and its single
@@ -214,7 +233,7 @@ A cancellation before `version-pr` starts is left to `hold-auto-merge` (with
 | `version-tagged-elsewhere`, `divergent-release-tag`, `default-branch-rewritten`                                                                                                                              | a tag or the branch does not contain the base                                                                                                                                                 | fix the tag or branch, then re-run all jobs               |
 | `other-version-pr-open`                                                                                                                                                                                      | the workflow's own PR for another (smaller) version is open. It does not hold the commits since its base, and merging it would ship them under that version. Auto-merge was turned off on it. | **Close** that PR (do not merge it), then re-run all jobs |
 | `several-version-prs-open`                                                                                                                                                                                   | more than one own version PR; auto-merge was turned off on all of them                                                                                                                        | close all but one, then re-run all jobs                   |
-| `release-branch-occupied`                                                                                                                                                                                    | a PR that is not the workflow's own is open from the release branch into the default branch; it was not changed                                                                               | close it or move it, then re-run all jobs                 |
+| `release-branch-occupied`                                                                                                                                                                                    | a PR that is not the workflow's own is open from the release branch, into any base; it was not changed                                                                                        | close it or move it, then re-run all jobs                 |
 | `not-the-workflows-own-pr`                                                                                                                                                                                   | a PR the workflow had identified as its own is now someone else's or targets another base; it was left untouched                                                                              | check that PR, then re-run all jobs                       |
 | `stale-version-pr-queued`                                                                                                                                                                                    | the own PR is queued but does not hold this run's changes; auto-merge was turned off on it                                                                                                    | remove it from the queue, then re-run all jobs            |
 | `merge-queue-unreadable`, `pull-request-lookup-failed`, `pull-request-lookup-unreadable`, `remote-unreadable`, `history-unreadable`, `history-incomplete`, `release-tag-unreadable`, `version-pr-unreadable` | a read failed or returned malformed data; it is never read as "none"                                                                                                                          | re-run all jobs                                           |
@@ -266,11 +285,9 @@ no global or system git config. Both refuse a filter driver configured in the
 repository's config; the tree is then computed by `git add` into a temporary
 index, so git's built-in conversions (`text`, `eol`, `working-tree-encoding`)
 apply and no filter program can run. Network git calls get the token as a
-per-process header. The pinned `create-pull-request` action runs its own git
-commands (`add`, `commit`, `checkout`, cherry-pick) with the token: repository
-content can select a filter through `.gitattributes` but cannot define one,
-so this relies on the runner's own git config defining no untrusted filter or
-hook.
+per-process header. No step
+adds or commits files with the token: the commit is made through the API from
+the prepared tree.
 
 **Git LFS.** On GitHub-hosted Ubuntu runners the `git-lfs` package's
 post-install runs `git lfs install --system`, so `filter.lfs.*` is in the

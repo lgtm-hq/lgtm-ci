@@ -1,19 +1,14 @@
 # SPDX-License-Identifier: MIT
-"""What a version-PR run is bound to between computing and publishing (#1870).
+"""What a version-PR run is bound to between computing and publishing (#1870, #2219).
 
-The review round of the release window added four bindings to
-``reusable-release-version-pr.yml``: the release tag a run computes from
-("Record release baseline"), the version PRs a run outside its window was let
-through for (the window step's ``candidates``), the state the release branch
-must still be in when a supersede caller's publication writes it
-(``expected-head``), and the publication step itself, which for a supersede
-caller is ``publish-version-pr.sh`` in place of the create-pull-request
-action. The second round bound the version-pr job to the candidate the
-prepare job saw, sent every run outside its release window through that
-script as an update by number, made a verified signature a condition of
-``ready``, and told the baseline how the version is computed. These tests
-evaluate the workflow's real ``if:`` and env expressions; the scripts'
-behaviour is in the bats suites under ``tests/bats``.
+``reusable-release-version-pr.yml`` has one step that publishes,
+``publish-version-pr.sh``, for every caller. ``release-window`` and ``bump-change``
+decide whether a run publishes, never how. Every run is bound to the tags it computes
+from ("Record release baseline") and to the state the release branch must still be in
+when it is written (``expected-head``); a run outside its window also to the version PRs
+it was let through for (the window step's ``candidates``), which it gets from the
+prepare job. These tests evaluate the workflow's real ``if:`` and env expressions; the
+scripts' behaviour is in the bats suites under ``tests/bats``.
 """
 
 from __future__ import annotations
@@ -42,10 +37,9 @@ WINDOW = "Decide release window"
 GUARD = "Guard release commit"
 BASELINE = "Record release baseline"
 VERSION = "Calculate next version"
+OLD_TOOLING = "Refuse tooling older than this workflow"
 PR_CHECK = "Check existing version PR"
 REVALIDATE = "Revalidate before publishing"
-STASH = "Move tooling checkout out of the workspace before PR creation"
-ACTION = "Create or update version PR"
 SCRIPT = "Publish version PR from the validated head"
 VERIFY = "Verify published version PR"
 SUMMARY = "Write summary"
@@ -123,14 +117,27 @@ def test_either_opt_in_records_the_baseline_for_a_run_that_computes(
 
 
 @pytest.mark.parametrize("job", COMPUTING_JOBS)
-def test_without_the_inputs_no_baseline_is_recorded(job: str) -> None:
-    """A caller that did not opt in never runs the step.
+@pytest.mark.parametrize(
+    ("window", "bump_change", "one"),
+    [("", "refuse", "false"), *((*given, "true") for given in OPT_INS)],
+)
+def test_every_caller_records_both_tags_and_only_an_opt_in_wants_one(
+    job: str, window: str, bump_change: str, one: str
+) -> None:
+    """A family with another prefix keeps working without the inputs (#2219).
 
     Args:
         job: Job that computes the version.
+        window: The ``release-window`` input.
+        bump_change: The ``bump-change`` input.
+        one: Whether both tags must be the same.
     """
-    context = DEFAULTS | {"steps.guard.outputs.is-release-commit": "false"}
-    assert_that(_runs(job, BASELINE, context)).is_false()
+    context = _opted_in(window, bump_change) | {
+        "steps.guard.outputs.is-release-commit": "false",
+    }
+    assert_that(_runs(job, BASELINE, context)).is_true()
+    env = _step(job, BASELINE)["env"]
+    assert_that(_render(env["ONE_TAG"], context)).is_equal_to(one)
 
 
 def test_the_baseline_is_carried_from_prepare_through_to_the_revalidation() -> None:
@@ -142,14 +149,55 @@ def test_the_baseline_is_carried_from_prepare_through_to_the_revalidation() -> N
     assert_that(_step("prepare", BASELINE)["env"]).does_not_contain_key(
         "EXPECTED_BASELINE",
     )
+    assert_that(outputs["release-calculation"]).is_equal_to(
+        "${{ steps.baseline.outputs.calculation }}",
+    )
     env = _step("version-pr", BASELINE)["env"]
     assert_that(env["EXPECTED_BASELINE"]).is_equal_to(
         "${{ needs.prepare.outputs.release-baseline }}",
+    )
+    assert_that(env["EXPECTED_CALCULATION"]).is_equal_to(
+        "${{ needs.prepare.outputs.release-calculation }}",
     )
     revalidate = _step("version-pr", REVALIDATE)["env"]
     assert_that(revalidate["RELEASE_BASELINE"]).is_equal_to(
         "${{ steps.baseline.outputs.baseline }}",
     )
+    assert_that(revalidate["CALCULATION_BASELINE"]).is_equal_to(
+        "${{ steps.baseline.outputs.calculation }}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("needed", "calculation", "stops"),
+    [
+        ("true", "", True),
+        ("true", "none", False),
+        ("true", "v1.0.0@" + "1" * 40, False),
+        ("false", "", False),
+    ],
+)
+def test_older_tooling_stops_before_the_first_step_that_can_write(
+    needed: str, calculation: str, *, stops: bool
+) -> None:
+    """Scripts from before #2219 record no calculation tag, and stop here.
+
+    Args:
+        needed: Whether there is something to release.
+        calculation: What the baseline step recorded.
+        stops: Whether the run ends at this step.
+    """
+    context = DEFAULTS | {
+        "steps.guard.outputs.is-release-commit": "false",
+        "steps.version.outputs.release-needed": needed,
+        "steps.baseline.outputs.calculation": calculation,
+    }
+    assert_that(_runs("version-pr", OLD_TOOLING, context)).is_equal_to(stops)
+    assert_that(_step("version-pr", OLD_TOOLING)["run"]).contains("exit 1")
+    # Every step with the token that writes comes later.
+    at = _index("version-pr", OLD_TOOLING)
+    for later in (PR_CHECK, REVALIDATE, SCRIPT, VERIFY):
+        assert_that(_index("version-pr", later)).is_greater_than(at)
 
 
 @pytest.mark.parametrize(("window", "bump_change"), OPT_INS)
@@ -214,32 +262,31 @@ def test_the_scripts_bind_an_open_candidate_run_to_its_candidates(script: str) -
 # --- the publication step -----------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("window", "bump_change", "writer"),
-    [
-        ("", "refuse", ACTION),
-        ("scheduled", "refuse", ACTION),
-        ("", "supersede", SCRIPT),
-        ("scheduled", "supersede", SCRIPT),
-    ],
-)
-def test_exactly_one_step_publishes_and_supersede_picks_the_script(
-    window: str,
-    bump_change: str,
-    writer: str,
+@pytest.mark.parametrize(("window", "bump_change"), [("", "refuse"), *OPT_INS])
+@pytest.mark.parametrize("reason", ["", "scheduled", "urgent", "open-candidate"])
+@pytest.mark.parametrize("superseded", ["", "41"])
+def test_one_step_publishes_for_every_caller(
+    window: str, bump_change: str, reason: str, superseded: str
 ) -> None:
-    """A supersede caller never reaches the action, and nobody else the script.
+    """The inputs decide whether a run publishes, never how (#2219).
 
     Args:
         window: The ``release-window`` input.
         bump_change: The ``bump-change`` input.
-        writer: The step that publishes for these inputs.
+        reason: The window step's ``reason`` output.
+        superseded: The revalidation's ``superseded-pr`` output.
     """
-    context = _opted_in(window, bump_change) | PUBLISHING
-    ran = [name for name in (ACTION, SCRIPT) if _runs("version-pr", name, context)]
-    assert_that(ran).is_equal_to([writer])
-    # The tooling is moved out only for the action, which commits the work tree.
-    assert_that(_runs("version-pr", STASH, context)).is_equal_to(writer == ACTION)
+    context = _opted_in(window, bump_change) | PUBLISHING | _outside_window(reason)
+    context |= {"steps.revalidate.outputs.superseded-pr": superseded}
+    assert_that(_runs("version-pr", SCRIPT, context)).is_true()
+    steps = _workflow()["jobs"]["version-pr"]["steps"]
+    writers = [
+        step["name"]
+        for step in steps
+        if "create-pull-request" in str(step.get("uses"))
+        or "publish-version-pr.sh" in str(step.get("run"))
+    ]
+    assert_that(writers).is_equal_to([SCRIPT])
 
 
 @pytest.mark.parametrize("bump_change", ["refuse", "supersede"])
@@ -254,18 +301,17 @@ def test_exactly_one_step_publishes_and_supersede_picks_the_script(
         {"steps.guard.outputs.is-release-commit": "true"},
     ],
 )
-def test_neither_step_publishes_unless_the_revalidation_said_so(
+def test_nothing_is_published_unless_the_revalidation_said_so(
     bump_change: str,
     blocked: dict[str, str],
 ) -> None:
-    """Both publication steps share every gate before them.
+    """The publication step has every gate before it.
 
     Args:
         bump_change: The ``bump-change`` input.
         blocked: One gate that is not passed.
     """
     context = _opted_in("", bump_change) | PUBLISHING | blocked
-    assert_that(_runs("version-pr", ACTION, context)).is_false()
     assert_that(_runs("version-pr", SCRIPT, context)).is_false()
 
 
@@ -295,78 +341,72 @@ def test_the_script_writes_only_from_the_state_the_revalidation_saw() -> None:
     assert_that(text).contains('--force-with-lease="refs/heads/${BRANCH}:${LEASE}"')
 
 
-def test_the_script_publishes_the_same_pull_request_as_the_action() -> None:
-    """Same branch, base, body, labels and commit title: only the write differs."""
-    action = _step("version-pr", ACTION)["with"]
+def test_the_pull_request_is_the_one_callers_know() -> None:
+    """Branch, base, title, labels and text as before #2219, when an action wrote it."""
     env = _step("version-pr", SCRIPT)["env"]
-    assert_that(env["PR_BODY"]).is_equal_to(action["body"])
-    assert_that(env["PR_LABELS"]).is_equal_to(action["labels"])
-    assert_that(env["DEFAULT_BRANCH"]).is_equal_to(action["base"])
+    assert_that(env["PR_LABELS"]).is_equal_to("${{ inputs.pr-labels }}")
+    assert_that(env["DEFAULT_BRANCH"]).is_equal_to(
+        "${{ github.event.repository.default_branch }}",
+    )
     context = {
         "inputs.release-branch-prefix": "release/",
         "inputs.tag-prefix": "v",
+        "inputs.changelog": True,
         "steps.version.outputs.next-version": "1.2.3",
+        "steps.version.outputs.bump-type": "minor",
+        "steps.changelog.outputs.changelog": "- a change",
     }
-    branch = _render(action["branch"], context).strip()
-    assert_that(_render(env["BRANCH"], context)).is_equal_to(branch)
-    assert_that(branch).is_equal_to("release/v1.2.3")
-    title = " ".join(_render(action["commit-message"], context).split())
-    assert_that(title).is_equal_to("chore(release): version 1.2.3")
+    assert_that(_render(env["BRANCH"], context)).is_equal_to("release/v1.2.3")
+    body = _render(env["PR_BODY"], context)
+    assert_that(body).starts_with("## Release v1.2.3\n")
+    assert_that(body).contains(
+        "**Version bump:** `minor`",
+        "**New version:** `1.2.3`",
+        "### Changelog\n\n- a change\n",
+        "1. An annotated tag `v1.2.3` will be created",
+        "> **Note**: Do not modify this PR manually.",
+    )
     text = (RELEASE / "publish-version-pr.sh").read_text(encoding="utf-8")
     assert_that(text).contains('TITLE="chore(release): version ${NEXT_VERSION}"')
-    # Signed like the action's commit: through the API, with no custom author.
-    assert_that(action["sign-commits"]).is_true()
+    # Signed by GitHub: through the API, with no custom author.
     assert_that(text).contains("git/commits")
     assert_that(text).does_not_contain("author:")
 
 
-@pytest.mark.parametrize(
-    ("action_number", "script_number", "expected"),
-    [("43", "", "43"), ("", "44", "44"), ("", "", "41")],
-)
-def test_the_post_publication_check_reads_whichever_step_published(
-    action_number: str,
-    script_number: str,
+@pytest.mark.parametrize(("number", "expected"), [("44", "44"), ("", "41")])
+def test_the_post_publication_check_reads_the_publication_else_the_revalidation(
+    number: str,
     expected: str,
 ) -> None:
-    """The PR and head to verify come from the step that ran, else the revalidation.
+    """The PR and head to verify, and what the summary links.
 
     Args:
-        action_number: The action's pull request number.
-        script_number: The script's pull request number.
+        number: The pull request number of the publication.
         expected: The pull request the check verifies.
     """
     context = {
-        "steps.create-pr.outputs.pull-request-number": action_number,
-        "steps.create-pr.outputs.pull-request-head-sha": action_number and "a" * 40,
-        "steps.publish-pr.outputs.pull-request-number": script_number,
-        "steps.publish-pr.outputs.pull-request-head-sha": script_number and "b" * 40,
+        "steps.publish-pr.outputs.pull-request-number": number,
+        "steps.publish-pr.outputs.pull-request-head-sha": number and "b" * 40,
         "steps.revalidate.outputs.pr-number": "41",
         "steps.revalidate.outputs.pr-head": "c" * 40,
         "steps.revalidate.outputs.outcome": "unchanged",
         "steps.mq-check.outputs.queued": "",
-        "steps.stash-tooling.outputs.digest": "",
     }
     env = _step("version-pr", VERIFY)["env"]
     assert_that(_render(env["PR_NUMBER"], context)).is_equal_to(expected)
-    heads = {"43": "a" * 40, "44": "b" * 40, "41": "c" * 40}
+    heads = {"44": "b" * 40, "41": "c" * 40}
     assert_that(_render(env["EXPECTED_HEAD"], context)).is_equal_to(heads[expected])
     # A previous head is meaningful only on an update of that same PR.
     update = context | {"steps.revalidate.outputs.publish": "true"}
     assert_that(_render(env["PREVIOUS_HEAD"], update)).is_empty()
     update["steps.revalidate.outputs.pr-number"] = expected
     assert_that(_render(env["PREVIOUS_HEAD"], update)).is_equal_to(
-        "c" * 40 if action_number or script_number else "",
+        "c" * 40 if number else "",
     )
     assert_that(_runs("version-pr", VERIFY, context)).is_true()
     summary = _step("version-pr", SUMMARY)["env"]
-    url = {
-        "steps.create-pr.outputs.pull-request-url": action_number and "action-url",
-        "steps.publish-pr.outputs.pull-request-url": script_number and "script-url",
-    }
-    assert_that(_render(summary["PR_URL"], url)).is_equal_to(
-        {"43": "action-url", "44": "script-url", "41": ""}[expected],
-    )
+    url = {"steps.publish-pr.outputs.pull-request-url": number and "script-url"}
+    assert_that(_render(summary["PR_URL"], url)).is_equal_to(number and "script-url")
 
 
 @pytest.mark.parametrize(
@@ -374,18 +414,17 @@ def test_the_post_publication_check_reads_whichever_step_published(
     [
         {"steps.publish-pr.outputs.pull-request-number": "44"},
         {"steps.publish-pr.outcome": "failure"},
-        {"steps.create-pr.outcome": "failure"},
     ],
 )
 def test_a_red_job_holds_the_pr_a_failed_publication_may_have_left(
     known: dict[str, str],
 ) -> None:
-    """The catch-all hold covers the script as it covers the action.
+    """The catch-all hold covers a publication that gave no number, too.
 
     Args:
         known: What the job knows about its publication when it fails.
     """
-    context = {"job.status": "failure", "steps.stash-tooling.outputs.digest": ""}
+    context = {"job.status": "failure"}
     assert_that(_runs("version-pr", HOLD_STEP, context | known)).is_true()
     assert_that(_runs("version-pr", HOLD_STEP, context)).is_false()
     env = _step("version-pr", HOLD_STEP)["env"]
@@ -533,30 +572,6 @@ def _outside_window(reason: str) -> dict[str, Any]:
     return {"steps.window.outputs.reason": reason}
 
 
-@pytest.mark.parametrize("bump_change", ["refuse", "supersede"])
-@pytest.mark.parametrize("reason", WINDOW_REASONS)
-def test_a_run_outside_its_window_never_reaches_the_action(
-    bump_change: str,
-    reason: str,
-) -> None:
-    """Outside the window the script publishes, whatever ``bump-change`` is.
-
-    The action opens a pull request when it finds none; a run outside its
-    window may only update the one it went on for.
-
-    Args:
-        bump_change: The ``bump-change`` input.
-        reason: The window step's ``reason`` output.
-    """
-    context = _opted_in("scheduled", bump_change) | PUBLISHING | _outside_window(reason)
-    by_script = bump_change == "supersede" or reason == "open-candidate"
-    writer = SCRIPT if by_script else ACTION
-    ran = [name for name in (ACTION, SCRIPT) if _runs("version-pr", name, context)]
-    assert_that(ran).is_equal_to([writer])
-    # The tooling is moved out only for the action, which commits the work tree.
-    assert_that(_runs("version-pr", STASH, context)).is_equal_to(not by_script)
-
-
 def test_the_script_is_told_what_it_may_do_outside_the_window() -> None:
     """It learns the window reason and whether this run retired a PR."""
     env = _step("version-pr", SCRIPT)["env"]
@@ -583,37 +598,12 @@ def test_the_script_requires_a_verified_commit_before_it_writes_the_branch() -> 
     assert_that(text).contains("--porcelain")
 
 
-@pytest.mark.parametrize(
-    ("window", "bump_change", "reason", "expected"),
-    [
-        ("", "refuse", "", "false"),
-        ("scheduled", "refuse", "scheduled", "false"),
-        ("scheduled", "refuse", "urgent", "false"),
-        ("scheduled", "refuse", "open-candidate", "true"),
-        ("", "supersede", "", "true"),
-        ("scheduled", "supersede", "scheduled", "true"),
-        ("scheduled", "supersede", "open-candidate", "true"),
-    ],
-)
-def test_ready_needs_a_verified_signature_wherever_the_script_publishes(
-    window: str,
-    bump_change: str,
-    reason: str,
-    expected: str,
-) -> None:
-    """``REQUIRE_SIGNED`` follows the rule that picks the publication step.
-
-    Args:
-        window: The ``release-window`` input.
-        bump_change: The ``bump-change`` input.
-        reason: The window step's ``reason`` output.
-        expected: The rendered ``REQUIRE_SIGNED``.
-    """
-    context = _opted_in(window, bump_change) | _outside_window(reason)
+def test_ready_always_needs_the_proof_of_whose_commit_it_is() -> None:
+    """No caller can switch it off, and no input reaches it (#2219)."""
     env = _step("version-pr", VERIFY)["env"]
-    assert_that(_render(env["REQUIRE_SIGNED"], context)).is_equal_to(expected)
-    by_script = _runs("version-pr", SCRIPT, context | PUBLISHING)
-    assert_that(by_script).is_equal_to(expected == "true")
+    assert_that(env).does_not_contain_key("REQUIRE_SIGNED")
+    text = (RELEASE / "verify-published-version-pr.sh").read_text(encoding="utf-8")
+    assert_that(text).contains("\nrs_require_unmodified_own_pr ")
 
 
 def test_auto_merge_is_enabled_only_for_a_pr_the_check_called_ready() -> None:
@@ -702,7 +692,7 @@ def test_prepare_stops_on_an_armed_pr_with_a_read_only_token() -> None:
     )
     text = (RELEASE / "check-existing-version-pr.sh").read_text(encoding="utf-8")
     armed = text.index('rs_fail "version PR armed"')
-    passed_on = text.index('set_github_output "obsolete-pr-number"')
+    passed_on = text.index('rs_output "obsolete-pr-number"')
     assert_that(armed).is_less_than(passed_on)
 
 

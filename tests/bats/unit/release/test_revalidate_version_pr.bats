@@ -257,6 +257,22 @@ SHIM
 	refute_output --partial "pr close"
 }
 
+@test "#2219 a PR from the release branch into another base stops the run, whoever opened it" {
+	local head by
+	head="$(rs_push_release_branch 1.1.0 v1.0.0 "an earlier run")"
+	for by in octo-human "$RS_BOT"; do
+		rs_set_pulls "$(rs_pr_json 9 release/v1.1.0 "$head" "$by" "$RS_REPO" stable)"
+		run_revalidate
+		assert_failure
+		assert_output --partial "::error title=release branch occupied::pull request #9 by ${by} is open from release/v1.1.0 into stable"
+		refute_output --partial "publish=true"
+	done
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.0)" "$head"
+	# The list asks for the branch and not for a base.
+	run grep -F "pulls?state=open&head=acme%3Arelease%2Fv1.1.0&" "$RS_GH/calls.log"
+	assert_success
+}
+
 @test "fix round 1 (Sol 7): a fork PR with the same branch name is not a collision" {
 	rs_set_pulls "$(rs_pr_json 9 release/v1.1.0 "$BASE" octo-human someone/widget)"
 	run_revalidate
@@ -376,12 +392,221 @@ own_pr_auto_on() {
 @test "fix round 2 (Opus M1 probe B): own PR whose branch differs from the API head: red, auto-merge off" {
 	local head
 	head="$(rs_push_release_branch 1.1.0 v1.0.0)"
+	# By a person: the workflow's own commit there is a missed push (#2219).
+	rs_commit_json "$head" "chore(release): version 1.1.0" alice >"$RS_GH/commit-${head}.json"
 	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$BASE")"
 	own_pr_auto_on 42 release/v1.1.0 "$BASE"
-	run_revalidate
+	run_revalidate RS_RETRY_DELAY=0
 	assert_failure
 	assert_output --partial "::error title=release branch moved::"
 	assert_equal "$(jq -r '.auto_merge' "$RS_GH/pr-42.json")" "null"
+}
+
+# GitHub missed a push (#2219): own PR 42 stays at its earlier commit, with
+# auto-merge on, and the branch is at a later one. Sets BEHIND and HEAD.
+missed_push() {
+	BEHIND="$(rs_push_release_branch 1.1.0 v1.0.0 "an earlier run")"
+	HEAD="$(rs_push_release_branch 1.1.0 "$BASE" "the push GitHub missed")"
+	rs_set_pulls "$(rs_pr_json 42 release/v1.1.0 "$BEHIND")"
+	own_pr_auto_on 42 release/v1.1.0 "$BEHIND"
+}
+
+# Stand in for the wait: what happens while the step sleeps is <script>.
+during_the_wait() {
+	printf '#!/usr/bin/env bash\necho "$1" >>"$RS_GH/waited"\n%s\n' "$1" >"${BATS_TEST_TMPDIR}/bin/sleep"
+	chmod +x "${BATS_TEST_TMPDIR}/bin/sleep"
+}
+
+@test "#2219 a PR that stays behind its branch is closed with a word, and its replacement may be published" {
+	missed_push
+	during_the_wait ""
+	run_revalidate GITHUB_RUN_ID=555
+	assert_success
+	assert_line "publish=true"
+	assert_line "pr-number="
+	assert_line "superseded-pr=42"
+	assert_line "superseded-version=1.1.0"
+	assert_line "expected-head=${HEAD}"
+	assert_equal "$(cat "$RS_GH/waited")" "30"
+	assert_equal "$(jq -r '[.state, (.merged | tostring), (.auto_merge | tostring)] | join(" ")' "$RS_GH/pr-42.json")" "closed false null"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.0)" "$HEAD"
+	run grep -F "pr close 42 " "$RS_GH/calls.log"
+	assert_output --partial "GitHub missed a push to \`release/v1.1.0\`. The branch is at ${HEAD}, and this pull request stayed at ${BEHIND}"
+	assert_output --partial "/actions/runs/555"
+}
+
+@test "#2219 with supersede the new PR is published from exactly the head that was proven" {
+	missed_push
+	run_revalidate RS_RETRY_DELAY=0 BUMP_CHANGE=supersede
+	assert_success
+	assert_line "superseded-pr=42"
+	assert_line "expected-head=${HEAD}"
+}
+
+@test "#2219 a PR that catches up during the wait is refreshed, not replaced" {
+	missed_push
+	during_the_wait "sed -i.bak 's/${BEHIND}/${HEAD}/' \"\$RS_GH/pulls.json\" \"\$RS_GH/pr-42.json\""
+	run_revalidate
+	assert_success
+	assert_line "pr-number=42"
+	assert_line "pr-head=${HEAD}"
+	refute_output --partial "superseded-pr="
+	run grep -c "^pr close" "$RS_GH/calls.log"
+	assert_output "0"
+}
+
+@test "#2219 a branch that moves during the wait is red, and nothing is closed" {
+	missed_push
+	during_the_wait 'git -C "$RS_REMOTE" update-ref refs/heads/release/v1.1.0 main'
+	run_revalidate
+	assert_failure
+	assert_output --partial "release/v1.1.0 changed while version PR #42 was read."
+	assert_output --partial "Re-run all jobs of this run"
+	assert_equal "$(jq -r '[.state, (.auto_merge | tostring)] | join(" ")' "$RS_GH/pr-42.json")" "open null"
+}
+
+@test "#2219 anybody else's commit on the branch is red, says what helps, and nothing is closed" {
+	missed_push
+	rs_commit_json "$HEAD" "chore(release): version 1.1.0" "$RS_BOT" alice >"$RS_GH/commit-${HEAD}.json"
+	run_revalidate RS_RETRY_DELAY=0
+	assert_failure
+	assert_output --partial "::error title=release branch moved::branch release/v1.1.0 exists at ${HEAD} while version PR #42 is at ${BEHIND}"
+	# GitHub refuses to delete the branch of an open PR, so closing comes first.
+	assert_output --partial "Move anything the branch holds elsewhere, close that pull request, then delete or rename the branch, then re-run all jobs"
+	refute_output --partial "Delete or rename the branch ("
+	assert_equal "$(jq -r '[.state, (.auto_merge | tostring)] | join(" ")' "$RS_GH/pr-42.json")" "open null"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.0)" "$HEAD"
+}
+
+# A person pushes right before read <n> of PR 42: the branch has their commit,
+# and with "both" GitHub shows it on the PR as well. Sets PERSON.
+push_before_read() {
+	PERSON="$(rs_push_release_branch 1.1.0 "$BASE" "a person's change")"
+	git -C "$RS_REMOTE" update-ref refs/heads/release/v1.1.0 "$HEAD"
+	rs_commit_json "$PERSON" "fix: by hand" alice alice >"$RS_GH/commit-${PERSON}.json"
+	mv "${BATS_TEST_TMPDIR}/bin/gh" "${BATS_TEST_TMPDIR}/bin/gh-real"
+	cat >"${BATS_TEST_TMPDIR}/bin/gh" <<-EOF
+		#!/usr/bin/env bash
+		if [[ "\$*" == "api repos/${RS_REPO}/pulls/42" ]]; then
+			n=\$((\$(cat "$RS_GH/n" 2>/dev/null || echo 0) + 1))
+			echo "\$n" >"$RS_GH/n"
+			if ((n == $1)) && ! grep -q "^pr close" "$RS_GH/calls.log"; then
+				git -C "$RS_REMOTE" update-ref refs/heads/release/v1.1.0 $PERSON
+				[[ "$2" != both ]] || sed -i.bak 's/$BEHIND/$PERSON/' "$RS_GH/pulls.json" "$RS_GH/pr-42.json"
+				touch "$RS_GH/pushed"
+			fi
+		fi
+		exec gh-real "\$@"
+	EOF
+	chmod +x "${BATS_TEST_TMPDIR}/bin/gh"
+}
+
+@test "#2219 a person's push before any read of the PR: it is not closed and nothing is published" {
+	local read shown pushed=0
+	missed_push
+	for shown in branch both; do
+		for read in 1 2 3 4 5; do
+			rm -f "$RS_GH"/{n,pushed,pr-42.reads,calls.log} "${BATS_TEST_TMPDIR}/bin/gh-real"
+			rs_stub_gh
+			missed_push
+			push_before_read "$read" "$shown"
+			run_revalidate RS_RETRY_DELAY=0
+			# The later reads come after the closing.
+			[[ -f "$RS_GH/pushed" ]] || continue
+			pushed=$((pushed + 1))
+			echo "push before read ${read}, seen on: ${shown}" >&2
+			assert_failure
+			refute_output --partial "publish=true"
+			run grep "^pr close" "$RS_GH/calls.log"
+			refute_output
+		done
+	done
+	# Both reads around the hold, and the last one before the closing.
+	((pushed >= 6))
+}
+
+@test "#2219 a release tagged during the wait: the PR stays open and nothing is published" {
+	missed_push
+	local baseline
+	baseline="$(rs_record_baseline)"
+	during_the_wait 'git -C "$RS_REMOTE" tag v1.0.1 main'
+	run_revalidate BUMP_CHANGE=supersede PUBLISH_GUARD=true RELEASE_BASELINE="$baseline"
+	assert_failure
+	assert_output --partial "::error title=release baseline changed::"
+	refute_output --partial "publish=true"
+	assert_equal "$(jq -r '[.state, (.auto_merge | tostring)] | join(" ")' "$RS_GH/pr-42.json")" "open null"
+}
+
+@test "#2219 a commit on the default branch during the wait: nothing is closed or published" {
+	missed_push
+	during_the_wait 'git -C "$RS_OTHER" commit -q --allow-empty -m "fix: meanwhile" && git -C "$RS_OTHER" push -q origin main'
+	run_revalidate
+	assert_failure
+	assert_output --partial "::error title=default branch moved::"
+	assert_equal "$(jq -r .state "$RS_GH/pr-42.json")" "open"
+}
+
+@test "#2219 a draft that stayed behind is not replaced by a PR that could merge" {
+	local bump draft
+	for bump in refuse supersede; do
+		# Without the field nothing is known, and that is no "not a draft".
+		for draft in '.draft = true' 'del(.draft)'; do
+			missed_push
+			jq "$draft" "$RS_GH/pr-42.json" >"$RS_GH/tmp" && mv "$RS_GH/tmp" "$RS_GH/pr-42.json"
+			run_revalidate RS_RETRY_DELAY=0 BUMP_CHANGE="$bump"
+			assert_failure
+			assert_output --partial "::error title=version PR is a draft::version PR #42 is a draft"
+			assert_output --partial "Mark it as ready for review, or close it"
+			refute_output --partial "publish=true"
+			assert_equal "$(jq -r '[.state, (.auto_merge | tostring)] | join(" ")' "$RS_GH/pr-42.json")" "open null"
+		done
+	done
+}
+
+@test "#2219 a draft: a PR that becomes one before any read is never closed after that read" {
+	local after seen=0 reads
+	for after in 1 2 3 4; do
+		rm -f "$RS_GH"/{pr-42.reads,calls.log}
+		missed_push
+		jq '.draft = true | .auto_merge = null' "$RS_GH/pr-42.json" >"$RS_GH/pr-42.next.json"
+		echo "$after" >"$RS_GH/pr-42.swap-after"
+		run_revalidate RS_RETRY_DELAY=0
+		echo "draft after read ${after}" >&2
+		reads="$(sed '/^pr close/,$d' "$RS_GH/calls.log" | grep -c "pulls/42$")"
+		# The read that showed the draft came after the closing.
+		((reads > after)) || continue
+		seen=$((seen + 1))
+		assert_failure
+		assert_output --partial "::error title=version PR is a draft::"
+		refute_output --partial "publish=true"
+		run grep "^pr close" "$RS_GH/calls.log"
+		refute_output
+	done
+	# After the first read, and right before the closing.
+	((seen >= 2))
+}
+
+@test "#2219 a draft is not closed when the default branch is called ready" {
+	missed_push
+	git -C "$RS_REMOTE" branch ready main
+	rs_pr_json 42 release/v1.1.0 "$BEHIND" "$RS_BOT" "$RS_REPO" ready | jq '.draft = true' >"$RS_GH/pr-42.json"
+	rs_set_pulls "$(cat "$RS_GH/pr-42.json")"
+	run_revalidate RS_RETRY_DELAY=0 DEFAULT_BRANCH=ready
+	assert_failure
+	assert_output --partial "::error title=version PR is a draft::"
+	refute_output --partial "publish=true"
+	assert_equal "$(jq -r .state "$RS_GH/pr-42.json")" "open"
+}
+
+@test "#2219 a PR in the merge queue is not closed" {
+	missed_push
+	jq -n '{data: {repository: {pullRequest: {number: 42, mergeQueueEntry: {position: 1, state: "QUEUED"}}}}}' \
+		>"$RS_GH/queue-42.json"
+	run_revalidate RS_RETRY_DELAY=0
+	assert_failure
+	assert_output --partial "::error title=version PR queued::"
+	run grep -c "^pr close" "$RS_GH/calls.log"
+	assert_output "0"
 }
 
 @test "fix round 2 (Opus M1 probe C): two own PRs: both held off, red" {
@@ -869,4 +1094,50 @@ untagged_release_then_feature() {
 	assert_failure
 	assert_output --partial "::error title=release pending::"
 	assert_output --partial "$link"
+}
+
+@test "#2219 the PR is closed during the wait: red for every caller, and the branch is left alone" {
+	local bump
+	for bump in refuse supersede; do
+		missed_push
+		during_the_wait "echo '[]' >\"\$RS_GH/pulls.json\""
+		run_revalidate BUMP_CHANGE="$bump"
+		assert_failure
+		assert_output --partial "::error title=version PR not open::version PR #42 was closed, merged or replaced while this run waited"
+		refute_output --partial "publish=true"
+		assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.0)" "$HEAD"
+	done
+}
+
+@test "#2219 a release tagged during the wait stops every caller" {
+	local bump guard baseline
+	baseline="$(rs_record_baseline)"
+	for bump in refuse supersede; do
+		missed_push
+		git -C "$RS_REMOTE" tag -d v1.0.1 >/dev/null 2>&1 || true
+		git -C "$RS_WORK" tag -d v1.0.1 >/dev/null 2>&1 || true
+		during_the_wait 'git -C "$RS_REMOTE" tag v1.0.1 main'
+		guard="$([[ "$bump" == supersede ]] && echo true || echo false)"
+		run_revalidate BUMP_CHANGE="$bump" PUBLISH_GUARD="$guard" RELEASE_BASELINE="$baseline" CALCULATION_BASELINE="$baseline"
+		assert_failure
+		assert_output --partial "::error title=release baseline changed::"
+		assert_equal "$(jq -r .state "$RS_GH/pr-42.json")" "open"
+	done
+}
+
+@test "#2219 a family with another prefix: each tag is compared with itself" {
+	rs_land_tag cli-v3.0.0
+	rs_sync_work
+	local family calculation
+	family="cli-v3.0.0@$(rs_remote_tip)"
+	calculation="v1.0.0@$(git -C "$RS_REMOTE" rev-parse 'v1.0.0^{commit}')"
+	run_revalidate TAG_PREFIX=cli-v BRANCH_PREFIX=release/cli-v BRANCH=release/cli-v1.1.0 \
+		RELEASE_BASELINE="$family" CALCULATION_BASELINE="$calculation"
+	assert_success
+	assert_line "publish=true"
+	git -C "$RS_REMOTE" tag v1.0.5 main
+	run_revalidate TAG_PREFIX=cli-v BRANCH_PREFIX=release/cli-v BRANCH=release/cli-v1.1.0 \
+		RELEASE_BASELINE="$family" CALCULATION_BASELINE="$calculation"
+	assert_failure
+	assert_output --partial "::error title=release baseline changed::version 1.1.0 was computed from release ${calculation}"
 }

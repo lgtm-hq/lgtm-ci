@@ -45,11 +45,12 @@ RESULTS = ("success", "failure", "cancelled", "skipped")
 # the reserved tooling path" after the first checkout; #1870 added "Decide
 # release window" before the release base and "Link superseded version PR"
 # after the post-publication check, "Record release baseline" before the
-# version and, before the stash-script guard, the recheck and "Publish
-# version PR from the validated head" of a supersede caller; all of them are
-# skipped without their opt-in inputs.
-_DIGEST_HEAD = "2c87e249df6943898dbe3cf007ececa1"
-_DIGEST_TAIL = "c7a6e5fba797f231e0d7529543e9be71"
+# version and the recheck and "Publish version PR from the validated head";
+# #2219 made that the one step that publishes and removed the action, its recheck
+# and the three steps that moved the tooling out of its way, and added "Refuse tooling
+# older than this workflow" before the first step that can write.
+_DIGEST_HEAD = "ab9d16838697c0465003c2b224c95d67"
+_DIGEST_TAIL = "0ea544fd7bbba3c2db86494e9c311de0"
 VERSION_PR_STEPS_SHA256 = _DIGEST_HEAD + _DIGEST_TAIL
 
 

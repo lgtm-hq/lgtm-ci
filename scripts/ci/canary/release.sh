@@ -50,8 +50,7 @@ release_jobs_proven() {
 					and ran("Run repo-specific version update script"; "success"))
 				and ($pr | ran("Download version update changes"; "success")
 					and ran("Apply version update changes"; "success")))
-			| if $pr | ran("Create or update version PR"; "success")
-				or ran("Publish version PR from the validated head"; "success")
+			| if $pr | ran("Publish version PR from the validated head"; "success")
 				then "published" else "not_published" end
 		end' <<<"$jobs")" || return 1
 	[[ "$job" != published ]] || return 0

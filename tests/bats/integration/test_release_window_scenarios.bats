@@ -6,13 +6,11 @@
 # revalidation, publication.
 #
 # A real bare origin holds branches and tags, a stub gh holds the pull
-# requests and stores what the API is sent. A supersede caller, and any run
-# outside its release window, publishes through the real
+# requests and stores what the API is sent. Every run publishes through the real
 # publish-version-pr.sh, so the release branch is written by the script's own
 # lease-protected update of that origin, and the published PR goes through
 # the real verify-published-version-pr.sh before it is armed. Stand-ins
-# replace the rest: rs_publish_pr for the create-pull-request action (a
-# caller without supersede, inside its window), arm_pr for "Enable
+# replace the rest: arm_pr for "Enable
 # auto-merge", and merge_version_pr for a squash merge followed by the
 # auto-tag workflow. prepare_job runs the prepare job of a caller with a
 # version-update-script (read-only token); the run that follows it is the
@@ -82,9 +80,10 @@ prepare_job() {
 	PREP_BASE="$(out base-sha)"
 	SCRIPT="${RELEASE}/checkout-release-base.sh" in_work BASE_SHA="$PREP_BASE"
 	((status == 0)) || { PREP_LOG="$output" && PREP_RESULT="failed:checkout" && return 0; }
-	SCRIPT="${RELEASE}/record-release-baseline.sh" in_work
+	SCRIPT="${RELEASE}/record-release-baseline.sh" in_work ONE_TAG="$(one_tag)"
 	((status == 0)) || { PREP_LOG="$output" && PREP_RESULT="failed:baseline" && return 0; }
 	PREP_BASELINE="$(out baseline)"
+	PREP_CALCULATION="$(out calculation)"
 	SCRIPT="${RELEASE}/calculate-version.sh" in_work MAX_BUMP=minor
 	[[ "$(out release-needed)" == "true" ]] || return 0
 	PREP_VERSION="$(out next-version)"
@@ -98,6 +97,11 @@ prepare_job() {
 	if [[ "$(out pr-exists)" == "false" && "$(out pr-conflict)" != "true" ]]; then
 		PREP_HOOK="true"
 	fi
+}
+
+# The workflow's rule for one tag: a release window or supersede asks for it.
+one_tag() {
+	if [[ -n "$OPT_WINDOW" || "$OPT_BUMP" == "supersede" ]]; then echo true; else echo false; fi
 }
 
 # Everything a run does before it publishes. Sets RUN_RESULT to
@@ -114,7 +118,7 @@ release_compute() {
 		handed=(PREPARE_RESULT=success PREPARE_PROCEED="$PREP_PROCEED" PREPARE_REASON="$PREP_REASON"
 			PREPARE_CANDIDATES="$PREP_CANDIDATES")
 		base=(EXPECTED_BASE="$PREP_BASE")
-		baseline=(EXPECTED_BASELINE="$PREP_BASELINE")
+		baseline=(EXPECTED_BASELINE="$PREP_BASELINE" EXPECTED_CALCULATION="$PREP_CALCULATION")
 	fi
 	git -C "$RS_WORK" clean -qfd
 	if [[ -n "$OPT_WINDOW" || "$urgent" == "true" ]]; then
@@ -134,11 +138,10 @@ release_compute() {
 	SCRIPT="${RELEASE}/guard-release-commit.sh" in_work RELEASE_TIP_CHECK=true
 	((status == 0)) || { RUN_LOG="$output" && RUN_RESULT="failed:guard" && return 0; }
 	[[ "$(out is-release-commit)" == "false" ]] || { RUN_RESULT="noop:release-commit" && return 0; }
-	if [[ -n "$OPT_WINDOW" || "$OPT_BUMP" == "supersede" ]]; then
-		SCRIPT="${RELEASE}/record-release-baseline.sh" in_work "${baseline[@]}"
-		((status == 0)) || { RUN_LOG="$output" && RUN_RESULT="failed:baseline" && return 0; }
-		RUN_BASELINE="$(out baseline)"
-	fi
+	SCRIPT="${RELEASE}/record-release-baseline.sh" in_work "${baseline[@]}" ONE_TAG="$(one_tag)"
+	((status == 0)) || { RUN_LOG="$output" && RUN_RESULT="failed:baseline" && return 0; }
+	RUN_BASELINE="$(out baseline)"
+	RUN_CALCULATION="$(out calculation)"
 	SCRIPT="${RELEASE}/calculate-version.sh" in_work MAX_BUMP=minor
 	((status == 0)) || { RUN_LOG="$output" && RUN_RESULT="failed:version" && return 0; }
 	[[ "$(out release-needed)" == "true" ]] || { RUN_RESULT="noop:no-release" && return 0; }
@@ -172,17 +175,15 @@ disarm_pr() {
 
 # The revalidation and, when it says so, the publication. Sets RUN_RESULT to
 # failed:revalidate, failed:publish, failed:verify, noop:<outcome> or
-# published:<number>. The workflow's rule for who publishes: the script for a
-# supersede caller and for a run outside its window, the action otherwise.
+# published:<number>.
 # Usage: release_publish [interrupt]   (interrupt: the job dies before publication)
 release_publish() {
-	local guard="false" number expected by_script="false" head
+	local guard number expected head
 	[[ "$RUN_RESULT" == "computed" ]] || return 0
-	[[ -n "$OPT_WINDOW" || "$OPT_BUMP" == "supersede" ]] && guard="true"
-	[[ "$OPT_BUMP" == "supersede" || "$RUN_REASON" == "open-candidate" ]] && by_script="true"
+	guard="$(one_tag)"
 	SCRIPT="${RELEASE}/revalidate-version-pr.sh" in_work BASE_SHA="$RUN_BASE" PREPARED_TREE="$RUN_TREE" \
 		NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}" BUMP_CHANGE="$OPT_BUMP" \
-		PUBLISH_GUARD="$guard" RELEASE_BASELINE="$RUN_BASELINE" WINDOW_REASON="$RUN_REASON" \
+		PUBLISH_GUARD="$guard" RELEASE_BASELINE="$RUN_BASELINE" CALCULATION_BASELINE="$RUN_CALCULATION" WINDOW_REASON="$RUN_REASON" \
 		WINDOW_CANDIDATES="$RUN_CANDIDATES"
 	RUN_LOG="$output"
 	((status == 0)) || { RUN_RESULT="failed:revalidate" && return 0; }
@@ -202,31 +203,23 @@ release_publish() {
 	if [[ -n "$RUN_BEFORE_WRITE" ]]; then
 		"$RUN_BEFORE_WRITE"
 	fi
-	if [[ "$by_script" == "true" ]]; then
-		# The real publication: only from the branch state just validated.
-		SCRIPT="${RELEASE}/publish-version-pr.sh" in_work BASE_SHA="$RUN_BASE" PREPARED_TREE="$RUN_TREE" \
-			NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}" EXPECTED_HEAD="$expected" \
-			PR_NUMBER="$number" PR_BODY="## Release v${RUN_VERSION}" PR_LABELS="release-bump" \
-			WINDOW_REASON="$RUN_REASON" SUPERSEDED_PR="$RUN_SUPERSEDED"
-		RUN_LOG="$output"
-		((status == 0)) || { RUN_RESULT="failed:publish" && return 0; }
-		number="$(out pull-request-number)"
-		head="$(out pull-request-head-sha)"
-		# "Verify published version PR": ready needs GitHub's verified
-		# signature. Only a ready PR is armed.
-		SCRIPT="${RELEASE}/verify-published-version-pr.sh" in_work PR_NUMBER="$number" EXPECTED_HEAD="$head" \
-			BASE_SHA="$RUN_BASE" NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}" REQUIRE_SIGNED=true
-		RUN_LOG="$output"
-		((status == 0)) || { RUN_PR="$number" && RUN_RESULT="failed:verify" && return 0; }
-		if [[ "$(out ready)" == "true" ]]; then
-			arm_pr "$number"
-		fi
-	else
-		if [[ -z "$number" ]]; then
-			number="$(cat "$RS_GH/next-pr")"
-			echo $((number + 1)) >"$RS_GH/next-pr"
-		fi
-		rs_publish_pr "$number" "$RUN_VERSION" "$RUN_BASE" "release ${RUN_VERSION}" on >/dev/null
+	# The real publication: only from the branch state just validated.
+	SCRIPT="${RELEASE}/publish-version-pr.sh" in_work BASE_SHA="$RUN_BASE" PREPARED_TREE="$RUN_TREE" \
+		NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}" EXPECTED_HEAD="$expected" \
+		PR_NUMBER="$number" PR_BODY="## Release v${RUN_VERSION}" PR_LABELS="release-bump" \
+		WINDOW_REASON="$RUN_REASON" SUPERSEDED_PR="$RUN_SUPERSEDED"
+	RUN_LOG="$output"
+	((status == 0)) || { RUN_RESULT="failed:publish" && return 0; }
+	number="$(out pull-request-number)"
+	head="$(out pull-request-head-sha)"
+	# "Verify published version PR": ready needs GitHub's verified
+	# signature. Only a ready PR is armed.
+	SCRIPT="${RELEASE}/verify-published-version-pr.sh" in_work PR_NUMBER="$number" EXPECTED_HEAD="$head" \
+		BASE_SHA="$RUN_BASE" NEXT_VERSION="$RUN_VERSION" BRANCH="release/v${RUN_VERSION}"
+	RUN_LOG="$output"
+	((status == 0)) || { RUN_PR="$number" && RUN_RESULT="failed:verify" && return 0; }
+	if [[ "$(out ready)" == "true" ]]; then
+		arm_pr "$number"
 	fi
 	RUN_PR="$number"
 	RUN_RESULT="published:${number}"
@@ -273,6 +266,127 @@ cli_tags() {
 
 writes() {
 	grep -E '^pr (merge|close|comment)' "$RS_GH/calls.log" || true
+}
+
+# --- a PR that GitHub left behind its branch (#2219) ---------------------------
+
+# PR 41 is open, and GitHub missed the push that refreshed its branch.
+# Sets WAS, what the PR shows, and MISSED, where the branch is.
+leave_pr_behind() {
+	rs_land "fix: a change"
+	release_run push
+	assert_equal "$RUN_RESULT" "published:41"
+	WAS="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	rs_land "fix: another change"
+	MISSED="$(rs_push_release_branch 1.1.1 "$(rs_remote_tip)" "release 1.1.1, newer")"
+	rm -f "$RS_GH/pr-41.json"
+	assert_equal "$(jq -r '.[0].head.sha' "$RS_GH/pulls.json")" "$WAS"
+	export RS_RETRY_DELAY=0
+}
+
+@test "#2219 a default caller closes the PR that stayed behind and opens a new one from the same branch" {
+	OPT_WINDOW="" OPT_BUMP="refuse"
+	leave_pr_behind
+	release_run push
+	assert_equal "$RUN_RESULT" "published:42"
+	assert_equal "$RUN_SUPERSEDED" "41"
+	assert_equal "$(open_prs)" "42:release/v1.1.1"
+	assert_equal "$(jq -r .state "$RS_GH/pr-41.json")" "closed"
+	# The new PR shows the branch, and holds this run's changes on the tip.
+	assert_equal "$(jq -r '.[0].head.sha' "$RS_GH/pulls.json")" "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse 'release/v1.1.1^')" "$(rs_remote_tip)"
+	release_run push
+	assert_equal "$RUN_RESULT" "noop:unchanged"
+}
+
+push_by_a_person() {
+	PERSON="$(rs_push_release_branch 1.1.1 "$(rs_remote_tip)" "a person's change")"
+}
+
+@test "#2219 a default caller: a person's push after the closing is not overwritten" {
+	OPT_WINDOW="" OPT_BUMP="refuse"
+	leave_pr_behind
+	RUN_BEFORE_WRITE="push_by_a_person"
+	release_run push
+	assert_equal "$RUN_RESULT" "failed:publish"
+	assert_run_log "::error title=release branch moved::release/v1.1.1 was at ${MISSED} when this run validated it and is ${PERSON} now"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$PERSON"
+	assert_equal "$(open_prs)" ""
+}
+
+@test "#2219 a release tagged while a run waits for the PR: nothing is closed or published, for every caller" {
+	local bump
+	printf '#!/usr/bin/env bash\ngit -C "$RS_REMOTE" tag v1.1.5 main\n' >"${BATS_TEST_TMPDIR}/bin/sleep"
+	chmod +x "${BATS_TEST_TMPDIR}/bin/sleep"
+	OPT_WINDOW="" OPT_BUMP="refuse"
+	leave_pr_behind
+	for bump in refuse supersede; do
+		OPT_WINDOW="" OPT_BUMP="$bump"
+		git -C "$RS_REMOTE" tag -d v1.1.5 >/dev/null 2>&1 || true
+		release_run push
+		assert_equal "$RUN_RESULT" "failed:revalidate"
+		assert_run_log "::error title=release baseline changed::"
+		assert_equal "$(open_prs)" "41:release/v1.1.1"
+	done
+}
+
+@test "#2219 after that push a run that is started again stops as well, for every caller" {
+	local bump
+	for bump in refuse supersede; do
+		OPT_WINDOW="" OPT_BUMP="$bump"
+		leave_pr_behind
+		RUN_BEFORE_WRITE="push_by_a_person"
+		release_run push
+		assert_equal "$RUN_RESULT" "failed:publish"
+		# The pull request is closed, and the branch has the person's commit.
+		RUN_BEFORE_WRITE=""
+		rs_commit_json "$PERSON" "chore(release): version 1.1.1" alice alice true valid >"$RS_GH/commit-${PERSON}.json"
+		release_run push
+		assert_equal "$RUN_RESULT" "failed:revalidate"
+		assert_run_log "::error title=release branch occupied::branch release/v1.1.1 exists at ${PERSON}"
+		assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$PERSON"
+		# The advice helps: without the branch the next run publishes.
+		git -C "$RS_REMOTE" update-ref -d refs/heads/release/v1.1.1
+		release_run push
+		[[ "$RUN_RESULT" == published:* ]]
+		git -C "$RS_REMOTE" update-ref -d refs/heads/release/v1.1.1
+		echo '[]' >"$RS_GH/pulls.json"
+		echo 41 >"$RS_GH/next-pr"
+		rm -f "$RS_GH"/pr-41.* "$RS_GH"/commit-*.json
+	done
+}
+
+@test "#2219 a person's commit in the version PR: doing what the message says lets the next run publish" {
+	OPT_WINDOW="" OPT_BUMP="refuse"
+	rs_land "fix: a change"
+	release_run push
+	assert_equal "$RUN_RESULT" "published:41"
+	push_by_a_person
+	sed -i.bak "s/$(jq -r '.[0].head.sha' "$RS_GH/pulls.json")/${PERSON}/" "$RS_GH/pulls.json"
+	rm -f "$RS_GH/pr-41.json"
+	rs_commit_json "$PERSON" "fix: by hand" alice alice | tee "$RS_GH/commit-${PERSON}.json" | jq -s . >"$RS_GH/commits-41.json"
+	rs_land "fix: another change"
+	release_run push
+	assert_equal "$RUN_RESULT" "failed:revalidate"
+	assert_run_log "close it, delete or rename its branch, then re-run all jobs"
+	echo '[]' >"$RS_GH/pulls.json"
+	git -C "$RS_REMOTE" update-ref -d refs/heads/release/v1.1.1
+	release_run push
+	assert_equal "$RUN_RESULT" "published:42"
+}
+
+@test "#2219 a family with another tag prefix still gets its version PR without the opt-in inputs" {
+	# The version starts at v1.1.0, the family's newest tag is another one.
+	OPT_WINDOW="" OPT_BUMP="refuse"
+	rs_land_tag cli-v3.0.0
+	rs_land "fix: a change"
+	in_work() {
+		run env REPO="$RS_REPO" DEFAULT_BRANCH=main RELEASE_AUTHOR="$RS_BOT" BRANCH_PREFIX=release/v \
+			TAG_PREFIX=cli-v "$@" bash -c 'cd "$RS_WORK" && "$0" 2>&1' "$SCRIPT"
+	}
+	release_compute push
+	assert_equal "$RUN_RESULT" "computed"
+	assert_equal "${RUN_BASELINE%%@*} ${RUN_CALCULATION%%@*}" "cli-v3.0.0 v1.1.0"
 }
 
 # --- the window ---------------------------------------------------------------
@@ -561,10 +675,8 @@ writes() {
 	release_run push
 	assert_equal "$RUN_RESULT" "published:41"
 	assert_equal "$RUN_VERSION" "1.1.1"
-	# No window step ran, so no window reason and no extra API read.
+	# No window step ran, so no window reason.
 	assert_equal "$RUN_REASON" ""
-	run grep -c '/commits' "$RS_GH/calls.log"
-	assert_output "0"
 	rs_land "fix: another change"
 	release_run push
 	assert_equal "$RUN_RESULT" "published:41"
@@ -1004,48 +1116,45 @@ close_41_before_write() {
 	assert_output "0"
 }
 
-@test "window-only caller inside the window keeps the action: the script and the commit list are not used" {
+@test "window-only caller inside the window publishes as every other caller does" {
 	OPT_BUMP="refuse"
 	rs_land "fix: a change"
-	: >"$RS_GH/calls.log"
 	release_run schedule
 	assert_equal "$RUN_RESULT" "published:41"
-	run grep -c -E -- '--method|/commits' "$RS_GH/calls.log"
-	assert_output "0"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$(tail -n 1 "$RS_GH/api-commits")"
 }
 
 # --- the signature ------------------------------------------------------------
 
-@test "a server that does not sign the App's commits: nothing is published, and an existing PR is neither refreshed nor retired" {
+@test "#2219 a server that does not sign: default and supersede callers get, refresh and replace their version PR" {
+	export GITHUB_SERVER_URL=https://ghe.example.test
+	touch "$RS_GH/unsigned"
+	OPT_WINDOW="" OPT_BUMP="refuse"
 	rs_land "fix: a change"
-	touch "$RS_GH/unsigned"
-	release_run schedule
-	assert_equal "$RUN_RESULT" "failed:publish"
-	assert_run_log "::error title=release commit not signed::"
-	assert_equal "$(open_prs)" ""
-	assert_equal "$(release_branches)" ""
-	# A version PR that exists there (opened while commits were still signed,
-	# or by hand) is left alone as soon as its commit cannot be proven.
-	rm -f "$RS_GH/unsigned"
-	release_run schedule
+	release_run push
 	assert_equal "$RUN_RESULT" "published:41"
-	touch "$RS_GH/unsigned"
-	local before
-	before="$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)"
 	rs_land "fix: another change, same bump"
 	release_run push
-	assert_equal "$RUN_RESULT" "failed:revalidate"
-	assert_run_log "::error title=version PR modified::"
+	assert_equal "$RUN_RESULT" "published:41"
+	release_run push
+	assert_equal "$RUN_RESULT" "noop:unchanged"
+	OPT_BUMP="supersede"
 	rs_land "feat: the bump grows"
 	release_run push
-	assert_equal "$RUN_RESULT" "failed:revalidate"
-	assert_run_log "::error title=version PR modified::"
-	assert_equal "$(open_prs)" "41:release/v1.1.1"
-	assert_equal "$(git -C "$RS_REMOTE" rev-parse release/v1.1.1)" "$before"
-	run grep -c '^pr close' "$RS_GH/calls.log"
-	assert_output "0"
-	run grep -c '/events' "$RS_GH/calls.log"
-	assert_output "0"
+	assert_equal "$RUN_RESULT" "published:42"
+	assert_equal "$(open_prs)" "42:release/v1.2.0"
+}
+
+@test "github.com reports the App's commits unsigned: nothing is published there, for any caller" {
+	touch "$RS_GH/unsigned"
+	rs_land "fix: a change"
+	for OPT_BUMP in refuse supersede; do
+		OPT_WINDOW=""
+		release_run push
+		assert_equal "$RUN_RESULT" "failed:publish"
+		assert_run_log "::error title=release commit not signed::"
+	done
+	assert_equal "$(open_prs)$(release_branches)" ""
 }
 
 # --- an earlier release still in flight ---------------------------------------

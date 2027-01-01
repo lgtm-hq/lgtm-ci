@@ -302,11 +302,11 @@ calculated_version() {
 	assert_output --partial "::error title=release baseline unreadable::"
 }
 
-@test "without the opt-in no baseline is needed: a run publishes as before" {
+@test "without the opt-in the run publishes a branch that must not exist yet" {
 	run_revalidate
 	assert_success
 	assert_line "publish=true"
-	refute_output --partial "expected-head="
+	assert_line "expected-head=absent"
 }
 
 # --- destination branch ------------------------------------------------------
@@ -426,22 +426,27 @@ calculated_version() {
 	assert_output --partial "came back without the expected fields"
 }
 
-@test "GitHub Enterprise Server without commit signing: a branch without a pull request cannot be proven and is refused" {
-	rs_push_release_branch 1.1.0 "$PATCH_BASE" >/dev/null
+@test "#2219 a server that does not sign: the bot's leftover branch is replaced, for every caller" {
+	local head bump
+	head="$(rs_push_release_branch 1.1.0 "$PATCH_BASE")"
 	touch "$RS_GH/unsigned"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "::error title=release branch occupied::"
-	assert_output --partial "signature unsigned"
+	for bump in refuse supersede; do
+		run_revalidate BUMP_CHANGE="$bump" GITHUB_SERVER_URL="$GHES"
+		assert_success
+		assert_line "publish=true"
+		assert_line "expected-head=${head}"
+	done
 }
 
-@test "without the opt-in the destination branch is not examined, as before" {
-	human_branch >/dev/null
+@test "#2219 without the opt-in a person's commit on the branch is refused as well, and says what to do" {
+	local head
+	head="$(human_branch)"
 	run_revalidate
-	assert_success
-	assert_line "publish=true"
-	refute_output --partial "expected-head="
-	assert_equal "$(calls '/commits/')" ""
+	assert_failure
+	assert_output --partial "::error title=release branch occupied::branch release/v1.1.0 exists at ${head} with no open version pull request"
+	assert_output --partial "Delete or rename the branch (move anything it holds elsewhere first), then re-run all jobs"
+	refute_output --partial "publish=true"
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
 }
 
 # --- provenance of a version PR ----------------------------------------------
@@ -546,95 +551,101 @@ calculated_version() {
 	assert_equal "$(calls '--disable-auto')" ""
 }
 
-@test "without the opt-in a head on the same parent and tree is reported unchanged without reading its commits, as before" {
+@test "#2219 without the opt-in a changed commit message is not reported unchanged either" {
 	local head
 	head="$(rs_publish_pr 43 1.1.0 "$BASE" "release 1.1.0" on)"
 	pr_commit 43 "$head" $'chore(release): version 1.1.0\n\nReviewed-by: nobody'
 	run_revalidate
-	assert_success
-	assert_line "outcome=unchanged"
-	assert_equal "$(calls '/commits')" ""
+	assert_failure
+	assert_output --partial "::error title=version PR modified::"
+	refute_output --partial "outcome=unchanged"
 }
 
 # An instance that does not sign the commits an App creates reports them with
-# verification.reason "unsigned". Nothing else on such an instance proves who
-# wrote a commit, so nothing there is refreshed, overwritten or retired.
+# verification.reason "unsigned" (#2219). There the bot's account, by its id, as
+# author and committer is enough. It keeps a person's commit from being overwritten
+# by mistake; it is no proof against a writer who pretends to be the bot.
 
-@test "GitHub Enterprise Server without commit signing: an unsigned own commit is not refreshed, although only the App ever moved its head" {
-	local head
+@test "#2219 a server that does not sign: the bot's own PR is refreshed, and its account is asked for once" {
+	local head bump
 	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
 	touch "$RS_GH/unsigned"
-	jq -n --arg bot "$RS_BOT" '[
-		{event: "head_ref_force_pushed", actor: {login: $bot}},
-		{event: "labeled", actor: {login: "alice"}}
-	]' >"$RS_GH/events-43.json"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "::error title=version PR modified::commit ${head} of version PR #43 names ${RS_BOT} as its author, but GitHub does not report it as signed by the release App"
-	assert_output --partial "an unsigned commit that names the bot is refused on every server"
-	assert_equal "$(failure_reason)" "version-pr-modified"
-	refute_output --partial "publish=true"
-	refute_output --partial "expected-head="
-	# The event record is not evidence and is not even read.
-	assert_equal "$(calls '/events')" ""
-	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
-	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-43.json")" "null"
+	for bump in refuse supersede; do
+		: >"$RS_GH/calls.log"
+		run_revalidate BUMP_CHANGE="$bump" GITHUB_SERVER_URL="$GHES"
+		assert_success
+		assert_line "publish=true"
+		assert_line "pr-number=43"
+		assert_line "expected-head=${head}"
+		assert_equal "$(calls '^api users/' | wc -l | tr -d ' ')" "1"
+	done
+	# A server that signs is not asked.
+	rm "$RS_GH/unsigned"
+	: >"$RS_GH/calls.log"
+	run_revalidate
+	assert_success
+	assert_equal "$(calls '^api users/')" ""
 }
 
-@test "GitHub Enterprise Server without commit signing: a commit planted before the pull request existed has no event and is still refused" {
-	# The reviewed attack: between the workflow's branch write and its pull
-	# request, a writer replaces the branch with one unsigned commit that
-	# carries the bot's name and the release subject. The new pull request
-	# has no event for that push: its event history is empty.
-	local head
-	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "planted by a writer" on)"
-	pr_commit 43 "$head" "chore(release): version 1.1.0" "$RS_BOT" "$RS_BOT" false unsigned
-	echo '[]' >"$RS_GH/events-43.json"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "::error title=version PR modified::"
-	refute_output --partial "publish=true"
-	refute_output --partial "outcome=unchanged"
-	assert_equal "$(calls '/events')" ""
+# What stops a run on a server that does not sign. Usage: refused_there <title>
+refused_there() {
+	local bump
+	for bump in refuse supersede; do
+		run_revalidate BUMP_CHANGE="$bump" GITHUB_SERVER_URL="$GHES"
+		assert_failure
+		assert_output --partial "::error title=$1::"
+		refute_output --partial "publish=true"
+		refute_output --partial "outcome=unchanged"
+	done
+}
+
+@test "#2219 a server that does not sign: a person's commit is never overwritten" {
+	local head who
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "by hand" on)"
+	# As author, as committer, and with a login that only looks like the bot's.
+	for who in "alice alice" "${RS_BOT} alice" "alice ${RS_BOT}"; do
+		# shellcheck disable=SC2086 # two words on purpose
+		pr_commit 43 "$head" "chore(release): version 1.1.0" $who false unsigned
+		refused_there "version PR modified"
+	done
+	rs_commit_json "$head" "chore(release): version 1.1.0" "" "" false unsigned |
+		jq -s --arg bot "$RS_BOT" '.[0].author = {login: $bot, id: 7} | .[0].committer = {login: $bot, id: 7}' >"$RS_GH/commits-43.json"
+	refused_there "version PR modified"
 	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
 }
 
-@test "GitHub Enterprise Server without commit signing: an unsigned head with this run's parent and tree is not reported unchanged" {
-	local head
-	head="$(rs_publish_pr 43 1.1.0 "$BASE" "release 1.1.0" on)"
+@test "#2219 a server that does not sign: a bad or unknown signature is not the same as none" {
+	local head reason
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
+	for reason in bad_email unknown_key unknown_signature_type gpgverify_error invalid malformed_signature; do
+		pr_commit 43 "$head" "chore(release): version 1.1.0" "$RS_BOT" "$RS_BOT" false "$reason"
+		refused_there "version PR modified"
+	done
+	rs_commit_json "$head" "chore(release): version 1.1.0" | jq -s 'del(.[0].commit.verification)' >"$RS_GH/commits-43.json"
+	refused_there "version PR modified"
+}
+
+@test "#2219 a server that does not sign and cannot tell the bot's account: a clear error, nothing is published" {
+	local account
+	rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on >/dev/null
 	touch "$RS_GH/unsigned"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "::error title=version PR modified::"
-	refute_output --partial "outcome=unchanged"
-	assert_equal "$(calls '/events')" ""
+	for account in '{}' '{"login": "release-app[bot]", "type": "Bot"}' '{"login": "other[bot]", "id": 4242, "type": "Bot"}' \
+		'{"login": "release-app[bot]", "id": 4242, "type": "User"}' '{"login": "release-app[bot]", "id": "4242", "type": "Bot"}'; do
+		echo "$account" >"$RS_GH/account.json"
+		refused_there "release identity unknown"
+		assert_output --partial "does not say which account ${RS_BOT} is"
+	done
+	echo 1 >"$RS_GH/account.rc"
+	refused_there "release identity unknown"
+	assert_output --partial "could not read the account of ${RS_BOT}"
 }
 
-@test "GitHub Enterprise Server without commit signing: an unsigned obsolete PR is not retired" {
+@test "#2219 a server that does not sign: the bot's obsolete PR is retired as anywhere else" {
 	open_patch_pr on
 	touch "$RS_GH/unsigned"
 	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "::error title=version PR modified::commit ${PATCH_HEAD} of version PR #41"
-	refute_output --partial "publish=true"
-	assert_equal "$(calls '^pr close')" ""
-	assert_equal "$(calls '/events')" ""
-	assert_equal "$(jq -r '.[0].number' "$RS_GH/pulls.json")" "41"
-	# The red exit still leaves it disarmed.
-	assert_equal "$(jq -r '.auto_merge | tostring' "$RS_GH/pr-41.json")" "null"
-}
-
-@test "GitHub Enterprise Server without commit signing: an unsigned leftover release branch is not overwritten" {
-	local head
-	head="$(rs_push_release_branch 1.1.0 "$BASE" "leftover")"
-	touch "$RS_GH/unsigned"
-	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_failure
-	assert_output --partial "::error title=release branch occupied::branch release/v1.1.0 exists at ${head}"
-	assert_output --partial "verified false, signature unsigned"
-	refute_output --partial "publish=true"
-	refute_output --partial "expected-head="
-	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
+	assert_success
+	assert_line "superseded-pr=41"
 }
 
 @test "a commit GitHub reports no verification for proves nothing: refresh, unchanged and retirement are refused" {
@@ -664,10 +675,21 @@ calculated_version() {
 	assert_equal "$(calls '^pr close')" ""
 }
 
-@test "the library holds no second kind of proof: no event read, no host exception" {
-	run grep -n -E 'issues/.*/events|rs_host_signs|rs_require_app_moved_head|GITHUB_SERVER_URL' \
-		"${PROJECT_ROOT}/scripts/ci/lib/release_supersede.sh"
+@test "the event history of a pull request is no proof and is not read" {
+	run grep -n -E 'issues/.*/events|rs_require_app_moved_head' "${PROJECT_ROOT}/scripts/ci/lib/release_supersede.sh"
 	assert_failure
+}
+
+@test "#2219 github.com and *.ghe.com sign: the bot's account alone is never enough there" {
+	local head server
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
+	touch "$RS_GH/unsigned"
+	for server in https://github.com https://github.com/ https://acme.ghe.com; do
+		run_revalidate GITHUB_SERVER_URL="$server"
+		assert_failure
+		assert_output --partial "::error title=version PR modified::commit ${head}"
+	done
+	assert_equal "$(calls '^api users/')" ""
 }
 
 @test "GitHub Enterprise Server with commit signing: the signature is the proof and no event list is read" {
@@ -791,17 +813,15 @@ calculated_version() {
 	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
 }
 
-@test "outside the window, window-only caller: an unsigned candidate is not overwritten on any server" {
-	local head server
+@test "outside the window, window-only caller: an unsigned candidate is not overwritten on github.com" {
+	local head
 	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
 	touch "$RS_GH/unsigned"
-	for server in https://github.com https://ghe.example.test; do
-		run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
-			PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)" GITHUB_SERVER_URL="$server"
-		assert_failure
-		assert_output --partial "::error title=version PR modified::"
-		refute_output --partial "publish=true"
-	done
+	run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
+		PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)" GITHUB_SERVER_URL=https://github.com
+	assert_failure
+	assert_output --partial "::error title=version PR modified::"
+	refute_output --partial "publish=true"
 	assert_equal "$(calls '/events')" ""
 }
 
@@ -818,24 +838,25 @@ calculated_version() {
 }
 
 @test "outside the window, window-only caller: the candidate's branch moved while it was read: red" {
-	local head
+	local head moved
 	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0")"
 	# The open list still names the head the window step saw; the branch on
 	# origin is somewhere else by now.
-	rs_push_release_branch 1.1.0 "$PATCH_BASE" "moved by someone" >/dev/null
-	run_revalidate WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
+	moved="$(rs_push_release_branch 1.1.0 "$PATCH_BASE" "moved by someone")"
+	rs_commit_json "$moved" "chore(release): version 1.1.0" alice >"$RS_GH/commit-${moved}.json"
+	run_revalidate RS_RETRY_DELAY=0 WINDOW_REASON=open-candidate WINDOW_CANDIDATES="43:1.1.0:${head}" \
 		PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)"
 	assert_failure
 	assert_output --partial "::error title=release branch moved::"
 	refute_output --partial "publish=true"
 }
 
-@test "inside the window a window-only caller publishes as before: no expected head, no commit list read" {
-	rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" >/dev/null
+@test "inside the window a window-only caller refreshes its PR from the head that was proven" {
+	local head
+	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0")"
 	run_revalidate WINDOW_REASON=scheduled PUBLISH_GUARD=true RELEASE_BASELINE="$(rs_record_baseline)"
 	assert_success
 	assert_line "publish=true"
 	assert_line "pr-number=43"
-	refute_output --partial "expected-head="
-	assert_equal "$(calls '/commits')" ""
+	assert_line "expected-head=${head}"
 }

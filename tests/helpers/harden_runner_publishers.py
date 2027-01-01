@@ -101,9 +101,7 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
         "resume-github-release",
         "Create the release and upload only missing assets",
     ),
-    ("reusable-release-version-pr.yml", "version-pr", "Create or update version PR"),
-    # The same signed commit, branch and pull request for a supersede caller
-    # (#1870), written only from the validated branch state.
+    # Written only from the validated branch state, for every caller (#2219).
     (
         "reusable-release-version-pr.yml",
         "version-pr",

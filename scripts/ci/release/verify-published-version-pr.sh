@@ -47,16 +47,6 @@
 #   TAG_PREFIX     - Tag prefix (default: v)
 #   REPO           - owner/name (default: GITHUB_REPOSITORY)
 #   GH_TOKEN       - Token for git fetch and gh
-#   REQUIRE_SIGNED - true (#1870, a bump-change: supersede caller or a run
-#                    outside its release window): ready=true also needs
-#                    GitHub's own record that the PR holds exactly the one
-#                    release commit and that its signature is verified for
-#                    the release App. An unsigned commit, a verification
-#                    GitHub does not report or a commit list that cannot be
-#                    read is red ("version PR modified", "version PR
-#                    unreadable") on every server, auto-merge is turned off
-#                    and no review is requested. Default false: the check is
-#                    not made and the outputs are as before.
 #
 # Outputs: ready, outcome, pr-number, head-sha, failure-reason
 
@@ -82,7 +72,6 @@ source "$LIB_DIR/release_prs.sh"
 # shellcheck source=../lib/release_supersede.sh
 source "$LIB_DIR/release_supersede.sh"
 
-: "${REQUIRE_SIGNED:=false}"
 : "${PR_NUMBER:=}"
 : "${EXPECTED_HEAD:=}"
 : "${BASE_SHA:=}"
@@ -94,14 +83,10 @@ TAG_PREFIX="${TAG_PREFIX-v}"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 
 emit() {
-	set_github_output "ready" "$1"
-	set_github_output "outcome" "$2"
-	set_github_output "pr-number" "$PR_NUMBER"
-	set_github_output "head-sha" "${3:-}"
-	echo "ready=$1"
-	echo "outcome=$2"
-	echo "pr-number=$PR_NUMBER"
-	echo "head-sha=${3:-}"
+	rs_output "ready" "$1"
+	rs_output "outcome" "$2"
+	rs_output "pr-number" "$PR_NUMBER"
+	rs_output "head-sha" "${3:-}"
 }
 
 RERUN="Auto-merge is off and no review was requested. Re-run all jobs of this run (not only the failed jobs) to refresh it on the current ${DEFAULT_BRANCH} tip."
@@ -119,11 +104,6 @@ fi
 	rs_fail "release identity unknown" "'${RELEASE_AUTHOR}' is not a release App bot login"
 	exit 1
 }
-if [[ "$REQUIRE_SIGNED" != "true" && "$REQUIRE_SIGNED" != "false" ]]; then
-	rs_fail "post-publication check misconfigured" "REQUIRE_SIGNED must be true or false, not '${REQUIRE_SIGNED}'"
-	exit 1
-fi
-
 DETAIL="$(rs_pr_detail "$REPO" "$PR_NUMBER")" || exit 1
 read -r AUTHOR HEAD_REPO HEAD_REF BASE_REF PR_STATE MERGED PR_HEAD _ <<<"$DETAIL"
 
@@ -166,6 +146,17 @@ hold_on_failure() {
 trap hold_on_failure EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Close the PR, whose version is released already, and end the step green. It and its
+# branch must still be at the commit this run published (#2219).
+# Usage: close_released <outcome> <why>
+close_released() {
+	rs_hold_auto_merge_off "$REPO" "$PR_NUMBER" "${ID[@]}" || exit 1
+	rs_close_own_pr "$REPO" "$PR_NUMBER" "${ID[@]}" "Closed by the release workflow: $2" "$EXPECTED_HEAD" "$EXPECTED_HEAD" || exit 1
+	SETTLED="true"
+	emit "false" "$1" ""
+	exit 0
+}
 
 # GitHub can still report the pre-update commit. Retry only that exact
 # snapshot and only while origin already advertises the expected head.
@@ -227,12 +218,7 @@ if ((rc == 0)); then
 		rs_fail "version tagged elsewhere" "${TAG} landed at ${TAG_SHA}, which does not contain ${BASE_SHA}. ${RERUN}"
 		exit 1
 	fi
-	rs_hold_auto_merge_off "$REPO" "$PR_NUMBER" "${ID[@]}" || exit 1
-	rs_close_own_pr "$REPO" "$PR_NUMBER" "${ID[@]}" \
-		"Closed by the release workflow: ${TAG} was tagged on a commit that contains this PR's base." || exit 1
-	SETTLED="true"
-	emit "false" "closed-tagged" ""
-	exit 0
+	close_released "closed-tagged" "${TAG} was tagged on a commit that contains this PR's base."
 fi
 if [[ "$TIP" != "$BASE_SHA" ]]; then
 	rc=0
@@ -246,12 +232,7 @@ if [[ "$TIP" != "$BASE_SHA" ]]; then
 	RELEASE="$(rs_release_contains_base "$NEXT_VERSION" "$BASE_SHA" "$TIP" "$TAG_PREFIX")" || rc=$?
 	((rc == 2)) && exit 1
 	if ((rc == 0)); then
-		rs_hold_auto_merge_off "$REPO" "$PR_NUMBER" "${ID[@]}" || exit 1
-		rs_close_own_pr "$REPO" "$PR_NUMBER" "${ID[@]}" \
-			"Closed by the release workflow: release commit ${RELEASE} for ${NEXT_VERSION} landed and contains this PR's base." || exit 1
-		SETTLED="true"
-		emit "false" "closed-released" ""
-		exit 0
+		close_released "closed-released" "release commit ${RELEASE} for ${NEXT_VERSION} landed and contains this PR's base."
 	fi
 	if rs_handover "$REPO" "$DEFAULT_BRANCH" "$TIP" "$RELEASE_AUTHOR" "${BRANCH%"$NEXT_VERSION"}" \
 		"$PR_NUMBER $NEXT_VERSION $PR_HEAD"; then
@@ -262,12 +243,14 @@ if [[ "$TIP" != "$BASE_SHA" ]]; then
 	exit 1
 fi
 
-if [[ "$REQUIRE_SIGNED" == "true" ]]; then
-	# Last, right before the PR is handed to review and auto-merge (#1870):
-	# what GitHub itself reports for the PR's commits must be the one release
-	# commit, verified as signed by the release App. A failure here is red
-	# and the trap turns auto-merge off; nothing is read as "ready".
-	rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
+# Last, right before the PR is handed to review and auto-merge (#1870): what GitHub
+# itself reports for the PR's commits must be the one release commit of the release
+# App. A failure here is red and the trap turns auto-merge off.
+rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
+if [[ "$RS_UNSIGNED" == "true" ]]; then
+	NOTE="This server does not sign the release App's commits, so its bot account alone says that the commit is the workflow's own."
+	log_info "$NOTE"
+	add_github_summary "- **Signature:** ${NOTE}"
 fi
 
 SETTLED="true"

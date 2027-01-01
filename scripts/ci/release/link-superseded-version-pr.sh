@@ -54,8 +54,7 @@ REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 give_up() {
 	github_annotation --title "superseded PR not linked" warning \
 		"$* The closing comment of #${SUPERSEDED_PR:-?} still names the replacement's branch"
-	set_github_output "linked" "false"
-	echo "linked=false"
+	rs_output "linked" "false"
 	exit 0
 }
 
@@ -92,5 +91,4 @@ if ! quietly rs_gh_read "superseded PR not linked" "could not comment on pull re
 	give_up "the comment on #${SUPERSEDED_PR} could not be written."
 fi
 log_info "Linked retired version PR #${SUPERSEDED_PR} to its replacement #${PR_NUMBER}"
-set_github_output "linked" "true"
-echo "linked=true"
+rs_output "linked" "true"

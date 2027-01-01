@@ -700,8 +700,7 @@ release_fixture() {
 					steps:[{name:"Run repo-specific version update script",conclusion:$hook}]},
 				{id:52,name:"Create Version PR",conclusion:$publish,
 					steps:[{name:"Verify published version PR",conclusion:$publish},
-						{name:"Create or update version PR",conclusion:(if $id==13 then $publish else "skipped" end)},
-						{name:"Publish version PR from the validated head",conclusion:(if $id==14 then $publish else "skipped" end)},
+						{name:"Publish version PR from the validated head",conclusion:$publish},
 						{name:"Download version update changes",conclusion:$hook},
 						{name:"Apply version update changes",conclusion:$hook}]}]
 				|map(.name=($caller+" / "+.name)|.status="completed"|.run_id=$id|.run_attempt=1|.head_sha=$head))}
@@ -745,7 +744,7 @@ release_fixture() {
 
 @test "external-canary: a benign release must download and apply its hook changes" {
 	local step
-	for step in 3 4; do
+	for step in 2 3; do
 		release_fixture
 		jq ".jobs[2].steps[$step].conclusion=\"skipped\"" "$MOCK_RUNS_DIR/14.json" >"$MOCK_RUNS_DIR/tmp"
 		mv "$MOCK_RUNS_DIR/tmp" "$MOCK_RUNS_DIR/14.json"

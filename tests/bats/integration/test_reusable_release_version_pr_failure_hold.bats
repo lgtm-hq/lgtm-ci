@@ -64,8 +64,7 @@ run_hold_script() {
 		"steps.revalidate.outputs.pr-number": "42",
 		"steps.revalidate.outputs.outcome": "unchanged",
 		"steps.revalidate.outputs.publish": "false",
-		"steps.mq-check.outcome": "failure",
-		"steps.stash-tooling.outputs.digest": ""
+		"steps.mq-check.outcome": "failure"
 	}'
 	assert_success
 	assert_output "true 42"
@@ -81,8 +80,7 @@ run_hold_script() {
 		"job.status": "failure",
 		"steps.check-pr.outputs.pr-number": "7",
 		"steps.revalidate.outputs.pr-number": "8",
-		"steps.create-pr.outputs.pull-request-number": "9",
-		"steps.stash-tooling.outputs.digest": ""
+		"steps.publish-pr.outputs.pull-request-number": "9"
 	}'
 	assert_success
 	assert_output "true 9"
@@ -94,9 +92,7 @@ run_hold_script() {
 		"steps.check-pr.outputs.pr-number": "",
 		"steps.revalidate.outputs.pr-number": "",
 		"steps.revalidate.outputs.publish": "true",
-		"steps.create-pr.outcome": "failure",
-		"steps.stash-tooling.outputs.digest": "abc",
-		"steps.restore-tooling.outcome": "success"
+		"steps.publish-pr.outcome": "failure"
 	}'
 	assert_success
 	assert_output "true "
@@ -113,8 +109,7 @@ run_hold_script() {
 @test "final fixes (Sol P1): a successful run never holds" {
 	run evaluate_hold '{
 		"job.status": "success",
-		"steps.revalidate.outputs.pr-number": "42",
-		"steps.stash-tooling.outputs.digest": ""
+		"steps.revalidate.outputs.pr-number": "42"
 	}'
 	assert_success
 	assert_output "false 42"
@@ -140,8 +135,7 @@ PY
 	run evaluate_hold '{
 		"job.status": "failure",
 		"steps.check-pr.outputs.pr-number": "42",
-		"steps.verify-pr.outputs.ready": "true",
-		"steps.stash-tooling.outputs.digest": ""
+		"steps.verify-pr.outputs.ready": "true"
 	}'
 	assert_success
 	assert_output "true 42"

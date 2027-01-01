@@ -68,7 +68,6 @@ ACTIONS = frozenset(
         "lycheeverse/lychee-action",
         "ossf/scorecard-action",
         "oven-sh/setup-bun",
-        "peter-evans/create-pull-request",
         "pnpm/action-setup",
         "ruby/setup-ruby",
         "rubygems/configure-rubygems-credentials",

@@ -320,6 +320,23 @@ open_own_pr() {
 	assert_equal "$(calls '--method PATCH')" ""
 }
 
+@test "#2219 a PR opened from the branch into another base after the validation: the branch is not moved" {
+	local was number
+	was="$(open_own_pr)"
+	rs_pr_json 50 "$RELEASE_BRANCH" "$was" alice "$RS_REPO" stable >"$RS_GH/theirs.json"
+	meanwhile "jq --slurpfile pr '$RS_GH/theirs.json' '. + \$pr' '$RS_GH/pulls.json' >'$RS_GH/tmp'" \
+		"mv '$RS_GH/tmp' '$RS_GH/pulls.json'"
+	# For an update by number, and for a new PR from a branch that was left.
+	for number in 43 ""; do
+		if [[ -z "$number" ]]; then echo '[]' >"$RS_GH/pulls.json"; fi
+		run_publish EXPECTED_HEAD="$was" PR_NUMBER="$number"
+		assert_failure
+		assert_output --partial "::error title=release branch occupied::pull request #50 by alice is open from ${RELEASE_BRANCH} into stable"
+		assert_equal "$(branch_head)" "$was"
+		assert_equal "$(calls '--method (PATCH|POST) repos/[^ ]*/pulls')" ""
+	done
+}
+
 # --- failures before the branch is written ------------------------------------
 
 @test "GitHub builds another tree than the prepared one: red before any commit, the branch stays absent" {
@@ -420,27 +437,44 @@ assert_nothing_published() {
 	touch "$RS_GH/unsigned"
 	run_publish EXPECTED_HEAD=absent
 	assert_output --partial "::error title=release commit not signed::GitHub did not report release commit $(tail -n 1 "$RS_GH/api-commits") as verified (verified: false, reason: unsigned)"
+	# Every caller needs the signature now: another input does not help.
+	refute_output --partial "bump-change"
 	assert_nothing_published
 }
 
-@test "an instance that does not sign: the commit is not published there either" {
+@test "#2219 a server that does not sign: the commit is published, when the bot's account is known" {
 	touch "$RS_GH/unsigned"
 	run_publish EXPECTED_HEAD=absent GITHUB_SERVER_URL=https://ghe.example.test
+	assert_success
+	assert_line "pull-request-operation=created"
+	assert_line "pull-request-commits-verified=false"
+	assert_equal "$(branch_head)" "$(tail -n 1 "$RS_GH/api-commits")"
+}
+
+@test "#2219 a server that does not sign: an unknown account or a bad signature stops before the branch is written" {
+	touch "$RS_GH/unsigned"
+	echo '{}' >"$RS_GH/account.json"
+	run_publish EXPECTED_HEAD=absent GITHUB_SERVER_URL=https://ghe.example.test
+	assert_output --partial "::error title=release identity unknown::"
+	assert_failure
+	assert_equal "$(failure_reason)" "release-identity-unknown"
+	assert_equal "$(branch_head)" ""
+	assert_equal "$(calls '--method POST')" ""
+	rm "$RS_GH/account.json"
+	echo '{"verified": false, "reason": "bad_email"}' >"$RS_GH/commit.verification"
+	run_publish EXPECTED_HEAD=absent GITHUB_SERVER_URL=https://ghe.example.test
 	assert_output --partial "::error title=release commit not signed::"
-	assert_output --partial "on GitHub Enterprise Server turn on web commit signing"
 	assert_nothing_published
 }
 
-@test "an unsigned commit never replaces an own PR's head, on github.com or elsewhere" {
-	local was server
+@test "an unsigned commit never replaces an own PR's head on github.com" {
+	local was
 	was="$(open_own_pr)"
 	touch "$RS_GH/unsigned"
-	for server in https://github.com https://ghe.example.test; do
-		run_publish EXPECTED_HEAD="$was" PR_NUMBER=43 GITHUB_SERVER_URL="$server"
-		assert_failure
-		assert_equal "$(failure_reason)" "release-commit-not-signed"
-		assert_equal "$(branch_head)" "$was"
-	done
+	run_publish EXPECTED_HEAD="$was" PR_NUMBER=43 GITHUB_SERVER_URL=https://github.com
+	assert_failure
+	assert_equal "$(failure_reason)" "release-commit-not-signed"
+	assert_equal "$(branch_head)" "$was"
 	assert_equal "$(calls '--method PATCH')" ""
 }
 

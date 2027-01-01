@@ -240,7 +240,7 @@ name: "Reusable: Release Version PR"
           version PR's (#1870). refuse (default): stop red and name the PR,
           as before. supersede: turn its auto-merge off, close it with a
           link to its replacement, then publish one PR for the new version.
-          With supersede a version PR is refreshed or retired only while it
+          With both a version PR is refreshed or retired only while it
           holds nothing but the workflow's own commit.
         required: false
         type: string
@@ -429,10 +429,11 @@ jobs:
       # after the hook, and stops red when the open PRs are no longer them.
       window-reason: ${{ steps.window.outputs.reason }}
       window-candidates: ${{ steps.window.outputs.candidates }}
-      # The newest release tag and its commit when prepare computed the
-      # version (#1870), empty without the opt-in: version-pr refuses to
-      # apply the hook's changes on another one.
+      # The newest release tag and the tag the version started at, with
+      # their commits, when prepare computed the version (#1870):
+      # version-pr refuses to apply the hook's changes on others.
       release-baseline: ${{ steps.baseline.outputs.baseline }}
+      release-calculation: ${{ steps.baseline.outputs.calculation }}
 
     env:
       # lgtm-ci-inline:begin tooling-app-flags
@@ -1323,22 +1324,21 @@ jobs:
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh
       - name: Record release baseline
-        # Opt-in (#1870), skipped without the inputs: the newest release tag
-        # and its commit, right before the version is computed from them.
+        # For every caller (#2219): the newest release tag and the tag the
+        # version starts at, right before the version is computed from them.
         # "Revalidate before publishing" refuses when a release was tagged
-        # since. Red when the automatic version would start at another tag
-        # than this one. No token: it reads the tags the base step mirrored.
+        # since. With a release window or supersede both must be one tag
+        # (#1870). No token: it reads the tags the base step mirrored.
         if: >-
-          (inputs.release-window != '' || inputs.bump-change == 'supersede')
-          && steps.guard.outputs.is-release-commit == 'false'
+          steps.guard.outputs.is-release-commit == 'false'
           && steps.window.outputs.proceed != 'false'
         id: baseline
         shell: bash
         env:
           TAG_PREFIX: ${{ inputs.tag-prefix }}
-          # The automatic version starts at a vX.Y.Z or bare X.Y.Z tag
-          # whatever the prefix: that tag must be the baseline, or red.
           BUMP_MODE: ${{ inputs.bump }}
+          # yamllint disable-line rule:line-length
+          ONE_TAG: ${{ (inputs.release-window != '' || inputs.bump-change == 'supersede') && 'true' || 'false' }}
         run: .lgtm-ci-tooling/scripts/ci/release/record-release-baseline.sh
       - name: Calculate next version
         # Not outside a release window (#1870): without a version every
@@ -3257,23 +3257,23 @@ jobs:
         run: >-
           .lgtm-ci-tooling/scripts/ci/release/guard-release-commit.sh
       - name: Record release baseline
-        # Opt-in (#1870), skipped without the inputs: the newest release tag
-        # and its commit, right before the version is computed from them.
+        # For every caller (#2219): the newest release tag and the tag the
+        # version starts at, right before the version is computed from them.
         # "Revalidate before publishing" refuses when a release was tagged
         # since. With the hook path it also refuses a
         # baseline other than the one prepare computed on. No token: it reads the tags the base step mirrored.
         if: >-
-          (inputs.release-window != '' || inputs.bump-change == 'supersede')
-          && steps.guard.outputs.is-release-commit == 'false'
+          steps.guard.outputs.is-release-commit == 'false'
           && steps.window.outputs.proceed != 'false'
         id: baseline
         shell: bash
         env:
           TAG_PREFIX: ${{ inputs.tag-prefix }}
-          # The automatic version starts at a vX.Y.Z or bare X.Y.Z tag
-          # whatever the prefix: that tag must be the baseline, or red.
           BUMP_MODE: ${{ inputs.bump }}
+          # yamllint disable-line rule:line-length
+          ONE_TAG: ${{ (inputs.release-window != '' || inputs.bump-change == 'supersede') && 'true' || 'false' }}
           EXPECTED_BASELINE: ${{ needs.prepare.outputs.release-baseline }}
+          EXPECTED_CALCULATION: ${{ needs.prepare.outputs.release-calculation }}
         run: .lgtm-ci-tooling/scripts/ci/release/record-release-baseline.sh
       - name: Calculate next version
         # Not outside a release window (#1870): without a version every
@@ -3294,6 +3294,19 @@ jobs:
           VERSION_SCRIPT: ${{ (inputs.bump != 'auto-from-commits' || inputs.prerelease-tag != '') && 'resolve-multi-ecosystem-version.sh' || 'calculate-version.sh' }}
         run: >-
           ".lgtm-ci-tooling/scripts/ci/release/${VERSION_SCRIPT}"
+      - name: Refuse tooling older than this workflow
+        # A tooling-ref from before #2219 cannot publish the way this workflow
+        # asks. Stop before the first step that can write; such tooling records
+        # no calculation tag.
+        if: >-
+          steps.guard.outputs.is-release-commit == 'false'
+          && steps.version.outputs.release-needed == 'true'
+          && steps.baseline.outputs.calculation == ''
+        shell: bash
+        run: |
+          echo "::error title=tooling-ref too old::the tooling-ref is older than this workflow." \
+            "Nothing was published. Remove tooling-ref, or set it to the version of the workflow"
+          exit 1
       - name: Check existing version PR
         # Only the release App's own PR from the release branch counts; an
         # API error fails the step (#910).
@@ -3511,17 +3524,18 @@ jobs:
           BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
           RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
           # Opt-in (#1870). supersede retires an own PR for a lower version
-          # here, before anything is published, and refreshes an own PR only
-          # while it holds nothing but the workflow's commit. Either opt-in
-          # also refuses to publish beside a release whose tag is missing.
+          # here, before anything is published. Either opt-in also refuses to
+          # publish beside a release whose tag is missing. They decide whether
+          # a run publishes, never how (#2219).
           BUMP_CHANGE: ${{ inputs.bump-change }}
           # yamllint disable-line rule:line-length
           PUBLISH_GUARD: ${{ (inputs.release-window != '' || inputs.bump-change == 'supersede') && 'true' || 'false' }}
           # The tag the version was computed from (#1870): another newest
           # release tag now means a release was tagged meanwhile, and is red.
           RELEASE_BASELINE: ${{ steps.baseline.outputs.baseline }}
-          # With the automatic bump the baseline is also the vX.Y.Z or bare
-          # X.Y.Z tag the version was computed from, read again here.
+          # With the automatic bump also the vX.Y.Z or bare X.Y.Z tag the
+          # version was computed from, read again here.
+          CALCULATION_BASELINE: ${{ steps.baseline.outputs.calculation }}
           BUMP_MODE: ${{ inputs.bump }}
           # Outside the window the run may refresh or retire the PRs the
           # window step saw, and never create one once they are gone. A
@@ -3531,7 +3545,7 @@ jobs:
           WINDOW_CANDIDATES: ${{ steps.window.outputs.candidates }}
         run: .lgtm-ci-tooling/scripts/ci/release/revalidate-version-pr.sh
       - name: Check version PR merge queue
-        # Queued branches cannot be updated by create-pull-request (#528).
+        # GitHub refuses a push to a queued branch (#528).
         # Runs for the own PR the revalidation named (#910): queued and
         # unchanged is a green no-op naming it; queued and stale, or an
         # unreadable queue state, fails red. Runs before tooling removal so
@@ -3570,215 +3584,6 @@ jobs:
         if: >-
           ${{ success() && steps.verify-harden-runner.outcome == 'success' &&
           (steps.guard.outputs.is-release-commit == 'false' && steps.check-pr.outputs.pr-exists ==
-          'false' && steps.version.outputs.release-needed == 'true' &&
-          steps.changes.outputs.has-pr-changes == 'true' &&
-          steps.mq-check.outputs.skip-branch-update != 'true' &&
-          steps.revalidate.outputs.publish == 'true' && (inputs.bump-change == 'supersede' ||
-          (inputs.release-window != '' && steps.window.outputs.reason == 'open-candidate'))) }}
-        timeout-minutes: 1
-        working-directory: ${{ runner.temp }}
-        shell: bash
-        env:
-          LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT: ${{ vars.LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT }}
-          HARDEN_RUNNER_AGENT: ${{ steps.verify-harden-runner.outputs.agent }}
-          HARDEN_RUNNER_EGRESS: ${{ steps.verify-harden-runner.outputs.egress }}
-        run: |
-          # lgtm-ci-inline:begin recheck-harden-runner-agent
-          # Generated from scripts/ci/bootstrap/recheck-harden-runner-agent.sh by
-          # sync_inline_blocks.py: edit the source, not this copy. Inline because not
-          # every job checks the tooling out, and job steps can change it.
-          # Recheck of the harden-runner agent, before each irreversible publish
-          # step (#1551) and at job end (#1203). Source:
-          # scripts/ci/bootstrap/recheck-harden-runner-agent.sh
-          case "${RUNNER_ENVIRONMENT:-}/${RUNNER_OS:-}" in
-            github-hosted/Linux) ;;
-            self-hosted/?* | github-hosted/?*) exit 0 ;; # Reported by the startup step.
-            *)
-              echo "::error title=unknown runner::RUNNER_ENVIRONMENT and RUNNER_OS are required"
-              exit 1
-              ;;
-          esac
-          if [[ "${HARDEN_RUNNER_EGRESS:-}" == audit ]]; then
-            echo "egress is not enforced (LGTM_CI_EGRESS_POLICY is audit); nothing to recheck"
-            exit 0
-          fi
-          stopped="::error title=harden-runner agent stopped::harden-runner agent stopped"
-          stopped+=" enforcing mid-job; steps after it ran unhardened"
-          if ! systemctl is-active --quiet agent.service; then
-            # Detail only: the verdict above is is-active. systemctl show failing
-            # leaves the detail empty.
-            unit="$(systemctl show agent.service \
-              -p ActiveState,SubState,Result,ExecMainStatus 2> /dev/null)" || unit=""
-            unit="${unit//$'\n'/ }"
-            echo "$stopped (agent.service is not active${unit:+: $unit})"
-            exit 1
-          fi
-          # Which agent the verify step proved, from its step output (#1668).
-          case "${HARDEN_RUNNER_AGENT:-}" in
-            standard) ;;
-            ebpf)
-              if [[ "${LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT:-}" != true ]]; then
-                echo "::error title=harden-runner agent refused::the eBPF fallback agent is" \
-                  "running but LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT is not true"
-                exit 1
-              fi
-              # Its block-mode lines must still be there, and no other policy or revert
-              # line of its own may have appeared since (the v1.9.5 binary has
-              # "deny-list applied", "failed to apply ...", "Reverted changes" and
-              # "Error in Initialization"). Any job step can write agent.log by now, so
-              # this cannot prove enforcement: a step can only make it fail.
-              log="${HARDEN_RUNNER_ROOT:-}/home/agent/agent.log"
-              stamp='[A-Z][a-z]{2}, [0-9]{2} [A-Z][a-z]{2} [0-9]{4} '
-              stamp+='[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]+:'
-              for proof in '\[buildInfo\] name=AgentAlpha ' '.*NetMode:ebpf[ }]' \
-                '\[tracerManager\] block-policy applied$'; do
-                if ! grep -qE -m 1 "^${stamp}${proof}" "$log" 2> /dev/null; then
-                  echo "$stopped (agent.log no longer shows the eBPF agent's block mode)"
-                  exit 1
-                fi
-              done
-              policy="^${stamp}\[tracerManager\] ([a-z-]+-policy applied|deny-list"
-              policy+=" applied|failed to apply )"
-              others="$(grep -E "$policy" "$log" 2> /dev/null |
-                grep -vE "^${stamp}\[tracerManager\] block-policy applied\$")" || others=""
-              if [[ -n "$others" ]]; then
-                echo "$stopped (the eBPF agent applied a policy other than block)"
-                exit 1
-              fi
-              if grep -qE "^${stamp}(Reverted changes|Error in Initialization( .*)?)\$" \
-                "$log" 2> /dev/null; then
-                echo "$stopped (agent.log reports that the eBPF agent reverted)"
-                exit 1
-              fi
-              echo "harden-runner eBPF agent is still active in block mode (accepted" \
-                "because LGTM_CI_ALLOW_HARDEN_RUNNER_EBPF_AGENT is true)"
-              exit 0
-              ;;
-            *)
-              echo "::error title=harden-runner agent unproven::the verify step did not" \
-                "record which agent it verified (steps.verify-harden-runner.outputs.agent)"
-              exit 1
-              ;;
-          esac
-          # A revert in progress leaves the unit active but has already restored DNS.
-          resolved="${HARDEN_RUNNER_ROOT:-}/etc/systemd/resolved.conf"
-          if ! grep -qxF 'DNS=127.0.0.1' "$resolved" 2> /dev/null; then
-            echo "$stopped (resolved.conf no longer uses the agent's DNS proxy: revert" \
-              "in progress or DNS changed by a step)"
-            exit 1
-          fi
-          echo "harden-runner agent is still active and enforcing DNS"
-          # lgtm-ci-inline:end recheck-harden-runner-agent
-      - name: Publish version PR from the validated head
-        # For a supersede caller, and for a run outside its release window
-        # (#1870), in place of "Create or update version PR": the same
-        # signed commit and pull request, but the release branch moves only
-        # from the state the revalidation saw (expected-head: absent, or
-        # exactly that commit). A branch that changed since is left as it
-        # is and the step fails. GitHub must report the commit as verified
-        # before the branch is written. Outside the window it updates the
-        # open version PR by its number and never opens one, except as the
-        # replacement of a PR this run retired. Runs lgtm-ci code only, from
-        # the prepared tree; the work tree and the tooling stay where they
-        # are.
-        # yamllint disable-line rule:line-length
-        if: >-
-          steps.guard.outputs.is-release-commit == 'false'
-          && steps.check-pr.outputs.pr-exists == 'false'
-          && steps.version.outputs.release-needed == 'true'
-          && steps.changes.outputs.has-pr-changes == 'true'
-          && steps.mq-check.outputs.skip-branch-update != 'true'
-          && steps.revalidate.outputs.publish == 'true'
-          && (inputs.bump-change == 'supersede'
-          || (inputs.release-window != '' && steps.window.outputs.reason == 'open-candidate'))
-        id: publish-pr
-        shell: bash
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          REPO: ${{ github.repository }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          BASE_SHA: ${{ steps.base.outputs.base-sha }}
-          PREPARED_TREE: ${{ steps.prepared-tree.outputs.tree }}
-          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
-          # yamllint disable-line rule:line-length
-          BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
-          EXPECTED_HEAD: ${{ steps.revalidate.outputs.expected-head }}
-          PR_NUMBER: ${{ steps.revalidate.outputs.pr-number }}
-          # Outside the window: update that PR only; a new one only as the
-          # replacement of the PR the revalidation retired.
-          WINDOW_REASON: ${{ steps.window.outputs.reason }}
-          SUPERSEDED_PR: ${{ steps.revalidate.outputs.superseded-pr }}
-          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
-          PR_LABELS: ${{ inputs.pr-labels }}
-          # The body of "Create or update version PR", word for word.
-          PR_BODY: |
-            ## Release ${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
-
-            This PR was automatically created by the release workflow.
-
-            **Version bump:** `${{ steps.version.outputs.bump-type }}`
-            **New version:** `${{ steps.version.outputs.next-version }}`
-
-            ### Changelog
-
-            ${{ steps.changelog.outputs.changelog || (!inputs.changelog && '_No changelog entries._' || '') }}
-
-            ### What happens when this PR is merged?
-
-            1. An annotated tag `${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}` will be created
-            2. A GitHub release will be published with the changelog
-            3. The floating major version tag will be updated
-
-            ---
-
-            > **Note**: Do not modify this PR manually. If changes are needed,
-            > close it and let the workflow create a new one after those changes
-            > land on the default branch.
-        run: .lgtm-ci-tooling/scripts/ci/release/publish-version-pr.sh
-      - name: Refuse a tooling-ref without the tooling stash script
-        # A tooling-ref older than #1622 lacks the script the next step runs.
-        # Not for a supersede caller or a run outside its release window
-        # (#1870): nothing is moved out for them.
-        # yamllint disable-line rule:line-length
-        if: >-
-          inputs.bump-change != 'supersede'
-          && (inputs.release-window == '' || steps.window.outputs.reason != 'open-candidate')
-          && steps.guard.outputs.is-release-commit == 'false'
-          && steps.check-pr.outputs.pr-exists == 'false'
-          && steps.version.outputs.release-needed == 'true'
-          && steps.changes.outputs.has-pr-changes == 'true'
-          && steps.mq-check.outputs.skip-branch-update != 'true'
-          && steps.revalidate.outputs.publish == 'true'
-          && hashFiles('.lgtm-ci-tooling/scripts/ci/release/stash-tooling-checkout.sh') == ''
-        shell: bash
-        # yamllint disable-line rule:line-length
-        run: echo "::error title=tooling-ref too old::the tooling-ref lacks scripts/ci/release/stash-tooling-checkout.sh (#1622); pin a newer tooling-ref"; exit 1
-      - name: Move tooling checkout out of the workspace before PR creation
-        # Packs it under runner.temp and records its digest, so the PR cannot
-        # commit it and no second checkout (or token) is needed afterwards
-        # (#1622). Restored and verified by "Restore tooling for post-PR steps".
-        # Not for a supersede caller or a run outside its release window
-        # (#1870), whose publication step above never commits the work tree.
-        id: stash-tooling
-        # yamllint disable-line rule:line-length
-        if: >-
-          inputs.bump-change != 'supersede'
-          && (inputs.release-window == '' || steps.window.outputs.reason != 'open-candidate')
-          && steps.guard.outputs.is-release-commit == 'false'
-          && steps.check-pr.outputs.pr-exists == 'false'
-          && steps.version.outputs.release-needed == 'true'
-          && steps.changes.outputs.has-pr-changes == 'true'
-          && steps.mq-check.outputs.skip-branch-update != 'true'
-          && steps.revalidate.outputs.publish == 'true'
-        shell: bash
-        run: .lgtm-ci-tooling/scripts/ci/release/stash-tooling-checkout.sh
-      - name: Recheck harden-runner agent before Create or update version PR
-        # Pre-publish tripwire (#1551): a stopped agent skips the next step.
-        if: >-
-          ${{ success() && steps.verify-harden-runner.outcome == 'success' &&
-          (inputs.bump-change != 'supersede' &&
-          (inputs.release-window == '' || steps.window.outputs.reason != 'open-candidate') &&
-          steps.guard.outputs.is-release-commit == 'false' && steps.check-pr.outputs.pr-exists ==
           'false' && steps.version.outputs.release-needed == 'true' &&
           steps.changes.outputs.has-pr-changes == 'true' &&
           steps.mq-check.outputs.skip-branch-update != 'true' &&
@@ -3877,37 +3682,44 @@ jobs:
           fi
           echo "harden-runner agent is still active and enforcing DNS"
           # lgtm-ci-inline:end recheck-harden-runner-agent
-      - name: Create or update version PR
-        # Every run but a supersede caller's and one outside its release
-        # window (#1870), which publish through "Publish version PR from the
-        # validated head" above: this action opens a pull request when it
-        # finds none, which a run outside the window must never do.
+      - name: Publish version PR from the validated head
+        # The one way to publish, for every caller (#2219): a commit created
+        # through the API, so GitHub signs it, and a branch that moves only
+        # from the state the revalidation saw (expected-head: absent, or
+        # exactly that commit). A branch that changed since is left as it is
+        # and the step fails. Outside a release window (#1870) it updates
+        # the open version PR by its number and never opens one, except as
+        # the replacement of a PR this run retired. Runs lgtm-ci code only,
+        # from the prepared tree; the work tree stays as it is.
         # yamllint disable-line rule:line-length
         if: >-
-          inputs.bump-change != 'supersede'
-          && (inputs.release-window == '' || steps.window.outputs.reason != 'open-candidate')
-          && steps.guard.outputs.is-release-commit == 'false'
+          steps.guard.outputs.is-release-commit == 'false'
           && steps.check-pr.outputs.pr-exists == 'false'
           && steps.version.outputs.release-needed == 'true'
           && steps.changes.outputs.has-pr-changes == 'true'
           && steps.mq-check.outputs.skip-branch-update != 'true'
           && steps.revalidate.outputs.publish == 'true'
-        id: create-pr
-        # yamllint disable-line rule:line-length
-        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          sign-commits: true
-          branch: >-
-            ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{
-            steps.version.outputs.next-version }}
-          base: ${{ github.event.repository.default_branch }}
-          delete-branch: true
+        id: publish-pr
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ steps.base.outputs.base-sha }}
+          PREPARED_TREE: ${{ steps.prepared-tree.outputs.tree }}
+          NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           # yamllint disable-line rule:line-length
-          title: >-
-            chore(release): version ${{
-            steps.version.outputs.next-version }}
-          body: |
+          BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
+          EXPECTED_HEAD: ${{ steps.revalidate.outputs.expected-head }}
+          PR_NUMBER: ${{ steps.revalidate.outputs.pr-number }}
+          # Outside the window: update that PR only; a new one only as the
+          # replacement of the PR the revalidation retired.
+          WINDOW_REASON: ${{ steps.window.outputs.reason }}
+          SUPERSEDED_PR: ${{ steps.revalidate.outputs.superseded-pr }}
+          RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
+          PR_LABELS: ${{ inputs.pr-labels }}
+          # The body of "Create or update version PR", word for word.
+          PR_BODY: |
             ## Release ${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
 
             This PR was automatically created by the release workflow.
@@ -3930,57 +3742,7 @@ jobs:
             > **Note**: Do not modify this PR manually. If changes are needed,
             > close it and let the workflow create a new one after those changes
             > land on the default branch.
-          # yamllint disable-line rule:line-length
-          commit-message: >-
-            chore(release): version ${{
-            steps.version.outputs.next-version }}
-          labels: ${{ inputs.pr-labels }}
-      - name: Restore tooling for post-PR steps
-        # Whenever the tooling was moved out, even after a failed step, so the
-        # post-PR steps find it. Inline and workflow-owned: it never runs code
-        # from the tarball it checks. A digest mismatch fails here, and mkdir
-        # fails if something put a .lgtm-ci-tooling back in the meantime; then
-        # every later step that runs the tooling is skipped.
-        id: restore-tooling
-        if: always() && steps.stash-tooling.outputs.digest != ''
-        shell: bash
-        env:
-          TARBALL: ${{ runner.temp }}/tooling-stash/tooling.tar.gz
-          EXPECTED_DIGEST: ${{ steps.stash-tooling.outputs.digest }}
-        run: |
-          # lgtm-ci-inline:begin verify-extract-hook-tooling
-          # Generated from scripts/ci/bootstrap/verify-extract-hook-tooling.sh by
-          # sync_inline_blocks.py: edit the source, not this copy. Inline because it
-          # puts the tooling on disk and must not run code from it.
-          refuse() {
-            echo "::error::$*"
-            exit 1
-          }
-          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]] || refuse "no tooling digest"
-          [[ -f "$TARBALL" && ! -L "$TARBALL" ]] || refuse "${TARBALL} is not a regular file"
-          private="$(mktemp -d "${RUNNER_TEMP:?}/tooling-verify.XXXXXX")"
-          trap 'rm -rf -- "$private"' EXIT
-          copy="${private}/tooling.tar.gz"
-          cp -- "$TARBALL" "$copy"
-          [[ -f "$copy" && ! -L "$copy" ]] || refuse "${TARBALL} did not copy as a regular file"
-          if command -v sha256sum > /dev/null 2>&1; then
-            actual="$(sha256sum < "$copy")"
-          else
-            actual="$(shasum -a 256 < "$copy")"
-          fi
-          [[ "${actual%% *}" == "$EXPECTED_DIGEST" ]] || refuse "${TARBALL}: digest check FAILED"
-          echo "${TARBALL}: OK"
-          names="$(tar -tzf "$copy")"
-          if grep -Eq '^/|(^|/)\.\.(/|$)' <<< "$names"; then
-            refuse "${TARBALL} has an absolute or .. member"
-          fi
-          listing="$(tar -tvzf "$copy")"
-          if grep -q '^[hl]' <<< "$listing"; then
-            refuse "${TARBALL} has a link member"
-          fi
-          mkdir .lgtm-ci-tooling
-          tar -xzf "$copy" --no-same-owner -C .lgtm-ci-tooling
-          # lgtm-ci-inline:end verify-extract-hook-tooling
+        run: .lgtm-ci-tooling/scripts/ci/release/publish-version-pr.sh
       - name: Verify published version PR
         # Before review request and auto-merge (#910): the PR must be this
         # workflow's own, at the head this run published (or found
@@ -3991,12 +3753,10 @@ jobs:
         # PR already in the merge queue.
         # yamllint disable-line rule:line-length
         if: >-
-          (steps.create-pr.outputs.pull-request-number != ''
-          || steps.publish-pr.outputs.pull-request-number != ''
+          (steps.publish-pr.outputs.pull-request-number != ''
           || steps.revalidate.outputs.outcome == 'unchanged')
           && steps.mq-check.outputs.queued != 'true'
           && !cancelled()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         id: verify-pr
         shell: bash
         env:
@@ -4006,39 +3766,32 @@ jobs:
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           # yamllint disable-line rule:line-length
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number || steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number }}
+          PR_NUMBER: ${{ steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number }}
           # yamllint disable-line rule:line-length
-          EXPECTED_HEAD: ${{ steps.create-pr.outputs.pull-request-head-sha || steps.publish-pr.outputs.pull-request-head-sha || steps.revalidate.outputs.pr-head }}
+          EXPECTED_HEAD: ${{ steps.publish-pr.outputs.pull-request-head-sha || steps.revalidate.outputs.pr-head }}
           WINDOW_REASON: ${{ steps.window.outputs.reason }}
           # Only an update of that same PR has a known previous head.
           PREVIOUS_HEAD: >-
             ${{ steps.revalidate.outputs.publish == 'true' &&
             steps.revalidate.outputs.pr-number != '' &&
-            steps.revalidate.outputs.pr-number == (steps.create-pr.outputs.pull-request-number ||
-            steps.publish-pr.outputs.pull-request-number) && steps.revalidate.outputs.pr-head || '' }}
+            steps.revalidate.outputs.pr-number == steps.publish-pr.outputs.pull-request-number
+            && steps.revalidate.outputs.pr-head || '' }}
           BASE_SHA: ${{ steps.base.outputs.base-sha }}
           NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
           # yamllint disable-line rule:line-length
           BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
           RELEASE_AUTHOR: ${{ steps.app-token.outputs.app-slug }}[bot]
-          # Where the publication step above is used (#1870), ready needs
-          # GitHub's verified signature of the release App on the PR's one
-          # commit; false for every other run, which is checked as before.
-          # yamllint disable-line rule:line-length
-          REQUIRE_SIGNED: ${{ (inputs.bump-change == 'supersede' || (inputs.release-window != '' && steps.window.outputs.reason == 'open-candidate')) && 'true' || 'false' }}
         run: .lgtm-ci-tooling/scripts/ci/release/verify-published-version-pr.sh
       - name: Link superseded version PR
-        # supersede only (#1870): the obsolete PR was retired before its
+        # For every run that retired a PR (#1870, #2219): that was before its
         # replacement existed; this adds the replacement's number to it. A
         # failure is a warning: the closing comment already names the branch.
         # yamllint disable-line rule:line-length
         if: >-
           !cancelled()
-          && inputs.bump-change == 'supersede'
           && steps.revalidate.outputs.superseded-pr != ''
           && steps.publish-pr.outputs.pull-request-number != ''
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         id: link-superseded
         shell: bash
         env:
@@ -4059,7 +3812,6 @@ jobs:
         if: >-
           steps.verify-pr.outputs.ready == 'true'
           && !cancelled()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         id: pr-author
         shell: bash
         env:
@@ -4073,7 +3825,6 @@ jobs:
         if: >-
           steps.verify-pr.outputs.ready == 'true'
           && !cancelled()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -4088,8 +3839,7 @@ jobs:
         if: >-
           ${{ success() && steps.verify-harden-runner.outcome == 'success' && (inputs.auto-merge &&
           steps.verify-pr.outputs.ready == 'true' && ( !inputs.auto-merge-patch-only ||
-          steps.version.outputs.bump-type == 'patch' ) && (steps.stash-tooling.outputs.digest == '' ||
-          steps.restore-tooling.outcome == 'success')) }}
+          steps.version.outputs.bump-type == 'patch' )) }}
         timeout-minutes: 1
         working-directory: ${{ runner.temp }}
         shell: bash
@@ -4194,7 +3944,6 @@ jobs:
             !inputs.auto-merge-patch-only
             || steps.version.outputs.bump-type == 'patch'
           )
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -4208,7 +3957,6 @@ jobs:
         # yamllint disable-line rule:line-length
         if: >-
           always()
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           IS_RELEASE: ${{ steps.guard.outputs.is-release-commit }}
@@ -4217,9 +3965,9 @@ jobs:
           NEXT_VERSION: ${{ steps.version.outputs.next-version }}
           BUMP_TYPE: ${{ steps.version.outputs.bump-type }}
           # yamllint disable-line rule:line-length
-          PR_URL: ${{ steps.create-pr.outputs.pull-request-url || steps.publish-pr.outputs.pull-request-url }}
+          PR_URL: ${{ steps.publish-pr.outputs.pull-request-url }}
           # yamllint disable-line rule:line-length
-          PR_OP: ${{ steps.create-pr.outputs.pull-request-operation || steps.publish-pr.outputs.pull-request-operation }}
+          PR_OP: ${{ steps.publish-pr.outputs.pull-request-operation }}
           ECOSYSTEMS: ${{ inputs.ecosystems || inputs.manifests }}
           REVALIDATE_STEP: ${{ steps.revalidate.outcome }}
           PUBLISH_OUTCOME: ${{ steps.revalidate.outputs.outcome }}
@@ -4240,7 +3988,6 @@ jobs:
           WINDOW_FAILURE_REASON: ${{ steps.window.outputs.failure-reason }}
           SUPERSEDED_PR: ${{ steps.revalidate.outputs.superseded-pr }}
           SUPERSEDED_VERSION: ${{ steps.revalidate.outputs.superseded-version }}
-          # The supersede caller's publication step (#1870); empty otherwise.
           PUBLISH_STEP: ${{ steps.publish-pr.outcome }}
           # The last term covers every step before the revalidation, also the
           # ones without an ID (changelog, updaters, hook diff) (#2064).
@@ -4263,20 +4010,17 @@ jobs:
         # yamllint disable-line rule:line-length
         if: >-
           failure()
-          && ((steps.create-pr.outputs.pull-request-number
-          || steps.publish-pr.outputs.pull-request-number
+          && ((steps.publish-pr.outputs.pull-request-number
           || steps.revalidate.outputs.pr-number
           || steps.check-pr.outputs.pr-number) != ''
-          || steps.create-pr.outcome == 'failure'
           || steps.publish-pr.outcome == 'failure')
-          && (steps.stash-tooling.outputs.digest == '' || steps.restore-tooling.outcome == 'success')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           # yamllint disable-line rule:line-length
-          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number || steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number }}
+          PR_NUMBER: ${{ steps.publish-pr.outputs.pull-request-number || steps.revalidate.outputs.pr-number || steps.check-pr.outputs.pr-number }}
           # yamllint disable-line rule:line-length
           BRANCH: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}${{ steps.version.outputs.next-version }}
           BRANCH_PREFIX: ${{ inputs.release-branch-prefix }}${{ inputs.tag-prefix }}
