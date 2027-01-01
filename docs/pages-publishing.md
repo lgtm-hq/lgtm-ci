@@ -279,6 +279,13 @@ the same repository, including one on another branch.
 }
 ```
 
+- **Without `workflow`** the artifact is one of the same run. The job that calls
+  the workflow then waits for the job that uploads it, with `needs:`, and
+  `require_success` and `fallback-ref` have no meaning. No site is needed either:
+  leave `build-command` out, and the reports are the site (#2203).
+- **Nothing is replaced.** Two entries with the same `dest` are an error, and so is
+  a report with a file that the site or another report has already, also when the
+  bundle is not strict.
 - `strict: true` (manifest or `strict-bundle` input) fails the step when any
   entry is missing.
 - `fallback-ref` (for example `main`) retries lookup on a branch when no run

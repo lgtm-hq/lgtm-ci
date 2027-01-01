@@ -9,9 +9,7 @@ deploy-site:
     contents: read
     pages: write
     id-token: write
-    # write, not read: the build job resolves and downloads report artifacts and
-    # prunes stale Pages artifacts on rerun (#415).
-    actions: write
+    actions: read # finds and downloads the reports
   with:
     site-root: apps/site/dist
     build-command: bun run build
@@ -20,6 +18,31 @@ deploy-site:
     commit-sha: ${{ github.event.workflow_run.head_sha }}
     fallback-ref: main
 ```
+
+**A small project** publishes its coverage with the results of the same run. This is a job of the
+workflow that runs the tests, and it needs no manifest file and no site:
+
+```yaml
+coverage-page:
+  needs: test # calls reusable-test-python.yml with coverage-format: html, upload-coverage: true
+  if: github.event_name == 'push'
+  uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@<sha>
+  permissions:
+    contents: read
+    pages: write
+    id-token: write
+    actions: read
+  with:
+    site-root: report-site # a folder of its own: everything in it goes online
+    bundle-manifest: '{"strict": true, "bundles": [{"artifact": "python-coverage", "dest": "coverage"}]}'
+```
+
+**Take a `site-root` that your repository does not have** when reports are all you publish. Files that
+are in the folder already go online with them, and the default is `dist`.
+
+The Node.js report is `node-coverage-<version>`, and its pages are in the folder `coverage` of it.
+The pages show your source code; [who can read the site](../pages-publishing.md#who-can-read-the-site)
+says what happens in a private repository.
 
 The workflow refuses, before its checkout, a trigger that is not `push`,
 `workflow_dispatch`, `schedule` or a `workflow_run` from this repository
@@ -112,5 +135,6 @@ workflow does not download the artifact — it only links to it.
 - [`reusable-deploy-site-with-reports`](../reference/reusable-deploy-site-with-reports.md)
 - [`reusable-publish-artifact-preview`](../reference/reusable-publish-artifact-preview.md)
 - [`reusable-publish-artifact-report`](../reference/reusable-publish-artifact-report.md)
+- [`reusable-test-python`](../reference/reusable-test-python.md)
 
 [Back to Reusable Workflows](../reusable-workflows.md)

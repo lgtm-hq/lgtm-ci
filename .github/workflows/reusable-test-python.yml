@@ -25,7 +25,9 @@ on:
         type: boolean
         default: false
       coverage-format:
-        description: "Coverage output format: xml, json, lcov"
+        description: >-
+          Coverage output format: xml, json, lcov, or html for the pages coverage.py
+          writes, which show your source code and can go onto a site (#2203)
         required: false
         type: string
         default: "json"
@@ -1847,7 +1849,7 @@ jobs:
           name: ${{ inputs.artifact-prefix }}-coverage
           # The report alone: this artifact can become a public site, and the test results
           # have an artifact of their own, the record (#2196).
-          path: ${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-file }}
+          path: ${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-report }}
           retention-days: 7
           if-no-files-found: ignore
           # Feeds the coverage publish path, so no continue-on-error —

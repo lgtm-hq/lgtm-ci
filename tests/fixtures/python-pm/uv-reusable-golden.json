@@ -344,7 +344,7 @@
         "if-no-files-found": "ignore",
         "name": "${{ inputs.artifact-prefix }}-coverage",
         "overwrite": "true",
-        "path": "${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-file }}",
+        "path": "${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-report }}",
         "retention-days": "7"
       }
     },
