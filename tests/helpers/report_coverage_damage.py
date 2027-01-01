@@ -41,6 +41,8 @@ FORMS = {
     "coverage.xml": "cobertura",
     "jacoco.xml": "jacoco",
 }
+#: The format of the parts of real files, whose names say which tool wrote them.
+ENDINGS = {".info": "lcov", ".xml": "cobertura"}
 TAGS = [
     *("package", "class", "method", "lines", "line", "counter", "sourcefile"),
     *("group", "sessioninfo", "packages", "classes", "methods", "report", "coverage"),
@@ -165,7 +167,9 @@ def _measured(raw: bytes) -> bool:
 def real_files() -> list[tuple[str, Path]]:
     """Return every real coverage file with its format."""
     files = [path for path in sorted(RUNNERS.glob("*/*/**/*")) if path.name in FORMS]
-    return [(FORMS[path.name], path) for path in files if "project" not in path.parts]
+    found = [(FORMS[path.name], path) for path in files if "project" not in path.parts]
+    parts = sorted((RUNNERS.parent / "coverage-real").iterdir())
+    return found + [(ENDINGS[path.suffix], path) for path in parts]
 
 
 def violations(
@@ -176,7 +180,7 @@ def violations(
     Returns:
         Every way the law was broken, and how many damaged files were still read.
     """
-    dice = random.Random(f"{path.relative_to(RUNNERS)} {seed}")
+    dice = random.Random(f"{path.relative_to(RUNNERS.parent)} {seed}")
     raw = path.read_bytes()
     found, read = [broken_law(form, raw)], 0
     for _ in range(number):

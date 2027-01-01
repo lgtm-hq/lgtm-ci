@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage line-rate="1" branch-rate="0.7142857142857143" lines-covered="2" lines-valid="2" branches-covered="5" branches-valid="7" complexity="NaN" version="0" timestamp="1798770500">
+  <sources />
+  <packages>
+    <package name="Default" line-rate="1" branch-rate="0.7142857142857143" complexity="NaN">
+      <classes>
+        <class name="src/calc.js" filename="src/calc.js" line-rate="1" branch-rate="0.5" complexity="NaN">
+          <methods>
+            <method name="describe" signature="" line-rate="1" branch-rate="0.5" complexity="NaN">
+              <lines>
+                <line number="6" hits="2" branch="true" condition-coverage="50% (1/2)" />
+                <line number="9" hits="2" branch="false" />
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="6" hits="2" branch="true" condition-coverage="50% (1/2)" />
+            <line number="9" hits="2" branch="false" />
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>

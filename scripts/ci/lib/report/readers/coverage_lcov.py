@@ -28,9 +28,11 @@ know (``TN``, ``VER``) are passed over.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 from ..declare import MAX_COUNT, MetricName
+from .coverage_assemblies import added_up, sums_fit
 from .coverage_lcov_functions import Functions, tally
 from .coverage_llvm import branches_fit, ends, lines_fit
 from .coverage_paths import shown
@@ -148,10 +150,7 @@ class _Record:
                 raise Unreadable(f"{source}: {hit} hit of {found} {metric}")
             units = self.units.get(metric)
             own = (sum(map(bool, (units or {}).values())), len(units or {}))
-            credited = metric is BRANCHES and not self.numbered
-            if credited and hit - own[0] == found - own[1] > 0:
-                # coverage.py counts a branch that cannot be taken as taken and
-                # names none for it: its count stands.
+            if metric is BRANCHES and self._unnamed(hit - own[0], found - own[1]):
                 units = self.units.pop(metric, None) and None
             if units is not None and (hit, found) != own:
                 raise Unreadable(
@@ -164,6 +163,49 @@ class _Record:
             self._once(once, metric, None)
             for key, ran in units.items():
                 self.held.hit(metric, (self.source, *key), ran)
+
+    def add_up(self, once: Once, *, again: bool) -> None:
+        """Add the record's sums to those of the file, as coverlet does.
+
+        Args:
+            once: What earlier records gave for each source file and metric.
+            again: Whether the file has more records of this source file. Without one,
+                its lines stay as they are listed, so that shards can be joined.
+        """
+        named = self.functions.named()
+        said = {
+            metric: [given or 0 for given in pair] for metric, pair in self.sums.items()
+        }
+        lines, branches = self.units.get(LINES, {}), self.units.get(BRANCHES, {})
+        if not sums_fit(
+            (said[LINES], lines),
+            (said[BRANCHES], branches),
+            (said[FUNCTIONS], named),
+        ):
+            return  # the checks of every other record say what is wrong
+        for metric, (hit, found) in said.items():
+            place = (self.source, metric)
+            if metric is LINES and not again:
+                continue
+            if place in once and once[place] is None:
+                self._once(once, metric, (hit, found))  # refuses it
+            before = once.get(place) or (0, 0)
+            if found:
+                once[place] = (before[0] + hit, before[1] + found)
+            self.units.pop(metric, None)
+            del self.sums[metric]
+        self.functions = Functions()
+
+    def _unnamed(self, taken: int, more: int) -> bool:
+        """Tell whether the tool counts branches that it names nowhere.
+
+        coverage.py counts a branch that cannot be taken as taken.
+
+        Args:
+            taken: How many more were taken than are named as taken.
+            more: How many more there are than are named.
+        """
+        return not self.numbered and taken == more > 0
 
     def _functions(self, ways: Ways) -> None:
         """Count the functions as the record does."""
@@ -179,6 +221,9 @@ class _Record:
                 )
             if units is not None:
                 self.units[FUNCTIONS] = units
+        if self.sums.get(FUNCTIONS) == [None, len(named)] and self.functions.paired():
+            # tarpaulin says how many functions it names, and never how many ran.
+            del self.sums[FUNCTIONS]
 
     def _as_llvm(self) -> None:
         """Let the counts of llvm-cov stand where its units differ, as they may."""
@@ -227,7 +272,8 @@ def read(raw: bytes) -> Held:
     held, record, records = Held(), None, 0
     known: tuple[Once, Ways] = ({}, {})
     rows = xml.decode_strict(raw).split("\n")
-    llvm = ends(rows)
+    llvm, sums = ends(rows), added_up(rows)
+    names = Counter(row.strip() for row in rows)
     for number, line in enumerate(rows, start=1):
         tag, _, rest = line.strip().partition(":")
         try:
@@ -239,6 +285,9 @@ def read(raw: bytes) -> Held:
             elif record is None and (tag in DATA or tag in SUMS or tag == END):
                 raise Unreadable(f"{tag} stands outside every record")
             elif tag == END and record is not None:
+                if number in sums:
+                    again = names[f"SF:{record.source}"] > 1
+                    record.add_up(known[0], again=again)
                 record.close(*known, llvm=number in llvm)
                 record = None
             elif record is not None:

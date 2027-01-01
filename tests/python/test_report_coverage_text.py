@@ -54,6 +54,11 @@ UNREADABLE = [
         "line 5: a.c: the record counts 1 of 2 lines and holds 1 of 1",
     ),
     (lines("SF:a.c", "LF:2", END), "line 3: a.c: half a count of lines"),
+    # Without FNH only the number of the functions that are named is no half a count.
+    (
+        lines("SF:a.rs", *ONE, "FNF:2", "DA:1,1", END),
+        "line 6: a.rs: half a count of functions",
+    ),
     (lines("SF:a.c", "LF:2", "LH:1", "LH:2", END), "line 4: LH is there twice"),
     (lines("SF:a.c", "LF:1", "LH:2", END), "line 4: a.c: 2 hit of 1 lines"),
     # A wrong count hides behind no other record, and none is dropped.
@@ -215,6 +220,15 @@ COUNTED: list[tuple[str, sample.Figures]] = [
     ),
     # llvm-cov and lcov 2: the names on one line are one function.
     (lines("SF:a.rs", *TWINS, "FNF:1", "FNH:1", END), {"functions": (1, 1, None)}),
+    # tarpaulin: how many functions it names, and never how many ran.
+    (
+        lines("TN:", "SF:a.rs", *TWINS, "FNF:2", "DA:1,1", "LF:1", "LH:1", END),
+        {"lines": (1, 1, None), "functions": (1, 2, None)},
+    ),
+    (
+        lines("TN:", "SF:a.rs", "FNF:0", "DA:1,1", "LF:1", "LH:1", END),
+        {"lines": (1, 1, None)},
+    ),
     # Istanbul: two functions that begin on one line are two.
     (lines("SF:a.js", *TWINS, *BOTH, END), {"functions": (1, 2, None)}),
     # Both in one record of rustc: no count of names fits, so the count stands.

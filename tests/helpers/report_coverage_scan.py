@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from array import array
 from decimal import Decimal
 from typing import Any
 from xml.etree import ElementTree
@@ -334,7 +335,10 @@ def _cobertura(root: ElementTree.Element) -> Said | None:
     for metric, (covered, total, rate) in ROOT.items():
         has = covered in root.attrib or total in root.attrib
         own = named[metric] if has or named[metric][1] else None
-        figure = same(pair(root.get(covered), root.get(total)) if has else None, own)
+        said = pair(root.get(covered), root.get(total)) if has else None
+        if said and own and _elsewhere(root, metric, said, own):
+            own = None  # the root's count stands
+        figure = same(said, own)
         text = root.get(rate, "0").strip()
         if text == "NaN" and (figure or (0, 0)) == (0, 0):
             continue  # Istanbul divides 0 by 0
@@ -354,8 +358,83 @@ def _cobertura(root: ElementTree.Element) -> Said | None:
     return found
 
 
+def _elsewhere(root: ElementTree.Element, metric: str, said: Pair, own: Pair) -> bool:
+    """Tell whether the root counts what no line shows.
+
+    Istanbul's version is always 0.1. It names the lines on which statements begin, and
+    counts all branches. coverlet writes True and False. It leaves methods without lines
+    out and counts their branches, and it counts a file once for each assembly.
+    """
+    marks = {
+        line.get("branch")
+        for one in _classes(root)
+        for line in one.iterfind("lines/line")
+    } - {None}
+    first = ["line-rate", "branch-rate", "lines-covered"]
+    generated = root.get("version") == "0" and [*root.attrib][:3] == first
+    if generated or (marks and marks <= {"True", "False"}):
+        apart = []
+        for one in _classes(root):
+            alone = ElementTree.Element("coverage")
+            alone.append(one)
+            apart.append(_cobertura_lines(alone)[metric])
+        own = added(apart)
+        if metric == "lines":
+            return said == own
+    elif root.get("version") != "0.1" or metric == "lines":
+        return False
+    if generated and said != own and not _not_measured(root, said, own):
+        return False
+    missed, missed_here = said[1] - said[0], own[1] - own[0]
+    return said[0] >= own[0] and missed >= missed_here
+
+
+def _not_measured(root: ElementTree.Element, said: Pair, own: Pair) -> bool:
+    """Tell whether ReportGenerator has branches on lines that it does not write.
+
+    Then a package's rate is not that of its lines, or all rates stay the same. The rate
+    of a class is always that of its lines, and a line with branches says how many.
+    """
+
+    def off(part: ElementTree.Element, covered: int, total: int) -> bool:
+        """Tell whether the rate of an element is not that of the counts."""
+        rate = Decimal(part.get("branch-rate", "-1"))
+        if not 0 <= rate <= 1:
+            raise Wrong("a branch-rate that is none")
+        return abs(rate * total - covered) * 10**10 > total if total else rate != 1
+
+    def ways(part: ElementTree.Element) -> Pair:
+        """Count the branches of every class below an element, each by itself."""
+        found = []
+        for one in part.iter("class"):
+            alone = ElementTree.Element("coverage")
+            alone.append(one)
+            found.append(_cobertura_lines(alone)["branches"])
+        return added(found)
+
+    lines = [line for one in _classes(root) for line in one.iterfind("lines/line")]
+    if any(
+        line.get("branch") == "true" and "condition-coverage" not in line.attrib
+        for line in lines
+    ):
+        return False
+    try:
+        classes = [off(one, *ways(one)) for one in _classes(root)]
+        packages = [off(one, *ways(one)) for one in root.iter("package")]
+        alone = len(packages) == 1 and off(next(root.iter("package")), *said)
+    except (Wrong, ArithmeticError):
+        return False
+    if any(classes) or alone:
+        return False
+    if any(packages):
+        return True
+    return own[0] * said[1] == said[0] * own[1] if own[1] else said[0] == said[1]
+
+
 def _rate_fits(text: str, figure: Pair) -> bool:
     """Tell whether a rate is its counts, cut or rounded where it ends.
+
+    gocover-cobertura writes the quotient of 32 bits with the digits it needs.
 
     coverlet cuts its percentage to two decimals, divides it by 100 and writes
     the binary fraction: only that very fraction is let through beside.
@@ -363,7 +442,12 @@ def _rate_fits(text: str, figure: Pair) -> bool:
     percent = format(Decimal(text).scaleb(2), "f")
     cut_off = math.floor(figure[0] / figure[1] * 10000) / 100
     written_out = len(Decimal(percent).as_tuple().digits) > 15
-    return near(percent, figure) or (written_out and float(text) == cut_off / 100)
+    short = array("f", [array("f", [figure[0]])[0] / array("f", [figure[1]])[0]])
+    single = len(text.strip("0.")) <= 9 and array("f", [float(text)]) == short
+    coverlet = written_out and float(text) == cut_off / 100
+    below = cut_off * 100 < figure[0] * 10000 // figure[1] - 0.5  # cut in binary
+    floor = below and float(text) == cut_off / 100
+    return near(percent, figure) or coverlet or single or floor
 
 
 def _cobertura_lines(root: ElementTree.Element) -> dict[str, Pair]:

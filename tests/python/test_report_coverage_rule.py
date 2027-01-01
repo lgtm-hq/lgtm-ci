@@ -49,6 +49,10 @@ SAMPLES = {
         "coverage-py/arm-one/coverage.xml",
         "coverage-py/arm-two/coverage.xml",
     ],
+    ("Cobertura XML", "several, one counts more lines than it names"): [
+        "../coverage-real/coverlet-hidden.xml",
+        "../coverage-real/coverlet-hidden.xml",
+    ],
     ("coverage.py JSON", "one"): ["coverage-py/arm-one/coverage.json"],
     ("coverage.py JSON", "several"): [
         "coverage-py/arm-one/coverage.json",
