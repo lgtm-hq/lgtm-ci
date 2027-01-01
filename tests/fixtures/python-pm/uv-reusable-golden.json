@@ -344,7 +344,7 @@
         "if-no-files-found": "ignore",
         "name": "${{ inputs.artifact-prefix }}-coverage",
         "overwrite": "true",
-        "path": "${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-file }}\n${{ inputs.working-directory }}/pytest-results.json\n",
+        "path": "${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-file }}",
         "retention-days": "7"
       }
     },

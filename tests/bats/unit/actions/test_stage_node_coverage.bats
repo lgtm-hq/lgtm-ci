@@ -22,7 +22,9 @@ teardown() {
 	NODE_VERSION=22 WORKING_DIRECTORY=apps/web run bash "$SCRIPT"
 	assert_success
 	assert_file_exists node-coverage-22/apps/web/coverage/coverage-summary.json
-	assert_file_exists node-coverage-22/apps/web/vitest-results.json
+	# The test results are not coverage, and a site can be public (#2196).
+	run find node-coverage-22 -name vitest-results.json
+	assert_output ""
 	run test ! -e pages-coverage-html
 	assert_success
 }

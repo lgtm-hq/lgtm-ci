@@ -1845,9 +1845,9 @@ jobs:
           # artifact (#756). Two calls in one run are kept apart by
           # artifact-prefix (#1091); the publish job downloads this name.
           name: ${{ inputs.artifact-prefix }}-coverage
-          path: |
-            ${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-file }}
-            ${{ inputs.working-directory }}/pytest-results.json
+          # The report alone: this artifact can become a public site, and the test results
+          # have an artifact of their own, the record (#2196).
+          path: ${{ inputs.working-directory }}/${{ steps.run.outputs.coverage-file }}
           retention-days: 7
           if-no-files-found: ignore
           # Feeds the coverage publish path, so no continue-on-error —

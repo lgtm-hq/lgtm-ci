@@ -756,9 +756,6 @@ jobs:
         id: publish
         uses: ./.lgtm-ci-tooling/.github/actions/publish-test-results
         with:
-          results-path: >-
-            ${{ inputs.working-directory == '.' && 'coverage-report' ||
-            format('coverage-report/{0}', inputs.working-directory) }}
           coverage-path: >-
             ${{ inputs.working-directory == '.' && 'coverage-report' ||
             format('coverage-report/{0}', inputs.working-directory) }}
