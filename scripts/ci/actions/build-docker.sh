@@ -3,7 +3,7 @@
 # Purpose: Dispatch Docker build action steps to per-step scripts in docker/
 #
 # Required environment variables:
-#   STEP - Which step to run: setup, build, push, verify-push, metadata,
+#   STEP - Which step to run: setup, build, push, verify-push,
 #          parse-tags, summary,
 #          set-output-digest, classify, record-digest, smoke-test, smoke-test-local,
 #          health-check, health-check-local, resolve-local-health-check-image,
@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 
 case "$STEP" in
-setup | build | push | verify-push | metadata | parse-tags | set-output-digest | classify | \
+setup | build | push | verify-push | parse-tags | set-output-digest | classify | \
 	record-digest | resolve-local-health-check-image | resolve-local-scan-image | \
 	health-check | health-check-local | merge-manifests | verify-published | \
 	sign-image | summary | summarize-blocked-egress | enforce-evidence)

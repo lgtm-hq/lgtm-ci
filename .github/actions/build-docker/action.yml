@@ -144,8 +144,6 @@ runs:
         REGISTRY: ${{ inputs.registry }}
         IMAGE_NAME: ${{ inputs.image-name }}
         BUILT_TAGS: ${{ steps.build.outputs.tags }}
-        # Our own names, so that no variable of the caller's job is taken for them (#2207).
-        LGTM_CI_DIGEST_RETRY_DELAY: "3"
       run: $SCRIPTS_DIR/ci/actions/build-docker.sh
 
     - name: Generate summary

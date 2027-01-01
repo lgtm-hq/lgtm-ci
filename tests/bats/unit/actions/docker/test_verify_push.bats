@@ -17,7 +17,7 @@ setup() {
 	export REGISTRY="ghcr.io"
 	export IMAGE_NAME="org/repo"
 	export PUSH_DIGEST="$VALID_DIGEST"
-	export DIGEST_RETRY_DELAY=0
+	mock_command_record sleep
 	unset BUILT_TAGS || true
 }
 
@@ -75,9 +75,9 @@ EOF
 	assert_success
 }
 
-@test "verify-push.sh: fails after three failed inspections without writing a digest" {
+@test "verify-push.sh: fails after five failed inspections without writing a digest" {
 	export BUILT_TAGS="ghcr.io/org/repo:missing"
-	_mock_imagetools_inspect "" 3
+	_mock_imagetools_inspect "" 5
 
 	run bash "$SCRIPT"
 	assert_failure
@@ -90,7 +90,7 @@ EOF
 	assert_output --partial "new patch version"
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 	run grep -c "imagetools inspect $BUILT_TAGS" "${BATS_TEST_TMPDIR}/mock_calls_docker"
-	assert_output "3"
+	assert_output "5"
 }
 
 @test "verify-push.sh: transient failure then match signs the original digest" {
@@ -112,7 +112,7 @@ EOF
 
 @test "verify-push.sh: registry text cannot act as a command and never reaches the annotation" {
 	export REGISTRY_ERROR=$'busy 90%\r\n::error::injected\n\f::warning::late\nAuthorization: Bearer leaked-value\n503 Service Unavailable'
-	_mock_imagetools_inspect "" 3
+	_mock_imagetools_inspect "" 5
 
 	run bash "$SCRIPT"
 	assert_failure
@@ -186,20 +186,20 @@ EOF
 	assert_output --partial "did not accept the login"
 	refute_output --partial "leaked"
 	refute_output --partial "sig="
+	# Denied access is a clear answer: asked once.
+	assert_equal "$(wc -l <"$CALLS" | tr -d ' ')" 1
 }
 
-@test "verify-push.sh: two default waits and no fallback when the first tag is delayed" {
-	unset DIGEST_RETRY_DELAY
+@test "verify-push.sh: waits longer each time and has no fallback when the first tag is delayed" {
 	export BUILT_TAGS=$'\n  registry.example:5000/org/repo:v1  \nregistry.example:5000/org/repo:other'
 	_mock_imagetools_inspect "$VALID_DIGEST" 2
-	mock_command_record sleep
 	run bash "$SCRIPT"
 	assert_success
 	assert_github_output digest "$VALID_DIGEST"
 	run grep -c "imagetools inspect registry.example:5000/org/repo:v1 " "$CALLS"
 	assert_output "3"
 	run cat "$BATS_TEST_TMPDIR/mock_calls_sleep"
-	assert_output $'3\n3'
+	assert_output $'2\n4'
 }
 
 @test "registry_reason: names the usual causes in fixed words" {
@@ -279,7 +279,6 @@ EOF
 	assert_equal "${#lines[@]}" 12
 }
 
-
 @test "verify-push.sh: a moved second tag leaves no signing digest" {
 	export BUILT_TAGS="registry.example/a:1.0.0,registry.example/a:moved,other.example/b:stable"
 	_mock_imagetools_inspect "$VALID_DIGEST"
@@ -290,6 +289,6 @@ EOF
 	refute_output --partial "Published registry.example/a:moved without"
 	assert_equal "$(grep -c 'other.example/b:stable ' "$CALLS")" 1
 	assert_output --partial "registry.example/a@$VALID_DIGEST"
-	assert_equal "$(grep -c ':moved ' "$CALLS")" 3
+	assert_equal "$(grep -c ':moved ' "$CALLS")" 5
 	[[ ! -s "$GITHUB_OUTPUT" ]]
 }

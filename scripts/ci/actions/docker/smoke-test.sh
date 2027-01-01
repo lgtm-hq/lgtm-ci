@@ -28,9 +28,6 @@
 
 set -euo pipefail
 
-# shellcheck source=../../lib/annotation.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../lib/annotation.sh"
-
 # Source common action libraries
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../../lib/actions.sh
@@ -39,6 +36,8 @@ source "$SCRIPT_DIR/../../lib/actions.sh"
 source "$SCRIPT_DIR/../../lib/docker.sh"
 # shellcheck source=digest-lib.sh
 source "$SCRIPT_DIR/digest-lib.sh"
+# shellcheck source=push-lib.sh
+source "$SCRIPT_DIR/push-lib.sh"
 
 : "${LOCAL:=false}"
 : "${SMOKE_TEST:=}"
@@ -70,7 +69,7 @@ export IMAGE PLATFORM REGISTRY
 
 if [[ "$LOCAL" != "true" ]]; then
 	echo "::group::Pulling ${IMAGE} (${PLATFORM})"
-	docker pull --platform "${PLATFORM}" "${IMAGE}"
+	registry_step "Could not pull $IMAGE" docker pull --platform "${PLATFORM}" "${IMAGE}"
 	echo "::endgroup::"
 fi
 

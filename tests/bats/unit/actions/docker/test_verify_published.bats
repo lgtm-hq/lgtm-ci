@@ -19,10 +19,10 @@ setup() {
 	export IMAGE_NAME="org/repo"
 	export MATRIX='[{"platform":"linux/amd64","slug":"amd64"},{"platform":"linux/arm64","slug":"arm64"}]'
 	export TARGET_TAGS=$'ghcr.io/org/repo:1.0.0\nghcr.io/org/repo:latest'
-	export INDEX_FILE="${BATS_TEST_TMPDIR}/index.json"
+	export DIGEST="sha256:$(printf '%064d' 9)"
+	export INDEX_FILE="${BATS_TEST_TMPDIR}/index.json" VERSION_TAG=1.0.0
 	# Keep retry loops instant in unit tests.
-	export VERIFY_ATTEMPTS=1
-	export VERIFY_DELAY=0
+	mock_command_record sleep
 }
 
 teardown() {
@@ -39,11 +39,13 @@ _write_index() {
 _mock_docker() {
 	export RESOLVABLE="$1"
 	mock_command_multi "docker" '
-		*imagetools\ inspect\ --raw*) cat "$INDEX_FILE";;
+		*imagetools\ inspect\ --raw*@"$DIGEST") cat "$INDEX_FILE";;
+		*imagetools\ inspect\ *--format*) echo "$DIGEST";;
 		*imagetools\ inspect\ *@*)
 			for d in $RESOLVABLE; do
 				case "$*" in *"$d"*) exit 0;; esac
 			done
+			echo "ERROR: $4: not found" >&2
 			exit 1;;
 		*) exit 0;;
 	'
@@ -86,16 +88,17 @@ EOF
 ]}
 EOF
 	export MATRIX='[{"platform":"linux/amd64","slug":"amd64"}]'
-	export VERIFY_ATTEMPTS=3
-	export VERIFY_DELAY=0
 	# Child resolves only on the 2nd inspect attempt (transient 404 first).
 	mock_command_multi "docker" '
 		*imagetools\ inspect\ --raw*) cat "$INDEX_FILE";;
+		*imagetools\ inspect\ *--format*) echo "$DIGEST";;
 		*imagetools\ inspect\ *@*)
 			n_file="${BATS_TEST_TMPDIR}/child_attempts"
 			n=$(( $(cat "$n_file" 2>/dev/null || echo 0) + 1 ))
 			echo "$n" > "$n_file"
-			[ "$n" -ge 2 ] && exit 0 || exit 1;;
+			[ "$n" -ge 2 ] && exit 0
+			echo "ERROR: $4: not found" >&2
+			exit 1;;
 		*) exit 0;;
 	'
 
@@ -145,13 +148,80 @@ EOF
 
 @test "verify-published: fails when the published ref does not resolve" {
 	mock_command_multi "docker" '
-		*imagetools\ inspect\ --raw*) exit 1;;
+		*imagetools\ inspect\ --raw*) echo "ERROR: $5: not found" >&2; exit 1;;
+		*--format*) echo "$DIGEST";;
 		*) exit 0;;
 	'
 
 	run bash "$SCRIPT"
 	assert_failure
-	assert_output --partial "not resolvable in registry"
+	assert_output --partial "not resolvable in registry: ghcr.io/org/repo@$DIGEST: The registry does not know this image"
+	run cat "$BATS_TEST_TMPDIR/mock_calls_sleep"
+	assert_output $'2\n4\n8\n16'
+}
+
+@test "verify-published: another image behind the version's own tag is refused" {
+	_write_index <<EOF
+{"manifests":[
+  {"digest":"${AMD64_DIGEST}","platform":{"os":"linux","architecture":"amd64"}},
+  {"digest":"${ARM64_DIGEST}","platform":{"os":"linux","architecture":"arm64"}}
+]}
+EOF
+	# The first look at 1.0.0 says "not found"; then it shows a newer release.
+	mock_command_multi "docker" '
+		*:1.0.0\ --format*)
+			if [ ! -e "$BATS_TEST_TMPDIR/asked" ]; then
+				touch "$BATS_TEST_TMPDIR/asked"; echo "ERROR: $4: not found" >&2; exit 1
+			fi
+			echo "${DIGEST%?}5";;
+		*--format*) echo "$DIGEST";;
+		*--raw*) cat "$INDEX_FILE";;
+		*) exit 0;;
+	'
+	run bash "$SCRIPT"
+	assert_failure
+	assert_output --partial "ghcr.io/org/repo:1.0.0 moved, probably by a newer run"
+	assert_output --partial "ghcr.io/org/repo@$DIGEST"
+	refute_output --partial "all platform children resolve"
+}
+
+@test "verify-published: a newer release behind a floating tag is a note, and the proof goes on" {
+	_write_index <<EOF
+{"manifests":[
+  {"digest":"${AMD64_DIGEST}","platform":{"os":"linux","architecture":"amd64"}},
+  {"digest":"${ARM64_DIGEST}","platform":{"os":"linux","architecture":"arm64"}}
+]}
+EOF
+	# The first look at latest says "not found"; then it shows a newer release.
+	mock_command_multi "docker" '
+		*:latest\ --format*)
+			if [ ! -e "$BATS_TEST_TMPDIR/asked" ]; then
+				touch "$BATS_TEST_TMPDIR/asked"; echo "ERROR: $4: not found" >&2; exit 1
+			fi
+			echo "${DIGEST%?}5";;
+		*--format*) echo "$DIGEST";;
+		*--raw*) cat "$INDEX_FILE";;
+		*) exit 0;;
+	'
+	local version
+	for version in 1.0.0 ""; do
+		rm -f "$BATS_TEST_TMPDIR/asked"
+		VERSION_TAG="$version" run bash "$SCRIPT"
+		assert_success
+		assert_output --partial "::notice title=tag moved::ghcr.io/org/repo:latest does not show the image of this run ($DIGEST)"
+		refute_output --partial "::error::"
+		assert_output --partial "all platform children resolve"
+	done
+}
+
+@test "verify-published: refuses to look at anything without the published digest" {
+	_mock_docker ""
+	local digest
+	for digest in "" latest sha256:12; do
+		DIGEST="$digest" run bash "$SCRIPT"
+		assert_failure
+		assert_output --partial "DIGEST has to be the digest of the joined image"
+	done
 }
 
 @test "verify-published: fails when TARGET_TAGS is empty" {

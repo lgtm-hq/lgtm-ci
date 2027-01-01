@@ -5,6 +5,7 @@
 #          read-only reusable-docker-multiplatform-validate.yml and the
 #          internal reusable-docker-multiplatform-publish.yml it calls.
 
+load "../../helpers/fake_registry"
 load "../../helpers/common"
 load "../../helpers/github_env"
 load "../../helpers/health_mocks"
@@ -318,7 +319,7 @@ _artifact_name() {
 # One run-wide artifact store. Upload all four records before either caller
 # downloads, so a platform-only key deterministically loses the first image.
 _publish_two_images() {
-	local gate="$1" reader="$2" image slug name id
+	local gate="$1" reader="$2" image slug name id expected records
 	local script="$PROJECT_ROOT/scripts/ci/actions/build-docker.sh"
 	require_bash4
 	setup_github_env
@@ -357,7 +358,12 @@ _publish_two_images() {
 		pull*) grep -Fx "$*" registry ;;
 		run*) echo container ;;
 		logs*|rm*) exit 0 ;;
-		buildx\ imagetools\ create*) echo "$*" >> published ;;
+		*create\ --dry-run*) echo "$*" ;;
+		*create\ *--metadata-file*)
+			echo "$*" >> published
+			printf "{\"containerimage.descriptor\":{\"digest\":\"sha256:%s\"}}" \
+				"$(printf "%s" "buildx imagetools create --dry-run ${*: -2}" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d" " -f1)" >"$7" ;;
+		*inspect*) echo "ERROR: $4: not found" >&2; exit 1 ;;
 		*) exit 1 ;;'
 	for image in org/api org/web; do
 		export IMAGE_NAME="$image" TARGET_TAGS="$REGISTRY/$image:release"
@@ -368,10 +374,19 @@ _publish_two_images() {
 			run env STEP="$gate" PLATFORM="${slug/-//}" bash "$script"
 			assert_success
 		done
-		run env STEP=merge-manifests bash "$script"
+		# The join gets all of its image's artifacts.
+		records=()
+		for slug in linux-amd64 linux-arm64; do
+			name=$(_artifact_name "$reader" "$id" "$slug")
+			records+=("$name=$(cat "$name")")
+		done
+		lay_out digests "${records[@]}"
+		run env STEP=merge-manifests IMAGE_ID="$id" DIGEST_DIR=digests bash "$script"
 		assert_success
-		run grep -Fx "buildx imagetools create --tag $TARGET_TAGS $REGISTRY/$image:build-$RUN_ID-linux-amd64 $REGISTRY/$image:build-$RUN_ID-linux-arm64" published
-		assert_success
+		# Joined are exactly the two digests that were checked before.
+		expected=$(sed -n "s#^pull --platform [^ ]* \($REGISTRY/$image@.*\)#\1#p" registry | paste -sd' ' -)
+		run grep -cF -- "--tag $TARGET_TAGS $expected" published
+		assert_output 1
 	done
 	run awk '{print $4, $3}' registry
 	assert_success
@@ -384,6 +399,16 @@ _publish_two_images() {
 
 @test "two images publish in one split run with health-check-cmd" {
 	_publish_two_images health-check health-check-per-platform
+}
+
+@test "reusable-docker-multiplatform-publish: everything after the join uses its digest" {
+	run _job "$PUBLISH" merge
+	assert_output --partial $'name: Create multi-arch manifest\n        id: metadata'
+	# Output of the job, verification, attestation, signature and summary.
+	run grep -c 'steps.metadata.outputs.digest' <<<"$output"
+	assert_output 5
+	run grep -F 'STEP: metadata' "$PUBLISH"
+	assert_failure
 }
 
 @test "reusable-docker-multiplatform-publish: scan job scans the merged digest" {

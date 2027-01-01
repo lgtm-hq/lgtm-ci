@@ -24,6 +24,8 @@ source "$SCRIPT_DIR/../../lib/actions.sh"
 source "$SCRIPT_DIR/../../lib/docker.sh"
 # shellcheck source=digest-lib.sh
 source "$SCRIPT_DIR/digest-lib.sh"
+# shellcheck source=push-lib.sh
+source "$SCRIPT_DIR/push-lib.sh"
 # shellcheck source=health-lib.sh
 source "$SCRIPT_DIR/health-lib.sh"
 
@@ -39,7 +41,7 @@ IMAGE=$(read_staging_image "$DIGEST_FILE" "$REGISTRY/$IMAGE_NAME")
 export IMAGE PLATFORM HEALTH_CHECK_CMD HEALTH_CHECK_PORT HEALTH_CHECK_TIMEOUT
 
 echo "::group::Pulling ${IMAGE} (${PLATFORM})"
-docker pull --platform "${PLATFORM}" "${IMAGE}"
+registry_step "Could not pull $IMAGE" docker pull --platform "${PLATFORM}" "${IMAGE}"
 echo "::endgroup::"
 
 run_health_check
