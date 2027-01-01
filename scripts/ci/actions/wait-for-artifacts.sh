@@ -156,8 +156,6 @@ bounded_run_resolve || exit 1
 
 # shellcheck source=../lib/actions.sh
 source "$SCRIPT_DIR/../lib/actions.sh"
-# shellcheck source=../lib/github/host.sh
-source "$SCRIPT_DIR/../lib/github/host.sh"
 if [[ "$BOUNDED_RUN_MODE" == perl ]]; then
 	log_info "No coreutils timeout on PATH; gh calls are bounded by the perl watchdog in lib/bounded-run.sh"
 fi
@@ -174,7 +172,7 @@ STDERR_FILE="${WORK_DIR}/stderr"
 # SIGTERM first, then SIGKILL for a `gh` that ignores it, so a wedged request
 # can never outlive the bound. Exit 124 or 137 means the bound fired.
 gh_bounded() {
-	bounded_run "$GH_CMD_TIMEOUT" 10 gh "$@" </dev/null
+	bounded_run "$GH_CMD_TIMEOUT" 10 "$SCRIPT_DIR/../lib/github/run-gh" "$@" </dev/null
 }
 
 # The exact names, one per line, when PATTERN is a name: each * is the value of one

@@ -28,6 +28,7 @@
 #   GITHUB_OUTPUT   step output file; MODE=decide writes publish=true|false
 set -euo pipefail
 
+RUN_GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib/github" && pwd)/run-gh"
 # shellcheck source=../lib/annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 
@@ -83,13 +84,13 @@ superseded() {
 	fail "$1; ${CANDIDATE_SHA} is superseded and is not published. Re-run all jobs of the newest deploy run instead"
 }
 
-head="$(gh api "repos/${REPOSITORY}/git/ref/heads/${BRANCH}" --jq '.object.sha')"
+head="$("$RUN_GH" api "repos/${REPOSITORY}/git/ref/heads/${BRANCH}" --jq '.object.sha')"
 if [[ ! "$head" =~ ^[0-9a-f]{40}$ ]]; then fail "Could not read the head of ${BRANCH}"; fi
 if [[ "$head" == "$CANDIDATE_SHA" ]]; then current "${CANDIDATE_SHA} is the head of ${BRANCH}"; fi
 if ((${#patterns[@]} == 0)); then superseded "${BRANCH} moved to ${head}"; fi
 
 # Ancestry only: a head that does not contain the candidate supersedes it.
-status="$(gh api "repos/${REPOSITORY}/compare/${CANDIDATE_SHA}...${head}" --jq '.status')"
+status="$("$RUN_GH" api "repos/${REPOSITORY}/compare/${CANDIDATE_SHA}...${head}" --jq '.status')"
 if [[ "$status" != "ahead" ]]; then
 	superseded "${BRANCH} at ${head} is not ahead of the candidate (${status:-unknown})"
 fi
@@ -108,7 +109,7 @@ watched_tree() {
 	local sha="$1" tree_json rows status=0
 	tree_json="$(mktemp)"
 	rows="$(mktemp)"
-	if ! gh api "repos/${REPOSITORY}/git/trees/${sha}?recursive=1" >"$tree_json" ||
+	if ! "$RUN_GH" api "repos/${REPOSITORY}/git/trees/${sha}?recursive=1" >"$tree_json" ||
 		[[ "$(jq -r '.truncated' "$tree_json" 2>/dev/null)" != "false" ]]; then
 		status=3
 	else

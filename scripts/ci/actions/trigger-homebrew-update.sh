@@ -113,7 +113,7 @@ dispatch)
 			'{event_type: $event_type, client_payload: $client_payload}'
 	)
 
-	GH_TOKEN="$GH_TOKEN" gh api \
+	GH_TOKEN="$GH_TOKEN" "$SCRIPT_DIR/../lib/github/run-gh" api \
 		"repos/${tap_repository}/dispatches" \
 		--method POST \
 		--input - <<<"$request_body"

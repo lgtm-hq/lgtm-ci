@@ -19,12 +19,20 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from sbom_release_inputs import CheckError, fail
-from sbom_release_verify import producer, unique_object
+HERE = Path(__file__).resolve().parent
+for _path in (str(HERE.parent / "lib/github"), str(HERE)):
+    if _path not in sys.path:  # python3 -I leaves them off
+        sys.path.insert(0, _path)
+
+# pylint: disable=wrong-import-position
+from gh_launcher import launcher  # noqa: E402
+from sbom_release_inputs import CheckError, fail  # noqa: E402
+from sbom_release_verify import producer, unique_object  # noqa: E402
 
 BUNDLE = ".bundle"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -62,7 +70,7 @@ def attested(blob: Path, *, identity: str, pin: str, commit: str) -> dict[str, A
             blob.with_name(f"{blob.name}{BUNDLE}"), Path(private)
         )
         command = [
-            "gh",
+            launcher(),
             "attestation",
             "verify",
             str(blob),

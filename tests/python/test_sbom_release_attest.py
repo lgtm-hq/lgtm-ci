@@ -122,7 +122,7 @@ def test_gh_reads_a_private_json_copy_of_the_staged_bundle(
         assert_that(data).is_equal_to((staging / f"{SPDX}.bundle").read_bytes())
         assert_that(Path(path).exists()).is_false()
     assert_that(gh.calls[0][:5]).is_equal_to(
-        ["gh", "attestation", "verify", str(staging / CDX), "--bundle"]
+        [attest.launcher(), "attestation", "verify", str(staging / CDX), "--bundle"]
     )
     assert_that(gh.calls[0][6:]).is_equal_to(
         [

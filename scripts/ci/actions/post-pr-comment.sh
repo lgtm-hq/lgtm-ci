@@ -58,8 +58,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/github/output.sh
 source "${SCRIPT_DIR}/../lib/github/output.sh"
-# shellcheck source=../lib/github/host.sh
-source "${SCRIPT_DIR}/../lib/github/host.sh"
 # shellcheck source=../lib/github/summary.sh
 source "${SCRIPT_DIR}/../lib/github/summary.sh"
 # shellcheck source=../lib/github/comment_body_file.sh
@@ -140,7 +138,7 @@ if [[ "$STEP" == "pr-number" ]]; then
 			;;
 		*)
 			# Try to detect from current branch
-			PR_NUMBER=$(gh pr view --json number -q '.number' 2>/dev/null || echo "")
+			PR_NUMBER=$("$SCRIPT_DIR/../lib/github/run-gh" pr view --json number -q '.number' 2>/dev/null || echo "")
 			;;
 		esac
 	fi
@@ -316,7 +314,7 @@ one_line() {
 resolve_poster() {
 	local viewer_json viewer_err reason=""
 	viewer_err="$(mktemp)"
-	if viewer_json=$(gh api graphql -f query='query { viewer { login databaseId } }' 2>"$viewer_err"); then
+	if viewer_json=$("$SCRIPT_DIR/../lib/github/run-gh" api graphql -f query='query { viewer { login databaseId } }' 2>"$viewer_err"); then
 		POSTER_LOGIN=$(jq -r '.data.viewer.login // empty' <<<"$viewer_json" 2>/dev/null || true)
 		POSTER_ID=$(jq -r '.data.viewer.databaseId // empty' <<<"$viewer_json" 2>/dev/null || true)
 		reason="unexpected viewer answer: $(one_line "$viewer_json")"
@@ -594,14 +592,14 @@ prepare_payload() {
 # Usage: api_write METHOD PATH
 api_write() {
 	if [[ -n "$PAYLOAD_JSON" ]]; then
-		gh api \
+		"$SCRIPT_DIR/../lib/github/run-gh" api \
 			-X "$1" \
 			-H "Accept: application/vnd.github+json" \
 			-H "Content-Type: application/json" \
 			"$2" \
 			--input "$PAYLOAD_JSON"
 	else
-		gh api \
+		"$SCRIPT_DIR/../lib/github/run-gh" api \
 			-X "$1" \
 			-H "Accept: application/vnd.github+json" \
 			"$2" \
@@ -748,7 +746,7 @@ body_is_empty() {
 leave_to_newer_commit() {
 	local ours="${EVENT_PULL_REQUEST_HEAD_SHA:-}" head
 	[[ "${SKIP_OUTDATED_COMMIT:-}" == "true" && -n "$ours" ]] || return 0
-	head=$(gh api -H "Accept: application/vnd.github+json" --jq .head.sha \
+	head=$("$SCRIPT_DIR/../lib/github/run-gh" api -H "Accept: application/vnd.github+json" --jq .head.sha \
 		"/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}") || head=""
 	if [[ ! "$head" =~ ^[0-9a-f]{40,64}$ ]]; then
 		github_annotation "::error::Could not read the head of PR #${PR_NUMBER}; refusing to post a report that may be outdated"
@@ -767,7 +765,7 @@ if [[ "$MODE" != "create" ]] || body_is_empty; then
 
 	# Read every page of comments. A listing miss would post a duplicate or,
 	# with history, lose the archive, so a listing error fails the step.
-	if ! COMMENTS_JSON=$(gh api \
+	if ! COMMENTS_JSON=$("$SCRIPT_DIR/../lib/github/run-gh" api \
 		--paginate \
 		-H "Accept: application/vnd.github+json" \
 		"/repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments?per_page=100" |
@@ -812,7 +810,7 @@ if body_is_empty; then
 		# already have deleted one; that DELETE gets a 404 because the
 		# comment is gone. Any other error still fails.
 		while read -r comment_id; do
-			if DELETE_ERROR=$(gh api \
+			if DELETE_ERROR=$("$SCRIPT_DIR/../lib/github/run-gh" api \
 				-X DELETE \
 				"/repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" 2>&1 >/dev/null); then
 				echo "Deleted comment $comment_id"
@@ -975,7 +973,7 @@ set_github_output comment-url "$COMMENT_URL"
 if [[ "${DELETE_DUPLICATES:-false}" == "true" ]]; then
 	while read -r comment_id; do
 		[[ -z "$comment_id" || "$comment_id" == "$EXISTING_COMMENT_ID" ]] && continue
-		if DELETE_ERROR=$(gh api \
+		if DELETE_ERROR=$("$SCRIPT_DIR/../lib/github/run-gh" api \
 			-X DELETE \
 			"/repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" 2>&1 >/dev/null); then
 			echo "Deleted duplicate comment $comment_id"

@@ -111,7 +111,7 @@ step_fetch() {
 	fi
 
 	# --paginate emits one JSON array per page; merge them into a single array
-	gh api --paginate \
+	"$(dirname "${BASH_SOURCE[0]}")/../lib/github/run-gh" api --paginate \
 		"repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" |
 		jq -s 'add // []' >"$PR_FILES_JSON" # comment-safe: the raw file list; generate sanitises it
 

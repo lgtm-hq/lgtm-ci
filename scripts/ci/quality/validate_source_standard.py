@@ -10,6 +10,9 @@ Checks CI scripts and sources of generated inline blocks.
 ``echo-escapes``
     Reject echo -e, shopt -s xpg_echo and printf %b with variable data.
 
+``github-host``
+    A script that starts gh past lib/github/run-gh, or names a fixed API (#2183).
+
 ``missing-docstring``
     A module, class or function without a docstring. Private and nested
     functions and dunder methods count too, which ruff's ``D1`` rules skip.
@@ -59,8 +62,9 @@ LIMIT = 400
 EXCEPTIONS = HERE / "module-length-exceptions.txt"
 EXCEPTIONS_PATH = "scripts/ci/quality/module-length-exceptions.txt"
 SCRIPT_PATH = "scripts/ci/quality/validate_source_standard.py"
-RULES = ("missing-docstring", "module-length", "echo-escapes")
+RULES = ("missing-docstring", "module-length", "echo-escapes", "github-host")
 standard_shell = importlib.import_module("standard_shell")
+standard_github_host = importlib.import_module("standard_github_host")
 DEFINITIONS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 DOCUMENTED_BY_CLASS = "__init__"
 
@@ -174,6 +178,8 @@ def check(repo: Path) -> tuple[list[Offence], dict[str, int], list[str]]:
         if lines > LIMIT:
             long[relative] = lines
     offences.extend(shell_offences(repo=repo, errors=errors))
+    if not errors:  # each of these files was read and parsed above
+        offences.extend(standard_github_host.offences(repo))
     return offences, long, errors
 
 

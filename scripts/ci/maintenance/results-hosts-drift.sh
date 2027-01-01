@@ -64,7 +64,7 @@ main() {
 	body="$workdir/issue-body.md"
 
 	if [[ -z "${META_FILE:-}" ]]; then
-		if ! gh api meta >"$meta"; then
+		if ! python3 -I "$SCRIPT_DIR/../lib/github_host.py" public meta >"$meta"; then
 			log_error "Could not fetch GET /meta"
 			exit 2
 		fi

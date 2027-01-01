@@ -278,7 +278,8 @@ def _tool(name: str) -> str:
     return rf"(?:\b{name}|\"?\$\{{?{name.upper()}\w*\}}?\"?)"
 
 
-_GH = _tool("gh")
+# Ours start it through lib/github/run-gh (#2183).
+_GH = rf"(?:{_tool('gh')}|\brun-gh\"|\"\$RUN_GH\")"
 # A remote [user@]host:path operand, not a local path or URL.
 _REMOTE = r"[\"']?(?:[\w.-]+@)?[\w.-]+:(?!//)"
 _LAUNCHER = r"(?:\bnpx|\bbunx|\bpnpm\s+dlx)\s+(?:-\S+\s+)*"

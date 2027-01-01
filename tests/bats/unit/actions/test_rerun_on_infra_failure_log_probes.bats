@@ -203,7 +203,7 @@ load "../../../helpers/rerun_on_infra_failure"
 	_probe_job_log "55501" "0" "some raw log"
 	run bash "$SCRIPT"
 	assert_success
-	run grep -c -- "7 gh api" "$TIMEOUT_CALLS"
+	run grep -c -- "7 [^ ]*/run-gh api" "$TIMEOUT_CALLS"
 	assert_output "2"
 }
 

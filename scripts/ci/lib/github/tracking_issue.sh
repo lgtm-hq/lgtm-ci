@@ -30,6 +30,7 @@ readonly _LGTM_CI_GITHUB_TRACKING_ISSUE_LOADED=1
 
 # shellcheck source=../log.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../log.sh"
+RUN_GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/." && pwd)/run-gh"
 
 # The login GitHub shows for issues opened with GITHUB_TOKEN.
 readonly TRACKING_ISSUE_AUTHOR="github-actions[bot]"
@@ -61,7 +62,7 @@ tracking_issue_find() {
 	# embed verbatim.
 	filter="$(printf '.[] | select(.pull_request == null and .user.login == "%s" and .user.type == "Bot" and ((.body // "") | contains("%s"))) | .number' \
 		"$TRACKING_ISSUE_AUTHOR" "$TRACKING_ISSUE_MARKER")"
-	if ! listing="$(gh api --paginate \
+	if ! listing="$("$RUN_GH" api --paginate \
 		"repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" \
 		--jq "$filter")"; then
 		log_error "Could not list every open issue in ${GITHUB_REPOSITORY}"
@@ -91,7 +92,7 @@ tracking_issue_close() {
 		log_info "$clean_log"
 		return 0
 	fi
-	if ! gh issue close "$number" \
+	if ! "$RUN_GH" issue close "$number" \
 		--repo "$GITHUB_REPOSITORY" \
 		--reason completed \
 		--comment "${comment} Closed by $(tracking_issue_run_url)." >/dev/null; then
@@ -120,7 +121,7 @@ tracking_issue_upsert() {
 	fi
 	number="$(tracking_issue_find)"
 	if [[ -z "$number" ]]; then
-		if ! gh issue create \
+		if ! "$RUN_GH" issue create \
 			--repo "$GITHUB_REPOSITORY" \
 			--title "$TRACKING_ISSUE_TITLE" \
 			--body-file "$body_file" >/dev/null; then
@@ -130,7 +131,7 @@ tracking_issue_upsert() {
 		log_success "Opened the ${TRACKING_ISSUE_NAME} tracking issue"
 		return 0
 	fi
-	if ! current="$(gh issue view "$number" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"; then
+	if ! current="$("$RUN_GH" issue view "$number" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"; then
 		log_error "Could not read tracking issue #${number}"
 		exit 2
 	fi
@@ -138,11 +139,11 @@ tracking_issue_upsert() {
 		log_info "Tracking issue #${number} already lists this ${subject}"
 		return 0
 	fi
-	if ! gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body_file" >/dev/null; then
+	if ! "$RUN_GH" issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body_file" >/dev/null; then
 		log_error "Could not update tracking issue #${number}; its body is unchanged"
 		exit 2
 	fi
-	if ! gh issue comment "$number" \
+	if ! "$RUN_GH" issue comment "$number" \
 		--repo "$GITHUB_REPOSITORY" \
 		--body "The ${subject} changed; the issue body lists it as of $(tracking_issue_run_url)." >/dev/null; then
 		log_error "Updated the body of tracking issue #${number}, but could not comment on it"

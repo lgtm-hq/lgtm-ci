@@ -100,7 +100,7 @@ class Transport:  # pylint: disable=too-many-instance-attributes
         self, args: list[str], env: dict[str, str], *, writer_query: bool = False
     ) -> str:
         """Check App, source and issue credentials separately on every request."""
-        assert args[:2] == ["gh", "api"]
+        assert args[0].endswith("/run-gh") and args[1] == "api"
         endpoint = args[2]
         token = env["GH_TOKEN"]
         source = "/issues" not in endpoint and not writer_query
@@ -547,6 +547,7 @@ class Cases(FixtureCase):
             patch.dict(
                 os.environ,
                 {
+                    "PATH": os.environ["PATH"],  # without a gh nothing is sent
                     "GH_READ_TOKEN": "source-canary",
                     "GH_TOKEN": "write-canary",
                     "GITHUB_TOKEN": "must-be-discarded",

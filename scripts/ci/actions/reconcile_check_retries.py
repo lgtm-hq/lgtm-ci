@@ -19,6 +19,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+GITHUB = str(Path(__file__).resolve().parents[1] / "lib/github")
+if GITHUB not in sys.path:
+    sys.path.insert(0, GITHUB)
+# pylint: disable-next=wrong-import-position
+from gh_launcher import launcher  # noqa: E402
+
 # Historical source contracts, not mutable release tags. These exact bytes have
 # two jobs: setup, then inputs.job-name over generate-codeql-matrix.sh's output.
 # Changing the source requires a separately reviewed contract; matching a path or
@@ -31,14 +37,14 @@ TIMESTAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z ")
 
 def api(endpoint: str, work: Path, *, paginate: bool = False, log: bool = False) -> str:
     """Fetch bounded evidence, retaining stderr for the gate's rate-limit logic."""
-    args = ["gh", "api", endpoint]
+    args = [launcher(), "api", endpoint]
     if paginate:
         args.append("--paginate")
     if log:
         # New gh versions reject ANSI in logs unless explicitly enabled. Older
         # versions predate this flag, so probe the local CLI, not the network.
         help_result = subprocess.run(
-            ["gh", "api", "--help"],
+            [launcher(), "api", "--help"],
             capture_output=True,
             text=True,
             timeout=int(os.environ["GH_CMD_TIMEOUT"]),

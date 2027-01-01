@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Any, TypeGuard
 from urllib.parse import urlencode
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-# Standalone script library is added to the search path above.
+LIB = Path(__file__).resolve().parents[1] / "lib"
+sys.path[:0] = [str(LIB), str(LIB / "github")]
 # pylint: disable-next=wrong-import-position
 from actions_metrics import (  # noqa: E402
     add_metrics,
@@ -40,6 +40,7 @@ from actions_metrics import (  # noqa: E402
     runner_kind,
     stamp,
 )
+from gh_launcher import launcher  # noqa: E402  # pylint: disable=wrong-import-position
 
 ROW = dict[str, Any]
 RUN_FIELDS = (
@@ -243,7 +244,7 @@ class API:
         timeout = self.admit()
         try:
             result = subprocess.run(
-                ["gh", "api", "--method", "GET", "--include", endpoint],
+                [launcher(), "api", "--method", "GET", "--include", endpoint],
                 capture_output=True,
                 text=True,
                 check=False,

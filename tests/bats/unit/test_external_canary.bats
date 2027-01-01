@@ -2702,6 +2702,26 @@ setup_failure_jobs() {
 	assert_output "$(printf 'python.yml\tcompleted\tsuccess\thttps://github.com/owner/fixture/actions/runs/21\tfixture\t21')"
 }
 
+@test "external-canary: a dispatched run is one of the server of the run, and of no other" {
+	local now server
+	now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	for server in https://github.com https://acme.ghe.com https://git.example.com; do
+		observed_run | jq --arg now "$now" --arg server "$server" '
+			.workflow_runs[0] |= (.created_at = $now
+				| .html_url = $server + "/owner/fixture/actions/runs/" + (.id | tostring))' \
+			>"$MOCK_RUNS_DIR/own.json"
+		run env GITHUB_SERVER_URL="$server" bash "$CANARY_EVAL" '
+			fixture_api() { cat "$MOCK_RUNS_DIR/own.json"; }
+			observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml cafecafecafecafecafecafecafecafecafecafe $(($(date +%s) - 60))'
+		assert_success
+		assert_output --partial "$server/owner/fixture/actions/runs/"
+		run env GITHUB_SERVER_URL=https://other.ghe.com bash "$CANARY_EVAL" '
+			fixture_api() { cat "$MOCK_RUNS_DIR/own.json"; }
+			observed_dispatch_run "$CANARY_TEST_BRANCH" python.yml cafecafecafecafecafecafecafecafecafecafe $(($(date +%s) - 60))'
+		assert_failure 2
+	done
+}
+
 @test "external-canary: mixed inconclusive and failed gates annotate every row" {
 	all_green_snapshot
 	run bash "$CANARY_EVAL" '
@@ -4595,6 +4615,7 @@ results_gate_agent_run() {
 		scripts/ci/lib/infra-signatures.sh \
 		scripts/ci/lib/log.sh \
 		scripts/ci/lib/github/output.sh \
+		scripts/ci/lib/github/run-gh \
 		scripts/ci/lib/annotation.sh \
 		scripts/ci/lib/cosign.sh; do
 		prepare_gate_run
@@ -5067,7 +5088,7 @@ prepare_gate_step_inventory() {
 		[[ -f "${PROJECT_ROOT}/${wf}" ]]
 	done
 	run bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"'
-	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/python-results-gate.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/annotation.sh\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
+	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/python-results-gate.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/annotation.sh\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/github/run-gh\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
 }
 
 @test "external-canary: the step inventory fails on any dependency it cannot classify" {

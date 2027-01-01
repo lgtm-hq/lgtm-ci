@@ -1055,7 +1055,7 @@ EOF
 	assert_failure
 	# The last call starts at 1190 and may take only the 20s left until 1210.
 	run tail -n 1 "$TIMEOUT_LOG"
-	assert_output "1190 20 gh"
+	assert_output --regexp "^1190 20 .*/lib/github/run-gh$"
 }
 
 @test "all-checks-gate: retry reconciliation in the extra time is cut at its hard end" {

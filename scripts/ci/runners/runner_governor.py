@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import importlib
 import json
 import os
 import re
@@ -22,6 +23,10 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+# python3 -I leaves the folder of the libraries off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+github_host: Any = importlib.import_module("github_host")
 
 ORG = "lgtm-hq"
 VARIABLE = f"orgs/{ORG}/actions/variables/LGTM_CI_RUNNER"
@@ -248,7 +253,7 @@ def github(method: str = "GET", body: Any = None) -> Any:
     if not token:
         raise GovernorError("Missing GH_TOKEN")
     request = urllib.request.Request(
-        f"https://api.github.com/{VARIABLE}",
+        f"{github_host.api_url()}/{VARIABLE}",
         data=json.dumps(body).encode() if body else None,
         method=method,
         headers={

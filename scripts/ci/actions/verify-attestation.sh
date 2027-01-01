@@ -55,6 +55,7 @@ verify)
 	GH_ARGS+=(--owner "$OWNER")
 
 	if [[ -n "$REPO" ]]; then
+		"$SCRIPT_DIR/../lib/github/check-input" repository REPO "$REPO"
 		GH_ARGS+=(--repo "$REPO")
 	fi
 
@@ -65,7 +66,7 @@ verify)
 
 	# Run verification (separate stdout JSON from stderr errors)
 	verify_exit_code=0
-	with_request_errors gh "${GH_ARGS[@]}" >"$VERIFICATION_OUTPUT" || verify_exit_code=$?
+	with_request_errors "$SCRIPT_DIR/../lib/github/run-gh" "${GH_ARGS[@]}" >"$VERIFICATION_OUTPUT" || verify_exit_code=$?
 
 	verified="false"
 	signer_identity=""

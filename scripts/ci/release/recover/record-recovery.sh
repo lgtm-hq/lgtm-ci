@@ -41,7 +41,7 @@ set -euo pipefail
 : "${TAG:?TAG is required}"
 : "${WORKFLOW_KEY:?WORKFLOW_KEY is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-GH="${GH_CMD:-gh}"
+GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/github" && pwd)/run-chosen-gh"
 
 DRY_RUN="${DRY_RUN:-0}"
 MISSING_SET="${MISSING_SET:-[]}"

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Purpose: run-gh for the scripts whose callers may name another gh in GH_CMD (#2183)
+
+chosen_gh="${GH_CMD:-gh}"
+# shellcheck source=run-gh
+source "$(dirname "${BASH_SOURCE[0]}")/run-gh"

@@ -66,7 +66,8 @@ ATTEST_RETRY_SECONDS="${ATTEST_RETRY_SECONDS:-10}"
 	exit 2
 }
 RELEASE_TAG="${RELEASE_TAG:-}"
-GH="${GH_CMD:-gh}"
+GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/github" && pwd)/run-chosen-gh"
+"${GH%run-chosen-gh}check-input" repository SIGNER_REPO "$SIGNER_REPO"
 
 # Published asset digests come from the release itself when a tag is given:
 # the equality check is what turns "already published, different bytes"

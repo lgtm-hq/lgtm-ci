@@ -32,7 +32,10 @@ from urllib.parse import quote
 import yaml
 
 # Sibling imports also work when the script is loaded by offline test helpers.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+for _path in (str(HERE.parent / "lib/github"), str(HERE)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 from duplication_model import (  # noqa: E402  # pylint: disable=wrong-import-position
     MEMBERS_BEGIN,
     MEMBERS_END,
@@ -56,6 +59,9 @@ from duplication_model import (  # noqa: E402  # pylint: disable=wrong-import-po
 )
 from duplication_sources import (  # noqa: E402  # pylint: disable=wrong-import-position
     dependency_names,
+)
+from gh_launcher import (  # noqa: E402  # pylint: disable=wrong-import-position
+    launcher,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -194,7 +200,7 @@ class GitHub:
         elif self.write_token:
             env.pop("GITHUB_TOKEN", None)
             env["GH_TOKEN"] = self.write_token
-        args = ["gh", "api", endpoint]
+        args = [endpoint]
         if payload is not None:
             payload = dict(payload)
             method = payload.pop("_method", "POST")
@@ -203,7 +209,7 @@ class GitHub:
             args += ["--paginate"]
         try:
             proc = subprocess.run(
-                args,
+                [launcher(), "api", *args],
                 input=json.dumps(payload) if payload is not None else None,
                 text=True,
                 capture_output=True,
@@ -1086,7 +1092,7 @@ def app_api(
     env.pop("GITHUB_TOKEN", None)
     env["GH_TOKEN"] = (message + b"." + encoded(signature.stdout)).decode()
     args = [
-        "gh",
+        launcher(),
         "api",
         endpoint,
         "--header",

@@ -44,7 +44,7 @@ if [[ -z "${workflow_sha}" ]]; then
 fi
 
 tooling_dir="${TOOLING_DIR:-.lgtm-ci-tooling}"
-if ! tooling_sha="$(git -C "${tooling_dir}" rev-parse HEAD 2> /dev/null)"; then
+if ! tooling_sha="$(env -u GIT_DIR git -C "${tooling_dir}" rev-parse HEAD 2> /dev/null)"; then
   echo "::error title=tooling-ref divergence::could not resolve HEAD" \
     "of the tooling checkout at ${tooling_dir}"
   exit 1

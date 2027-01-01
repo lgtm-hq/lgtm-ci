@@ -31,7 +31,9 @@ from release_channel_text import plain  # noqa: E402
 
 network_detail = importlib.import_module("workflow_command").network_detail
 
-GITHUB_API = "https://api.github.com"
+github_host: Any = importlib.import_module("github_host")
+#: Of the run's own server, the only one that gets the token.
+GITHUB_API = github_host.api_url()
 TIMEOUT_SECONDS = 30.0
 
 
@@ -137,7 +139,7 @@ def fetch(
         headers={"User-Agent": "release-channel-check", **(headers or {})},
     )
     token = os.environ.get("GITHUB_TOKEN", "")
-    if token and urllib.parse.urlsplit(url).netloc == "api.github.com":
+    if token and url.startswith(f"{GITHUB_API}/"):
         request.add_header("Authorization", f"Bearer {token}")
     seconds = min(timeout, TIMEOUT_SECONDS)
     opener = urllib.request.build_opener(SameHostRedirects, Deadline(seconds))

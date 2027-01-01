@@ -24,7 +24,8 @@ fi
 : "${WORKFLOW:?WORKFLOW is required}"
 : "${REF:?REF is required}"
 : "${TAG:?TAG is required}"
-GH="${GH_CMD:-gh}"
+GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../lib/github" && pwd)/run-chosen-gh"
 
+"${GH%run-chosen-gh}check-input" repository REPO "$REPO"
 "$GH" workflow run "$WORKFLOW" --repo "$REPO" --ref "$REF" -f "tag=$TAG"
 echo "Dispatched $WORKFLOW@$REF on $REPO for $TAG"

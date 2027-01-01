@@ -362,7 +362,7 @@ def tag_runs(head: str, *, tag: str = "v1.2.3") -> Mock:
     """Return a subprocess.run stub: gh resolves the tag, git reports HEAD."""
 
     def run(command: list[str], **_: object) -> Mock:
-        if command[0] == "gh":
+        if command[0].endswith("/run-gh"):
             assert_that(command[2]).ends_with(f"/git/ref/tags/{tag}")
             target = {"type": "commit", "sha": COMMIT}
             body = json.dumps({"ref": f"refs/tags/{tag}", "object": target})

@@ -84,7 +84,7 @@ fi
 
 runs_json="$(mktemp)"
 trap 'rm -f "$runs_json"' EXIT
-gh api "repos/${REPOSITORY}/actions/workflows/${QUALITY_WORKFLOW}/runs?head_sha=${CANDIDATE_SHA}&branch=${BRANCH}&status=success&per_page=100" >"$runs_json"
+"$SCRIPT_DIR/../lib/github/run-gh" api "repos/${REPOSITORY}/actions/workflows/${QUALITY_WORKFLOW}/runs?head_sha=${CANDIDATE_SHA}&branch=${BRANCH}&status=success&per_page=100" >"$runs_json"
 passed="$(jq -r --arg sha "$CANDIDATE_SHA" --arg repo "$REPOSITORY" --arg branch "$BRANCH" '
 	[.workflow_runs[]?
 		| select(.head_sha == $sha and .head_branch == $branch and .conclusion == "success")

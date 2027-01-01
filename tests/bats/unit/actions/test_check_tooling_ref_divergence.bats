@@ -34,6 +34,14 @@ setup() {
 	assert_output ""
 }
 
+@test "check-tooling-ref-divergence: an inherited GIT_DIR does not choose the checkout" {
+	git init -q "$BATS_TEST_TMPDIR/other"
+	run env GIT_DIR="$BATS_TEST_TMPDIR/other/.git" TOOLING_REF_OVERRIDE="$HEAD_SHA" \
+		WORKFLOW_SHA="$HEAD_SHA" TOOLING_DIR="$TOOLING" bash "$SCRIPT"
+	assert_success
+	assert_output ""
+}
+
 @test "check-tooling-ref-divergence: SHA comparison ignores case" {
 	local upper
 	upper="$(printf '%s' "$HEAD_SHA" | tr '[:lower:]' '[:upper:]')"

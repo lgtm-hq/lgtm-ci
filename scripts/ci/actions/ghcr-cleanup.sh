@@ -48,45 +48,12 @@ source "$SCRIPT_DIR/../lib/ghcr/tags.sh"
 # GitHub Packages REST API encodes nested path slashes; registry v2 paths do not.
 PACKAGE_NAME_API="${PACKAGE_NAME//\//%2F}"
 
-ghcr_fetch_versions() {
-	all_versions=$(gh api --paginate \
-		"/orgs/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
-		2>/dev/null | jq -s 'add // []') || {
-			all_versions=$(gh api --paginate \
-				"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions" \
-				2>/dev/null | jq -s 'add // []') || die "Failed to fetch package versions"
-		}
-}
-
-ghcr_delete_version() {
-	local version_id="$1"
-
-	if [[ "$DRY_RUN" == "true" ]]; then
-		return 0
-	fi
-
-	local err=""
-	if err=$(gh api --method DELETE \
-		"/orgs/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions/${version_id}" \
-		2>&1); then
-		return 0
-	fi
-
-	if err=$(gh api --method DELETE \
-		"/users/${GITHUB_ORG}/packages/container/${PACKAGE_NAME_API}/versions/${version_id}" \
-		2>&1); then
-		return 0
-	fi
-
-	log_error "Failed to delete version ${version_id}: ${err}"
-	return 1
-}
-
 # =============================================================================
 # Fetch all package versions
 # =============================================================================
 log_info "Fetching versions for package: ${GITHUB_ORG}/${PACKAGE_NAME}"
 
+all_versions=""
 ghcr_fetch_versions
 
 total_count=$(echo "$all_versions" | jq 'length')

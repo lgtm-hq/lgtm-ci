@@ -109,7 +109,7 @@ rs_gh_read() {
 	local title="$1" what="$2" err out reason kind message rc=0
 	shift 2
 	err="$(mktemp)"
-	out="$(gh "$@" 2>"$err")" || rc=$?
+	out="$("$(dirname "${BASH_SOURCE[0]}")/github/run-gh" "$@" 2>"$err")" || rc=$?
 	if ((rc != 0)); then
 		reason="$(<"$err")"
 		rm -f "$err"

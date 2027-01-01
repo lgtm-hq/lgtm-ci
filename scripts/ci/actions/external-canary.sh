@@ -152,6 +152,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUN_GH="$SCRIPT_DIR/../lib/github/run-gh"
 # shellcheck source=../lib/annotation.sh
 source "$SCRIPT_DIR/../lib/annotation.sh"
 # shellcheck source=../lib/log.sh
@@ -303,7 +304,7 @@ should_dispatch() {
 
 # gh api against the lgtm-ci repository (github.token).
 lgtm_ci_api() {
-	GH_TOKEN="${LGTM_CI_TOKEN:-${GH_TOKEN:-}}" gh api "$@"
+	GH_TOKEN="${LGTM_CI_TOKEN:-${GH_TOKEN:-}}" "$RUN_GH" api "$@"
 }
 
 # Look up the candidate PR and its labels afresh; errors/unknown states must
@@ -353,7 +354,7 @@ _require_env() {
 
 # gh api against the fixture repository (GH_TOKEN = fixture token).
 fixture_api() {
-	gh api "$@"
+	"$RUN_GH" api "$@"
 }
 
 # An idempotent preparation write to the fixture (git data API) with one bounded retry and

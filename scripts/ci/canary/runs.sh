@@ -120,7 +120,7 @@ observed_dispatch_run() {
 	[[ -z "$candidate" ]] || now=$((now + CANARY_RELEASE_CLOCK_SKEW))
 	jq -er --arg branch "$branch" --arg path ".github/workflows/$file" \
 		--arg candidate "$candidate" --arg reusable "$GITHUB_REPOSITORY/.github/workflows/reusable-release-version-pr.yml" \
-		--arg head "$head" --arg repo "$FIXTURE_REPO" \
+		--arg head "$head" --arg repo "$FIXTURE_REPO" --arg server "${GITHUB_SERVER_URL:-https://github.com}" \
 		--argjson dispatched "$dispatched" --argjson now "$now" --arg exclude "$exclude" '
 		map(select($exclude == "" or (.id | tostring) != $exclude))
 		| select(length == 1) | .[0]
@@ -132,7 +132,7 @@ observed_dispatch_run() {
 			and .path == $path and .event == "workflow_dispatch"
 			and .repository.full_name == $repo and .head_repository.full_name == $repo)
 		| select((.id | type) == "number" and .id > 0 and (.id | floor) == .id)
-		| select(.html_url == ("https://github.com/" + $repo + "/actions/runs/" + (.id | tostring)))
+		| select(.html_url == ($server + "/" + $repo + "/actions/runs/" + (.id | tostring)))
 		| select((.created_at | fromdateiso8601) >= $dispatched
 			and (.created_at | fromdateiso8601) <= $now)
 		| select((.name | type) == "string")
@@ -1344,7 +1344,7 @@ sweep_bounded_gh() {
 		rm -f "$out"
 		return 1
 	fi
-	"$SWEEP_TIMEOUT" --kill-after="$SWEEP_KILL_AFTER_SECONDS" "$left" gh "$@" </dev/null >"$out" 2>"$err" || rc=$?
+	"$SWEEP_TIMEOUT" --kill-after="$SWEEP_KILL_AFTER_SECONDS" "$left" "$SWEEP_GH" "$@" </dev/null >"$out" 2>"$err" || rc=$?
 	if ! cat "$out"; then unread=1; fi
 	if ! cat "$err" >&2; then unread=1; fi
 	rm -f "$out" "$err"
@@ -1420,8 +1420,8 @@ sweep_stale_canary_refs_run() {
 	((cap)) || return 0
 	sweep_time_bounds || return 0
 	# Every API call below (fixture_api, lgtm_ci_api and the helpers using
-	# them) goes through gh; bound each one.
-	gh() { sweep_bounded_gh "$@"; }
+	# them) goes through RUN_GH; bound each one.
+	SWEEP_GH="$RUN_GH" RUN_GH=sweep_bounded_gh
 	sha="${owned#canary/}"
 	sha="${sha%%-*}"
 	if ! refs="$(fixture_api -X GET "repos/${FIXTURE_REPO}/git/matching-refs/heads/canary/" --paginate --jq '.[].ref')"; then

@@ -627,6 +627,7 @@ jobs:
         id: egress
         uses: ./.lgtm-ci-tooling/.github/actions/checkout-and-harden
         with:
+          sparse-checkout-extra: scripts/ci/lib/github
           tooling-ref: ${{ inputs.tooling-ref != '' && inputs.tooling-ref || job.workflow_sha }}
           tooling-repository: ${{ job.workflow_repository || 'lgtm-hq/lgtm-ci' }}
           tooling-ref-override: ${{ inputs.tooling-ref }}

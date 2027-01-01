@@ -116,7 +116,7 @@
 
 set -euo pipefail
 
-# The sparse tooling checkout includes scripts/ci/actions but no lib/ (#1855).
+# Of lib/ the sparse tooling checkout has github/ alone (#1855, #2183).
 gate_annotation() {
 	local text="$1" pct='%'
 	text="${text//"$pct"/%25}"
@@ -230,7 +230,7 @@ bounded() {
 # Each gh call's stderr lands in WORK_DIR/gh.err so a failed poll can tell a
 # rate limit from other errors. GH_CMD_TIMEOUT bounds a whole --paginate call.
 gh_bounded() {
-	bounded "$GH_CMD_TIMEOUT" gh "$@" 2>>"$WORK_DIR/gh.err"
+	bounded "$GH_CMD_TIMEOUT" "$(dirname "${BASH_SOURCE[0]}")/../lib/github/run-gh" "$@" 2>>"$WORK_DIR/gh.err"
 }
 
 # Names come from workflow files, which a fork PR controls: keep them on one
