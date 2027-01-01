@@ -119,6 +119,21 @@ Replay a tool's captured output, when it can quote caller or repository text, wi
 `github_replay_untrusted <label> <"$log"` from the same file. It prints the text to stderr
 between `::stop-commands::` and a random resume token, on a line of its own.
 
+## Messages have one structure
+
+What people read comes from `scripts/ci/lib/report` (#2209):
+
+- **Facts.** A small dataclass for the topic, such as `Facts` in `pr_title.py`.
+- **Message.** The topic decides and fills a `Message` (`message.py`): the result, one sentence,
+  facts, steps to take, and more rows. It holds plain values; `Value` says whether one is code, a
+  change or a link. No part of it is Markdown.
+- **Places.** `place.send` writes the page of the run, the file for the comment, the log and the
+  error line. Page and comment are the same bytes, but for the last line break, which the poster
+  drops. `put` in `safe.py` escapes each text for where it stands: at the start of a line, inside
+  one, in a cell or in a fold.
+- **Last look.** A finished body is read once more. It never has more bytes than GitHub takes, and
+  when something in it would still act, its words are shown as one block of code.
+
 ## Enforced: the `🐍 Source Standard` job
 
 `scripts/ci/quality/validate_source_standard.py` reads every `*.py` file under `scripts/ci` and
@@ -143,6 +158,10 @@ fails on:
     of listing it. A push skips this comparison. The CI job passes `fetch-depth: 2` to
     `reusable-validate.yml` so that commit is in the checkout; renaming a listed module counts as
     a new entry and needs a maintainer override.
+
+- **A new file that writes a message by itself** (#2209): to the page of the run, a comment, an
+  error line, an issue or a chat. `scripts/ci/quality/message-writers.txt` lists the files that
+  do so today, and only shrinks in the same way.
 
 Run it locally:
 

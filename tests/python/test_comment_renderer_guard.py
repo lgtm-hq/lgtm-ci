@@ -83,7 +83,10 @@ recognises and relies on ``# comment-safe:`` for reviewed lines.
 from __future__ import annotations
 
 import re
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from assertpy import assert_that
@@ -141,6 +144,9 @@ PYTHON_RENDERERS = (
 )
 #: Files that look like renderers but are not, and why.
 NOT_RENDERERS: dict[str, str] = {
+    "quality/message_writers.py": (
+        "looks for these words in other files (#2209); it renders no text"
+    ),
     "actions/post-pr-comment.sh": (
         "posts a body a renderer built (#1674, #1675) and inserts the"
         " comment-fields block lib/comment_fields.py rendered (#1677)"
@@ -663,3 +669,147 @@ def test_every_renderer_like_file_is_classified() -> None:
     assert_that(sorted(found - known)).is_empty()
     missing = sorted(name for name in known if not (SCRIPTS / name).is_file())
     assert_that(missing).is_empty()
+
+
+@pytest.fixture(name="writers", scope="module")
+def fixture_writers(load_script: Callable[[str], ModuleType]) -> ModuleType:
+    """Load the check of the files that write a message by themselves (#2209)."""
+    return load_script("scripts/ci/quality/message_writers.py")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "places"),
+    [
+        ("scripts/a.sh", 'echo "::error::x"', "error line"),
+        ("scripts/a.sh", 'github_annotation "::notice::x"', "error line"),
+        ("scripts/a.sh", 'echo x >>"$GITHUB_STEP_SUMMARY"', "page"),
+        ("scripts/a.sh", "add_github_summary x", "page"),
+        ("scripts/a.sh", 'cat x >"$COMMENT_OUTPUT"', "comment"),
+        ("scripts/a.sh", "gh issue create --title x", "issue"),
+        ("scripts/a.py", 'os.environ["SLACK_WEBHOOK_URL"]', "chat"),
+        ("scripts/a.py", "deliver.send(url=url, payload=body)", "chat"),
+        (".github/actions/a/action.yml", "WEBHOOK_URL: ${{ inputs.url }}", "chat"),
+        ("scripts/a.sh", 'add_two "| a |"', "page"),
+        ("scripts/a.sh", "report_it 7", "issue"),
+        ("scripts/a.sh", "warns_when_it_fails x", ""),
+        ("scripts/a.sh", '"$GH" issue comment 7 --body x', "issue"),
+        (
+            "scripts/a.py",
+            'subprocess.run(["gh", "pr", "comment", "7", "--body", x])',
+            "comment",
+        ),
+        (".github/actions/a/action.yml", "run: gh pr comment 7 --body x", "comment"),
+        (
+            ".github/workflows/a.yml",
+            'run: gh api -X POST "repos/o/r/issues/1/comments" -f body=x',
+            "comment",
+        ),
+        (
+            "scripts/a.sh",
+            'at="repos/o/r/issues/$n/comments"\ngh api --method \\\n  PATCH "$at/7"',
+            "comment",
+        ),
+        ("scripts/a.sh", 'gh api "repos/o/r/issues/1/comments?per_page=9"', ""),
+        ("scripts/a.sh", "gh api repos/o/r/issues/7/comments -f body=msg", "comment"),
+        ("scripts/a.sh", "gh api repos/o/r/issues -f title=new -F body=@x", "issue"),
+        ("scripts/a.sh", "gh api repos/o/r/issues \\\n  --input x.json", "issue"),
+        ("scripts/a.sh", "gh api -X GET repos/o/r/issues -f state=open", ""),
+        ("scripts/a.sh", "gh api repos/o/r/issues --method GET -f state=open", ""),
+        (
+            "scripts/a.py",
+            'run(["gh", "api", f"repos/{r}/issues/7/comments", "-f", f"body={x}"])',
+            "comment",
+        ),
+        ("scripts/a.sh", 'gh api --method POST "repos/o/r/issues" -f title=x', "issue"),
+        ("scripts/a.py", '"""It reads GITHUB_STEP_SUMMARY."""\nx = 1', ""),
+        (
+            "scripts/a.py",
+            'def a():\n    """Of ::error::."""\n    return "GITHUB_STEP_SUMMARY"',
+            "page",
+        ),
+        (
+            "scripts/a.py",
+            'print("::warning::x"); GITHUB_STEP_SUMMARY',
+            "error line, page",
+        ),
+        (".github/actions/a/run.sh", 'echo "::error::x"', "error line"),
+        (".github/workflows/a.yml", 'run: echo "::error::x"', "error line"),
+        ("scripts/a.sh", "# ::error:: is written elsewhere", ""),
+        (
+            ".github/workflows/a.yml",
+            "# lgtm-ci-inline:begin x\n::error::\n# lgtm-ci-inline:end x",
+            "",
+        ),
+        ("scripts/a.md", "::error::x", ""),
+        ("scripts/ci/lib/report/place.py", 'f"::error title={x}"', ""),
+    ],
+)
+def test_a_file_that_writes_a_message_itself_is_found(
+    writers: ModuleType, tmp_path: Path, name: str, text: str, places: str
+) -> None:
+    """In scripts, actions and workflows; a copy counts for its source alone."""
+    library = tmp_path / "scripts/ci/lib/one.sh"
+    library.parent.mkdir(parents=True)
+    library.write_text(
+        'add_github_summary() {\n\techo "$1" >>"$GITHUB_STEP_SUMMARY"\n}\n'
+        "add_two() {\n\tadd_github_summary 1\n}\n"
+        "report_it() {\n\tgh issue create --title x\n}\n"
+        'warns_when_it_fails() {\n\techo "::warning::x"\n}\n'
+    )
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text + "\n", encoding="utf-8")
+    expected = {name: places.split(", ")} if places else {}
+    found = writers.writers(tmp_path)
+    assert_that(found.pop("scripts/ci/lib/one.sh")).is_length(3)
+    assert_that(found).is_equal_to(expected)
+
+
+def test_the_list_only_gets_shorter(writers: ModuleType, tmp_path: Path) -> None:
+    """A new writer, one that is gone and a new entry each fail."""
+    git = [
+        "git",
+        "-C",
+        str(tmp_path),
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@b.example",
+    ]
+    subprocess.run([*git, "init", "-q"], check=True)
+    listed = tmp_path / writers.LIST
+    listed.parent.mkdir(parents=True)
+    (tmp_path / writers.SCRIPT).write_text("")
+    one, two = tmp_path / "scripts/one.sh", tmp_path / "scripts/two.sh"
+    one.write_text("echo ::error::x\n")
+    listed.write_text("# The list\nscripts/one.sh: error line\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    assert_that(writers.problems(tmp_path, "HEAD")).is_empty()
+
+    two.write_text("echo ::error::x\n")
+    assert_that(writers.problems(tmp_path, "HEAD")).is_equal_to(
+        [
+            "scripts/two.sh: writes its own error line; "
+            "fill a Message of lib/report instead"
+        ]
+    )
+    listed.write_text("scripts/one.sh: error line\nscripts/two.sh: error line\n")
+    assert_that(writers.problems(tmp_path, None)).is_empty()
+    assert_that(writers.problems(tmp_path, "HEAD")).is_equal_to(
+        [f"{writers.LIST}: new entry scripts/two.sh: error line"]
+    )
+    one.unlink()
+    two.unlink()
+    listed.write_text("scripts/one.sh: error line\n")
+    assert_that(writers.problems(tmp_path, "HEAD")).is_equal_to(
+        [
+            f"{writers.LIST}: scripts/one.sh writes no own error line any more; "
+            "take it out"
+        ]
+    )
+
+
+def test_the_list_of_this_repository_is_right(writers: ModuleType) -> None:
+    """CI compares it with the base branch too (validate_source_standard.py)."""
+    assert_that(writers.problems(PROJECT_ROOT, None)).is_empty()

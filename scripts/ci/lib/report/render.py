@@ -9,31 +9,22 @@ is left out. The poster adds its marker and the history.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
-import comment_sanitize
-
-from .markup import NOTHING, Safe, bold, forget, joined, text, with_icon
+from . import place
+from .markup import NOTHING, Safe, forget, pairs, text
+from .place import LIMIT
 from .results import Result, decide
 from .show_coverage import coverage
-from .show_run import details, headed, links, pairs, rare
+from .show_run import details, headed, links, rare
 from .show_skipped import skipped
-from .show_tests import ICONS, blocks, failed, folded, results
-from .table import Box, Job
+from .show_tests import blocks, failed, folded, results
+from .table import Job
 from .view import Entry, Options, Room, View
 
-LIMIT = 60_000  # bytes; the budget the publishers keep under GitHub's limit
-TITLE_LIMIT = 200
-FOOTER_LIMIT = 500
 MOST_SAID = 4  # facts in the box for several jobs
 MOST_FAILED = 300  # a comment has no room for more
-ALERTS = {
-    Box.FAILED: "CAUTION",
-    Box.ATTENTION: "WARNING",
-    Box.PASSED: "TIP",
-    Box.NOTE: "NOTE",
-}
 # What gives way when a report is too long: first what is folded, last the jobs.
 STEPS: tuple[tuple[str, str, int], ...] = (
     ("skipped tests", "skipped", 300),
@@ -97,18 +88,21 @@ def render(
 def _fitted(view: View, limit: int) -> str:
     """Return the report, shortened step by step until it fits."""
     options, result = view.options, view.result()
-    room = Room(failed=min(max(options.max_failed_tests, 0), MOST_FAILED))
-    parts = _compose(view, result, room)
-    shortened: list[str] = []
+    most = min(max(options.max_failed_tests, 0), MOST_FAILED)
+    return place.fitted(
+        _rooms(Room(failed=most)),
+        lambda room: _compose(view, result, room),
+        options.footer,
+        limit,
+    )
+
+
+def _rooms(room: Room) -> Iterator[tuple[str, Room]]:
+    """Yield the full room, then less and less, with what gives way."""
+    yield "", room
     for name, part, most in STEPS:
-        if _size(_page(parts, shortened, options)) <= limit:
-            break
         room = _smaller(room, part, most)
-        smaller = _compose(view, result, room)
-        if smaller != parts and name not in shortened:
-            shortened.append(name)
-        parts = smaller
-    return _page(parts, shortened, options)
+        yield name, room
 
 
 def history_line(
@@ -116,12 +110,12 @@ def history_line(
 ) -> str:
     """Return the result as plain text, for the poster's ``history-summary``."""
     result = decide(entries, overall, miscount)
-    return f"{ICONS[result.box]} {result.headline}"
+    return f"{place.ICONS[result.box]} {result.headline}"
 
 
 def plain(title: str, result: str, why: str) -> str:
     """Return the headline alone, for when the report itself could not be written."""
-    head = text(" ".join(title.split()) or "Tests", TITLE_LIMIT)
+    head = text(" ".join(title.split()) or "Tests", place.TITLE_LIMIT)
     return f"## {head}\n\n**{text(result)}**\n\nThere is no full report: {text(why)}.\n"
 
 
@@ -130,11 +124,6 @@ def _smaller(room: Room, part: str, most: int) -> Room:
     if part in ("failed", "coverage", "jobs", "links"):
         return replace(room, **{part: min(getattr(room, part), most)})
     return replace(room, listed={**room.listed, part: most})
-
-
-def _size(body: str) -> int:
-    """Return the size GitHub counts."""
-    return len(body.encode("utf-8"))
 
 
 def _compose(view: View, result: Result, room: Room) -> list[Safe]:
@@ -147,48 +136,18 @@ def _compose(view: View, result: Result, room: Room) -> list[Safe]:
         *folded(view, room, first),
         coverage(view, room),
     ]
-    said = result.headline.split(" · ") if view.several else []
+    said = result.headline.split(" · ")
+    # For several jobs the box holds the first facts; the details have the others.
+    lead, *others = said[:MOST_SAID] if view.several else said
     about = details(view, result)
     single = pairs(about) if len(about) == 1 else NOTHING
     return [
-        _title(view),
-        _box(result, MOST_SAID if view.several else None),
+        place.heading(view.options.title, "🧪", "Tests"),
+        place.alert(result.box, lead, others),
         *measured,
         NOTHING if single else headed(pairs(about), first=not any(measured)),
         links(view, single),
         *folded(view, room, [kind for kind in kinds if kind not in first]),
         skipped(view, room),
-        *rare(view, room, said[MOST_SAID:]),
+        *rare(view, room, said[MOST_SAID:] if view.several else []),
     ]
-
-
-def _page(parts: Sequence[Safe], shortened: Sequence[str], options: Options) -> str:
-    """Join the parts, the note about what was shortened and the footer."""
-    names = ", ".join(shortened)
-    note = (
-        Safe(f"✂️ **Shortened to fit into a comment:** {names}") if names else NOTHING
-    )
-    return joined([*parts, note, _footer(options.footer)], "\n\n") + "\n"
-
-
-def _title(view: View) -> Safe:
-    """Return the caller's title; only an icon is added, and only if it has none."""
-    title = comment_sanitize.strip_invisible(view.options.title, keep_tabs=False)
-    title = " ".join(title.split()) or "Tests"
-    return Safe(f"## {text(with_icon(title, '🧪'), TITLE_LIMIT)}")
-
-
-def _box(result: Result, most: int | None) -> Safe:
-    """Return the coloured box; the first part of the result is bold.
-
-    For several jobs it holds the first facts; the details have the others.
-    """
-    first, *others = result.headline.split(" · ")[:most]
-    parts = [bold(Safe(f"{ICONS[result.box]} {text(first)}")), *map(text, others)]
-    return Safe(f"> [!{ALERTS[result.box]}]\n> {joined(parts)}")
-
-
-def _footer(footer: str) -> Safe:
-    """Return the caller's last line."""
-    line = text(footer.strip(), FOOTER_LIMIT)
-    return Safe(f"<sub>{line}</sub>") if line else NOTHING

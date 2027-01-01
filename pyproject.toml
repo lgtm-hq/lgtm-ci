@@ -54,6 +54,8 @@ test = [
   "pytest-xdist>=3.8",
   "assertpy>=1.1",
   "pyyaml>=6.0.2",
+  # Reads the messages as Markdown; lintro brings the same version (#2209).
+  "markdown-it-py>=4",
   # The release updaters' uv.lock/pyproject rewrites need it; the
   # shell-tests job has no Python setup, so tests/python carries the
   # tomlkit-dependent updater tests that must run in CI (#1545).

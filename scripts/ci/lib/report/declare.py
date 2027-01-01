@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from enum import Enum
+
+from . import message
 
 MAX_LISTED = 50  # tests named in one list
 MAX_SKIPPED = 1000  # skipped tests named, so that a report can group them
@@ -27,12 +28,7 @@ SERVER = r"https?://[^\s/]+"
 REPOSITORY = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 
 
-class Word(str, Enum):
-    """A text from a closed list; Python 3.10 has no StrEnum."""
-
-    def __str__(self) -> str:
-        """Return the text itself."""
-        return str(self.value)
+Word = message.Word
 
 
 class TestsState(Word):

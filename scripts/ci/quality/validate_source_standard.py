@@ -36,6 +36,8 @@ request already did. A base without this script predates the check and
 allows the first list; a base with the script but without the list allows
 nothing.
 
+``message_writers.py`` checks the list of files that write a message by themselves.
+
 ``--summary`` prints the count per rule. Standard library only.
 """
 
@@ -53,6 +55,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 # pylint: disable=wrong-import-position
+import message_writers  # noqa: E402
 from standard_offence import Offence  # noqa: E402
 from standard_ratchet import base_file, ci_base_ref, has_commit, read  # noqa: E402
 
@@ -353,6 +356,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     errors.extend(list_errors)
     errors.extend(_ratchet_errors(listed, base_text, base_name))
+    ref = args.base_ref or ci_base_ref()[0]
+    errors.extend(message_writers.problems(args.repo_root, ref))
     length_lines = compare(long, listed)
     if args.summary:
         for rule in (RULES[0], RULES[2]):
