@@ -22,22 +22,26 @@ from report import declare
 read: Any = import_module("report.readers.coverage_read").read
 REAL = PROJECT_ROOT / "tests/fixtures/coverage-real"
 #: LCOV and Cobertura of one run: one source file in two assemblies, and branches of a
-#: constructor that has no lines.
+#: constructor that has no lines. ReportGenerator made the others: from the first one,
+#: from two assemblies of which one ran, and from Vitest's LCOV, whose function has hits
+#: and no line of its own.
 PAIRS = {
     "coverlet-hidden": {"lines": (11, 11), "branches": (5, 8), "functions": (7, 7)},
     "coverlet-shared": {"lines": (6, 6), "branches": (4, 8), "functions": (6, 6)},
+    "reportgenerator": {"lines": (11, 11), "branches": (4, 6), "functions": (7, 7)},
+    "reportgenerator-half": {"lines": (3, 6), "functions": (3, 6)},
+    "reportgenerator-istanbul": {
+        **{"lines": (2, 2), "branches": (5, 7), "functions": (1, 1)},
+    },
 }
 #: Covered and total by metric, and why the file is here.
 TRUTH = {
     # Vitest 5 and Jest: a default value has branches on a line without a statement.
     "istanbul-cobertura.xml": {"lines": (2, 2), "branches": (5, 7)},
-    # ReportGenerator on coverlet-hidden.xml, and on LCOV of the run that gave
-    # istanbul-cobertura.xml: branches on a line that it does not write.
-    "reportgenerator.xml": {"lines": (11, 11), "branches": (4, 6)},
-    "reportgenerator-istanbul.xml": {"lines": (2, 2), "branches": (5, 7)},
     # cargo-tarpaulin 0.39: FNF without FNH.
     "tarpaulin.info": {"lines": (38, 62), "functions": (8, 11)},
 }
+PAIRED = [f"{name}{end}" for name in PAIRS for end in (".info", ".xml")]
 for _name, _figures in PAIRS.items():
     TRUTH[f"{_name}.info"] = _figures
     TRUTH[f"{_name}.xml"] = {
@@ -66,22 +70,29 @@ def test_every_sample_has_a_truth() -> None:
 
 @pytest.mark.parametrize("end", [".info", ".xml"])
 @pytest.mark.parametrize(
-    ("name", "minimum", "verdict"),
+    "case",
     [
         # Joined by lines, 5 of 6 branches ran, 83.33 %. coverlet says 5 of 8, 62.5 %.
-        ("coverlet-hidden", "80", "MISSED"),
-        ("coverlet-hidden", "62.5", "MET"),
+        ("coverlet-hidden", "BRANCHES", "80", "MISSED"),
+        ("coverlet-hidden", "BRANCHES", "62.5", "MET"),
         # Joined by lines, both branches ran. coverlet says 4 of 8.
-        ("coverlet-shared", "75", "MISSED"),
-        ("coverlet-shared", "50", "MET"),
+        ("coverlet-shared", "BRANCHES", "75", "MISSED"),
+        ("coverlet-shared", "BRANCHES", "50", "MET"),
+        # Joined by lines, all three ran. ReportGenerator says 3 of 6.
+        ("reportgenerator-half", "LINES", "80", "MISSED"),
+        ("reportgenerator-half", "LINES", "50", "MET"),
+        ("reportgenerator", "BRANCHES", "70", "MISSED"),
+        ("reportgenerator", "BRANCHES", "66", "MET"),
     ],
 )
 def test_both_formats_of_one_run_give_one_verdict(
-    name: str, end: str, minimum: str, verdict: str, tmp_path: Path
+    case: tuple[str, str, str, str], end: str, tmp_path: Path
 ) -> None:
     """A threshold that the tool's own figure misses is missed in each format."""
+    name, metric, minimum, verdict = case
     file = workers.Shard(_text(f"{name}{end}").encode(), f"{name}{end}", "/work")
-    job = workers.one_job(tmp_path, [file], COVERAGE_THRESHOLD_BRANCHES=minimum)
+    given = {f"COVERAGE_THRESHOLD_{metric}": minimum}
+    job = workers.one_job(tmp_path, [file], **given)
     assert_that([one.verdict for one in job.thresholds]).is_equal_to(
         [declare.Verdict[verdict]]
     )
@@ -102,8 +113,15 @@ def test_both_formats_of_one_run_give_one_verdict(
         ("coverlet-hidden.info", "FNF:1\nFNH:1", "FNF:2\nFNH:1", "of 2 functions"),
         # A record that names all its branches says how many of them ran.
         ("coverlet-hidden.info", "BRF:2\nBRH:1", "BRF:2\nBRH:2", "2 of 2 branches"),
-        # ReportGenerator: a line with branches says how many, the rate of a class is
-        # that of its lines, and a package with more branches has another rate.
+        # ReportGenerator in LCOV: the hits of a function are those of its first line,
+        # and no more ran than begin before the last line that ran. Its branches are
+        # numbered through the file. What is not so is read as any other tool's file.
+        ("reportgenerator-half.info", "FNDA:0,A", "FNDA:5,A", "Shared.cs"),
+        ("reportgenerator-half.info", "FNH:0", "FNH:1", "Shared.cs"),
+        ("reportgenerator-istanbul.info", "3,3,2,1", "3,3,9,1", "1 of 1 functions"),
+        ("reportgenerator.info", "LH:3", "LH:2", "2 of 3 lines"),
+        # ReportGenerator in Cobertura: a line with branches says how many, the rate of
+        # a class is that of its lines, and a package with more has another rate.
         (
             "reportgenerator.xml",
             ' condition-coverage="100% (2/2)"',
@@ -150,8 +168,8 @@ def test_what_says_nothing_changes_no_figure(name: str) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    [*(f"{name}{end}" for name in PAIRS for end in (".info", ".xml"))]
-    + ["reportgenerator.xml"],
+    # Each line of the other one stands once.
+    sorted(name for name in PAIRED if "reportgenerator-istanbul" not in name),
 )
 def test_two_such_reports_are_not_joined(name: str) -> None:
     """Nobody can tell which line of a file in two assemblies is which."""
@@ -159,6 +177,56 @@ def test_two_such_reports_are_not_joined(name: str) -> None:
     coverage = read([("one", raw), ("two", raw)])
     assert_that(coverage.state).is_equal_to(sample.STATE.UNREADABLE)
     assert_that(coverage.reason).contains("2 ", "files cannot be merged", "and ")
+
+
+@pytest.mark.parametrize("mark", ["", "\ufeff"])
+def test_two_exports_of_a_shared_file_in_one_file_are_refused(mark: str) -> None:
+    """Nobody can tell whether the second one is the same run, half of it covered.
+
+    Versions before 5.4 begin each export with a byte order mark.
+    """
+    text = mark + _text("reportgenerator-half.info")
+    coverage = sample.read(text + text)
+    assert_that(coverage.state).is_equal_to(sample.STATE.UNREADABLE)
+    assert_that(coverage.reason).contains("Shared.cs is in two reports in one file")
+
+
+def test_a_function_with_another_signature_in_each_assembly_counts_twice() -> None:
+    """An alias for a type gives one place two names."""
+    first, second = _text("reportgenerator-half.info").split("SF:")[1:]
+    text = f"TN:\nSF:{first}SF:{second.replace('A()', 'A(Int64)')}"
+    figures = sample.figures(sample.read(text))
+    assert_that(figures["functions"][:2]).is_equal_to((3, 6))
+
+
+def test_a_function_without_a_line_is_named() -> None:
+    """The reason says which line of the file is wrong."""
+    coverage = sample.read(
+        _text("reportgenerator-half.info").replace("FN:8,", "FN:,", 1)
+    )
+    assert_that(coverage.state).is_equal_to(sample.STATE.UNREADABLE)
+    assert_that(coverage.reason).contains("line 3: ", "FN")
+
+
+#: Two classes of one file, as ReportGenerator writes them.
+CLASSES = "TN:\n" + "".join(
+    f"SF:/work/Two.cs\nFN:{line},{name}()\nFNDA:1,{name}()\nFNF:1\nFNH:1\n"
+    f"BRF:0\nBRH:0\nDA:{line},1\nLH:1\nLF:1\nend_of_record\n"
+    for line, name in ((7, "X"), (9, "Y"))
+)
+
+
+def test_two_classes_of_one_file_are_joined_by_lines() -> None:
+    """Each line stands once, so it has a place; also in two exports in one file."""
+    shard = CLASSES.replace("DA:9,1\nLH:1", "DA:9,0\nLH:0").replace(
+        "FNDA:1,Y()\nFNF:1\nFNH:1", "FNDA:0,Y()\nFNF:1\nFNH:0"
+    )
+    both = read([("one", CLASSES.encode()), ("two", shard.encode())])
+    assert_that(sample.figures(both)).is_equal_to({"lines": (2, 2, None)})
+    one = sample.figures(sample.read(shard + CLASSES))
+    assert_that(one).is_equal_to({"lines": (2, 2, None), "functions": (2, 2, None)})
+    alone = sample.figures(sample.read(shard))
+    assert_that(alone).is_equal_to({"lines": (1, 2, None), "functions": (1, 2, None)})
 
 
 def test_reports_of_coverlet_without_a_shared_file_are_joined_by_lines() -> None:

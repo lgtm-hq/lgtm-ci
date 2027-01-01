@@ -29,10 +29,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..declare import MAX_COUNT, MetricName
 from .coverage_assemblies import added_up, sums_fit
+from .coverage_generated_lcov import generated
 from .coverage_lcov_functions import Functions, tally
 from .coverage_llvm import branches_fit, ends, lines_fit
 from .coverage_paths import shown
@@ -183,18 +185,38 @@ class _Record:
             (said[FUNCTIONS], named),
         ):
             return  # the checks of every other record say what is wrong
-        for metric, (hit, found) in said.items():
+        self._stand(once, LINES if again else None, BRANCHES, FUNCTIONS)
+
+    def add_generated(self, once: Once, *, lines: bool, functions: bool) -> None:
+        """Add the sums that ``coverage_generated_lcov.py`` lets stand, if they fit.
+
+        Args:
+            once: What earlier records gave for each source file and metric.
+            lines: Whether two assemblies have the source file, and so its lines.
+            functions: Whether the functions that ran are not those with hits.
+        """
+        units = self.units.get(LINES, {})
+        if [*map(bool, units.values())].count(True) == self.sums[LINES][0] and (
+            len(units) == self.sums[LINES][1]
+            and len(self.functions.named()) == self.sums[FUNCTIONS][1]
+        ):
+            self._stand(
+                once, LINES if lines else None, FUNCTIONS if functions else None
+            )
+
+    def _stand(self, once: Once, *metrics: MetricName | None) -> None:
+        """Let the sums of these metrics stand, added to those of earlier records."""
+        for metric in filter(None, metrics):
+            hit, found = (given or 0 for given in self.sums.pop(metric))
             place = (self.source, metric)
-            if metric is LINES and not again:
-                continue
             if place in once and once[place] is None:
                 self._once(once, metric, (hit, found))  # refuses it
             before = once.get(place) or (0, 0)
             if found:
                 once[place] = (before[0] + hit, before[1] + found)
             self.units.pop(metric, None)
-            del self.sums[metric]
-        self.functions = Functions()
+            if metric is FUNCTIONS:
+                self.functions = Functions()
 
     def _unnamed(self, taken: int, more: int) -> bool:
         """Tell whether the tool counts branches that it names nowhere.
@@ -260,6 +282,22 @@ class _Record:
         once[place] = counts
 
 
+def _dotnet(rows: list[str]) -> Callable[[_Record, int, Once], None]:
+    """Return what adds up the records of .NET tools, from the lines of a file."""
+    coverlet, made = added_up(rows), generated(rows)
+    names = Counter(row.strip() for row in rows)
+
+    def add(record: _Record, number: int, once: Once) -> None:
+        """Add the sums of the record that ends at this line, if it is one of theirs."""
+        if number in coverlet:
+            record.add_up(once, again=names[f"SF:{record.source}"] > 1)
+        elif number in made:
+            lines, functions = made[number]
+            record.add_generated(once, lines=lines, functions=functions)
+
+    return add
+
+
 def read(raw: bytes) -> Held:
     """Read a tracefile.
 
@@ -272,8 +310,7 @@ def read(raw: bytes) -> Held:
     held, record, records = Held(), None, 0
     known: tuple[Once, Ways] = ({}, {})
     rows = xml.decode_strict(raw).split("\n")
-    llvm, sums = ends(rows), added_up(rows)
-    names = Counter(row.strip() for row in rows)
+    llvm, dotnet = ends(rows), _dotnet(rows)
     for number, line in enumerate(rows, start=1):
         tag, _, rest = line.strip().partition(":")
         try:
@@ -285,9 +322,7 @@ def read(raw: bytes) -> Held:
             elif record is None and (tag in DATA or tag in SUMS or tag == END):
                 raise Unreadable(f"{tag} stands outside every record")
             elif tag == END and record is not None:
-                if number in sums:
-                    again = names[f"SF:{record.source}"] > 1
-                    record.add_up(known[0], again=again)
+                dotnet(record, number, known[0])
                 record.close(*known, llvm=number in llvm)
                 record = None
             elif record is not None:

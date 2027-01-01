@@ -32,6 +32,7 @@ from report_coverage_count import (
     times,
     whole,
 )
+from report_coverage_scan_generated import own_counts
 
 SUMS = {"lines": ("LH", "LF"), "branches": ("BRH", "BRF"), "functions": ("FNH", "FNF")}
 COUNTS = tuple(tag for tags in SUMS.values() for tag in tags)
@@ -272,6 +273,22 @@ def _add(
             counts[(source, metric)] = (before[0] + said[0], before[1] + said[1])
 
 
+def _of_generated(record: Record, metrics: set[str]) -> dict[str, Pair]:
+    """Take the sums out of a record that ReportGenerator adds up."""
+    own = {}
+    for metric in metrics:
+        hit, found = SUMS[metric]
+        own[metric] = pair(record.sums.pop(hit), record.sums.pop(found))
+    if "lines" in own:
+        same(own["lines"], tally(record.lines))
+        record.lines = {}
+    if "functions" in own:
+        if own["functions"][1] != len(record.named()):
+            raise Wrong("another number of functions than are named")
+        record.begins, record.hits = {}, {}
+    return own
+
+
 def _figure(
     metric: str, units: dict[str, Units], counts: dict[tuple[str, str], Pair | None]
 ) -> Pair:
@@ -287,7 +304,7 @@ def lcov(text: str) -> Said | None:
     ways: dict[str, str] = {}
     record: Record | None = None
     bodies = re.split(r"^\s*end_of_record\s*$", text, flags=re.MULTILINE)
-    sources = 0
+    sources, made = 0, own_counts(text)
     for line in text.split("\n"):
         tag, _, rest = line.strip().partition(":")
         if tag == "SF" and record is None:
@@ -301,6 +318,7 @@ def lcov(text: str) -> Said | None:
             if own:
                 _add(record.source, own, counts)
             else:
+                _add(record.source, _of_generated(record, made[sources - 1]), counts)
                 _close(record, units, counts, ways)
             record = None
         elif record is not None:
