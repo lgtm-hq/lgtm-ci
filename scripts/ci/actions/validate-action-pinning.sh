@@ -195,7 +195,6 @@ cache_set() {
 # =============================================================================
 TAG_SHA_CACHE_KEYS=()
 TAG_SHA_CACHE_VALUES=()
-RESOLVED_TAG_SHA=""
 
 offender_count=0
 offender_details=()
@@ -242,66 +241,32 @@ queue_transitive_audit() {
 	TRANSITIVE_AUDIT_QUEUE+=("$entry")
 }
 
-# Fill the cache for both queues with few requests (#2231). What is not answered here is
-# asked alone below. cached_folder has the manifests.
+# Fill the cache with the answers for both queues, asked with few requests (#2231): a
+# commit, the file with a manifest, or "!CODE SENTENCE" when there is none (#2240). Whatever
+# has no entry then was not answered either. A lookup that did not end well has no answers at
+# all, and its errors are not shown: they can quote anything.
 look_up_queues() {
 	local key value
 	cached_folder="$(mktemp -d)"
 	trap 'rm -rf -- "$cached_folder"' EXIT
+	printf '%s\n' "$@" >"$cached_folder/questions"
+	if ! python3 -I "$SCRIPT_DIR/../lib/action_lookup.py" "$cached_folder" \
+		<"$cached_folder/questions" >"$cached_folder/answers" 2>/dev/null; then
+		log_warn "The lookup of the actions ended early"
+		return
+	fi
 	while IFS=$'\t' read -r key value; do
+		[[ "$key" != note ]] || log_info "$value"
 		cache_set "$key" "$value"
-	done < <(printf '%s\n' "$@" | python3 -I "$SCRIPT_DIR/../lib/action_lookup.py" "$cached_folder")
+	done <"$cached_folder/answers"
 }
 
-# After GitHub has refused a request because its hourly limit is used up, no other one
-# can be answered: say so once, and ask for nothing any more (#2231).
-readonly LIMIT_ERROR="API rate limit (already )?exceeded"
-stop_asking() {
-	[[ ! -e "$cached_folder/limited" ]] || return 0
-	: >"$cached_folder/limited"
-	log_warn "GitHub's hourly limit is used up, so the rest is not checked. Run this job again in an hour."
-}
-
-# A runner looks for an action on its own server first, then on github.com. That one
-# is asked without the token, and only for the actions this library uses itself.
-# gh prints the body of an error too, so an answer counts only when it succeeded.
-ask_action() {
-	local answer
-	[[ ! -e "$cached_folder/limited" ]] || return 1
-	answer="$("$SCRIPT_DIR/../lib/github/run-gh" api "$1" --jq "$2" 2>"$cached_folder/error")" && printf '%s\n' "$answer" && return
-	if grep -qE "$LIMIT_ERROR" "$cached_folder/error"; then
-		stop_asking
-		return 1
-	fi
-	answer="$(python3 -I "$SCRIPT_DIR/../lib/github_host.py" action "$1")" && jq -r "$2" <<<"$answer"
-}
-
-resolve_tag_to_sha() {
-	local org="$1"
-	local repo="$2"
-	local tag="$3"
-	local cache_key="${org}/${repo}@${tag}"
-	local sha
-
-	if sha="$(cache_get "$cache_key")"; then
-		RESOLVED_TAG_SHA="$sha"
-		return 0
-	fi
-
-	if ! sha="$(ask_action "repos/${org}/${repo}/commits/${tag}" .sha)"; then
-		RESOLVED_TAG_SHA=""
-		return 1
-	fi
-
-	if [[ -z "$sha" || "$sha" == "null" ]]; then
-		RESOLVED_TAG_SHA=""
-		return 1
-	fi
-
-	sha="$(normalize_sha "$sha")"
-	cache_set "$cache_key" "$sha"
-	RESOLVED_TAG_SHA="$sha"
-	return 0
+# Set REPLY to the answer for a key. Without one return 1, with the reason in REPLY.
+answer_for() {
+	REPLY="$(cache_get "$1")" && { is_valid_sha "$REPLY" || [[ -f "$REPLY" ]]; } && return
+	[[ "$REPLY" == "!"*" "* ]] || REPLY="!lookup it was not looked up; see the lines above"
+	REPLY="${REPLY#* }"
+	return 1
 }
 
 verify_queued_pins() {
@@ -311,59 +276,19 @@ verify_queued_pins() {
 		IFS='|' read -r file line_number action_name pinned_sha tag <<<"$entry"
 		read -r org repo _subpath <<<"$(parse_action_repo "$action_name")"
 
-		if ! resolve_tag_to_sha "$org" "$repo" "$tag"; then
+		if ! answer_for "${org}/${repo}@${tag}"; then
 			record_warning \
-				"${file}:${line_number}: ${action_name}@${pinned_sha} (could not resolve ${tag} via GitHub API)"
+				"${file}:${line_number}: ${action_name}@${pinned_sha} (could not resolve ${tag} via GitHub API: ${REPLY})"
 			continue
 		fi
 
-		resolved_sha="$RESOLVED_TAG_SHA"
+		resolved_sha="$REPLY"
 
 		if [[ "$(normalize_sha "$pinned_sha")" != "$resolved_sha" ]]; then
 			record_offender "$file" "$line_number" \
 				"${action_name}@${pinned_sha} (pinned SHA does not match ${tag}; resolved ${resolved_sha})"
 		fi
 	done
-}
-
-fetch_action_yaml_content_at_path() {
-	local org="$1"
-	local repo="$2"
-	local sha="$3"
-	local api_path="$4"
-	local content
-
-	if ! content="$(ask_action "repos/${org}/${repo}/contents/${api_path}?ref=${sha}" .content)"; then
-		return 1
-	fi
-
-	if [[ -z "$content" || "$content" == "null" ]]; then
-		return 1
-	fi
-
-	printf '%s' "$content" | base64 -d
-}
-
-fetch_action_yaml_at_sha() {
-	local org="$1"
-	local repo="$2"
-	local sha="$3"
-	local subpath="$4"
-	local manifest_name manifest_path
-
-	manifest_path="$(cache_get "${org}/${repo}@${sha}:${subpath}")" && cat "$manifest_path" && return
-	for manifest_name in action.yml action.yaml; do
-		manifest_path="$manifest_name"
-		if [[ -n "$subpath" ]]; then
-			manifest_path="${subpath}/${manifest_name}"
-		fi
-
-		if fetch_action_yaml_content_at_path "$org" "$repo" "$sha" "$manifest_path"; then
-			return 0
-		fi
-	done
-
-	return 1
 }
 
 is_reusable_workflow_ref() {
@@ -428,11 +353,12 @@ audit_transitive_dependencies() {
 			continue
 		fi
 
-		if ! action_yaml="$(fetch_action_yaml_at_sha "$org" "$repo" "$pinned_sha" "$subpath")"; then
+		if ! answer_for "${org}/${repo}@${pinned_sha}:${subpath}"; then
 			record_warning \
-				"${action_name}@${pinned_sha}: could not fetch composite action manifest for transitive audit"
+				"${action_name}@${pinned_sha}: could not fetch composite action manifest for transitive audit: ${REPLY}"
 			continue
 		fi
+		action_yaml="$(<"$REPLY")"
 
 		if ! grep -qE 'using:[[:space:]]*("composite"|'\''composite'\''|composite)' <<<"$action_yaml"; then
 			continue
@@ -584,8 +510,6 @@ if [[ "$INPUT_VERIFY_TAGS" == "true" && ${#PIN_VERIFY_QUEUE[@]} -gt 0 ]]; then
 fi
 
 if [[ "$INPUT_AUDIT_TRANSITIVE" == "true" && ${#TRANSITIVE_AUDIT_QUEUE[@]} -gt 0 ]]; then
-	# This is GraphQL's own limit, so the tags above were still asked for.
-	! cache_get limited >/dev/null || stop_asking
 	log_info "Auditing transitive action references in ${#TRANSITIVE_AUDIT_QUEUE[@]} composite action(s)..."
 	audit_transitive_dependencies
 fi

@@ -200,20 +200,18 @@ def test_the_address_of_the_api(
 
 #: In the place of python3: github.com as everybody sees it. No test asks the real one.
 OUTSIDE = """#!/bin/sh
-case "$2" in */github_host.py) ;; *) exec PYTHON "$@" ;; esac
+case "$2" in */github_host.py | */action_lookup.py) ;; *) exec PYTHON "$@" ;; esac
 exec PYTHON -c '
-import importlib.util, io, json, os, sys
-spec = importlib.util.spec_from_file_location("host", sys.argv[1])
-host = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(host)
+import io, json, os, runpy, sys, urllib.request
 def connect(self, request, *args, **options):
     with open("public", "a") as asked:
         asked.write(request.full_url + " " + str(dict(request.header_items())) + "\\n")
     answers = json.loads(os.environ["OUTSIDE"])
     found = next(v for k, v in answers.items() if k in request.full_url)
     return io.BytesIO(json.dumps(found).encode())
-host.urllib.request.OpenerDirector.open = connect
-sys.exit(host.main(sys.argv[2:]))
+urllib.request.OpenerDirector.open = connect
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
 ' "$2" "$3" "$4"
 """
 
@@ -232,7 +230,7 @@ def test_an_action_is_looked_for_as_a_runner_does(
     env = {"INPUT_SCAN_PATHS": "workflows", "INPUT_VERIFY_TAGS": "true"}
     gh.program("git", "#!/bin/sh\nexit 128\n")  # it asks no real server
     # The real gh prints the body of an error on its standard output.
-    env |= {"ANSWER": SHA if known else '{"message": "Not Found"}'}
+    env |= {"ANSWER": SHA if known else 'HTTP/2.0 404 Not Found\n\n{"sha": null}'}
     env |= {"GH_EXIT": "0" if known else "1", "GH_TOKEN": RUN}
     env |= {"OUTSIDE": json.dumps({"commits": {"sha": SHA}})}
     script = str(CI / "actions/validate-action-pinning.sh")
@@ -247,8 +245,9 @@ def test_an_action_is_looked_for_as_a_runner_does(
     assert_that(gh.code).described_as(gh.said).is_equal_to(0)
     assert_that("could not resolve v1.2.3" in gh.said).is_not_equal_to(known or then)
     private = not known and server != SERVERS[0] and not then
-    message = f"{name}: not found on this server, and not asked on github.com"
+    message = "and its name is not sent to github.com"
     assert_that(message in gh.said).is_equal_to(private)
+    assert_that("answered by github.com" in gh.said).is_equal_to(then)
 
 
 def test_the_public_actions_are_those_this_library_pins(host: ModuleType) -> None:

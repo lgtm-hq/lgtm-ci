@@ -98,8 +98,12 @@ def api_url() -> str:
     return f"{address}/api/v3"
 
 
-def public(endpoint: str) -> bytes:
+def public(endpoint: str, seconds: float = SECONDS) -> bytes:
     """Return what github.com answers everybody.
+
+    Args:
+        endpoint: The path of the API.
+        seconds: The longest wait for the server; never more than ``SECONDS``.
 
     Raises:
         OSError: When github.com does not answer the request.
@@ -113,12 +117,12 @@ def public(endpoint: str) -> bytes:
         headers={"User-Agent": "github-host", "Accept": "application/vnd.github+json"},
     )
     opener = urllib.request.build_opener()
-    with opener.open(request, timeout=SECONDS) as answer:
+    with opener.open(request, timeout=min(seconds, SECONDS)) as answer:
         return bytes(answer.read())
 
 
-def action(endpoint: str) -> bytes:
-    """Return what github.com says about an action the own server does not have.
+def may_ask(endpoint: str) -> None:
+    """Return when github.com may be asked about an action the own server lacks.
 
     Raises:
         LookupError: When github.com is not asked. It says so, unless the server of the
@@ -131,6 +135,15 @@ def action(endpoint: str) -> bytes:
         raise LookupError(
             f"{name}: not found on this server, and not asked on github.com"
         )
+
+
+def action(endpoint: str) -> bytes:
+    """Return what github.com says about an action the own server does not have.
+
+    Raises:
+        LookupError: As ``may_ask``.
+    """
+    may_ask(endpoint)
     return public(endpoint)
 
 

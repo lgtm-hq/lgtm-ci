@@ -10,15 +10,17 @@ for each answer, with a tab between the two parts:
 
     OWNER/REPO@TAG             the commit of the tag, as the API would name it
     OWNER/REPO@SHA:SUBFOLDER   a file in FOLDER with the manifest at that commit
-    limited                    GitHub has refused a query, its hourly limit is used up
+    ... !CODE SENTENCE         in place of an answer, why there is none (#2240)
+    note                       a sentence of this library for the log
 
-What has no line is not answered, and the script asks the API for it alone. So nothing
-is judged by this lookup that the API would not say as well.
+The script takes them only when this has ended with 0, and does not show its errors.
 
 A tag is read with ``git ls-remote``, which is no request to the API: live, so a tag
 that has moved shows its new commit, and an annotated tag counts as the commit it names.
-The manifests come in combined queries. Only the run's server is asked here, with its
-token, and git knows nothing but that (``closed_git.py``). Standard library only.
+What git does not say is asked alone (``action_answer.py``), the versions first, because
+the check needs them more. The manifests come in combined queries. git and a query ask
+only the run's server, with its token; git knows nothing but that (``closed_git.py``).
+Standard library only.
 """
 
 from __future__ import annotations
@@ -39,7 +41,9 @@ for _path in (str(LIB / "github"), str(LIB)):
         sys.path.insert(0, _path)
 closed_git: Any = import_module("closed_git")
 github_host: Any = import_module("github_host")
-gh_launcher: Any = import_module("gh_launcher")
+action_answer: Any = import_module("action_answer")
+Unanswered = action_answer.Unanswered
+RUN_GH: str = import_module("gh_launcher").RUN_GH
 
 REPOSITORY = re.compile(r"(?!\.)[\w.-]+/(?!\.\.?$)[\w.-]+", re.ASCII)
 TAG = re.compile(r"v[\w.-]+", re.ASCII)
@@ -47,11 +51,8 @@ SHA = re.compile(r"[0-9a-fA-F]{40}")
 PATH = re.compile(r"[\w./ -]*", re.ASCII)
 #: The runner takes the first one that is there.
 MANIFESTS = ("action.yml", "action.yaml")
-#: What gh says when GitHub's hourly limit is used up.
-REFUSED = re.compile(r"API rate limit (already )?exceeded")
 #: Actions in one query, and repositories asked at the same time.
 ACTIONS, AT_ONCE = 40, 8
-SECONDS = 60
 #: The repository, the commit and the folder of an action.
 Action = tuple[str, str, str]
 
@@ -61,7 +62,8 @@ def queued(
 ) -> tuple[dict[str, set[str]], set[Action]]:
     """Return the tags of each repository, and (repository, commit, folder) of actions.
 
-    The words come from workflow files, so anything unusual is left out.
+    The words come from workflow files, so anything unusual is left out, and the script
+    says so for it.
     """
     tags: dict[str, set[str]] = {}
     actions: set[Action] = set()
@@ -83,11 +85,12 @@ def queued(
     return tags, actions
 
 
-def commits(server: str, name: str, tags: set[str]) -> Iterator[tuple[str, str]]:
+def commits(
+    server: str, name: str, tags: set[str], seconds: float
+) -> Iterator[tuple[str, str]]:
     """Yield the commit of each tag of a repository that the run's server names.
 
-    No answer is no proof that a tag or a repository is not there. Such a tag has no
-    line, and the script asks for it alone: this server first, as a runner does.
+    No answer is no proof that a tag or a repository is not there.
     """
     wanted = [
         ref
@@ -100,16 +103,16 @@ def commits(server: str, name: str, tags: set[str]) -> Iterator[tuple[str, str]]
             env=closed_git.environment(server),
             check=True,
             capture_output=True,
-            text=True,
-            timeout=SECONDS,
+            timeout=seconds,
             cwd="/",  # the repository that is checked has no say here
         )
     except (OSError, subprocess.SubprocessError):
         return
-    refs = {}
-    for line in done.stdout.splitlines():
+    refs: dict[str, str] = {}
+    for line in done.stdout.decode("utf-8", "replace").splitlines():
         sha, _, ref = line.partition("\t")
-        refs[ref] = sha
+        # Two answers for one name are none.
+        refs[ref] = sha if refs.get(ref, sha) == sha else ""
     for tag in sorted(tags):
         kinds = (f"refs/tags/{tag}^{{}}", f"refs/tags/{tag}", f"refs/heads/{tag}")
         found = next((refs[kind] for kind in kinds if kind in refs), "")
@@ -138,27 +141,18 @@ def _doubtful(said: dict[str, Any]) -> set[str]:
     return {str(path[0]) if path else "" for path in paths}
 
 
-class LimitedError(Exception):
-    """GitHub's hourly limit is used up, so no other query is sent."""
-
-
-def manifests(actions: list[Action]) -> Iterator[tuple[str, str]]:
-    """Yield the manifest of each action that the server has, from one query.
-
-    Raises:
-        LimitedError: When GitHub has refused it for its hourly limit.
-    """
+def manifests(api: Any, actions: list[Action]) -> Iterator[tuple[Action, str]]:
+    """Yield the manifest of each action that the server has, from one query."""
     parts = " ".join(_question(*one) for one in enumerate(actions))
-    command = [gh_launcher.launcher(), "api", "graphql", "-f", f"query={{{parts}}}"]
-    # A repository that is not there makes gh fail, with the other answers printed.
-    done = subprocess.run(command, check=False, capture_output=True)
-    error = done.stderr.decode("utf-8", "replace")
-    print(error, end="", file=sys.stderr)
-    if done.returncode and REFUSED.search(error):
-        raise LimitedError
+    # A repository that is not there makes gh fail, with the other answers printed. That
+    # counts only when the request itself went well and says which answers are missing.
+    command = [RUN_GH, "api", "graphql", "-f", f"query={{{parts}}}"]
+    body, why = api.ask("graphql", command)
     try:
-        said: Any = json.loads(done.stdout)
+        said: Any = json.loads(body)
         doubtful = _doubtful(said)
+        if why and not (why.code == "partial" and doubtful):
+            return
         answers = [said["data"].get(f"a{number}") for number in range(len(actions))]
     except (ValueError, KeyError, TypeError, AttributeError):
         return
@@ -171,30 +165,51 @@ def manifests(actions: list[Action]) -> Iterator[tuple[str, str]]:
             continue
         first = answer["m0"] or answer.get("m1") or {}
         if first.get("text") and first.get("isTruncated") is False:
-            name, sha, folder = actions[number]
-            yield f"{name}@{sha}:{folder}", str(first["text"])
+            yield actions[number], str(first["text"])
 
 
-def _say_commits(tags: dict[str, set[str]], server: str) -> None:
-    """Print the commit of every tag that was found."""
-    with ThreadPoolExecutor(AT_ONCE) as pool:
-        asked = pool.map(lambda one: list(commits(server, *one)), sorted(tags.items()))
-        for key, sha in (found for answers in asked for found in answers):
-            print(f"{key}\t{sha}")
+def _say_commits(api: Any, tags: dict[str, set[str]], server: str) -> None:
+    """Print the commit of every tag, or why nobody says it."""
 
-
-def _say_manifests(actions: list[Action], folder: Path) -> None:
-    """Write every manifest that was found into a file, and print its place."""
-    for start in range(0, len(actions), ACTIONS):
-        part = actions[start : start + ACTIONS]
+    def asked(one: tuple[str, set[str]]) -> dict[str, str]:
+        """Return what git says about one repository."""
         try:
-            found = list(manifests(part))
-        except LimitedError:
-            print("limited\tyes")
-            return
-        for number, (key, text) in enumerate(found, start):
-            (folder / str(number)).write_text(text, encoding="utf-8")
-            print(f"{key}\t{folder / str(number)}")
+            return dict(commits(server, *one, api.left()))
+        except Unanswered:
+            return {}
+
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        found = list(pool.map(asked, sorted(tags.items())))
+    for (name, wanted), known in zip(sorted(tags.items()), found, strict=True):
+        for tag in sorted(wanted):
+            key = f"{name}@{tag}"
+            try:
+                print(key, known.get(key) or api.commit(name, tag), sep="\t")
+            except Unanswered as why:
+                print(key, f"!{why.code} {why}", sep="\t")
+
+
+def _say_manifests(api: Any, actions: list[Action], folder: Path) -> None:
+    """Write every manifest into a file and print its place, or why there is none."""
+    found: dict[Action, str] = {}
+    for start in range(0, len(actions), ACTIONS):
+        try:
+            found |= manifests(api, actions[start : start + ACTIONS])
+        except Unanswered:
+            break
+    # After a refused query none is asked alone: these can be many, and only warn.
+    refused = api.stopped.get("graphql")
+    for number, (name, sha, sub) in enumerate(actions):
+        key, file = f"{name}@{sha}:{sub}", folder / str(number)
+        try:
+            text = found.get((name, sha, sub))
+            if text is None and refused:
+                raise refused
+            places = [f"{sub}/{one}".lstrip("/") for one in MANIFESTS]
+            file.write_text(text or api.manifest(name, sha, places), encoding="utf-8")
+            print(key, file, sep="\t")
+        except Unanswered as why:
+            print(key, f"!{why.code} {why}", sep="\t")
 
 
 def main(argv: list[str]) -> int:
@@ -203,10 +218,11 @@ def main(argv: list[str]) -> int:
     try:
         server = github_host.url()
     except ValueError as error:
-        print(error, file=sys.stderr)
-        return 1
-    _say_commits(tags, server)
-    _say_manifests(sorted(actions), Path(argv[0]))
+        print("note", error, sep="\t")
+        return 0
+    api = action_answer.Api()
+    _say_commits(api, tags, server)
+    _say_manifests(api, sorted(actions), Path(argv[0]))
     return 0
 
 
