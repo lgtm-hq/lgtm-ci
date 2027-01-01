@@ -11,8 +11,8 @@ uv run python scripts/ci/quality/render_bash_audit.py --write
 
 ## Expected result
 
-**About 13,883 of 62,783 lines of Bash are expected to remain:**
-11,743 lines in the scripts that stay, and 10 for each of the
+**About 13,882 of 62,782 lines of Bash are expected to remain:**
+11,742 lines in the scripts that stay, and 10 for each of the
 214 ported or merged scripts whose path has to stay, because documents,
 workflows or scripts that stay name it. The old path then starts the new version.
 This is an estimate: a library that callers source needs more than that until it is
@@ -22,7 +22,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | -------- | ------------------------------------- | ------- | ------ |
 | `port`   | Port to Python                        | 220     | 50,699 |
 | `merge`  | Merge into another script, or inline  | 9       | 341    |
-| `keep`   | Keep in Bash, with tests              | 128     | 11,718 |
+| `keep`   | Keep in Bash, with tests              | 128     | 11,717 |
 | `glue`   | Untested glue, listed in the register | 2       | 25     |
 
 ## How to read the tables
@@ -161,7 +161,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | [sign-artifact.sh](../../scripts/ci/actions/sign-artifact.sh)                                                     | 198   | 5.9, 3.2 shared                      | `actions/test_sign_artifact.bats`, `test_sign_artifact_upload.bats`, `integration/test_sign_artifact.bats`, `test_gh_release_repo_context.bats` (3 scripts)                                                                                 | port     | Collects files from patterns, signs with retries and writes a report. Its path has to stay.                              |
 | [sign-sbom-release-assets.sh](../../scripts/ci/actions/sign-sbom-release-assets.sh)                               | 104   | 4.5, 2.6 shared                      | `test_sign_sbom_release_assets.bats`, `test_reusable_sbom.bats` (3 scripts)                                                                                                                                                                 | port     | Checks every file before signing; belongs with the SBOM ports. Its path has to stay.                                     |
 | [stage-action-tooling.sh](../../scripts/ci/actions/stage-action-tooling.sh)                                       | 192   | 11.4 shared                          | `test_composite_references.bats` (3 scripts), `test_reusable_results_schema_sparse.bats` (4 scripts), `test_stage_action_tooling.bats` (2 scripts), `test_prepare_pypi_upload.bats` (2 scripts)                                             | keep     | Copies the tooling into the workspace; every later step depends on it.                                                   |
-| [stage-node-coverage.sh](../../scripts/ci/actions/stage-node-coverage.sh)                                         | 20    | 0.1                                  | `test_stage_node_coverage.bats`                                                                                                                                                                                                             | keep     | Copies two paths into a named directory.                                                                                 |
+| [stage-node-coverage.sh](../../scripts/ci/actions/stage-node-coverage.sh)                                         | 19    | 0.1                                  | `test_stage_node_coverage.bats`                                                                                                                                                                                                             | keep     | Copies two paths into a named directory.                                                                                 |
 | [stage-node-pages-coverage.sh](../../scripts/ci/actions/stage-node-pages-coverage.sh)                             | 26    | 2.7, 3.5 shared                      | `test_reusable_pages_coverage_staging_gate.bats`, `test_stage_node_pages_coverage.bats`, `test_reusable_test_node.bats` (4 scripts)                                                                                                         | keep     | Checks that the report exists, then copies it.                                                                           |
 | [trigger-homebrew-update.sh](../../scripts/ci/actions/trigger-homebrew-update.sh)                                 | 130   | 1.1                                  | `test_trigger_homebrew_update.bats`                                                                                                                                                                                                         | port     | Builds a JSON payload in three variants and posts it. Its path has to stay.                                              |
 | [upload-sbom-release-assets.sh](../../scripts/ci/actions/upload-sbom-release-assets.sh)                           | 80    | 30.5 shared                          | `test_upload_sbom_release_assets.bats` (3 scripts), `test_gh_release_repo_context.bats` (3 scripts), `test_reusable_sbom.bats` (3 scripts), `test_reusable_permission_unions.bats` (2 scripts)                                              | keep     | The plan is Python already; this runs `gh release upload` for two lists.                                                 |

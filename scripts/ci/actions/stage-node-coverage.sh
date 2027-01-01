@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Purpose: Stage Node.js coverage artifacts under a matrix-specific directory.
+#
+# Only the folder coverage/, as the tool wrote it: the artifact can become a public
+# site, and the test results have an artifact of their own, the record (#2196).
 
 set -euo pipefail
 
@@ -13,8 +16,4 @@ mkdir -p "$dest_dir"
 
 if [[ -d "${WORKING_DIRECTORY}/coverage" ]]; then
 	cp -R "${WORKING_DIRECTORY}/coverage" "$dest_dir/"
-fi
-
-if [[ -f "${WORKING_DIRECTORY}/vitest-results.json" ]]; then
-	cp "${WORKING_DIRECTORY}/vitest-results.json" "$dest_dir/"
 fi

@@ -738,7 +738,6 @@ jobs:
         id: publish
         uses: ./.lgtm-ci-tooling/.github/actions/publish-test-results
         with:
-          results-path: coverage-report
           coverage-path: coverage-report
           badge-path: coverage-report
           target-dir: python

@@ -303,7 +303,7 @@ summary)
 		add_github_summary "Results published to GitHub Pages:"
 		add_github_summary ""
 		add_github_summary "- **Coverage Report:** [${PAGES_URL}coverage/](${PAGES_URL}coverage/)"
-		add_github_summary "- **Test Results:** [${PAGES_URL}tests/](${PAGES_URL}tests/)"
+		[[ -z "${RESULTS_PATH:-}" ]] || add_github_summary "- **Test Results:** [${PAGES_URL}tests/](${PAGES_URL}tests/)"
 		add_github_summary "- **Coverage Badge:** [${PAGES_URL}coverage/badge.svg](${PAGES_URL}coverage/badge.svg)"
 	else
 		add_github_summary "Pages URL was not available from the deployment step."

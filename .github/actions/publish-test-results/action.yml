@@ -118,6 +118,7 @@ runs:
       shell: bash
       env:
         STEP: summary
+        RESULTS_PATH: ${{ inputs.results-path }}
         PAGES_URL: ${{ steps.pages-url.outputs.pages-url }}
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/publish-test-results.sh"
 
