@@ -134,6 +134,56 @@ What people read comes from `scripts/ci/lib/report` (#2209):
 - **Last look.** A finished body is read once more. It never has more bytes than GitHub takes, and
   when something in it would still act, its words are shown as one block of code.
 
+## Variables of the caller's job
+
+GitHub gives every step of a composite action the variables of the caller's job. A job with
+`WORKING_DIRECTORY` or `DRY_RUN` for its own use would change what our scripts do. So:
+
+**A step of an action sets every name that its script reads.** For a name that the action has no
+input for, the script reads our own one first and the plain one behind it, and the step sets ours to
+the default of the script:
+
+```bash
+: "${LGTM_CI_MARKERS=${MARKERS:-}}"
+```
+
+```yaml
+LGTM_CI_MARKERS: ""
+```
+
+So a `MARKERS` of the caller's job does not reach the script. It stays as it is for the caller's own
+tests, builds and hooks, because the step adds no plain name and takes none away. Workflows and
+people who call a script directly go on with the plain name. A script never writes to a plain name
+that it reads in this way, because its children would see the change. A library under
+`scripts/ci/lib/` writes `-` instead of the first `=`, so that it reads the name again at every
+call.
+
+Free are the names of the runner, the shell and the system, and those that start with `LGTM_CI_`,
+which nobody else uses.
+
+`tests/python/test_action_inputs.py` checks every step. It reads the script, what the script
+sources, calls and starts, and says which name is missing. It reads text, so it is a help and no
+proof: look yourself when a script puts the name of a variable together, or is started in an unusual
+way, and when Python reads from a copy of `os.environ`. It compares the value in the step with the
+default only where that stands in the script itself in the form above. A default that depends on
+the folder a script runs in, such as `$(pwd)`, stays in the script, and the step sets `""`.
+
+The report command `results_report.py` is not checked yet (#2207).
+
+A caller can set these for a whole job on purpose:
+
+- **Ours:** `COSIGN_SIGN_MAX_ATTEMPTS`, `COSIGN_SIGN_MAX_DELAY`,
+  `PLAYWRIGHT_INSTALL_BUDGET_SECONDS`, `PLAYWRIGHT_INSTALL_KILL_GRACE_SECONDS`,
+  `PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS`, `PYTHON`, and `VERBOSE` for more lines in the log.
+- **How often and how long a notification is tried**
+  ([details](actions/notifications.md#retry-and-delivery-behavior)): `NOTIFY_MAX_ATTEMPTS`,
+  `NOTIFY_RETRY_BACKOFF`, `NOTIFY_RETRY_MAX_DELAY`, `NOTIFY_CONNECT_TIMEOUT`, `NOTIFY_MAX_TIME`.
+- **Which file of a pinned tool is fetched:** `CARGO_BINSTALL_VERSION`,
+  `SYFT_DOWNLOAD_ATTEMPTS`, `SYFT_DOWNLOAD_BASE_URL`, `SYFT_VERSION`. What is checked then is in
+  [supplier pins](contract/supplier-pins.md).
+- **Of the tools we start:** `CARGO_HOME`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`,
+  `PLAYWRIGHT_BROWSERS_PATH`, `PYTEST_ADDOPTS`, `SEMGREP_ENABLE_VERSION_CHECK`, `UV_LINK_MODE`.
+
 ## Enforced: the `🐍 Source Standard` job
 
 `scripts/ci/quality/validate_source_standard.py` reads every `*.py` file under `scripts/ci` and

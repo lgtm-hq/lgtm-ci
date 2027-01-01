@@ -118,7 +118,7 @@ if [[ -d "$dest" && ! -L "$dest" ]]; then
 fi
 
 warn_tooling_ref() {
-	local requested="${TOOLING_REF:-}"
+	local requested="${LGTM_CI_TOOLING_REF=${TOOLING_REF:-}}"
 	local loaded tail
 	[[ -n "$requested" ]] || return 0
 	# A path inside the workspace is a local `./` use: the checkout's ref is

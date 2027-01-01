@@ -130,6 +130,8 @@ runs:
         LABELS: ${{ inputs.labels }}
         CACHE_FROM: ${{ inputs.cache-from }}
         CACHE_TO: ${{ inputs.cache-to }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_BUILD_LOG: ${{ runner.temp }}/docker-build.log
       run: $SCRIPTS_DIR/ci/actions/build-docker.sh
 
     - name: Extract metadata
@@ -142,6 +144,8 @@ runs:
         REGISTRY: ${{ inputs.registry }}
         IMAGE_NAME: ${{ inputs.image-name }}
         BUILT_TAGS: ${{ steps.build.outputs.tags }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_DIGEST_RETRY_DELAY: "3"
       run: $SCRIPTS_DIR/ci/actions/build-docker.sh
 
     - name: Generate summary
@@ -152,6 +156,14 @@ runs:
         TAGS: ${{ steps.build.outputs.tags }}
         PLATFORMS: ${{ inputs.platforms }}
         PUSH: ${{ inputs.push }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_COSIGN_SIGNED: "false"
+        LGTM_CI_DIGEST: ""
+        LGTM_CI_HEALTH_CHECK_ENABLED: "false"
+        LGTM_CI_MATRIX: ""
+        LGTM_CI_REGISTRY: ghcr.io
+        LGTM_CI_SCAN_ENABLED: "false"
+        LGTM_CI_VALIDATE_ON_PR: "false"
       run: $SCRIPTS_DIR/ci/actions/build-docker.sh
 
 branding:

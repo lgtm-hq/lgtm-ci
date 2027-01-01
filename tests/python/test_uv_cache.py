@@ -48,7 +48,10 @@ def test_uv_cache_uses_only_downloads_and_fresh_keys(path: Path) -> None:
     )
     assert_that(steps.index(install)).is_less_than(steps.index(cache))
     (uv_version,) = [step for step in steps if step.get("id") == "uv-version"]
-    assert_that(uv_version["env"]).is_equal_to({"STEP": "uv-version"})
+    # An action names the manager, so that no variable of the job does (#2207).
+    manager = {"LGTM_CI_PYTHON_PACKAGE_MANAGER": "${{ inputs.package-manager }}"}
+    expected = {"STEP": "uv-version"} | ({} if path == WORKFLOW else manager)
+    assert_that(uv_version["env"]).is_equal_to(expected)
     assert_that(uv_version["run"]).is_equal_to(install["run"])
     assert_that(uv_version.get("if")).is_equal_to(install.get("if"))
     assert_that(steps.index(uv_version)).is_less_than(steps.index(cache))

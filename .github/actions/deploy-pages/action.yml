@@ -71,6 +71,8 @@ runs:
       env:
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
         GH_TOKEN: ${{ github.token }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_DRY_RUN: "false"
       run: $SCRIPTS_DIR/ci/actions/delete-run-pages-artifacts.sh
 
     - name: Upload Pages artifact

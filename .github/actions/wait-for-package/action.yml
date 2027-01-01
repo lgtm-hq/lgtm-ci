@@ -50,6 +50,8 @@ runs:
         PACKAGE: ${{ inputs.package }}
         VERSION: ${{ inputs.version }}
         TEST_PYPI: ${{ inputs.test-pypi }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_MAX_WAIT: "600"
       run: $SCRIPTS_DIR/ci/actions/wait-for-package.sh
 
     - name: Wait for availability
@@ -76,6 +78,9 @@ runs:
           ${{ steps.check.outputs.available == 'true' && 'true' ||
           steps.wait.outputs.available || 'false' }}
         ELAPSED: ${{ steps.wait.outputs.elapsed || '0' }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_MAX_WAIT: "600"
+        LGTM_CI_TEST_PYPI: "false"
       run: $SCRIPTS_DIR/ci/actions/wait-for-package.sh
 
 branding:

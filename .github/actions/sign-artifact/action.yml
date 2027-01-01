@@ -65,6 +65,8 @@ runs:
       env:
         STEP: sign
         FILES: ${{ inputs.files }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_SIGNATURES_DIR: ${{ runner.temp }}/cosign-signatures
       run: $SCRIPTS_DIR/ci/actions/sign-artifact.sh
 
     - name: Upload signatures artifact

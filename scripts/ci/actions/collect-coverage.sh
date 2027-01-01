@@ -130,9 +130,9 @@ source "$SCRIPT_DIR/../lib/testing.sh"
 
 case "$STEP" in
 detect)
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	# Find all coverage files
 	coverage_files=()
@@ -176,7 +176,7 @@ merge)
 	: "${OUTPUT_FORMAT:=}"
 	: "${MERGE_STRATEGY:=union}"
 	: "${OUTPUT_FILE:=}"
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
 	# Validate OUTPUT_FORMAT early so a typo fails before any merging work;
 	# empty means "same as the input format" (#1078)
@@ -202,7 +202,7 @@ merge)
 		;;
 	esac
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	# Parse coverage files (comma-separated or newline-separated)
 	# Supports glob patterns that will be expanded

@@ -109,6 +109,9 @@ runs:
     # yet; it exports SCRIPTS_DIR.
     - name: Stage tooling from the action's own repository
       shell: bash
+      env:
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_TOOLING_REF: ""
       run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/actions/stage-action-tooling.sh"
 
     # Fail closed (#1834): a report that is missing or cannot be used is an error of

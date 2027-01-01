@@ -50,7 +50,7 @@ source "$SCRIPT_DIR/../lib/actions.sh"
 # shellcheck source=../lib/testing/playwright_install_step.sh
 source "$SCRIPT_DIR/../lib/testing/playwright_install_step.sh"
 
-: "${WORKING_DIRECTORY:=.}"
+: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 browsers="${INSTALL_BROWSERS:-chromium}"
 
 # Check the length and decimal spelling before any arithmetic. Never echo
@@ -110,8 +110,8 @@ for name in "${names[@]}"; do
 done
 browsers="${names[*]}"
 
-if ! cd -- "$WORKING_DIRECTORY" 2>/dev/null; then
-	github_annotation "::error title=Playwright working directory::cannot enter the working directory $(printf '%q' "$WORKING_DIRECTORY")" >&2
+if ! cd -- "$LGTM_CI_WORKING_DIRECTORY" 2>/dev/null; then
+	github_annotation "::error title=Playwright working directory::cannot enter the working directory $(printf '%q' "$LGTM_CI_WORKING_DIRECTORY")" >&2
 	exit 2
 fi
 # Before the launcher runs, with the cache on or off (#1800).

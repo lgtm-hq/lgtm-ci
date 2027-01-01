@@ -42,8 +42,8 @@ fi
 
 # Each manager reads only its own directory variable.
 case "$PACKAGE_MANAGER" in
-npm) cache_dir="${NPM_CACHE_DIR:-}" ;;
-pnpm) cache_dir="${PNPM_STORE_DIR:-}" ;;
+npm) cache_dir="${LGTM_CI_NPM_CACHE_DIR=${NPM_CACHE_DIR:-}}" ;;
+pnpm) cache_dir="${LGTM_CI_PNPM_STORE_DIR=${PNPM_STORE_DIR:-}}" ;;
 *) cache_dir="" ;;
 esac
 if [[ -n "$cache_dir" ]]; then
@@ -77,10 +77,10 @@ npm)
 	# a project `cache=` setting nor an inherited NPM_CONFIG_CACHE (the same
 	# setting; npm picks one by environment order) can move the cache. Both
 	# spellings are aligned too, for anything npm runs in turn.
-	if [[ -n "${NPM_CACHE_DIR:-}" ]]; then
+	if [[ -n "${LGTM_CI_NPM_CACHE_DIR=${NPM_CACHE_DIR:-}}" ]]; then
 		unset NPM_CONFIG_CACHE
-		export npm_config_cache="$NPM_CACHE_DIR"
-		PM_INSTALL_FLAGS+=("--cache=$NPM_CACHE_DIR")
+		export npm_config_cache="$LGTM_CI_NPM_CACHE_DIR"
+		PM_INSTALL_FLAGS+=("--cache=$LGTM_CI_NPM_CACHE_DIR")
 	fi
 	# npm ci accepts either lockfile; npm-shrinkwrap.json wins when both exist.
 	if [[ "$FROZEN_LOCKFILE" == "true" && (-f "package-lock.json" || -f "npm-shrinkwrap.json") ]]; then
@@ -95,8 +95,8 @@ npm)
 	fi
 	;;
 pnpm)
-	if [[ -n "${PNPM_STORE_DIR:-}" ]]; then
-		PM_INSTALL_FLAGS+=("--store-dir=$PNPM_STORE_DIR")
+	if [[ -n "${LGTM_CI_PNPM_STORE_DIR=${PNPM_STORE_DIR:-}}" ]]; then
+		PM_INSTALL_FLAGS+=("--store-dir=$LGTM_CI_PNPM_STORE_DIR")
 	fi
 	if [[ "$FROZEN_LOCKFILE" == "true" && -f "pnpm-lock.yaml" ]]; then
 		pnpm install --frozen-lockfile ${PM_INSTALL_FLAGS[@]+"${PM_INSTALL_FLAGS[@]}"}
@@ -108,8 +108,8 @@ pnpm)
 	else
 		echo "No package.json found, skipping pnpm install"
 	fi
-	if [[ -n "${PNPM_STORE_DIR:-}" ]]; then
-		pm_drop_pnpm_registry "$PNPM_STORE_DIR" || exit $?
+	if [[ -n "${LGTM_CI_PNPM_STORE_DIR=${PNPM_STORE_DIR:-}}" ]]; then
+		pm_drop_pnpm_registry "$LGTM_CI_PNPM_STORE_DIR" || exit $?
 	fi
 	;;
 "")

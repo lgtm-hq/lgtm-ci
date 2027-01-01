@@ -106,6 +106,9 @@ runs:
         INSTALL_BROWSERS: ${{ inputs.browsers }}
         BROWSER_INSTALL_MODE: ${{ inputs.install-mode }}
         CACHE_BROWSERS: ${{ inputs.cache-browsers }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_OS_RELEASE_FILE: /etc/os-release
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: bash "$SCRIPTS_DIR/ci/actions/install-playwright-browsers.sh"
 
     # Restore on every event, save only from a push to the default branch
@@ -140,6 +143,9 @@ runs:
         BROWSER_CACHE_PATH: ${{ steps.browser-cache-key.outputs.cache-path }}
         BROWSER_SYSTEM_DEPS: ${{ inputs.system-deps }}
         BROWSER_INSTALL_MODE: ${{ inputs.install-mode }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_OS_RELEASE_FILE: /etc/os-release
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: bash "$SCRIPTS_DIR/ci/actions/install-playwright-browsers.sh"
 
     # Case-sensitive (#1659): expression `==` ignores case, so a push to a

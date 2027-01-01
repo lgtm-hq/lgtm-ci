@@ -25,7 +25,7 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 : "${GH_TOKEN:?GH_TOKEN is required}"
-: "${DRY_RUN:=false}"
+: "${LGTM_CI_DRY_RUN=${DRY_RUN:-false}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 # shellcheck source=../lib/actions.sh
@@ -61,7 +61,7 @@ main() {
 	while IFS= read -r id; do
 		[[ -z "$id" ]] && continue
 
-		if [[ "$DRY_RUN" == "true" ]]; then
+		if [[ "$LGTM_CI_DRY_RUN" == "true" ]]; then
 			log_info "[dry-run] Would delete stale '${ARTIFACT_NAME}' artifact ${id}"
 			deleted=$((deleted + 1))
 			continue

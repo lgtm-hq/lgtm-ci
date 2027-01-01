@@ -124,6 +124,11 @@ runs:
         PACKAGE_MANAGER: ${{ inputs.package-manager }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         FROZEN_LOCKFILE: "true"
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_IGNORE_SCRIPTS: "false"
+        LGTM_CI_NPM_CACHE_DIR: ""
+        LGTM_CI_OMIT_DEV: "false"
+        LGTM_CI_PNPM_STORE_DIR: ""
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/setup-package-manager.sh"
 
     - name: Setup vitest
@@ -133,6 +138,8 @@ runs:
         STEP: setup
         PACKAGE_MANAGER: ${{ inputs.package-manager }}
         COVERAGE: ${{ inputs.coverage }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-vitest.sh"
 
     # A file from before this moment is left over and never read (#2123).
@@ -152,6 +159,8 @@ runs:
         COVERAGE: ${{ inputs.coverage }}
         COVERAGE_FORMAT: ${{ inputs.coverage-format }}
         EXTRA_ARGS: ${{ inputs.extra-args }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-vitest.sh"
       continue-on-error: true
 

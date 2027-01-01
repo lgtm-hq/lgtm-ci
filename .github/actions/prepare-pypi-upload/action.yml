@@ -155,6 +155,9 @@ runs:
       env:
         STEP: stage-sidecars
         OUTPUT_PREFIX: ${{ inputs.working-directory }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_SELECTED_DIST_DIR: dist
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
     - name: Stage only the requested files
@@ -165,6 +168,8 @@ runs:
         STEP: select-dist
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         ONLY_FILES: ${{ inputs.only-files }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_SELECTED_DIST_DIR: dist
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
     - name: Setup Python
@@ -208,6 +213,8 @@ runs:
         STEP: verify-attestations
         SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
         SELECTED_DIST_DIR: ${{ steps.select-dist.outputs.dist-dir }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: "$SCRIPTS_DIR/ci/actions/python-dist.sh"
 
     - name: Extract package metadata

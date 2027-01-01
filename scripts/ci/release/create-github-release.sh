@@ -51,11 +51,11 @@ source "$LIB_DIR/release/assets.sh"
 : "${PRERELEASE:=false}"
 : "${GENERATE_NOTES:=false}"
 : "${FILES:=}"
-: "${FILE_PATTERNS:=}"
+: "${LGTM_CI_FILE_PATTERNS=${FILE_PATTERNS:-}}"
 : "${REPO:=}"
-: "${CHECKSUMS:=false}"
-: "${ARTIFACT_PATH:=}"
-: "${IMMUTABLE_ASSETS:=false}"
+: "${LGTM_CI_CHECKSUMS=${CHECKSUMS:-false}}"
+: "${LGTM_CI_ARTIFACT_PATH=${ARTIFACT_PATH:-}}"
+: "${LGTM_CI_IMMUTABLE_ASSETS=${IMMUTABLE_ASSETS:-false}}"
 
 # sha256 of a local file, lowercase hex, portable across coreutils and BSD.
 release_local_sha256() {
@@ -106,8 +106,8 @@ fi
 # previous attempt can die between creating the release and finishing its
 # uploads, so "the release exists" does not imply "its assets are there".
 ASSET_FILES=()
-if [[ -n "$FILE_PATTERNS" ]]; then
-	release_collect_asset_files "$FILE_PATTERNS"
+if [[ -n "$LGTM_CI_FILE_PATTERNS" ]]; then
+	release_collect_asset_files "$LGTM_CI_FILE_PATTERNS"
 	if ((${#RELEASE_ASSET_FILES[@]} == 0)); then
 		log_error "No release assets matched FILE_PATTERNS"
 		exit 1
@@ -129,7 +129,7 @@ fi
 # Python build reusable writes it) is attached as is; otherwise one is written
 # beside the assets from the assets themselves. The manifest never lists
 # itself.
-if [[ "$CHECKSUMS" == "true" && ${#ASSET_FILES[@]} -gt 0 ]]; then
+if [[ "$LGTM_CI_CHECKSUMS" == "true" && ${#ASSET_FILES[@]} -gt 0 ]]; then
 	have_manifest=false
 	for file in "${ASSET_FILES[@]}"; do
 		if [[ "$(basename "$file")" == "SHA256SUMS" ]]; then
@@ -140,7 +140,7 @@ if [[ "$CHECKSUMS" == "true" && ${#ASSET_FILES[@]} -gt 0 ]]; then
 	if [[ "$have_manifest" == "true" ]]; then
 		log_info "Attaching the SHA256SUMS manifest shipped with the assets"
 	else
-		manifest_dir="${ARTIFACT_PATH:-$(dirname "${ASSET_FILES[0]}")}"
+		manifest_dir="${LGTM_CI_ARTIFACT_PATH:-$(dirname "${ASSET_FILES[0]}")}"
 		manifest="${manifest_dir}/SHA256SUMS"
 		: >"$manifest"
 		for file in "${ASSET_FILES[@]}"; do
@@ -207,7 +207,7 @@ elif ((${#ASSET_FILES[@]} > 0)); then
 	# The release object survived, but the attempt that made it may have died
 	# mid-upload, so the rerun has to converge on the complete asset set.
 	UPLOAD_FILES=("${ASSET_FILES[@]}")
-	if [[ "$IMMUTABLE_ASSETS" == "true" ]]; then
+	if [[ "$LGTM_CI_IMMUTABLE_ASSETS" == "true" ]]; then
 		# A published asset is immutable (release-security policy, section 4):
 		# an asset that already landed with the same bytes is a no-op, one with
 		# different bytes is a conflict that stops the rerun before any upload,

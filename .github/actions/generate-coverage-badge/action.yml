@@ -77,6 +77,8 @@ runs:
         LABEL: ${{ inputs.label }}
         RED_THRESHOLD: ${{ fromJSON(format('[{0}]', inputs.thresholds))[0] || 50 }}
         YELLOW_THRESHOLD: ${{ fromJSON(format('[{0}]', inputs.thresholds))[1] || 80 }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_WORKING_DIRECTORY: "."
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/generate-coverage-badge.sh"
 
     - name: Generate summary

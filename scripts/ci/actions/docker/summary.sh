@@ -25,19 +25,19 @@ source "$SCRIPT_DIR/../../lib/actions.sh"
 # shellcheck source=../../lib/docker.sh
 source "$SCRIPT_DIR/../../lib/docker.sh"
 
-: "${REGISTRY:=ghcr.io}"
+: "${LGTM_CI_REGISTRY=${REGISTRY:-ghcr.io}}"
 : "${IMAGE_NAME:=}"
 : "${TAGS:=}"
 : "${PLATFORMS:=}"
 : "${PUSH:=false}"
-: "${DIGEST:=}"
-: "${COSIGN_SIGNED:=false}"
-: "${SCAN_ENABLED:=false}"
-: "${VALIDATE_ON_PR:=false}"
-: "${MATRIX:=}"
-: "${HEALTH_CHECK_ENABLED:=false}"
+: "${LGTM_CI_DIGEST=${DIGEST:-}}"
+: "${LGTM_CI_COSIGN_SIGNED=${COSIGN_SIGNED:-false}}"
+: "${LGTM_CI_SCAN_ENABLED=${SCAN_ENABLED:-false}}"
+: "${LGTM_CI_VALIDATE_ON_PR=${VALIDATE_ON_PR:-false}}"
+: "${LGTM_CI_MATRIX=${MATRIX:-}}"
+: "${LGTM_CI_HEALTH_CHECK_ENABLED=${HEALTH_CHECK_ENABLED:-false}}"
 
-full_image="${REGISTRY}/${IMAGE_NAME}"
+full_image="${LGTM_CI_REGISTRY}/${IMAGE_NAME}"
 
 add_github_summary "## Docker Build Results"
 add_github_summary ""
@@ -47,24 +47,24 @@ add_github_summary "|----------|-------|"
 add_github_summary "| Image | \`${full_image}\` |"
 add_github_summary "| Platforms | \`${PLATFORMS}\` |"
 add_github_summary "| Pushed | ${PUSH} |"
-if [[ "$VALIDATE_ON_PR" == "true" ]]; then
+if [[ "$LGTM_CI_VALIDATE_ON_PR" == "true" ]]; then
 	add_github_summary "| PR validation | enabled |"
 fi
 add_github_summary ""
 
-if [[ -n "$DIGEST" ]]; then
+if [[ -n "$LGTM_CI_DIGEST" ]]; then
 	add_github_summary "### Digest"
 	add_github_summary ""
-	add_github_summary "\`${DIGEST}\`"
+	add_github_summary "\`${LGTM_CI_DIGEST}\`"
 	add_github_summary ""
 fi
 
-if [[ -n "$MATRIX" && "$MATRIX" != "[]" ]]; then
+if [[ -n "$LGTM_CI_MATRIX" && "$LGTM_CI_MATRIX" != "[]" ]]; then
 	add_github_summary "### Per-platform build matrix"
 	add_github_summary ""
 	while IFS= read -r platform; do
 		[[ -n "$platform" ]] && add_github_summary "- \`${platform}\`"
-	done < <(echo "$MATRIX" | jq -r '.[].platform')
+	done < <(echo "$LGTM_CI_MATRIX" | jq -r '.[].platform')
 	add_github_summary ""
 fi
 
@@ -81,7 +81,7 @@ if [[ -n "$TAGS" ]]; then
 	add_github_summary ""
 fi
 
-if [[ "$COSIGN_SIGNED" == "true" && -n "$DIGEST" ]]; then
+if [[ "$LGTM_CI_COSIGN_SIGNED" == "true" && -n "$LGTM_CI_DIGEST" ]]; then
 	# Default identity matches the signing repo; callers may tighten further.
 	: "${GITHUB_REPOSITORY:=ORG/REPO}"
 	cosign_identity="https://github.com/${GITHUB_REPOSITORY}/.*"
@@ -91,21 +91,21 @@ if [[ "$COSIGN_SIGNED" == "true" && -n "$DIGEST" ]]; then
 	add_github_summary "Verify with:"
 	add_github_summary ""
 	add_github_summary "\`\`\`bash"
-	add_github_summary "cosign verify ${full_image}@${DIGEST} \\"
+	add_github_summary "cosign verify ${full_image}@${LGTM_CI_DIGEST} \\"
 	add_github_summary "  --certificate-identity-regexp='${cosign_identity}' \\"
 	add_github_summary "  --certificate-oidc-issuer='https://token.actions.githubusercontent.com'"
 	add_github_summary "\`\`\`"
 	add_github_summary ""
 fi
 
-if [[ "$SCAN_ENABLED" == "true" ]]; then
+if [[ "$LGTM_CI_SCAN_ENABLED" == "true" ]]; then
 	add_github_summary "### Vulnerability scan"
 	add_github_summary ""
 	add_github_summary "Trivy scanned CRITICAL/HIGH findings. Review the Security tab for SARIF results."
 	add_github_summary ""
 fi
 
-if [[ "$HEALTH_CHECK_ENABLED" == "true" ]]; then
+if [[ "$LGTM_CI_HEALTH_CHECK_ENABLED" == "true" ]]; then
 	add_github_summary "### Health check"
 	add_github_summary ""
 	add_github_summary "Detached-container health check passed before publish."

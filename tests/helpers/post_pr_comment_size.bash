@@ -250,7 +250,7 @@ _commands() {
 # The stamp line the composer writes for run 200 in these tests.
 _stamp_200() {
 	printf '<!-- lgtm-ci:history:latest sha=%s run=200 attempt=1 number=2 at=%s -->' \
-		"$EVENT_PULL_REQUEST_HEAD_SHA" "$HISTORY_NOW"
+		"$EVENT_PULL_REQUEST_HEAD_SHA" "$LGTM_CI_HISTORY_NOW"
 }
 
 # Assert that $GH_BODY is the notice for run 200 and that the step failed
@@ -294,7 +294,7 @@ post_pr_comment_size_setup() {
 	export GITHUB_SHA=0000000000000000000000000000000000000000
 	export EVENT_PULL_REQUEST_HEAD_SHA=abcdef1234567890abcdef1234567890abcdef12
 	export GITHUB_SERVER_URL="https://github.com"
-	export HISTORY_NOW="2026-11-20T12:00:00Z"
+	export LGTM_CI_HISTORY_NOW="2026-11-20T12:00:00Z"
 	unset COMMENT_FIELDS HISTORY HISTORY_SUMMARY HISTORY_FIELDS HISTORY_MAX_BYTES HISTORY_LIMIT
 	unset GH_VIEWER_FAIL GH_WRITE_FAIL BODY_FILE_GIVEN
 	unset BODY_SNAPSHOT BODY_SNAPSHOT_STATE BODY_SNAPSHOT_BYTES GH_LIST_FILE

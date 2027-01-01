@@ -47,6 +47,8 @@ runs:
         STEP: validate
         PACKAGE_TYPE: ${{ inputs.type }}
         PACKAGE_PATH: ${{ inputs.path }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_VALIDATE_STRICT: "false"
       run: $SCRIPTS_DIR/ci/actions/validate-package.sh
 
     - name: Generate summary
@@ -57,6 +59,8 @@ runs:
         PACKAGE_NAME: ${{ steps.validate.outputs.name }}
         PACKAGE_VERSION: ${{ steps.validate.outputs.version }}
         VALID: ${{ steps.validate.outputs.valid }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_PACKAGE_PATH: "."
       run: $SCRIPTS_DIR/ci/actions/validate-package.sh
 
 branding:

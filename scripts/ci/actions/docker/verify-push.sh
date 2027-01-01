@@ -42,7 +42,7 @@ verify_push() {
 			reason="Registry lookup failed (exit $?). $(registry_reason "$inspect_err")"
 		fi
 		if [[ "$attempt" != 3 ]]; then
-			sleep "${DIGEST_RETRY_DELAY:-3}"
+			sleep "${LGTM_CI_DIGEST_RETRY_DELAY=${DIGEST_RETRY_DELAY:-3}}"
 		fi
 	done
 	registry_log "$inspect_err" >&2

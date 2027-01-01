@@ -28,7 +28,7 @@ setup() {
 	export GITHUB_RUN_ID=200 GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_NUMBER=2
 	export GITHUB_SHA=mergesha00000 EVENT_PULL_REQUEST_HEAD_SHA=headsha111111
 	export GITHUB_SERVER_URL="https://github.com"
-	export HISTORY_NOW="2026-11-20T12:00:00Z"
+	export LGTM_CI_HISTORY_NOW="2026-11-20T12:00:00Z"
 	unset COMMENT_FIELDS HISTORY HISTORY_SUMMARY HISTORY_FIELDS
 
 	# gh stub: viewer is github-actions[bot]; the listing prints
@@ -592,7 +592,6 @@ EOF
 	assert_line "history rc=0"
 }
 
-
 # =============================================================================
 # Size budget (#1703 review)
 # =============================================================================
@@ -754,7 +753,7 @@ _assert_internal_note() {
 			"<!-- lgtm-ci:history:end -->" "" "</details>" >"$existing"
 		printf '%s\n' "## New report" >"${BATS_TEST_TMPDIR}/new.md"
 		run env NEW_BODY_FILE="${BATS_TEST_TMPDIR}/new.md" MARKER_TAG="$MARKER_LINE" \
-			RUN_ID=2 RUN_NUMBER=2 HISTORY_NOW=t2 RUN_URL="https://github.com/o/r/actions/runs/2" \
+			RUN_ID=2 RUN_NUMBER=2 LGTM_CI_HISTORY_NOW=t2 RUN_URL="https://github.com/o/r/actions/runs/2" \
 			bash "$HELPER" <"$existing"
 		assert_success
 		# Run 3 is newer: it stays latest, without fields; run 2 is archived.
@@ -775,7 +774,7 @@ _assert_internal_note() {
 	printf '%s\n' "## New report" >"${BATS_TEST_TMPDIR}/new.md"
 
 	run env NEW_BODY_FILE="${BATS_TEST_TMPDIR}/new.md" MARKER_TAG="$MARKER_LINE" \
-		RUN_ID=4 RUN_NUMBER=4 HISTORY_NOW=t4 bash "$HELPER" <"${BATS_TEST_TMPDIR}/existing.md"
+		RUN_ID=4 RUN_NUMBER=4 LGTM_CI_HISTORY_NOW=t4 bash "$HELPER" <"${BATS_TEST_TMPDIR}/existing.md"
 
 	assert_success
 	assert_output --partial "<details><summary>Run #3 · old · t · 3 passed</summary>"

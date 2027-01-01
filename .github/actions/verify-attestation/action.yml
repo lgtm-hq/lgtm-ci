@@ -60,6 +60,8 @@ runs:
         TARGET_TYPE: ${{ inputs.target-type }}
         OWNER: ${{ inputs.owner || github.repository_owner }}
         REPO: ${{ inputs.repo }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_VERIFICATION_OUTPUT: ${{ runner.temp }}/attestation-verification.json
       run: $SCRIPTS_DIR/ci/actions/verify-attestation.sh
 
     - name: Parse verification output

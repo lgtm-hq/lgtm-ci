@@ -33,7 +33,7 @@ PLAYWRIGHT_MIN_VERSION_UBUNTU_2604="1.61"
 
 # Print the VERSION_ID of the running OS (empty when unreadable).
 playwright_runner_os_version_id() {
-	local file="${OS_RELEASE_FILE:-/etc/os-release}"
+	local file="${LGTM_CI_OS_RELEASE_FILE-${OS_RELEASE_FILE:-/etc/os-release}}"
 	local id="" version_id=""
 	[[ -r "$file" ]] || return 0
 	while IFS='=' read -r key value; do

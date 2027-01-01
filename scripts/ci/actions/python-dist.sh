@@ -22,7 +22,7 @@
 set -euo pipefail
 
 : "${STEP:?STEP is required}"
-: "${WORKING_DIRECTORY:=.}"
+: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
@@ -115,9 +115,9 @@ _selected_dist_entries() {
 		else error("invalid") end' <<<"$1" 2>/dev/null
 }
 
-_validate_working_directory "$WORKING_DIRECTORY"
-cd "$WORKING_DIRECTORY"
-DIST_DIR="${SELECTED_DIST_DIR:-dist}"
+_validate_working_directory "$LGTM_CI_WORKING_DIRECTORY"
+cd "$LGTM_CI_WORKING_DIRECTORY"
+DIST_DIR="${LGTM_CI_SELECTED_DIST_DIR=${SELECTED_DIST_DIR:-dist}}"
 
 # Prefix a path relative to the current working directory with OUTPUT_PREFIX
 # (the caller's working-directory input, which the step already cd'ed into)
@@ -206,7 +206,7 @@ validate)
 	log_info "Validating package metadata..."
 
 	if [[ ! -f "pyproject.toml" ]]; then
-		die "pyproject.toml not found in $WORKING_DIRECTORY"
+		die "pyproject.toml not found in $LGTM_CI_WORKING_DIRECTORY"
 	fi
 
 	# Extract and validate version

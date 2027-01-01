@@ -108,6 +108,12 @@ runs:
         MYPY_CACHE_HOST_DIR: >-
           ${{ inputs.mypy-cache == 'true' && inputs.mode == 'check'
           && format('{0}/lintro-mypy-cache', runner.temp) || '' }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_MAP_HOST_USER: ""
+        LGTM_CI_OUTPUT_LOG: chk-output.txt
+        LGTM_CI_TIMEOUT_BIN: ""
+        LGTM_CI_TOOL_OPTIONS: ""
+        LGTM_CI_WORKSPACE: ""
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/quality/run-lintro-docker.sh"
 
     # Cache entries are immutable. Check the lint verdict too, since

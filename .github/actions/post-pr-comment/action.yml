@@ -137,6 +137,12 @@ runs:
         GITHUB_RUN_NUMBER: ${{ github.run_number }}
         GITHUB_SERVER_URL: ${{ github.server_url }}
         EVENT_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_BODY_FROM_FILE: ""
+        LGTM_CI_COMMENT_FIELDS_STYLE: block
+        LGTM_CI_FILE_PROVIDED: ""
+        LGTM_CI_HISTORY_MAX_BYTES: "60000"
+        LGTM_CI_SKIP_OUTDATED_COMMIT: ""
       run: $SCRIPTS_DIR/ci/actions/post-pr-comment.sh
 
 branding:

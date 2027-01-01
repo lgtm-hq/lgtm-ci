@@ -66,14 +66,14 @@ else
 fi
 
 : "${TOOLS:=}"
-: "${TOOL_OPTIONS:=}"
+: "${LGTM_CI_TOOL_OPTIONS=${TOOL_OPTIONS:-}}"
 : "${FAIL_ON_ERROR:=true}"
-: "${WORKSPACE:=$(pwd)}"
-: "${OUTPUT_LOG:=chk-output.txt}"
-: "${MAP_HOST_USER:=}"
+: "${LGTM_CI_WORKSPACE=${WORKSPACE:-}}"
+: "${LGTM_CI_OUTPUT_LOG=${OUTPUT_LOG:-chk-output.txt}}"
+: "${LGTM_CI_MAP_HOST_USER=${MAP_HOST_USER:-}}"
 : "${MYPY_CACHE_HOST_DIR:=}"
-if [[ -z "${MAP_HOST_USER}" ]] && [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-	MAP_HOST_USER=true
+if [[ -z "${LGTM_CI_MAP_HOST_USER}" ]] && [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+	LGTM_CI_MAP_HOST_USER=true
 fi
 
 # shellcheck source=../lib/lintro-summary.sh
@@ -88,7 +88,7 @@ declare -a docker_args=(
 	-e HOME=/tmp
 	-e LINTRO_AUTO_INSTALL_DEPS=1
 	-e SEMGREP_ENABLE_VERSION_CHECK="${SEMGREP_ENABLE_VERSION_CHECK:-1}"
-	-v "${WORKSPACE}:/code"
+	-v "${LGTM_CI_WORKSPACE:-$(pwd)}:/code"
 	-w /code
 )
 # lintro auto-emits its side-channel artifacts (SARIF for Code Scanning, and
@@ -101,7 +101,7 @@ declare -a docker_args=(
 if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
 	docker_args+=(-e GITHUB_ACTIONS=true)
 fi
-if [[ "${MAP_HOST_USER}" == "true" ]]; then
+if [[ "${LGTM_CI_MAP_HOST_USER}" == "true" ]]; then
 	docker_args+=(--user "$(id -u):$(id -g)")
 fi
 # A fresh container on a fresh checkout throws mypy's .mypy_cache away, so a
@@ -133,18 +133,18 @@ check)
 	if [[ -n "$TOOLS" ]]; then
 		lintro_args+=(--tools "${TOOLS}")
 	fi
-	if [[ -n "$TOOL_OPTIONS" ]]; then
-		lintro_args+=(--tool-options "${TOOL_OPTIONS}")
+	if [[ -n "$LGTM_CI_TOOL_OPTIONS" ]]; then
+		lintro_args+=(--tool-options "${LGTM_CI_TOOL_OPTIONS}")
 	fi
 	lintro_args+=(. --output-format grid)
 	log_info "Running lintro check in container..."
 	set +e
 	set -o pipefail
-	"${docker_args[@]}" "${lintro_args[@]}" 2>&1 | tee "${OUTPUT_LOG}"
+	"${docker_args[@]}" "${lintro_args[@]}" 2>&1 | tee "${LGTM_CI_OUTPUT_LOG}"
 	DOCKER_EC="${PIPESTATUS[0]}"
 	TEE_EC="${PIPESTATUS[1]:-0}"
 	if [[ "${TEE_EC}" -ne 0 ]]; then
-		log_error "tee failed (exit ${TEE_EC}) while writing ${OUTPUT_LOG}"
+		log_error "tee failed (exit ${TEE_EC}) while writing ${LGTM_CI_OUTPUT_LOG}"
 	fi
 	if [[ "${DOCKER_EC}" -ne 0 ]]; then
 		EXIT_CODE="${DOCKER_EC}"

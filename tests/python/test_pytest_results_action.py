@@ -53,7 +53,8 @@ def test_staging_step_is_the_prepare_pypi_upload_pattern() -> None:
         step["run"] for step in _load(PREPARE_PYPI)["runs"]["steps"] if "run" in step
     ]
     assert_that(staged).contains(STAGE_RUN)
-    assert_that(_steps()[0]).does_not_contain_key("env")
+    # It has no tooling-ref, and takes none from the caller's job (#2207).
+    assert_that(_steps()[0]["env"]).is_equal_to({"LGTM_CI_TOOLING_REF": ""})
 
 
 def test_only_the_report_is_required() -> None:

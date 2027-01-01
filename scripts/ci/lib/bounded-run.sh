@@ -126,16 +126,16 @@ _bounded_run_perl() (
 # Pick how bounded_run bounds a command. Prints an ::error:: line and returns
 # 1 when no bound is available, so a caller never runs a command unbounded.
 bounded_run_resolve() {
-	local candidate watchdog
+	local candidate watchdog chosen="${LGTM_CI_TIMEOUT_BIN-${TIMEOUT_BIN-}}"
 	BOUNDED_RUN_MODE=""
 	BOUNDED_RUN_TIMEOUT_BIN=""
-	if [[ -n "${TIMEOUT_BIN:-}" ]]; then
-		if ! command -v "$TIMEOUT_BIN" >/dev/null 2>&1; then
-			github_annotation "::error::TIMEOUT_BIN '${TIMEOUT_BIN}' not found on PATH; coreutils timeout is required to bound gh calls"
+	if [[ -n "$chosen" ]]; then
+		if ! command -v "$chosen" >/dev/null 2>&1; then
+			github_annotation "::error::TIMEOUT_BIN '${chosen}' not found on PATH; coreutils timeout is required to bound gh calls"
 			return 1
 		fi
 		BOUNDED_RUN_MODE="timeout"
-		BOUNDED_RUN_TIMEOUT_BIN="$TIMEOUT_BIN"
+		BOUNDED_RUN_TIMEOUT_BIN="$chosen"
 		return 0
 	fi
 	for candidate in timeout gtimeout; do

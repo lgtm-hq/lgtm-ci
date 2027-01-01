@@ -10,25 +10,25 @@
 set -euo pipefail
 
 : "${STEP:?STEP is required}"
-: "${WORKING_DIRECTORY:=.}"
-: "${GEMSPEC:=}"
+: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
+: "${LGTM_CI_GEMSPEC=${GEMSPEC:-}}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)"
 source "$SCRIPT_DIR/../lib/actions.sh"
 source "$SCRIPT_DIR/../lib/publish.sh"
 
 # Change to working directory
-cd "$WORKING_DIRECTORY"
+cd "$LGTM_CI_WORKING_DIRECTORY"
 
 # Auto-detect gemspec if not specified
 find_gemspec() {
 	# If GEMSPEC is explicitly set, require it to exist (fail fast)
-	if [[ -n "$GEMSPEC" ]]; then
-		if [[ -f "$GEMSPEC" ]]; then
-			echo "$GEMSPEC"
+	if [[ -n "$LGTM_CI_GEMSPEC" ]]; then
+		if [[ -f "$LGTM_CI_GEMSPEC" ]]; then
+			echo "$LGTM_CI_GEMSPEC"
 			return 0
 		fi
-		log_error "Specified gemspec not found: $GEMSPEC"
+		log_error "Specified gemspec not found: $LGTM_CI_GEMSPEC"
 		return 1
 	fi
 

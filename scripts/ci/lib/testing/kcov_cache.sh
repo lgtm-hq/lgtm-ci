@@ -118,7 +118,7 @@ kcov_cache_recipe_digest() {
 # Print "<image>-<distro><release>" (noimage-ubuntu24.04), or nothing when
 # the os-release file does not name both ID and VERSION_ID.
 kcov_cache_os_part() {
-	local file="${OS_RELEASE_FILE:-/etc/os-release}" line key value id="" release=""
+	local file="${LGTM_CI_OS_RELEASE_FILE-${OS_RELEASE_FILE:-/etc/os-release}}" line key value id="" release=""
 	[[ -r "$file" ]] || return 0
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		key="${line%%=*}"

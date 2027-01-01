@@ -15,7 +15,7 @@ setup() {
 	export MARKER_TAG="$MARKER_LINE"
 	export RUN_URL="https://github.com/lgtm-hq/consumer/actions/runs/200"
 	export HISTORY_LIMIT=3
-	export HISTORY_NOW="2026-11-05T12:00:00Z"
+	export LGTM_CI_HISTORY_NOW="2026-11-05T12:00:00Z"
 	unset HISTORY_SUMMARY HISTORY_MAX_BYTES
 	export EXISTING="${BATS_TEST_TMPDIR}/existing.md"
 	: >"$EXISTING"
@@ -63,7 +63,7 @@ _entry_runs() {
 }
 
 @test "post-pr-comment-history: second run archives the first under its stamp" {
-	HISTORY_SUMMARY="1 passed, 0 failed" HISTORY_NOW="2026-11-05T10:00:00Z" \
+	HISTORY_SUMMARY="1 passed, 0 failed" LGTM_CI_HISTORY_NOW="2026-11-05T10:00:00Z" \
 		_advance 100 1 aaaaaaaaaaaa "first body"
 
 	_compose 200 1 bbbbbbbbbbbb "second body"

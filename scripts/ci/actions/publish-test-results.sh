@@ -205,16 +205,16 @@ prepare)
 	: "${COVERAGE_PATH:=}"
 	: "${BADGE_PATH:=}"
 	: "${TARGET_DIR:=.}"
-	: "${WORKING_DIRECTORY:=.}"
+	: "${LGTM_CI_WORKING_DIRECTORY=${WORKING_DIRECTORY:-.}}"
 	: "${MERGE_EXISTING_SITE:=false}"
 	: "${BASE_SITE_PATH:=}"
 
-	if [[ -n "${TARGET_BRANCH:-}" || -n "${KEEP_HISTORY:-}" || -n "${RETENTION_DAYS:-}" ]]; then
+	if [[ -n "${LGTM_CI_TARGET_BRANCH=${TARGET_BRANCH:-}}" || -n "${LGTM_CI_KEEP_HISTORY=${KEEP_HISTORY:-}}" || -n "${LGTM_CI_RETENTION_DAYS=${RETENTION_DAYS:-}}" ]]; then
 		log_error "target-branch, keep-history, and retention-days were removed; use official Pages deploy only (see docs/pages-publishing.md)"
 		exit 1
 	fi
 
-	cd "$WORKING_DIRECTORY"
+	cd "$LGTM_CI_WORKING_DIRECTORY"
 
 	normalized_target_dir=$(_publish_test_results_normalize_target_dir "$TARGET_DIR")
 

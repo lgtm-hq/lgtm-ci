@@ -61,6 +61,10 @@ runs:
         MESSAGE: ${{ inputs.message }}
         PUSH: ${{ inputs.push }}
         FROM_REF: ${{ inputs.from-ref }}
+        # Our own names, so that no variable of the caller's job is taken for them (#2207).
+        LGTM_CI_CHANGELOG_LINE_LENGTH: "88"
+        LGTM_CI_VERSION_FILE: Cargo.toml
+        LGTM_CI_VERSION_SOURCE: commit
       run: $SCRIPTS_DIR/ci/release/create-tag.sh
 
 branding:

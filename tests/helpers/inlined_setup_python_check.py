@@ -71,6 +71,7 @@ PYTEST_SETUP: dict[str, object] = {
         "STEP": "setup",
         "COVERAGE": "${{ inputs.coverage }}",
         "PYTHON_PACKAGE_MANAGER": "${{ inputs.package-manager }}",
+        "LGTM_CI_WORKING_DIRECTORY": ".",
     },
     "run": 'bash "$GITHUB_ACTION_PATH/../../../scripts/ci/actions/run-pytest.sh"',
 }
