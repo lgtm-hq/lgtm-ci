@@ -6,10 +6,10 @@ load "../../helpers/common"
 
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/auto-rerun-on-infra-failure.yml"
 
-@test "auto-rerun: triggers on workflow_run completion of CI" {
+@test "auto-rerun: triggers on workflow_run completion of CI and of the canary" {
 	run grep -F "workflow_run:" "$WORKFLOW"
 	assert_success
-	run grep -F 'workflows: ["CI"]' "$WORKFLOW"
+	run grep -F 'workflows: ["CI", "External Consumer Canary"]' "$WORKFLOW"
 	assert_success
 	run grep -F "types: [completed]" "$WORKFLOW"
 	assert_success

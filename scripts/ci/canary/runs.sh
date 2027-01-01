@@ -78,15 +78,13 @@ release_read() {
 	done
 }
 
-# A nonzero dispatch response does not prove rejection. Read the workflow's
-# complete owned-branch listing, at most ten pages / 1,000 runs. Never use a
-# cached or partial snapshot for this decision, or choose between duplicates.
-# The immutable fixture commit comes from branch creation, not the mutable ref.
-# A retry passes its first run id, which is the only run allowed besides it.
-# Prints a list_canary_runs row.
+# The one run of a release fixture, proven by the workflow's complete owned-branch
+# listing, at most ten pages / 1,000 runs. Never use a cached or partial snapshot
+# for this decision, or choose between duplicates. The immutable fixture commit
+# comes from branch creation, not the mutable ref. $5 is the candidate, and $6 the
+# run that was seen before. Prints a list_canary_runs row.
 observed_dispatch_run() {
-	local branch="$1" file="$2" head="$3" dispatched="$4" exclude="${5:-}" now
-	local candidate="${6:-}"
+	local branch="$1" file="$2" head="$3" dispatched="$4" candidate="$5" now
 	local page response total="" count runs='[]'
 	[[ "$branch" == canary/* && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
 	for page in {1..10}; do
@@ -100,34 +98,29 @@ observed_dispatch_run() {
 		total="$count"
 		runs="$(jq -cn --argjson runs "$runs" --argjson response "$response" '$runs + $response.workflow_runs')" || return 1
 		count="$(jq length <<<"$runs")"
-		if [[ -n "$candidate" ]] && ((total > 1 || count > 1)); then return 2; fi
+		if ((total > 1 || count > 1)); then return 2; fi
 		((count <= total)) || return 1
 		((count < total)) || break
 		# A short page with more advertised results is incomplete evidence.
 		[[ "$(jq '.workflow_runs | length' <<<"$response")" == 100 ]] || return 1
 	done
 	((count == total)) || return 1
-	# Release dispatches use the same strict identity checks even after a
-	# successful POST. Only a genuinely empty listing may wait for visibility.
-	if [[ -n "$candidate" ]]; then
-		if ((total == 0)); then
-			[[ -z "${7:-}" ]]; return
-		fi
-		dispatched=$((dispatched - CANARY_RELEASE_CLOCK_SKEW))
+	# Only a genuinely empty listing may wait for visibility.
+	if ((total == 0)); then
+		[[ -z "${6:-}" ]]; return
 	fi
+	dispatched=$((dispatched - CANARY_RELEASE_CLOCK_SKEW))
 	# Runs may be created while any page is in flight. Bound evidence after GET.
-	now="$(date +%s)"
-	[[ -z "$candidate" ]] || now=$((now + CANARY_RELEASE_CLOCK_SKEW))
+	now=$(($(date +%s) + CANARY_RELEASE_CLOCK_SKEW))
 	jq -er --arg branch "$branch" --arg path ".github/workflows/$file" \
 		--arg candidate "$candidate" --arg reusable "$GITHUB_REPOSITORY/.github/workflows/reusable-release-version-pr.yml" \
 		--arg head "$head" --arg repo "$FIXTURE_REPO" --arg server "${GITHUB_SERVER_URL:-https://github.com}" \
-		--argjson dispatched "$dispatched" --argjson now "$now" --arg exclude "$exclude" '
-		map(select($exclude == "" or (.id | tostring) != $exclude))
-		| select(length == 1) | .[0]
-		| select($candidate == "" or (.run_attempt == 1 and ((.status != "completed" and
+		--argjson dispatched "$dispatched" --argjson now "$now" '
+		select(length == 1) | .[0]
+		| select(.run_attempt == 1 and ((.status != "completed" and
 			(.referenced_workflows | length) == 0) or
 			(.referenced_workflows | length == 1 and .[0].sha == $candidate
-				and .[0].path == ($reusable + "@" + $candidate)))))
+				and .[0].path == ($reusable + "@" + $candidate))))
 		| select(.head_branch == $branch and .head_sha == $head
 			and .path == $path and .event == "workflow_dispatch"
 			and .repository.full_name == $repo and .head_repository.full_name == $repo)
@@ -554,12 +547,12 @@ poll_runs() {
 	local branch="${1:?branch required}" since="${2:?since required}"
 	shift 2
 	local files=("$@") file row status conclusion url name id start fresh runs=""
-	local queue_deadline errf error release_active="" release_error
+	local queue_deadline error release_active="" release_error
 	local -A release=() verified=() release_ids=() deadline=()
 	if [[ "${CANARY_INCLUDE_MANUAL:-false}" == true ]]; then
 		for file in "${CANARY_RELEASE_FILES[@]}"; do release[$file]=1; done
 	fi
-	local -A ambiguous=() dispatched=() matched_id=() matched_url=() matched_name=()
+	local -A ambiguous=() dispatched=() matched_id=() matched_url=()
 	queue_deadline=$(($(date +%s) + CANARY_QUEUE_TIMEOUT_SECONDS))
 	local active=0 done_count=0 list_ok=0 now reason row_list_ok retried
 	local -A sent=() results=() started=() retry_reason=() retry_since=() retry_runs=()
@@ -610,16 +603,17 @@ poll_runs() {
 					return 1
 				fi
 				dispatched[$file]="$(date +%s)"
-				errf="$(mktemp)"
-				if dispatch_workflow "$file" "$branch" 2>"$errf"; then
+				if dispatch_workflow "$file" "$branch"; then
 					log_info "dispatched ${file} on ${branch}"
+				elif [[ -n "${release[$file]:-}" ]]; then
+					ambiguous[$file]="${DISPATCH_SAID:-dispatch response failed}"
 				else
-					ambiguous[$file]="$(tr '\t\r\n' '   ' <"$errf")"
-					[[ -n "${ambiguous[$file]}" ]] || ambiguous[$file]="dispatch response failed"
+					# Whether a run started is unknown, so nothing that follows could be
+					# trusted. End here with the results so far. A new attempt starts
+					# everything on its own ref.
+					results[$file]="$(result_row "$file" "${DISPATCH_RESULT:-refused}" "" "" "${DISPATCH_SAID:-no detail}")"
+					break 2
 				fi
-				cat "$errf" >&2
-				rm -f "$errf"
-				# Even an ambiguous failed write occupies a slot until seen terminal.
 				active=$((active + 1))
 			fi
 		done
@@ -675,7 +669,7 @@ poll_runs() {
 					release_error=dispatch_failed
 					row=""
 				elif ! row="$(release_read "${deadline[$file]}" observed_dispatch_run "$branch" "$file" "$CANARY_FIXTURE_HEAD" \
-					"${dispatched[$file]}" "" "${CANARY_CANDIDATE_SHA:?}" "${matched_id[$file]:-}")"; then
+					"${dispatched[$file]}" "${CANARY_CANDIDATE_SHA:?}" "${matched_id[$file]:-}")"; then
 					release_error=monitoring_failed
 					row=""
 				else
@@ -687,19 +681,6 @@ poll_runs() {
 						matched_id[$file]="$id"
 						matched_url[$file]="$(cut -f4 <<<"$row")"
 						release_ids[$id]="$file"
-					fi
-				fi
-			elif [[ -n "${ambiguous[$file]:-}" && -z "${results[$file]:-}" ]]; then
-				# A loose run-list row cannot release this slot or prove execution.
-				row="$(observed_dispatch_run "$branch" "$file" "${CANARY_FIXTURE_HEAD:-}" "${dispatched[$file]}" "${first_ids[$file]:-}")" || row=""
-				if [[ -n "$row" ]]; then
-					id="$(cut -f6 <<<"$row")"
-					if [[ -n "${matched_id[$file]:-}" && "${matched_id[$file]}" != "$id" ]]; then
-						row=""
-					else
-						matched_id[$file]="$id"
-						matched_url[$file]="$(cut -f4 <<<"$row")"
-						matched_name[$file]="$(cut -f5 <<<"$row")"
 					fi
 				fi
 			fi
@@ -716,16 +697,6 @@ poll_runs() {
 				conclusion="$release_error"
 				id="${matched_id[$file]:-}"
 				url="${matched_url[$file]:-}"
-			elif [[ -n "${ambiguous[$file]:-}" && -z "$row" ]]; then
-				# Retain ownership for diagnostics/cancellation, never a cached verdict.
-				url="${matched_url[$file]:-}"
-				name="${matched_name[$file]:-}"
-				id="${matched_id[$file]:-}"
-				if [[ -n "${started[$file]:-}" ]]; then
-					((now - started[$file] < CANARY_TIMEOUT_SECONDS)) || conclusion=monitoring_failed
-				else
-					((now < queue_deadline)) || conclusion=dispatch_failed
-				fi
 			elif [[ "$status" == completed ]]; then
 				conclusion="$(cut -f3 <<<"$row")"
 			else
@@ -769,14 +740,12 @@ poll_runs() {
 						stuck_id[$file]="$id"
 						# A run that never started holds no runner: free its slot.
 						active=$((active - 1))
-						unset 'sent[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
+						unset 'sent[$file]'
 						continue
 					fi
 				fi
 			fi
 			if [[ -n "$conclusion" ]]; then
-				# An unresolved ambiguous write is never an informational queue expiry.
-				if [[ -n "${ambiguous[$file]:-}" && "$conclusion" == queued-timeout ]]; then conclusion=dispatch_failed; fi
 				error="${ambiguous[$file]:-}"
 				if [[ -n "${release[$file]:-}" ]]; then
 					release_active=blocked
@@ -796,11 +765,6 @@ poll_runs() {
 						fi
 					fi
 					results[$file]="$(result_row "$file" "$conclusion" "$url" "$name" "$error" "$reason")"
-				elif [[ -n "${retry_reason[$file]:-}" && "$conclusion" == dispatch_failed ]]; then
-					# The retry POST never produced a matching run: keep the first
-					# result and its proven infrastructure evidence (inconclusive).
-					results[$file]="$(result_row "$file" "${first_conclusion[$file]}" "${first_urls[$file]}" "${first_name[$file]}" \
-						"$error" "${retry_reason[$file]}" "${retry_reason[$file]}" failed "${first_urls[$file]}")"
 				else
 					reason=""
 					reason="$(retry_eligible "$file" "$conclusion" "$id")" || true
@@ -810,7 +774,7 @@ poll_runs() {
 						first_urls[$file]="$url"
 						first_name[$file]="$name"
 						retry_reason[$file]="$reason"
-						unset 'sent[$file]' 'started[$file]' 'ambiguous[$file]' 'matched_id[$file]' 'matched_url[$file]' 'matched_name[$file]'
+						unset 'sent[$file]' 'started[$file]'
 						continue
 					fi
 					if [[ -n "${retry_reason[$file]:-}" ]]; then
@@ -839,12 +803,13 @@ poll_runs() {
 		sleep "$CANARY_POLL_SECONDS"
 	done
 	for file in "${files[@]}"; do
-		row="${results[$file]}"
+		row="${results[$file]:-}"
+		[[ -n "$row" ]] || continue
 		# A second run can appear after the first terminal read. Demand the
 		# same unique run again before handing a pass to the final verdict.
 		if [[ -n "${verified[$file]:-}" ]]; then
 			if ! fresh="$(release_read "${deadline[$file]}" observed_dispatch_run "$branch" "$file" "$CANARY_FIXTURE_HEAD" \
-				"${dispatched[$file]}" "" "$CANARY_CANDIDATE_SHA" "${matched_id[$file]}")" ||
+				"${dispatched[$file]}" "$CANARY_CANDIDATE_SHA" "${matched_id[$file]}")" ||
 				[[ "$fresh" != "${verified[$file]}" ]] ||
 				! release_read "${deadline[$file]}" release_list_confirms "$file" "${matched_id[$file]}" "$(cut -f2 <<<"$row")" "$branch" "$since"; then
 				row="$(result_row "$file" monitoring_failed "$(cut -f3 <<<"$row")" "")"
