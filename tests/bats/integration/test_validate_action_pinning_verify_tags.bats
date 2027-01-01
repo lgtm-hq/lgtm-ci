@@ -16,6 +16,11 @@ setup() {
 	export BATS_TEST_TMPDIR
 	export PROJECT_ROOT
 	export SCRIPT
+	# git gets no answer, so each pin is asked through gh alone. The combined lookup
+	# has its own tests (test_action_lookup.py).
+	mkdir -p "${BATS_TEST_TMPDIR}/bin"
+	printf '#!/bin/sh\nexit 128\n' >"${BATS_TEST_TMPDIR}/bin/git"
+	chmod +x "${BATS_TEST_TMPDIR}/bin/git"
 }
 
 teardown() {
