@@ -17,6 +17,7 @@
 ## Inputs
 
 - `artifact-name` (string, required) — Artifact name to download
+- `artifact-id` (string, optional, default `""`) — ID of the artifact, the output `artifact-id` of its upload, instead of the newest one with that name (#2241). "none" says that the upload gave no ID: nothing is downloaded, and the comment says that there is no report to read
 - `report-file` (string, required) — Path to report markdown file inside the downloaded artifact
 - `marker` (string, required) — Upsert marker for the report comment
 - `artifact-path` (string, optional, default `"."`) — Directory to download artifact into

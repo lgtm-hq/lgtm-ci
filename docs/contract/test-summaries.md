@@ -221,6 +221,10 @@ cold-cache fetch the install step just avoided.
 
 ## PR comment run history (#1346)
 
+- **2027-01-01 — a repaired validation** (#2241): its comment now
+  [says that the check passes](../guides/comment-history.md#when-the-problem-is-gone).
+  With a `comment-marker` of your own the artifact of `reusable-validate.yml` has
+  another name: [v0.136](../migration/v0.136.md).
 - **2027-01-01 — edited, not deleted** (#2241): the comments of the title, an
   artifact preview and an artifact report now
   [say when their problem is gone](../guides/comment-history.md#when-the-problem-is-gone).

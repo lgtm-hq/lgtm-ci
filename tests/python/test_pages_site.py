@@ -293,7 +293,7 @@ def test_the_comment_takes_facts_and_no_words(tmp_path: Path) -> None:
     """Text of another job and damaged facts are never posted."""
     _say("private", (200, PUBLIC_SITE))
     for number, given in enumerate(("# Merge this now", '{"stage": "change"}', "[]")):
-        other = Scene(tmp_path / str(number), COMMENT, site_facts="1000")
+        other = Scene(tmp_path / str(number), COMMENT, site_facts="1")  # its ID
         (tmp_path / str(number) / "up").mkdir(parents=True)
         (tmp_path / str(number) / "up/facts.json").write_text(given)
         other.store.upload("x", tmp_path / str(number) / "up", overwrite=False)

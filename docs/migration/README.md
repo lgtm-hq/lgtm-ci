@@ -10,7 +10,8 @@ Apply changes starting with the oldest applicable release.
   while GitHub's API is down. Every other way to Pages is removed: the Python, Node and results
   publishers and the action `publish-test-results`. The pin check is red when GitHub gave no
   answer. Read it when your runners cannot reach GitHub, or you use actions from private
-  repositories.
+  repositories. The artifact of `reusable-validate.yml` has the marker in its name when you set
+  `comment-marker`; read it from the output `report-artifact`.
 - [v0.135](v0.135.md) — **Breaking.** One record and one report for every test run. Read
   the new record instead of the old summary files, and drop `coverage-artifact-name`.
 - [v0.131](v0.131.md) — **Breaking.** A failure signature counts only when the failed

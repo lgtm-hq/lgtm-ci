@@ -47,9 +47,12 @@ class Store(dict[str, Path]):
         self.hidden: dict[str, list[Path]] = {}
         #: False: the token of the job may not list the artifacts.
         self.listable = True
+        #: Every upload of the run, by its ID.
+        self.sent: dict[str, Path] = {}
 
     def upload(self, name: str, folder: Path, *, overwrite: bool) -> None:
         """Take an artifact; with ``overwrite`` one that has its name goes first."""
+        self.sent[str(len(self.sent) + 1)] = folder
         if overwrite and name in self:
             others = self.hidden.get(name)
             if others:

@@ -385,15 +385,13 @@ class Scene:
             return "success", {}
         options = self._rendered(step.get("with"), done)
         if "/upload-" in uses:
+            before = len(self.store.sent)
             outcome = self._upload(options, done.workspace)
+            number = len(self.store.sent)
             link = f"https://github.com/octo-org/octo-repo/{len(self.store)}"
-            sent = outcome == "success" and options["name"] in self.store
-            number_ = (
-                str(1_000 + list(self.store).index(options["name"])) if sent else ""
-            )
-            return outcome, (
-                {"artifact-url": link, "artifact-id": number_} if sent else {}
-            )
+            sent = outcome == "success" and number > before
+            ids = {"artifact-url": link, "artifact-id": str(number)}
+            return outcome, ids if sent else {}
         return self._download(options, done.workspace), {}
 
     def _nested(self, step: Mapping[str, Any], done: Done, number: int) -> str:
@@ -500,12 +498,13 @@ class Scene:
     def _download(self, options: Mapping[str, str], workspace: Path) -> str:
         """Lay artifacts down as the action does; a name that is missing fails it."""
         target = workspace / options.get("path", ".")
-        if "artifact-ids" in options:
-            number = int(options["artifact-ids"]) - 1_000
-            found = list(self.store)[number : number + 1] if number >= 0 else []
-            if not found:
+        if number := options.get("artifact-ids"):  # a single one, laid down flat
+            sent = self.store.sent.get(number)
+            if sent is None or sent not in self.store.values():
                 return "failure"
-        elif "name" in options:
+            shutil.copytree(sent, target, dirs_exist_ok=True)
+            return "success"
+        if options.get("name"):  # with an empty one the action takes all there are
             found = [name for name in self.store if name == options["name"]]
             if not found:
                 return "failure"
