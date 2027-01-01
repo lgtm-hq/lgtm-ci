@@ -157,7 +157,6 @@ COVERED: dict[str, tuple[str, ...]] = {
     "git": GIT,
     "gh": (*GIT, *GH),
     "curl": ("CURL_HOME", "CURL_CA_BUNDLE", "HOME", *TLS),
-    "wget": ("WGETRC", "SYSTEM_WGETRC", *TLS),
     "openssl": ("OPENSSL_*",),
     "perl": PERL,
     "lcov": (*PERL, "HOME"),

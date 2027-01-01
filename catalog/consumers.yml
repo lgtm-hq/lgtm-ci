@@ -59,6 +59,7 @@ consumers:
       - "reusable-all-checks-gate"
       - "reusable-codeql"
       - "reusable-dependency-review"
+      - "reusable-deploy-pages"
       - "reusable-link-check"
       - "reusable-pr-auto-assign"
       - "reusable-pr-labeler"

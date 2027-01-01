@@ -210,7 +210,7 @@ The manager is never inferred from lockfiles (#181); see
 - `osv_results_v1` / `parse_osv_json` (testing/parse/osv.sh) - Findings of osv-scanner as results.v1
 - `check_lighthouse_thresholds` / `format_lighthouse_summary` (testing/parse/lighthouse.sh) - Lighthouse thresholds/summary
 
-## Pages bundle manifest (Model B)
+## Pages bundle manifest
 
 - `bundle_load_manifest` (bundle/workflow_artifacts.sh) - Load manifest JSON from inline JSON or a file path
 - `bundle_find_report` (bundle/workflow_artifacts.sh) - Find the newest report a site may take, with its run and artifact

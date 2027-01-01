@@ -88,40 +88,37 @@ from the lgtm-ci checkout.
 
 ## GitHub Pages
 
-Two site deployers live here. "Model A" and "Model B" are the names
-[pages-publishing.md](../pages-publishing.md) gives to the two ways of
-publishing CI reports; that document has the full comparison.
+There are two ways to a site, with one publisher behind both;
+[pages-publishing.md](../pages-publishing.md) has the whole picture.
 
 - **Deploy-only** (`reusable-deploy-pages.yml`): the caller builds the site
-  and uploads the Pages artifact; this workflow deploys it. It is neither
-  model.
-- **Model B, bundled site** (`reusable-deploy-site-with-reports.yml`): builds
-  a site, bundles HTML report artifacts from other workflow runs via a
-  manifest, and hands the result to `reusable-deploy-pages.yml`, which deploys
-  once — for monorepos aggregating multiple CI reports.
+  and uploads the Pages artifact; this workflow checks visibility and deploys it.
+- **A site with reports** (`reusable-deploy-site-with-reports.yml`): optionally
+  builds a site, bundles HTML report artifacts from the same run or other
+  workflow runs via a manifest, and hands the result to
+  `reusable-deploy-pages.yml`, which deploys once.
 
-**Model A, report subtree**, is the `publish-test-results` action and the
-publish workflow built on it (`reusable-publish-test-results-pages.yml`); see
-[testing.md](testing.md).
-
-All of them use official OIDC Pages actions, and every deployment waits in the
+Both use official OIDC Pages actions, check whether a private repository's site
+would be public (`confirm-public`), emit `site-facts` for
+`reusable-publish-site-comment.yml`, and wait in the
 `pages-${{ github.repository }}-${{ github.ref }}` concurrency group.
 
 ### reusable-deploy-pages.yml
 
 The caller builds and uploads via `actions/upload-pages-artifact` in a
-prior job; this workflow deploys that named artifact.
+prior job; this workflow checks visibility and deploys that named artifact.
 
 **Inputs:** `artifact-name` (default 'github-pages'), `environment`
-(default 'github-pages'), `runner-image` (default empty: explicit override,
-then `LGTM_CI_RUNNER`, then `ubuntu-26.04`), `tooling-ref`, `egress-policy`,
-`egress-preset` (default 'github-pages'),
-`allowed-endpoints`, `allowed-endpoints-mode`, `timeout-minutes` (default
-10).
+(default 'github-pages'), `confirm-public`
+([who can read the site](../pages-publishing.md#who-can-read-the-site)),
+`runner-image` (default empty: explicit override, then `LGTM_CI_RUNNER`, then
+`ubuntu-26.04`), `tooling-ref`, `egress-policy`, `egress-preset` (default
+'github-pages'), `allowed-endpoints`, `allowed-endpoints-mode`,
+`timeout-minutes` (default 10).
 
-**Outputs:** `page-url`. Requires `pages: write` and `id-token: write`. The
-shared concurrency group above, with `cancel-in-progress: false`, serializes
-deploys.
+**Outputs:** `page-url`, `site-facts`. Requires `contents: read`, `pages: write`,
+and `id-token: write`. The shared concurrency group above, with
+`cancel-in-progress: false`, serializes deploys.
 
 ### reusable-deploy-site-with-reports.yml
 

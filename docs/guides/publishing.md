@@ -11,66 +11,45 @@ grant — including callers that had switched the job off. #770 moved the jobs o
 
 <!-- markdownlint-disable MD013 -- migration table; columns exceed default line length -->
 
-| Was                                                         | Now                                                                                                 |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `reusable-coverage.yml` with `publish-pages: true`          | `reusable-coverage.yml` + a caller job on `reusable-publish-test-results-pages.yml`                 |
-| `reusable-test-e2e-matrix.yml` with `publish-results: true` | `reusable-test-e2e-matrix.yml` + a caller job on `reusable-publish-test-results-pages.yml`          |
-| `reusable-sbom.yml` with `upload-release-assets: true`      | `reusable-sbom.yml` + a caller job on `reusable-sbom-release-upload.yml`                            |
-| `reusable-sbom.yml` with `mode: release-assets`             | same call (it now uploads a workflow artifact) + a caller job on `reusable-sbom-release-upload.yml` |
+| Was                                                    | Now                                                                                                 |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `reusable-sbom.yml` with `upload-release-assets: true` | `reusable-sbom.yml` + a caller job on `reusable-sbom-release-upload.yml`                            |
+| `reusable-sbom.yml` with `mode: release-assets`        | same call (it now uploads a workflow artifact) + a caller job on `reusable-sbom-release-upload.yml` |
 
 <!-- markdownlint-enable MD013 -->
 
 ## Deprecation window
 
 `publish-pages`, `publish-results`, `pages-target-dir`, `publish-egress-preset`,
-`publish-allowed-endpoints` and `upload-release-assets` are still **accepted**
-and are **inert**. They are not deleted yet on purpose: a reusable workflow
-rejects an unknown input with a hard `startup_failure`, so removing them outright
-would break every pinned caller at parse time instead of letting it migrate.
-Setting any of them to a non-default value emits a `::warning::` and a job-summary
-block naming the replacement. They will be removed a release or two out.
+`publish-allowed-endpoints` and `upload-release-assets` are still **accepted** and are **inert**: a
+reusable workflow rejects an unknown input with a hard `startup_failure`. Setting one emits a
+`::warning::` and a job-summary block naming the replacement. The outputs `pages-url` of
+`reusable-coverage.yml` and `report-url` of `reusable-test-e2e-matrix.yml` are always empty.
 
-The `pages-url` output of `reusable-coverage.yml` and the `report-url` output of
-`reusable-test-e2e-matrix.yml` are kept for the same reason and are always empty.
-Read `pages-url` off the `reusable-publish-test-results-pages.yml` job instead.
+## Reports on a site
 
-## Shared Pages publisher (`reusable-publish-test-results-pages.yml`)
-
-One publisher, not one per producer. Both former `publish` jobs wrapped the same
-`publish-test-results` composite action with the same three write scopes, the
-same `pages-<repo>-<ref>` concurrency group and the same `github-pages`
-environment; only the action's path inputs differed. The concurrency group and
-the environment moved with the job.
-
-`artifact-name` and `pages-target-dir` are **required**: the Pages directory is
-URL-visible, and defaulting it would publish a half-migrated caller's report over
-the site root. `results-path`, `coverage-path` and `badge-path` are relative to
-the **downloaded artifact's root**, where `.` means the root itself and the empty
-string means "this artifact has no content of that kind".
+`reusable-deploy-site-with-reports.yml` takes the reports of the same run, in one job for all of
+them:
 
 ```yaml
 jobs:
+  test:
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-python.yml@<sha>
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      coverage: true
+      upload-coverage: true
+
   coverage:
+    needs: test
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-coverage.yml@<sha>
     permissions:
       actions: read
       contents: read
       pull-requests: write
-
-  publish-coverage:
-    needs: coverage
-    if: github.ref == 'refs/heads/main'
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-results-pages.yml@<sha>
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-      actions: write
-    with:
-      artifact-name: coverage-report # the call's coverage-artifact-name
-      pages-target-dir: coverage # reproduces the pre-#770 URL
-      coverage-path: "." # working-directory '.'; otherwise pass it here
-      badge-path: coverage # otherwise '<working-directory>/coverage'
 
   e2e-matrix:
     uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-e2e-matrix.yml@<sha>
@@ -78,19 +57,26 @@ jobs:
       actions: read
       contents: read
 
-  publish-e2e:
-    needs: e2e-matrix
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-results-pages.yml@<sha>
+  site:
+    needs: [coverage, e2e-matrix]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@<sha>
     permissions:
+      actions: read
       contents: read
-      pages: write
       id-token: write
-      actions: write
+      pages: write
     with:
-      artifact-name: playwright-merged-report # '<artifact-prefix>-merged-report'
-      pages-target-dir: playwright # reproduces the pre-#770 URL
-      results-path: "."
+      site-root: report-site # a folder of its own: everything in it goes online
+      bundle-manifest: |
+        {"strict": true, "bundles": [
+          {"artifact": "coverage-report", "dest": "coverage"},
+          {"artifact": "playwright-merged-report", "dest": "playwright"}
+        ]}
 ```
+
+[Who can read the site](../pages-publishing.md#who-can-read-the-site) says what happens in a private
+repository.
 
 <!-- End guidance -->
 
@@ -99,9 +85,10 @@ jobs:
 ## Workflow reference
 
 - [`reusable-coverage`](../reference/reusable-coverage.md)
-- [`reusable-publish-test-results-pages`](../reference/reusable-publish-test-results-pages.md)
+- [`reusable-deploy-site-with-reports`](../reference/reusable-deploy-site-with-reports.md)
 - [`reusable-sbom`](../reference/reusable-sbom.md)
 - [`reusable-sbom-release-upload`](../reference/reusable-sbom-release-upload.md)
 - [`reusable-test-e2e-matrix`](../reference/reusable-test-e2e-matrix.md)
+- [`reusable-test-python`](../reference/reusable-test-python.md)
 
 [Back to Reusable Workflows](../reusable-workflows.md)

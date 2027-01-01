@@ -8,10 +8,10 @@
 
 ## Guides and examples
 
+- [A site with reports](../guides/reports.md)
 - [Migration: test summary publishing (#281)](../contract/test-summaries.md)
 - [Permissions by mode](../contract/permissions.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
-- [Site + bundled CI reports (Model B)](../guides/reports.md)
 - [Tests](../guides/testing.md)
 
 ## Inputs

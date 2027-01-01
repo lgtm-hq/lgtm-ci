@@ -36,7 +36,7 @@
 - `flaky-tests` (string, optional, default `"pass"`) — What a test that failed and passed on a retry means for the result: pass (default: the run stays green and the report names each one) or fail (the run is red)
 - `test-script` (string, optional, default `""`) — Optional override for the test run script. The default runs the nextest `ci` profile from the repository's .config/nextest.toml (prerequisite; see examples/nextest-ci.toml); an override must still leave JUnit at target/nextest/ci/junit.xml for the parser.
 - `working-directory` (string, optional, default `"."`) — Working directory for Rust tests
-- `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for Model B Pages bundling
+- `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for a site with reports
 - `pages-coverage-artifact-name` (string, optional, default `"rust-coverage-html"`) — Artifact name for flat Rust HTML coverage upload
 - `pages-coverage-upload-on` (string, optional, default `"push-main"`) — When to upload flat Rust HTML coverage (v1: push-main only)
 - `publish-test-summary` (boolean, optional, default `true`) — Publish or update the test summary comment on the pull request: the counts, what failed and, when it is measured, the coverage of every version. The read-only variant has no publish job and ignores it

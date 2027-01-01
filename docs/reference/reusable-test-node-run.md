@@ -24,7 +24,7 @@
 - `coverage-threshold-functions` (string, optional, default `""`) — Minimum function coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see coverage-threshold-lines)
 - `coverage-threshold-statements` (string, optional, default `""`) — Minimum statement coverage percentage to pass (empty: not configured; "0": a threshold of 0%; see coverage-threshold-lines)
 - `upload-coverage` (boolean, optional, default `false`) — Upload coverage report as artifact
-- `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for Model B Pages bundling
+- `upload-pages-coverage-html` (boolean, optional, default `false`) — Upload flat HTML coverage artifact for a site with reports
 - `artifact-prefix` (string, optional, default `"node"`) — Namespace for this call's artifacts (&lt;prefix&gt;-coverage-&lt;version&gt;, &lt;prefix&gt;-results-&lt;version&gt;, &lt;prefix&gt;-build-&lt;version&gt;); give a second call in the same run its own prefix so the two calls' coverage and result summaries do not overwrite each other (#1091). Must match \[A-Za-z0-9\_.\]+ ('-' separates prefix from the rest of the name)
 - `pages-coverage-artifact-name` (string, optional, default `"coverage-html"`) — Artifact name for flat Node HTML coverage upload. The default matches reusable-test-node-custom.yml; a caller that enables Pages coverage on both in one run must override one of them.
 - `pages-coverage-upload-on` (string, optional, default `"push-main"`) — When to upload flat Node HTML coverage (v1: push-main only)

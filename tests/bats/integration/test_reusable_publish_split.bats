@@ -17,7 +17,6 @@
 load "../../helpers/common"
 
 WORKFLOW_DIR="${PROJECT_ROOT}/.github/workflows"
-PUBLISHER="${WORKFLOW_DIR}/reusable-publish-test-results-pages.yml"
 SBOM_UPLOAD="${WORKFLOW_DIR}/reusable-sbom-release-upload.yml"
 COVERAGE="${WORKFLOW_DIR}/reusable-coverage.yml"
 E2E_MATRIX="${WORKFLOW_DIR}/reusable-test-e2e-matrix.yml"
@@ -47,15 +46,6 @@ _step_with_value() {
 # handoffs across workflow boundaries. Nothing in GitHub Actions checks that a
 # downloaded name matches an uploaded one, so a drifted name surfaces as a red
 # publish job on an otherwise green run — after the tests have already passed.
-
-@test "publisher: downloads exactly the artifact the caller names" {
-	local value
-	value="$(_step_with_value "$PUBLISHER" "Download report artifact" name)"
-	[ "$value" = '${{ inputs.artifact-name }}' ] || {
-		echo "publisher downloads '${value}', not its artifact-name input" >&2
-		return 1
-	}
-}
 
 # The producer's upload name is an input, so a migrating caller can pass the
 # same expression to both. What must not happen is the producer hardcoding a
@@ -168,9 +158,9 @@ _step_with_value() {
 	done
 	# The coverage and e2e migrations must name the workflow to call, not just
 	# say the input is gone.
-	run grep -q "reusable-publish-test-results-pages.yml" "$COVERAGE"
+	run grep -q "reusable-deploy-site-with-reports.yml" "$COVERAGE"
 	assert_success
-	run grep -q "reusable-publish-test-results-pages.yml" "$E2E_MATRIX"
+	run grep -q "reusable-deploy-site-with-reports.yml" "$E2E_MATRIX"
 	assert_success
 	run grep -q "reusable-sbom-release-upload.yml" "$SBOM"
 	assert_success
@@ -196,89 +186,13 @@ _step_with_value() {
 		' "$workflow"
 		assert_success
 	done
-	# The live URL is available from the publisher instead.
-	run grep -q 'value: ${{ jobs.publish.outputs.pages-url }}' "$PUBLISHER"
-	assert_success
-}
-
-# --- the publisher's own contract ------------------------------------------
-
-# Required, not defaulted: both name something the caller alone knows, and the
-# Pages directory is URL-visible — a default would publish a half-migrated
-# caller's report over the site root.
-@test "publisher: artifact-name and pages-target-dir are required" {
-	local input
-	for input in artifact-name pages-target-dir; do
-		run awk -v key="      ${input}:" '
-			$0 == key { in_input = 1; next }
-			in_input && /^      [a-z-]+:$/ { exit }
-			in_input && /^        required: true$/ { ok = 1 }
-			in_input && /^        default:/ { bad = 1 }
-			END { exit !(ok && !bad) }
-		' "$PUBLISHER"
-		assert_success
-	done
-}
-
-@test "publisher: threads the resolved paths into publish-test-results" {
-	local key value
-	for key in results-path coverage-path badge-path; do
-		value="$(_step_with_value "$PUBLISHER" "Publish to GitHub Pages" "$key")"
-		[ "$value" = "\${{ steps.paths.outputs.${key} }}" ] || {
-			echo "publisher passes '${value}' as ${key}, not the resolved path" >&2
-			return 1
-		}
-	done
-	# The resolver step must be the one producing those outputs.
-	run awk '
-		/^      - name: Resolve report paths$/ { in_step = 1; next }
-		in_step && /^      - name: / { exit }
-		in_step && /^        id: paths$/ { id = 1 }
-		in_step && /resolve-publish-report-paths\.sh$/ { script = 1 }
-		END { exit !(id && script) }
-	' "$PUBLISHER"
-	assert_success
-}
-
-# The extraction directory is the publisher's own business, so the resolver has
-# to be told the same literal the download step used. Drift between the two
-# stages an empty tree over the live site.
-@test "publisher: the resolver and the download agree on the extraction dir" {
-	local download_path resolver_dir
-	download_path="$(_step_with_value "$PUBLISHER" "Download report artifact" path)"
-	resolver_dir="$(awk '
-		/^      - name: Resolve report paths$/ { in_step = 1; next }
-		in_step && /^      - name: / { exit }
-		in_step && /^          DOWNLOAD_DIR: / { sub(/^          DOWNLOAD_DIR: /, ""); print; exit }
-	' "$PUBLISHER")"
-
-	[ -n "$resolver_dir" ]
-	[ "$download_path" = "$resolver_dir" ] || {
-		echo "download path '${download_path}' != DOWNLOAD_DIR '${resolver_dir}'" >&2
-		return 1
-	}
-}
-
-# The concurrency group and the environment had to move WITH the job (#770):
-# without the shared group two publishers for the same repo+ref race and each
-# deploy replaces the whole site, and without the environment the deployment
-# does not appear where every other Pages publisher in this repo reports it.
-@test "publisher: keeps the shared concurrency group and github-pages environment" {
-	run awk '
-		/^  publish:$/ { in_job = 1 }
-		in_job && /group: pages-\$\{\{ github.repository \}\}-\$\{\{ github.ref \}\}/ { group = 1 }
-		in_job && /^      cancel-in-progress: false$/ { serial = 1 }
-		in_job && /^      name: github-pages$/ { env = 1 }
-		END { exit !(group && serial && env) }
-	' "$PUBLISHER"
-	assert_success
 }
 
 @test "publisher: is reachable from the docs a migrating caller reads" {
 	local doc
 	for doc in docs/guides/publishing.md docs/pages-publishing.md \
 		docs/workflows/testing.md docs/workflows/README.md; do
-		run grep -q "reusable-publish-test-results-pages" "${PROJECT_ROOT}/${doc}"
+		run grep -q "reusable-deploy-site-with-reports" "${PROJECT_ROOT}/${doc}"
 		assert_success
 	done
 	for doc in docs/guides/sbom-upload.md docs/contract/sbom.md \

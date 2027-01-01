@@ -239,7 +239,7 @@ def test_release_notes_wrap_long_bullets_for_md013(
     release_notes: ModuleType,
 ) -> None:
     """Bullets wrap under 100 columns and keep code spans whole (#1144)."""
-    replacement = "Pass `allowed-endpoints` to `reusable-publish-test-results-pages`"
+    replacement = "Pass `allowed-endpoints` to `reusable-made-up-publisher-of-a-site`"
     record = {
         "id": "x",
         "kind": "input",
@@ -259,7 +259,7 @@ def test_release_notes_wrap_long_bullets_for_md013(
     assert_that(" ".join(part.strip() for part in lines[2:])).is_equal_to(
         "- **catalog**: input `publish-allowed-endpoints` on "
         "`reusable-test-e2e-matrix` (#770): Pass `allowed-endpoints` to "
-        "`reusable-publish-test-results-pages`",
+        "`reusable-made-up-publisher-of-a-site`",
     )
 
 

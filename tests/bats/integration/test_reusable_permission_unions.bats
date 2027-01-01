@@ -12,10 +12,9 @@
 #
 # #737 established that every publish-only scope was genuinely exercised by the
 # job declaring it, so the only lever was moving that job out of the file. #770
-# pulled it: the Pages deploy now lives in
-# reusable-publish-test-results-pages.yml and the release-asset upload in
-# reusable-sbom-release-upload.yml, both invoked by the caller only when it
-# actually publishes.
+# pulled it: the Pages deploy now lives in reusable-deploy-pages.yml and the
+# release-asset upload in reusable-sbom-release-upload.yml, both invoked by the
+# caller only when it actually publishes.
 #
 # The unions below are therefore an acceptance criterion, not a description.
 # They are asserted two ways on purpose: exactly, so a re-added publishing job
@@ -202,19 +201,6 @@ packages: write
 security-events: write"
 }
 
-# The two workflows the publishing jobs moved into. Pinning their unions too
-# keeps the accounting closed: every scope #770 removed from a producer above
-# must reappear here, in a workflow a caller invokes only when it publishes.
-@test "reusable-publish-test-results-pages: caller permission union is pinned" {
-	run _permission_union \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-results-pages.yml"
-	assert_success
-	assert_output "actions: write
-contents: read
-id-token: write
-pages: write"
-}
-
 @test "reusable-sbom-release-upload: caller permission union is pinned" {
 	run _permission_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.yml"
@@ -252,20 +238,6 @@ pages: write"
 	run grep -q "pull-requests:" \
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-e2e-matrix.yml"
 	assert_failure
-}
-
-# The `actions: write` grant is the one that looked like #730's removable
-# over-grant. It is not: the publish path shells out to the REST artifact API
-# with GITHUB_TOKEN, so `permissions:` really does gate it. That is why #770
-# had to move the job rather than drop the scope, and why the scope is still
-# declared — by reusable-publish-test-results-pages.yml now.
-@test "publish-test-results deletes stale Pages artifacts over the REST API" {
-	local script="${PROJECT_ROOT}/scripts/ci/actions/delete-run-pages-artifacts.sh"
-	assert_file_contains_literal "$script" 'run-gh" api --method DELETE'
-	assert_file_contains_literal "$script" "/actions/artifacts/"
-	run grep -q "GH_TOKEN" \
-		"${PROJECT_ROOT}/.github/actions/publish-test-results/action.yml"
-	assert_success
 }
 
 # The SBOM `contents: write` grant is likewise real: the upload job ends in a
@@ -323,19 +295,6 @@ pages: write"
 	assert_success
 }
 
-# The publishers' own snippets are held to the same standard: a caller copying
-# one must end up granting exactly what the workflow requests, no more. An
-# over-granting migration snippet would hand back the least privilege the split
-# was performed to obtain.
-@test "docs: publisher caller snippets grant exactly the union" {
-	run _assert_docs_match_union \
-		"${PROJECT_ROOT}/.github/workflows/reusable-publish-test-results-pages.yml" \
-		"reusable-publish-test-results-pages.yml" \
-		2 \
-		"${PROJECT_ROOT}/docs/guides/"*.md
-	assert_success
-}
-
 @test "docs: sbom release upload caller snippets grant exactly the union" {
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-sbom-release-upload.yml" \
@@ -366,7 +325,7 @@ pull-requests: write"
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-python.yml" \
 		"reusable-test-python.yml" \
-		5 \
+		6 \
 		"${PROJECT_ROOT}/docs/guides/"*.md \
 		"${PROJECT_ROOT}/examples/ci-python.yml"
 	assert_success

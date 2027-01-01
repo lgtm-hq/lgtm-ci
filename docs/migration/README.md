@@ -7,9 +7,10 @@ Apply changes starting with the oldest applicable release.
 
 - [v0.136](v0.136.md) — **Breaking** for a private repository with a public site: confirm it
   once with `confirm-public: pages`. Pages are no longer published from a pull request or
-  while GitHub's API is down. `reusable-test-python-publish` and `reusable-test-node-publish` are
-  removed. The pin check is red when GitHub gave no answer. Read it when your runners cannot reach
-  GitHub, or you use actions from private repositories.
+  while GitHub's API is down. Every other way to Pages is removed: the Python, Node and results
+  publishers and the action `publish-test-results`. The pin check is red when GitHub gave no
+  answer. Read it when your runners cannot reach GitHub, or you use actions from private
+  repositories.
 - [v0.135](v0.135.md) — **Breaking.** One record and one report for every test run. Read
   the new record instead of the old summary files, and drop `coverage-artifact-name`.
 - [v0.131](v0.131.md) — **Breaking.** A failure signature counts only when the failed

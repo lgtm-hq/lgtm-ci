@@ -8,6 +8,7 @@
 
 ## Guides and examples
 
+- [Calling a reusable workflow](../guides/callers.md)
 - [Egress block examples](../contract/egress-examples.md)
 - [Publishing And Deployment](../guides/deployment.md)
 

@@ -73,36 +73,6 @@ def test_the_node_artifact_holds_the_folder_of_the_tool(
     assert_that(listed(artifact)).is_equal_to(want)
 
 
-def test_the_last_publisher_takes_what_its_caller_names() -> None:
-    """No workflow chooses the files for a site itself."""
-    action = "/.github/actions/publish-test-results"
-    users = {}
-    for flow in sorted(FLOWS.glob("*.yml")):
-        for spec in yaml.safe_load(flow.read_text("utf-8")).get("jobs", {}).values():
-            for step in spec.get("steps", []):
-                if str(step.get("uses", "")).partition("@")[0].endswith(action):
-                    users[flow.name] = step["with"]
-    assert_that(list(users)).is_equal_to(["reusable-publish-test-results-pages.yml"])
-    for key in ("results-path", "coverage-path", "badge-path"):
-        text = next(iter(users.values()))[key]
-        assert_that(text).is_equal_to(f"${{{{ steps.paths.outputs.{key} }}}}")
-
-
-@pytest.mark.parametrize("results", ["", "reports"])
-def test_the_summary_links_to_test_results_only_when_there_are_some(
-    tmp_path: Path, results: str
-) -> None:
-    """A link to a page that is not there helps nobody."""
-    script = str(ROOT / "scripts/ci/actions/publish-test-results.sh")
-    page = tmp_path / "summary"
-    env = {"STEP": "summary", "PAGES_URL": "https://x.example/python/"}
-    env |= {"RESULTS_PATH": results, "GITHUB_STEP_SUMMARY": str(page)}
-    assert_that(run(["bash", script], tmp_path, **env).returncode).is_zero()
-    text = page.read_text("utf-8")
-    assert_that(text).contains("/python/coverage/")
-    assert_that("/python/tests/" in text).is_equal_to(bool(results))
-
-
 @pytest.mark.parametrize(
     "workflow",
     ["reusable-test-node.yml", "reusable-test-node-run.yml"],

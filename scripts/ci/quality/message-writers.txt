@@ -98,14 +98,12 @@ scripts/ci/actions/post-pr-comment.sh: comment, error line, page
 scripts/ci/actions/prepare-junit-download.sh: error line
 scripts/ci/actions/prime-syft-tool-cache.sh: error line, page
 scripts/ci/actions/publish-gem.sh: page
-scripts/ci/actions/publish-test-results.sh: error line, page
 scripts/ci/actions/python-dist.sh: page
 scripts/ci/actions/report-lighthouse-failure.sh: error line
 scripts/ci/actions/rerun-on-infra-failure.sh: error line, page
 scripts/ci/actions/resolve-ai-review-provider.sh: error line, page
 scripts/ci/actions/resolve-build-artifact-name.sh: error line
 scripts/ci/actions/resolve-npm-cache.sh: error line
-scripts/ci/actions/resolve-publish-report-paths.sh: error line
 scripts/ci/actions/results_report.py: comment, page
 scripts/ci/actions/run-ai-review.sh: comment, error line, page
 scripts/ci/actions/run-bats-tests.sh: error line, page
@@ -131,7 +129,6 @@ scripts/ci/actions/validate-artifact-prefix.sh: error line
 scripts/ci/actions/validate-build-artifact-inputs.sh: error line
 scripts/ci/actions/validate-cache-mode.sh: error line
 scripts/ci/actions/validate-package.sh: page
-scripts/ci/actions/validate-pages-target-dir.sh: error line
 scripts/ci/actions/validate-runner-policy.sh: error line, page
 scripts/ci/actions/validate-sbom-mode.sh: error line
 scripts/ci/actions/validate-test-compat-coverage-contract.sh: error line

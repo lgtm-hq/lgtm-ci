@@ -45,8 +45,8 @@ the deprecation and removal rules are in [docs/governance.md](governance.md).
 
 | Kind | `stable` | `preview` | `internal` | `deprecated` | Total |
 | ---- | ---- | ---- | ---- | ---- | ---- |
-| Reusable workflows | 16 | 46 | 9 | 0 | 71 |
-| Composite actions | 4 | 46 | 3 | 0 | 53 |
+| Reusable workflows | 16 | 45 | 9 | 0 | 70 |
+| Composite actions | 4 | 45 | 3 | 0 | 52 |
 
 ## Platforms
 
@@ -62,9 +62,9 @@ Enterprise Server** line of an entry names what it needs, with the source.
 
 | Platform | `yes` | `untested` | `no` |
 | -------- | ----- | ---------- | ---- |
-| github.com | 124 | 0 | 0 |
-| Enterprise Cloud | 0 | 124 | 0 |
-| Enterprise Server | 0 | 92 | 32 |
+| github.com | 122 | 0 | 0 |
+| Enterprise Cloud | 0 | 122 | 0 |
+| Enterprise Server | 0 | 92 | 30 |
 
 ### What GitHub Enterprise Server lacks
 
@@ -97,10 +97,10 @@ they try the released version and not the one under test.
 
 | Kind | Runs outside | Not yet | Left out |
 | ---- | ------------ | ------- | -------- |
-| Reusable workflows | 27 | 44 | 0 |
-| Composite actions | 48 | 1 | 4 |
+| Reusable workflows | 27 | 43 | 0 |
+| Composite actions | 48 | 1 | 3 |
 
-- Reusable workflows, not yet: [`reusable-ai-review`](#reusable-ai-review), [`reusable-all-checks-gate-rerun`](#reusable-all-checks-gate-rerun), [`reusable-auto-rerun-on-infra-failure`](#reusable-auto-rerun-on-infra-failure), [`reusable-build-artifact`](#reusable-build-artifact), [`reusable-build-python-dist`](#reusable-build-python-dist), [`reusable-codeql`](#reusable-codeql), [`reusable-dependency-review`](#reusable-dependency-review), [`reusable-deploy-pages`](#reusable-deploy-pages), [`reusable-deploy-site-with-reports`](#reusable-deploy-site-with-reports), [`reusable-docker-build`](#reusable-docker-build), [`reusable-docker-smoke-test`](#reusable-docker-smoke-test), [`reusable-ghcr-cleanup`](#reusable-ghcr-cleanup), [`reusable-github-release`](#reusable-github-release), [`reusable-link-check`](#reusable-link-check), [`reusable-main-failure-notifier`](#reusable-main-failure-notifier), [`reusable-pending-approval-reporter`](#reusable-pending-approval-reporter), [`reusable-pr-auto-assign`](#reusable-pr-auto-assign), [`reusable-pr-labeler`](#reusable-pr-labeler), [`reusable-prune-build-staging-tags`](#reusable-prune-build-staging-tags), [`reusable-publish-artifact-preview`](#reusable-publish-artifact-preview), [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), [`reusable-publish-file-breakdown`](#reusable-publish-file-breakdown), [`reusable-publish-gem`](#reusable-publish-gem), [`reusable-publish-npm-set`](#reusable-publish-npm-set), [`reusable-publish-rust-release`](#reusable-publish-rust-release), [`reusable-publish-security-audit-comment`](#reusable-publish-security-audit-comment), [`reusable-publish-site-comment`](#reusable-publish-site-comment), [`reusable-publish-test-results-pages`](#reusable-publish-test-results-pages), [`reusable-registry-health-check`](#reusable-registry-health-check), [`reusable-release-auto-tag`](#reusable-release-auto-tag), [`reusable-release-channel-check`](#reusable-release-channel-check), [`reusable-release-failure-notifier`](#reusable-release-failure-notifier), [`reusable-rust-build`](#reusable-rust-build), [`reusable-sbom`](#reusable-sbom), [`reusable-scorecards`](#reusable-scorecards), [`reusable-security-audit`](#reusable-security-audit), [`reusable-semantic-pr-title`](#reusable-semantic-pr-title), [`reusable-site-quality`](#reusable-site-quality), [`reusable-test-e2e`](#reusable-test-e2e), [`reusable-test-node-custom`](#reusable-test-node-custom), [`reusable-test-shell`](#reusable-test-shell), [`reusable-trivyignore-check`](#reusable-trivyignore-check), [`reusable-validate`](#reusable-validate), [`reusable-validate-lintro-version`](#reusable-validate-lintro-version)
+- Reusable workflows, not yet: [`reusable-ai-review`](#reusable-ai-review), [`reusable-all-checks-gate-rerun`](#reusable-all-checks-gate-rerun), [`reusable-auto-rerun-on-infra-failure`](#reusable-auto-rerun-on-infra-failure), [`reusable-build-artifact`](#reusable-build-artifact), [`reusable-build-python-dist`](#reusable-build-python-dist), [`reusable-codeql`](#reusable-codeql), [`reusable-dependency-review`](#reusable-dependency-review), [`reusable-deploy-pages`](#reusable-deploy-pages), [`reusable-deploy-site-with-reports`](#reusable-deploy-site-with-reports), [`reusable-docker-build`](#reusable-docker-build), [`reusable-docker-smoke-test`](#reusable-docker-smoke-test), [`reusable-ghcr-cleanup`](#reusable-ghcr-cleanup), [`reusable-github-release`](#reusable-github-release), [`reusable-link-check`](#reusable-link-check), [`reusable-main-failure-notifier`](#reusable-main-failure-notifier), [`reusable-pending-approval-reporter`](#reusable-pending-approval-reporter), [`reusable-pr-auto-assign`](#reusable-pr-auto-assign), [`reusable-pr-labeler`](#reusable-pr-labeler), [`reusable-prune-build-staging-tags`](#reusable-prune-build-staging-tags), [`reusable-publish-artifact-preview`](#reusable-publish-artifact-preview), [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), [`reusable-publish-file-breakdown`](#reusable-publish-file-breakdown), [`reusable-publish-gem`](#reusable-publish-gem), [`reusable-publish-npm-set`](#reusable-publish-npm-set), [`reusable-publish-rust-release`](#reusable-publish-rust-release), [`reusable-publish-security-audit-comment`](#reusable-publish-security-audit-comment), [`reusable-publish-site-comment`](#reusable-publish-site-comment), [`reusable-registry-health-check`](#reusable-registry-health-check), [`reusable-release-auto-tag`](#reusable-release-auto-tag), [`reusable-release-channel-check`](#reusable-release-channel-check), [`reusable-release-failure-notifier`](#reusable-release-failure-notifier), [`reusable-rust-build`](#reusable-rust-build), [`reusable-sbom`](#reusable-sbom), [`reusable-scorecards`](#reusable-scorecards), [`reusable-security-audit`](#reusable-security-audit), [`reusable-semantic-pr-title`](#reusable-semantic-pr-title), [`reusable-site-quality`](#reusable-site-quality), [`reusable-test-e2e`](#reusable-test-e2e), [`reusable-test-node-custom`](#reusable-test-node-custom), [`reusable-test-shell`](#reusable-test-shell), [`reusable-trivyignore-check`](#reusable-trivyignore-check), [`reusable-validate`](#reusable-validate), [`reusable-validate-lintro-version`](#reusable-validate-lintro-version)
 - Composite actions, not yet: [`docker-login`](#docker-login)
 
 ## Reusable workflows
@@ -149,7 +149,6 @@ they try the released version and not the one under test.
 | [`reusable-publish-rust-release`](#reusable-publish-rust-release) | `preview` | Rust Release Publish Workflow |
 | [`reusable-publish-security-audit-comment`](#reusable-publish-security-audit-comment) | `preview` | Publish Security Audit Comment Workflow |
 | [`reusable-publish-site-comment`](#reusable-publish-site-comment) | `preview` | Publish Site Comment |
-| [`reusable-publish-test-results-pages`](#reusable-publish-test-results-pages) | `preview` | Publish Test Results To Pages |
 | [`reusable-publish-test-summary`](#reusable-publish-test-summary) | `preview` | Publish Test Summary Workflow |
 | [`reusable-quality-lint`](#reusable-quality-lint) | `preview` | Quality Lint Workflow |
 | [`reusable-release-auto-tag`](#reusable-release-auto-tag) | `preview` | Release Auto Tag |
@@ -1123,24 +1122,6 @@ Publish Site Comment
 - **Check names:** `Publish site comment`
 - **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
 
-#### `reusable-publish-test-results-pages`
-
-Publish Test Results To Pages
-
-> [!WARNING]
-> **Preview.** No external-fixture run yet; Pages deployment needs a Pages-enabled fixture
-
-- **Path:** [`.github/workflows/reusable-publish-test-results-pages.yml`](../.github/workflows/reusable-publish-test-results-pages.yml)
-- **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); uses `job.workflow_*` contexts ([source](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context)); calls [`publish-test-results`](#publish-test-results), which is `no` there
-- **Outside test:** not yet
-- **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
-- **Runners:** `ubuntu-26.04`
-- **Package managers:** —
-- **Check names:** `Publish Test Results`
-- **Deprecated:** [input `tooling-ref`](#deprecation-tooling-ref)
-
 #### `reusable-publish-test-summary`
 
 Publish Test Summary Workflow
@@ -1728,7 +1709,6 @@ Validate Lintro Version
 | [`post-pr-comment`](#post-pr-comment) | `preview` | Post or update a comment on a pull request with marker-based identification |
 | [`prepare-pypi-upload`](#prepare-pypi-upload) | `preview` | Download a workflow artifact, optionally validate with twine, and expose dist metadata for a caller-level pypa/gh-action-pypi-publish step |
 | [`publish-gem`](#publish-gem) | `preview` | Build and publish Ruby gem to RubyGems using OIDC trusted publishing |
-| [`publish-test-results`](#publish-test-results) | `preview` | Publish test results and coverage to GitHub Pages |
 | [`pytest-results`](#pytest-results) | `preview` | Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a test record (results.v2), show its report on the page of the run and expose its counts |
 | [`run-quality`](#run-quality) | `preview` | Run lintro via full ghcr.io/lgtm-hq/py-lintro image (all bundled tools) |
 | [`run-tests`](#run-tests) | `preview` | Generic test runner that delegates to language-specific runners |
@@ -2283,22 +2263,6 @@ Build and publish Ruby gem to RubyGems using OIDC trusted publishing
 - **Runners:** —
 - **Package managers:** `bundler`
 
-#### `publish-test-results`
-
-Publish test results and coverage to GitHub Pages
-
-> [!WARNING]
-> **Preview.** No external-fixture run yet
-
-- **Path:** [`.github/actions/publish-test-results/action.yml`](../.github/actions/publish-test-results/action.yml)
-- **Tier:** preview
-- **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
-- **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later ([source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml)); needs `actions/deploy-pages` v4 and later ([source](https://github.com/actions/deploy-pages/blob/368f82528645a54fb793d4d04e342629a3f51346/src/internal/api-client.js))
-- **Outside test:** left out, because it publishes to a public place. Only our own tests cover it.
-- **Permissions:** `actions: write`, `contents: read`, `id-token: write`, `pages: write`
-- **Runners:** —
-- **Package managers:** —
-
 #### `pytest-results`
 
 Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into a test record (results.v2), show its report on the page of the run and expose its counts
@@ -2659,49 +2623,49 @@ exception naming the approving issue is recorded
 
 - **Retires:** output `pages-url`
 - **Deprecated since:** v0.62.0 (#770)
-- **Replacement:** Read the `pages-url` output of `reusable-publish-test-results-pages`
+- **Replacement:** Read the `page-url` output of `reusable-deploy-site-with-reports`
 - **Entries (1):** [`reusable-coverage`](#reusable-coverage)
 
 ### Deprecation `coverage-publish-pages`
 
 - **Retires:** input `publish-pages`
 - **Deprecated since:** v0.62.0 (#770)
-- **Replacement:** Call `reusable-publish-test-results-pages` from its own caller job
+- **Replacement:** Call `reusable-deploy-site-with-reports` from its own caller job
 - **Entries (1):** [`reusable-coverage`](#reusable-coverage)
 
 ### Deprecation `e2e-matrix-pages-target-dir`
 
 - **Retires:** input `pages-target-dir`
 - **Deprecated since:** v0.62.0 (#770)
-- **Replacement:** Pass it as `pages-target-dir` to `reusable-publish-test-results-pages`
+- **Replacement:** Pass it as `dest` in the `bundle-manifest` of `reusable-deploy-site-with-reports`
 - **Entries (1):** [`reusable-test-e2e-matrix`](#reusable-test-e2e-matrix)
 
 ### Deprecation `e2e-matrix-publish-allowed-endpoints`
 
 - **Retires:** input `publish-allowed-endpoints`
 - **Deprecated since:** v0.62.0 (#770)
-- **Replacement:** Pass `allowed-endpoints` to `reusable-publish-test-results-pages`
+- **Replacement:** Pass `allowed-endpoints-deploy` to `reusable-deploy-site-with-reports`
 - **Entries (1):** [`reusable-test-e2e-matrix`](#reusable-test-e2e-matrix)
 
 ### Deprecation `e2e-matrix-publish-egress-preset`
 
 - **Retires:** input `publish-egress-preset`
 - **Deprecated since:** v0.62.0 (#770)
-- **Replacement:** Pass `egress-preset` to `reusable-publish-test-results-pages`
+- **Replacement:** Delete it; `reusable-deploy-site-with-reports` needs none
 - **Entries (1):** [`reusable-test-e2e-matrix`](#reusable-test-e2e-matrix)
 
 ### Deprecation `e2e-matrix-publish-results`
 
 - **Retires:** input `publish-results`
 - **Deprecated since:** v0.62.0 (#770)
-- **Replacement:** Call `reusable-publish-test-results-pages` from its own caller job
+- **Replacement:** Call `reusable-deploy-site-with-reports` from its own caller job
 - **Entries (1):** [`reusable-test-e2e-matrix`](#reusable-test-e2e-matrix)
 
 ### Deprecation `e2e-matrix-report-url`
 
 - **Retires:** output `report-url`
 - **Deprecated since:** v0.62.0 (#770)
-- **Replacement:** Read the `pages-url` output of `reusable-publish-test-results-pages`
+- **Replacement:** Read the `page-url` output of `reusable-deploy-site-with-reports`
 - **Entries (1):** [`reusable-test-e2e-matrix`](#reusable-test-e2e-matrix)
 
 ### Deprecation `sbom-upload-release-assets`
@@ -2723,4 +2687,4 @@ exception naming the approving issue is recorded
 - **Retires:** input `tooling-ref`
 - **Deprecated since:** v0.75.3 (#995)
 - **Replacement:** Delete the input; the tooling checkout follows the workflow pin (`job.workflow_sha`), and a diverging value now fails unless `tooling-ref-allow-divergence` is true (#1368)
-- **Entries (63):** [`reusable-ai-review`](#reusable-ai-review), [`reusable-all-checks-gate`](#reusable-all-checks-gate), [`reusable-all-checks-gate-rerun`](#reusable-all-checks-gate-rerun), [`reusable-auto-rerun-on-infra-failure`](#reusable-auto-rerun-on-infra-failure), [`reusable-build-artifact`](#reusable-build-artifact), [`reusable-build-python-dist`](#reusable-build-python-dist), [`reusable-build-rust-binaries`](#reusable-build-rust-binaries), [`reusable-codeql`](#reusable-codeql), [`reusable-coverage`](#reusable-coverage), [`reusable-deploy-pages`](#reusable-deploy-pages), [`reusable-deploy-site-with-reports`](#reusable-deploy-site-with-reports), [`reusable-docker`](#reusable-docker), [`reusable-docker-build`](#reusable-docker-build), [`reusable-docker-multiplatform`](#reusable-docker-multiplatform), [`reusable-docker-multiplatform-publish`](#reusable-docker-multiplatform-publish), [`reusable-docker-multiplatform-validate`](#reusable-docker-multiplatform-validate), [`reusable-docker-smoke-test`](#reusable-docker-smoke-test), [`reusable-ghcr-cleanup`](#reusable-ghcr-cleanup), [`reusable-github-release`](#reusable-github-release), [`reusable-link-check`](#reusable-link-check), [`reusable-main-failure-notifier`](#reusable-main-failure-notifier), [`reusable-pending-approval-reporter`](#reusable-pending-approval-reporter), [`reusable-pr-auto-assign`](#reusable-pr-auto-assign), [`reusable-prune-build-staging-tags`](#reusable-prune-build-staging-tags), [`reusable-publish-artifact-preview`](#reusable-publish-artifact-preview), [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), [`reusable-publish-file-breakdown`](#reusable-publish-file-breakdown), [`reusable-publish-gem`](#reusable-publish-gem), [`reusable-publish-npm-set`](#reusable-publish-npm-set), [`reusable-publish-quality-summary`](#reusable-publish-quality-summary), [`reusable-publish-rust-release`](#reusable-publish-rust-release), [`reusable-publish-security-audit-comment`](#reusable-publish-security-audit-comment), [`reusable-publish-site-comment`](#reusable-publish-site-comment), [`reusable-publish-test-results-pages`](#reusable-publish-test-results-pages), [`reusable-publish-test-summary`](#reusable-publish-test-summary), [`reusable-quality-lint`](#reusable-quality-lint), [`reusable-registry-health-check`](#reusable-registry-health-check), [`reusable-release-auto-tag`](#reusable-release-auto-tag), [`reusable-release-channel-check`](#reusable-release-channel-check), [`reusable-release-failure-notifier`](#reusable-release-failure-notifier), [`reusable-release-version-pr`](#reusable-release-version-pr), [`reusable-required-check`](#reusable-required-check), [`reusable-rust-build`](#reusable-rust-build), [`reusable-rust-test`](#reusable-rust-test), [`reusable-rust-test-run`](#reusable-rust-test-run), [`reusable-sbom`](#reusable-sbom), [`reusable-sbom-release-upload`](#reusable-sbom-release-upload), [`reusable-security-audit`](#reusable-security-audit), [`reusable-site-quality`](#reusable-site-quality), [`reusable-test-e2e`](#reusable-test-e2e), [`reusable-test-e2e-matrix`](#reusable-test-e2e-matrix), [`reusable-test-e2e-playwright`](#reusable-test-e2e-playwright), [`reusable-test-node`](#reusable-test-node), [`reusable-test-node-custom`](#reusable-test-node-custom), [`reusable-test-node-run`](#reusable-test-node-run), [`reusable-test-python`](#reusable-test-python), [`reusable-test-rust-build`](#reusable-test-rust-build), [`reusable-test-shell`](#reusable-test-shell), [`reusable-test-shell-run`](#reusable-test-shell-run), [`reusable-trivyignore-check`](#reusable-trivyignore-check), [`reusable-validate`](#reusable-validate), [`reusable-validate-action-pinning`](#reusable-validate-action-pinning), [`reusable-vuln-suppression-check`](#reusable-vuln-suppression-check)
+- **Entries (62):** [`reusable-ai-review`](#reusable-ai-review), [`reusable-all-checks-gate`](#reusable-all-checks-gate), [`reusable-all-checks-gate-rerun`](#reusable-all-checks-gate-rerun), [`reusable-auto-rerun-on-infra-failure`](#reusable-auto-rerun-on-infra-failure), [`reusable-build-artifact`](#reusable-build-artifact), [`reusable-build-python-dist`](#reusable-build-python-dist), [`reusable-build-rust-binaries`](#reusable-build-rust-binaries), [`reusable-codeql`](#reusable-codeql), [`reusable-coverage`](#reusable-coverage), [`reusable-deploy-pages`](#reusable-deploy-pages), [`reusable-deploy-site-with-reports`](#reusable-deploy-site-with-reports), [`reusable-docker`](#reusable-docker), [`reusable-docker-build`](#reusable-docker-build), [`reusable-docker-multiplatform`](#reusable-docker-multiplatform), [`reusable-docker-multiplatform-publish`](#reusable-docker-multiplatform-publish), [`reusable-docker-multiplatform-validate`](#reusable-docker-multiplatform-validate), [`reusable-docker-smoke-test`](#reusable-docker-smoke-test), [`reusable-ghcr-cleanup`](#reusable-ghcr-cleanup), [`reusable-github-release`](#reusable-github-release), [`reusable-link-check`](#reusable-link-check), [`reusable-main-failure-notifier`](#reusable-main-failure-notifier), [`reusable-pending-approval-reporter`](#reusable-pending-approval-reporter), [`reusable-pr-auto-assign`](#reusable-pr-auto-assign), [`reusable-prune-build-staging-tags`](#reusable-prune-build-staging-tags), [`reusable-publish-artifact-preview`](#reusable-publish-artifact-preview), [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), [`reusable-publish-file-breakdown`](#reusable-publish-file-breakdown), [`reusable-publish-gem`](#reusable-publish-gem), [`reusable-publish-npm-set`](#reusable-publish-npm-set), [`reusable-publish-quality-summary`](#reusable-publish-quality-summary), [`reusable-publish-rust-release`](#reusable-publish-rust-release), [`reusable-publish-security-audit-comment`](#reusable-publish-security-audit-comment), [`reusable-publish-site-comment`](#reusable-publish-site-comment), [`reusable-publish-test-summary`](#reusable-publish-test-summary), [`reusable-quality-lint`](#reusable-quality-lint), [`reusable-registry-health-check`](#reusable-registry-health-check), [`reusable-release-auto-tag`](#reusable-release-auto-tag), [`reusable-release-channel-check`](#reusable-release-channel-check), [`reusable-release-failure-notifier`](#reusable-release-failure-notifier), [`reusable-release-version-pr`](#reusable-release-version-pr), [`reusable-required-check`](#reusable-required-check), [`reusable-rust-build`](#reusable-rust-build), [`reusable-rust-test`](#reusable-rust-test), [`reusable-rust-test-run`](#reusable-rust-test-run), [`reusable-sbom`](#reusable-sbom), [`reusable-sbom-release-upload`](#reusable-sbom-release-upload), [`reusable-security-audit`](#reusable-security-audit), [`reusable-site-quality`](#reusable-site-quality), [`reusable-test-e2e`](#reusable-test-e2e), [`reusable-test-e2e-matrix`](#reusable-test-e2e-matrix), [`reusable-test-e2e-playwright`](#reusable-test-e2e-playwright), [`reusable-test-node`](#reusable-test-node), [`reusable-test-node-custom`](#reusable-test-node-custom), [`reusable-test-node-run`](#reusable-test-node-run), [`reusable-test-python`](#reusable-test-python), [`reusable-test-rust-build`](#reusable-test-rust-build), [`reusable-test-shell`](#reusable-test-shell), [`reusable-test-shell-run`](#reusable-test-shell-run), [`reusable-trivyignore-check`](#reusable-trivyignore-check), [`reusable-validate`](#reusable-validate), [`reusable-validate-action-pinning`](#reusable-validate-action-pinning), [`reusable-vuln-suppression-check`](#reusable-vuln-suppression-check)

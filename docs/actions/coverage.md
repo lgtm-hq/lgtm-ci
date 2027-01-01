@@ -154,22 +154,3 @@ Local SVG generation (no external dependencies); shields.io-compatible JSON
 endpoint. The badge shows the figure `threshold` judges. A `coverage-file` that cannot be read
 fails the step, like a missing value. A report that measured nothing draws an `unknown` light grey
 badge, never a percentage or a threshold colour (#1692).
-
-## publish-test-results
-
-Publish test results and coverage to GitHub Pages via official OIDC deploy
-actions.
-
-```yaml
-- uses: lgtm-hq/lgtm-ci/.github/actions/publish-test-results@<sha> # vX.Y.Z
-  with:
-    results-path: "test-results/" # optional
-    coverage-path: "coverage/" # optional
-    badge-path: "coverage/badge.svg" # optional
-    merge-existing-site: "false" # optional Model A multi-publisher merge
-```
-
-**Outputs:** `pages-url`. Optional `merge-existing-site` preserves sibling
-subtrees when multiple Model A publishers deploy to the same Pages site —
-see [pages-publishing.md](../pages-publishing.md). Requires
-`contents: read`, `pages: write`, `id-token: write` on the caller job.

@@ -85,7 +85,6 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
     ("reusable-publish-gem.yml", "publish", "Publish to RubyGems"),
     ("reusable-publish-npm-set.yml", "publish", "Publish package set"),
     ("reusable-publish-rust-release.yml", "github-release", "Create GitHub Release"),
-    ("reusable-publish-test-results-pages.yml", "publish", "Publish to GitHub Pages"),
     (
         "reusable-publish-site-comment.yml",
         "publish-site-comment",
@@ -275,7 +274,6 @@ PUBLISHER_USES = (
     "pypa/gh-action-pypi-publish@",
     "./.lgtm-ci-tooling/.github/actions/attest-build",
     "./.lgtm-ci-tooling/.github/actions/publish-gem",
-    "./.lgtm-ci-tooling/.github/actions/publish-test-results",
 )
 # A publishing action with a mode input, and the input's default: not a
 # publisher when the input is off (build-push-action with push: false).

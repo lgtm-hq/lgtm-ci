@@ -73,7 +73,7 @@ on:
       publish-pages:
         description: >-
           DEPRECATED (#770), accepted but inert. Pages publishing moved to
-          reusable-publish-test-results-pages.yml, which the caller invokes in
+          reusable-deploy-site-with-reports.yml, which the caller invokes in
           its own job; keeping the publish job here forced pages/id-token/
           actions:write onto every caller, publishing or not. Setting this to
           true warns and does nothing. Removal is planned a release or two out.
@@ -216,8 +216,8 @@ on:
       pages-url:
         description: >-
           DEPRECATED (#770), always empty. Kept so callers referencing it keep
-          parsing; read the pages-url output of
-          reusable-publish-test-results-pages.yml instead.
+          parsing; read the page-url output of
+          reusable-deploy-site-with-reports.yml instead.
         value: ${{ '' }}
       passed:
         description: "Whether coverage meets threshold"
@@ -784,12 +784,11 @@ jobs:
           DEFAULT_VALUE: "false"
           REPLACEMENT: >-
             Add a job calling
-            lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-results-pages.yml
-            with artifact-name matching this call's coverage-artifact-name and
-            pages-target-dir 'coverage', and move the pages/id-token/
-            actions:write grant onto that job. See the migration section of
-            docs/pages-publishing.md for the coverage-path/badge-path values,
-            which depend on working-directory.
+            lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml
+            with this call's coverage-artifact-name as artifact and
+            'coverage/coverage' (or 'coverage') as dest in its
+            bundle-manifest, grant actions: read, and move the pages/id-token
+            grant onto that job. See docs/migration/v0.136.md.
         run: .lgtm-ci-tooling/scripts/ci/actions/warn-deprecated-workflow-input.sh
       - name: Empty the folder for the coverage artifacts
         # This job has no checkout that would clean it, and a self-hosted runner keeps
@@ -868,8 +867,8 @@ jobs:
             ${{ inputs.working-directory }}/coverage/
           retention-days: 30
           if-no-files-found: ignore
-          # reusable-publish-test-results-pages.yml downloads this without a
-          # tolerance guard, so the upload is part of that leg's verdict — no
+          # A site can take this (reusable-deploy-site-with-reports.yml), so the
+          # upload is part of that leg's verdict — no
           # continue-on-error here. Overwrite only, so a repeated call in one
           # run publishes its latest coverage instead of 409ing.
           overwrite: true

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Purpose: Stage flat Node.js coverage HTML for Model B Pages bundling.
+# Purpose: Stage flat Node.js coverage HTML for a site with reports.
 
 set -euo pipefail
 

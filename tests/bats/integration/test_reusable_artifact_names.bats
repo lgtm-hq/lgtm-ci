@@ -411,8 +411,7 @@ _e2e_matrix_with_value() {
 	# existed to prevent.
 	local producers="coverage e2e-matrix"
 	local doc
-	for doc in docs/pages-publishing.md docs/guides/publishing.md \
-		docs/workflows/testing.md; do
+	for doc in docs/guides/publishing.md docs/workflows/testing.md; do
 		run awk -v producers="$producers" '
 			BEGIN { split(producers, p, " "); for (i in p) is_producer[p[i]] = 1 }
 			# A new job key ends the previous job block, so a `needs:` never
@@ -430,7 +429,7 @@ _e2e_matrix_with_value() {
 					if (names[i] in is_producer) { pending = 1 }
 				}
 			}
-			/reusable-publish-test-results-pages\.yml@/ {
+			/reusable-deploy-site-with-reports\.yml@/ {
 				calls += 1
 				if (pending) { ordered += 1 }
 			}

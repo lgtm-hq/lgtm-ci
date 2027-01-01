@@ -40,7 +40,6 @@ want a drop-in job without wiring these composites by hand.
 | `collect-coverage`            | [coverage](coverage.md#collect-coverage)                  | Aggregate coverage across formats                            |
 | `check-coverage-threshold`    | [coverage](coverage.md#check-coverage-threshold)          | Coverage threshold validation                                |
 | `generate-coverage-badge`     | [coverage](coverage.md#generate-coverage-badge)           | Coverage badge SVG/JSON                                      |
-| `publish-test-results`        | [coverage](coverage.md#publish-test-results)              | Publish test/coverage to Pages                               |
 | `post-pr-comment`             | [pr-comments](pr-comments.md#post-pr-comment)             | Marker-based PR comment transport                            |
 | `run-lighthouse`              | [pr-comments](pr-comments.md#run-lighthouse)              | Lighthouse CI audits                                         |
 | `generate-lighthouse-comment` | [pr-comments](pr-comments.md#generate-lighthouse-comment) | Lighthouse result PR comment                                 |

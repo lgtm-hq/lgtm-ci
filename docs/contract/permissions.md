@@ -49,8 +49,6 @@ sibling when `coverage: true`). Node no longer uses inline matrix publish jobs
 |                       | `id-token: write`, `attestations: write`             | contents write since #770                     |
 | SBOM release upload   | `contents: write`                                    | `reusable-sbom-release-upload.yml`, called    |
 |                       |                                                      | by the caller when it attaches assets (#770)  |
-| Pages report publish  | `contents: read`, `pages: write`,                    | `reusable-publish-test-results-pages.yml`,    |
-|                       | `id-token: write`, `actions: write`                  | called by the caller when it publishes (#770) |
 | Coverage              | `actions: read`, `contents: read`,                   | `reusable-coverage.yml` (#770)                |
 |                       | `pull-requests: write`                               |                                               |
 | E2E matrix            | `actions: read`, `contents: read`                    | `reusable-test-e2e-matrix.yml` (#770)         |
@@ -85,7 +83,6 @@ with `--union reusable-test-python.yml`.
 - [`reusable-github-release`](../reference/reusable-github-release.md)
 - [`reusable-publish-artifact-report`](../reference/reusable-publish-artifact-report.md)
 - [`reusable-publish-quality-summary`](../reference/reusable-publish-quality-summary.md)
-- [`reusable-publish-test-results-pages`](../reference/reusable-publish-test-results-pages.md)
 - [`reusable-publish-test-summary`](../reference/reusable-publish-test-summary.md)
 - [`reusable-quality-lint`](../reference/reusable-quality-lint.md)
 - [`reusable-release-auto-tag`](../reference/reusable-release-auto-tag.md)

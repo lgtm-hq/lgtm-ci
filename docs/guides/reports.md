@@ -1,4 +1,4 @@
-# Site + bundled CI reports (Model B)
+# A site with reports
 
 <!-- Begin guidance -->
 

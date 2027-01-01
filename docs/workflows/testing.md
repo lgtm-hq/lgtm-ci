@@ -54,7 +54,6 @@ shared resource on purpose. The groups that remain:
 | -------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `reusable-deploy-pages`                                                    | workflow                            | `pages-<repo>-<ref>`, queued                                                                                                                    | One Pages deploy at a time                                 |
 | `reusable-deploy-site-with-reports`                                        | workflow                            | `site-with-reports-<repo>-<ref>`, queued                                                                                                        | Whole runs of this workflow wait for each other            |
-| `reusable-publish-test-results-pages`                                      | job `publish`                       | `pages-<repo>-<ref>`, queued                                                                                                                    | Same Pages mutex                                           |
 | `reusable-publish-rust-release`                                            | jobs `verify-tag`, `github-release` | `release-<tag>`, queued                                                                                                                         | Rust release mutex                                         |
 | `reusable-release-auto-tag`, `reusable-release-version-pr`                 | one job each                        | per repository, queued                                                                                                                          | One tag or version PR writer at a time                     |
 | `reusable-release-failure-notifier`                                        | job `notify`                        | per repository, workflow key and tag, queued                                                                                                    | One failure issue per release                              |
@@ -1044,57 +1043,31 @@ exactly the names of its matrix, so a caller running this workflow twice in one
 run must give the second call its own `artifact-prefix`: two calls with one name
 are red. The prefix must match `[A-Za-z0-9_.]+`: `-` is reserved as the separator.
 
-#### Publishing moved out (#770)
+#### Publishing the report
 
-This workflow no longer deploys to Pages. Its `publish` job declared
-`pages: write`, `id-token: write` and `actions: write`, and because a reusable
-workflow's permission request is validated **statically**, every caller had to
-grant all three — including callers running with `publish-results: false`. The
-job moved to `reusable-publish-test-results-pages.yml`, which the caller invokes
-in its own job:
+This workflow does not deploy to Pages. `reusable-deploy-site-with-reports.yml` takes its merged
+report, `<artifact-prefix>-merged-report`, in a job of the same run:
 
 ```yaml
-publish-e2e:
+site:
   needs: e2e-matrix
-  uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-test-results-pages.yml@<sha>
+  if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+  uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-site-with-reports.yml@<sha>
   permissions:
+    actions: read
     contents: read
-    pages: write
     id-token: write
-    actions: write
+    pages: write
   with:
-    artifact-name: playwright-merged-report # '<artifact-prefix>-merged-report'
-    pages-target-dir: playwright # the value this call used to pass
-    results-path: "."
+    site-root: report-site # a folder of its own: everything in it goes online
+    bundle-manifest: '{"bundles": [{"artifact": "playwright-merged-report", "dest": "playwright"}]}'
 ```
 
-`publish-results`, `pages-target-dir`, `publish-egress-preset` and
-`publish-allowed-endpoints` are still accepted so pinned callers keep parsing —
-an unknown input to a reusable workflow is a hard `startup_failure` — but they
-do nothing and warn when set to a non-default value. `report-url` is always
-empty; read `pages-url` off the publisher job instead.
+Give all reports of a project to one such call: each deployment replaces the whole site. Two reports
+for one `dest` are an error.
 
-`pages-target-dir` kept its name and its validator: it is the separate,
-Pages-side half of the artifact isolation (#754). The publisher deploys to
-`<pages-site>/<pages-target-dir>/`, so two publishing calls in one run overwrite
-each other unless each is given its own value. It is **not** derived from
-`artifact-prefix`: this value is URL-visible, has no glob-disjointness
-requirement (so `-` is allowed), and deriving it would silently move the
-published URL of any caller that sets `artifact-prefix` for artifact reasons
-alone.
-
-Neither workflow can detect the collision for you — a reusable workflow cannot
-see its sibling calls, so the publisher only validates the value in isolation:
-it must be a relative path matching `[A-Za-z0-9._/-]+` with no leading `/` and
-no `..` segment, because it is interpolated into a deploy destination. Keeping
-two publishing calls apart is the caller's contract.
-
-Distinct `pages-target-dir` values are necessary but not sufficient for two
-publishing calls on one site: every deploy uploads a **full site artifact** that
-replaces the whole published site, and both jobs share the
-`pages-<repo>-<ref>` concurrency group. Callers publishing more than one report
-tree should use Model B (`reusable-deploy-site-with-reports`) or
-`merge-existing-site` — see [pages-publishing.md](../pages-publishing.md).
+`publish-results`, `pages-target-dir`, `publish-egress-preset` and `publish-allowed-endpoints` are
+still accepted and do nothing; each warns when it is set.
 
 **Outputs:** `passed`, `total`, `total-passed`, `total-failed`, `total-xfailed`, `shard-counts`
 (JSON array, one `{report, passed, failed, skipped, xfailed}` entry per shard
@@ -1220,8 +1193,8 @@ own gate and publishes separately.
 threshold checking and badge generation in one workflow — the workflow-level
 equivalent of chaining `collect-coverage` + `check-coverage-threshold` +
 `generate-coverage-badge` (see [actions/coverage.md](../actions/coverage.md)).
-It does **not** publish to Pages; since #770 that is a separate call to
-`reusable-publish-test-results-pages.yml`, described below.
+It does **not** publish to Pages; `reusable-deploy-site-with-reports.yml` takes its
+artifact in a job of the same run ([guide](../guides/publishing.md)).
 
 **Inputs:** `coverage-files` (glob or list, default auto-detect), `format`
 (input format: auto/istanbul/coverage-py/lcov, default 'auto'),
@@ -1251,13 +1224,6 @@ records) is a first-class input: branch and function coverage are not measured,
 never `0%`, and a threshold on them is not met. The
 merged file is `merged-coverage.json`, `.lcov` or `.xml` by format; the
 `coverage-report` artifact name is unchanged.
-
-`publish-pages` is **deprecated and inert** since #770: the Pages publish job
-moved to `reusable-publish-test-results-pages.yml` so that callers which never
-publish stop granting `pages`, `id-token` and `actions: write`. Call that
-workflow with `artifact-name` set to this call's `coverage-artifact-name`,
-`pages-target-dir: coverage`, `coverage-path` set to the `working-directory`
-(`.` for the repo root) and `badge-path` set to `<working-directory>/coverage`.
 
 **Outputs:** `coverage-percent`, `badge-url`, `passed`, plus `pages-url`
 (deprecated, always empty). The workflow itself requires only

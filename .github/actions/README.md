@@ -18,8 +18,7 @@ Full documentation lives in [docs/actions/](../../docs/actions/README.md):
   `run-pytest`, `pytest-results`, `run-vitest`, `run-playwright`,
   `merge-playwright-reports`
 - [Coverage](../../docs/actions/coverage.md) — `collect-coverage`,
-  `check-coverage-threshold`, `generate-coverage-badge`,
-  `publish-test-results`
+  `check-coverage-threshold`, `generate-coverage-badge`
 - [PR comments](../../docs/actions/pr-comments.md) — `post-pr-comment`,
   `run-lighthouse`, `generate-lighthouse-comment`,
   `generate-playwright-comment`, `generate-coverage-comment`
