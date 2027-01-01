@@ -39,10 +39,10 @@ inputs:
     default: ""
   history:
     description: >-
-      "true" keeps earlier runs in a collapsible "Previous runs" archive under the
-      latest result; "false" (default) overwrites the comment on every run
+      "true" (default) keeps earlier runs in a collapsible "Previous runs" archive
+      under the latest result; "false" overwrites the comment on every run
     required: false
-    default: "false"
+    default: "true"
   history-limit:
     description: >-
       Earlier runs the archive keeps when history is "true" (0 = unlimited within

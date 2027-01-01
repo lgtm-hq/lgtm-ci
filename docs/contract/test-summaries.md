@@ -221,6 +221,24 @@ cold-cache fetch the install step just avoided.
 
 ## PR comment run history (#1346)
 
+- **2027-01-01 — on by default** (#2241): `comment-history` on the sixteen
+  workflows below and `history` on the `post-pr-comment` action now default to
+  `true`, as does a direct call of `post-pr-comment.sh` without `HISTORY`. A
+  caller that sets nothing sees:
+  - its comment keeps its place and address, with up to three earlier runs under
+    one closed "Previous runs" line; the result of the previous release is kept
+    once, as "earlier run (unstamped)";
+  - after an update, further comments of the same account with the same marker on
+    that pull request are deleted. Two suites, or a `create` and an `upsert`
+    step, that share one marker need two;
+  - a late older run is filed under the newer result instead of replacing it.
+
+  To keep the earlier behaviour set `comment-history: false` (action:
+  `history: "false"`). A caller pinned to an earlier release keeps that
+  release's default, and while two releases post to one comment the older one
+  overwrites the archive. Nothing is published that was not published before.
+  A `history-limit` of more than nine digits is now refused.
+
 - **2026-11-05 — new inputs** (additive, no migration):
   `comment-history` (boolean, default `false`) and `comment-history-limit`
   (number, default `3`) on `reusable-publish-test-summary.yml` and its eight

@@ -9,7 +9,8 @@
 # Environment variables:
 #   NEW_BODY_FILE   - File holding the new result body (required)
 #   MARKER_TAG      - Marker line that opens the comment (required)
-#   HISTORY_LIMIT   - Earlier runs kept (default 3; 0 = unlimited within the cap)
+#   HISTORY_LIMIT   - Earlier runs kept (default 3; 0 = unlimited within the cap;
+#                     at most nine digits)
 #   HISTORY_SUMMARY - Optional one-line text shown on this run's archived entry
 #   HISTORY_FIELDS  - Optional comment-fields stamp (#1677): base64 that
 #                     comment_fields.py wrote; the archived entry of this run
@@ -64,6 +65,9 @@ set -euo pipefail
 # shellcheck source=../lib/annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/annotation.sh"
 
+# This runs on macOS's bash 3.2 too (#2241): no mapfile, associative array or
+# negative index, and an array that can be empty is expanded as ${a[@]+"${a[@]}"},
+# which set -u calls unbound there otherwise.
 # Byte semantics for every length below; multibyte text passes through as bytes.
 export LC_ALL=C
 # Bash 5.2 expands & in ${var//pattern/replacement} to the match; the HTML
@@ -95,8 +99,8 @@ RUN_URL="${RUN_URL:-}"
 
 for pair in "HISTORY_LIMIT=$HISTORY_LIMIT" "HISTORY_MAX_BYTES=$LGTM_CI_HISTORY_MAX_BYTES" \
 	"RUN_ID=$RUN_ID" "RUN_ATTEMPT=$RUN_ATTEMPT" "RUN_NUMBER=$RUN_NUMBER"; do
-	if [[ ! "${pair#*=}" =~ ^[0-9]+$ ]]; then
-		github_annotation "::error::post-pr-comment-history: ${pair%%=*} must be a non-negative integer, got '${pair#*=}'" >&2
+	if [[ ! "${pair#*=}" =~ ^[0-9]+$ || "$pair" =~ ^HISTORY_LIMIT=.{10} ]]; then
+		github_annotation "::error::post-pr-comment-history: ${pair%%=*} must be a non-negative integer${BASH_REMATCH[0]:+ of at most nine digits}, got '${pair#*=}'" >&2
 		exit 1
 	fi
 done
@@ -140,7 +144,7 @@ ARCHIVE_RE='^<details><summary>🕘 Previous runs \([0-9]+\)</summary>$'
 neutralise() {
 	local text="${1//$'\r\n'/$'\n'}"
 	text="${text//$'\r'/$'\n'}"
-	printf '%s' "${text//"<!-- lgtm-ci:"/"< !-- lgtm-ci:"}"
+	printf '%s' "${text//"<!-- lgtm-ci:"/< !-- lgtm-ci:}"
 }
 
 # An archived block as parsed: keep its own entry sentinel (first line) and
@@ -175,6 +179,12 @@ trim_trailing() {
 		esac
 	done
 	printf '%s' "${text:0:low}"
+}
+
+drop_last_line() {
+	case "$1" in
+	*$'\n'*) printf '%s' "${1%$'\n'*}" ;;
+	esac
 }
 
 html_escape() {
@@ -300,7 +310,10 @@ case "$existing" in
 *[![:space:]]*) existing_has_text=true ;;
 esac
 if [[ "$existing_has_text" == "true" ]]; then
-	mapfile -t lines <<<"$existing"
+	lines=()
+	while IFS= read -r line; do
+		lines+=("$line")
+	done <<<"$existing"
 	i=0
 	n=${#lines[@]}
 	if [[ "${lines[0]}" == "$MARKER_TAG" ]]; then
@@ -314,7 +327,7 @@ if [[ "$existing_has_text" == "true" ]]; then
 		L_NUMBER=$((10#${BASH_REMATCH[4]}))
 		L_AT="${BASH_REMATCH[5]}"
 		read -r -a stamp_tokens <<<"${BASH_REMATCH[6]:-}"
-		for token in "${stamp_tokens[@]}"; do
+		for token in ${stamp_tokens[@]+"${stamp_tokens[@]}"}; do
 			case "$token" in
 			summary=*) L_SUMMARY_B64="${token#summary=}" ;;
 			fields=*) L_FIELDS_B64="${token#fields=}" ;;
@@ -330,19 +343,17 @@ if [[ "$existing_has_text" == "true" ]]; then
 			latest_lines+=("${lines[i]}")
 			i=$((i + 1))
 		done
+		if ((${#latest_lines[@]} > 0)); then
+			L_BODY="$(printf '%s\n' "${latest_lines[@]}")"
+		fi
+		L_BODY="$(trim_trailing "$L_BODY")"
 		if ((i < n)); then
 			# Drop the archive wrapper the composer wrote before the start
-			# sentinel: blank lines, the <details> opener, blank lines, ---.
-			while ((${#latest_lines[@]} > 0)) && [[ -z "${latest_lines[-1]//[[:space:]]/}" ]]; do
-				unset 'latest_lines[-1]'
-			done
-			if ((${#latest_lines[@]} > 0)) && [[ "${latest_lines[-1]}" =~ $ARCHIVE_RE ]]; then
-				unset 'latest_lines[-1]'
-				while ((${#latest_lines[@]} > 0)) && [[ -z "${latest_lines[-1]//[[:space:]]/}" ]]; do
-					unset 'latest_lines[-1]'
-				done
-				if ((${#latest_lines[@]} > 0)) && [[ "${latest_lines[-1]}" == "---" ]]; then
-					unset 'latest_lines[-1]'
+			# sentinel: the <details> opener, blank lines, ---.
+			if [[ "${L_BODY##*$'\n'}" =~ $ARCHIVE_RE ]]; then
+				L_BODY="$(trim_trailing "$(drop_last_line "$L_BODY")")"
+				if [[ "${L_BODY##*$'\n'}" == "---" ]]; then
+					L_BODY="$(trim_trailing "$(drop_last_line "$L_BODY")")"
 				fi
 			fi
 			i=$((i + 1))
@@ -359,10 +370,6 @@ if [[ "$existing_has_text" == "true" ]]; then
 				i=$((i + 1))
 			done
 		fi
-		if ((${#latest_lines[@]} > 0)); then
-			L_BODY="$(printf '%s\n' "${latest_lines[@]}")"
-		fi
-		L_BODY="$(trim_trailing "$L_BODY")"
 	else
 		# Posted before history was enabled: archive the whole body once.
 		unstamped_body="$(printf '%s\n' "${lines[@]:i}")"
@@ -414,7 +421,7 @@ else
 	esac
 fi
 
-for idx in "${!parsed_blocks[@]}"; do
+for idx in ${parsed_blocks[@]+"${!parsed_blocks[@]}"}; do
 	add_entry "${parsed_runs[idx]}" "${parsed_attempts[idx]}" \
 		"$(trim_trailing "$(neutralise_block "${parsed_blocks[idx]}")")"
 done
@@ -422,39 +429,23 @@ done
 # -----------------------------------------------------------------------------
 # Replace by run id, order by run id descending (run=0 last), apply the limit
 # -----------------------------------------------------------------------------
-declare -A best=()
-for idx in "${!E_RUN[@]}"; do
-	run="${E_RUN[idx]}"
-	if ((run == 0)); then
-		continue
-	fi
-	if ((run == OUT_RUN)); then
-		# The latest section already shows this run.
-		E_RUN[idx]=-1
-		continue
-	fi
-	held="${best[$run]:-}"
-	if [[ -z "$held" ]] || ((E_ATTEMPT[idx] > E_ATTEMPT[held])); then
-		best[$run]=$idx
-	fi
-done
-
+# The latest section already shows its own run. Another run keeps its highest
+# attempt, which comes first; every unstamped body (run=0) stays.
 ordered=()
-if ((${#E_RUN[@]} > 0)); then
-	while IFS=$'\t' read -r _run idx; do
+last=-1
+while IFS=$'\t' read -r run _attempt idx; do
+	if ((run == 0 || (run != OUT_RUN && run != last))); then
 		ordered+=("$idx")
-	done < <(
-		for idx in "${!E_RUN[@]}"; do
-			run="${E_RUN[idx]}"
-			if ((run == 0)) || { ((run > 0)) && [[ "${best[$run]:-}" == "$idx" ]]; }; then
-				printf '%s\t%s\n' "$run" "$idx"
-			fi
-		done | sort -t $'\t' -k1,1nr -k2,2n
-	)
-fi
+	fi
+	last=$run
+done < <(
+	for idx in ${E_RUN[@]+"${!E_RUN[@]}"}; do
+		printf '%s\t%s\t%s\n' "${E_RUN[idx]}" "${E_ATTEMPT[idx]}" "$idx"
+	done | sort -t $'\t' -k1,1nr -k2,2nr -k3,3n
+)
 
-if ((HISTORY_LIMIT > 0 && ${#ordered[@]} > HISTORY_LIMIT)); then
-	ordered=("${ordered[@]:0:HISTORY_LIMIT}")
+if ((10#$HISTORY_LIMIT > 0 && ${#ordered[@]} > 10#$HISTORY_LIMIT)); then
+	ordered=("${ordered[@]:0:10#$HISTORY_LIMIT}")
 fi
 
 # -----------------------------------------------------------------------------
@@ -589,7 +580,7 @@ candidate_fits() {
 # is dropped with every older one, so the note counts exactly the oldest tail.
 kept=()
 dropped=0
-for idx in "${ordered[@]}"; do
+for idx in ${ordered[@]+"${ordered[@]}"}; do
 	if ((dropped == 0)); then
 		# An estimate's rejection is confirmed on the whole candidate. The
 		# first rejection ends the search, so this measures at most once.
@@ -602,12 +593,12 @@ for idx in "${ordered[@]}"; do
 	dropped=$((dropped + 1))
 done
 
-body="$(compose "$dropped" "${kept[@]}")"
+body="$(compose "$dropped" ${kept[@]+"${kept[@]}"})"
 # The note and count can grow the body after the last fit check.
 while ((${#kept[@]} > 0)) && ! fits "$body"; do
-	unset 'kept[-1]'
+	unset "kept[${#kept[@]}-1]"
 	dropped=$((dropped + 1))
-	body="$(compose "$dropped" "${kept[@]}")"
+	body="$(compose "$dropped" ${kept[@]+"${kept[@]}"})"
 done
 
 # With no entry kept, the archive is only the size note. When the body is
@@ -616,6 +607,7 @@ done
 # the note's sake. Under the limit nothing changes.
 if ((${#kept[@]} == 0 && dropped > 0)) && ! within_limit "$body"; then
 	body="$(compose 0)"
+	echo "post-pr-comment: the earlier runs do not fit beside this result and are left out" >&2
 fi
 
 printf '%s\n' "$body"

@@ -23,7 +23,7 @@
 - `timeout` (string, optional, default `"10"`) — HTTP timeout in seconds
 - `fail-on-error` (boolean, optional, default `true`) — Fail workflow if broken links are found
 - `publish-link-check-report` (boolean, optional, default `false`) — Publish broken-link report on the pull request
-- `comment-history` (boolean, optional, default `false`) — Keep earlier runs of the link-check report comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
+- `comment-history` (boolean, optional, default `true`) — Keep earlier runs of the link-check report comment in a collapsible "Previous runs" archive under the latest result (#1346); false overwrites it on every run
 - `comment-history-limit` (number, optional, default `3`) — Earlier runs the archive keeps when comment-history is true (0 = unlimited within the 60,000-byte comment budget)
 - `comment-fields` (string, optional, default `""`) — Optional labelled values shown under the comment's heading, one "Label: value" per line (e.g. "Environment: staging"); a value that is an https:// address is shown as a link. A bad line becomes a note in the comment and a warning, never a failure. Rules: docs/comment-fields.md (#1677)
 - `link-report-artifact-name` (string, optional, default `"lychee-report"`) — Artifact name for the uploaded lychee report. Override when a caller runs this workflow more than once in a single run, so the sibling calls do not collide on one artifact name.

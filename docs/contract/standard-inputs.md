@@ -29,7 +29,7 @@ Where applicable, workflows accept:
 | `timeout-minutes`                  | Job timeout                                                                                |
 | `publish-test-summary`             | Publish test/coverage summary comment on the pull request                                  |
 | `comment-marker` / `comment-title` | Upsert identity for summary comments (marker + heading)                                    |
-| `comment-history` / `-limit`       | Keep earlier runs in a "Previous runs" archive (default `false` / `3`)                     |
+| `comment-history` / `-limit`       | Keep earlier runs in a "Previous runs" archive (default `true` / `3`)                      |
 | `comment-fields`                   | Labelled `Label: value` lines shown under the comment heading (#1677)                      |
 | `draft-pr-skip`                    | Skip PR jobs on draft pull requests (default `true` on test reusables)                     |
 | `pipeline-skip`                    | Skip test jobs on pipeline-irrelevant diffs (default `false`)                              |
