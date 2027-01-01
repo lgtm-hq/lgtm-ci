@@ -325,7 +325,7 @@ pull-requests: write"
 	run _assert_docs_match_union \
 		"${PROJECT_ROOT}/.github/workflows/reusable-test-python.yml" \
 		"reusable-test-python.yml" \
-		5 \
+		6 \
 		"${PROJECT_ROOT}/docs/guides/"*.md \
 		"${PROJECT_ROOT}/examples/ci-python.yml"
 	assert_success
