@@ -61,8 +61,8 @@ if words[1] == "graphql":
     said = {{"data": data}} | json.loads((here / "said.json").read_text())
     for name in said.pop("omitted", []):
         del data["a0"][name]
-    print(json.dumps(said))
-    sys.exit(1 if "errors" in said else 0)
+    print("HTTP/2.0 200 OK", "", json.dumps(said), sep="\\n")
+    sys.exit(json.loads((here / "ends.json").read_text()) or "errors" in said)
 if words[1] in files:
     sys.exit(print(files[words[1]]))
 found = re.fullmatch(r"repos/([^/]+/[^/]+)/contents/(.+)[?]ref=(.+)", words[1])
@@ -70,6 +70,17 @@ text = files.get("alone " + found[1]) if found else None
 if text is None:
     sys.exit("gh: Not Found (HTTP 404)")
 print(base64.b64encode(text.encode()).decode())
+"""
+#: In the place of python3: github.com never answers. No test asks the real one.
+ALONE = """#!/bin/sh
+exec {python} -I -c '
+import runpy, sys, urllib.request
+def connect(*_, **__):
+    raise OSError
+urllib.request.OpenerDirector.open = connect
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$2" "$3" "$4"
 """
 PLAIN = "name: x\nruns:\n  using: node24\n"
 NESTED = "runs:\n  using: composite\n  steps:\n    - uses: acme/inner@v1\n"
@@ -80,13 +91,15 @@ class Check:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        for name, text in (("git", GIT), ("gh", GH)):
+        for name, text in (("git", GIT), ("gh", GH), ("python3", ALONE)):
             (root / name).write_text(text.format(python=sys.executable))
             (root / name).chmod(0o755)
         self.tags: dict[str, dict[str, str]] = {}
         self.files: dict[str, str] = {}
         #: What the combined query says besides the files.
         self.said: dict[str, object] = {}
+        #: How gh ends after a query it has answered.
+        self.ends = 0
         #: What gh says on a query and on a single request, when it is refused.
         self.refused = ["", ""]
         self.lines: list[str] = []
@@ -108,6 +121,7 @@ class Check:
         (self.root / "tags.json").write_text(json.dumps(self.tags))
         (self.root / "files.json").write_text(json.dumps(self.files))
         (self.root / "said.json").write_text(json.dumps(self.said))
+        (self.root / "ends.json").write_text(json.dumps(self.ends))
         (self.root / "refused.json").write_text(json.dumps(self.refused))
         for name in ("git-asked", "gh-asked"):
             (self.root / name).write_text("")
@@ -288,23 +302,23 @@ def test_a_manifest_that_was_cut_short_is_not_judged(check: Check) -> None:
 
 LIMIT = "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"
 ALREADY = "GraphQL: API rate limit already exceeded for user ID 1."
-SENTENCE = "GitHub's hourly limit is used up"
+KINDS = ("combined queries", "single requests")
 
 
 @pytest.mark.parametrize(
     ("refused", "silent", "asked"),
     [
-        ([ALREADY, LIMIT], True, ["api graphql", "api repos/a"]),
+        ([ALREADY, LIMIT], True, ["api repos/a", "api graphql"]),
         ([ALREADY, LIMIT], False, ["api graphql"]),
-        (["", LIMIT], True, ["api graphql", "api graphql", "api repos/a"]),
-        ([ALREADY + "\n", LIMIT + "\n"], True, ["api graphql", "api repos/a"]),
+        (["", LIMIT], True, ["api repos/a", "api graphql", "api graphql"]),
+        ([ALREADY + "\n", LIMIT + "\n"], True, ["api repos/a", "api graphql"]),
     ],
     ids=["both limits", "git knows the tags", "single requests", "line ends"],
 )
 def test_the_check_stops_after_a_refusal(
     check: Check, refused: list[str], silent: bool, asked: list[str]
 ) -> None:
-    """One refusal for each of the two limits, for any number of pins, and one line."""
+    """One refusal and one line for each limit, for any number of pins."""
     for number in range(41):
         check.pin(f"acme/a{number}", "v1")
     if silent:
@@ -313,7 +327,11 @@ def test_the_check_stops_after_a_refusal(
     code, said = check.run()
     assert_that(code).described_as(said).is_zero()
     assert_that([line[:11] for line in check.asked("gh")]).is_equal_to(asked)
-    assert_that(said.count(SENTENCE)).is_equal_to(1)
+    met = [name for name, used in zip(KINDS, refused, strict=True) if used]
+    met = met if silent else met[:1]
+    lines = [line for line in said.splitlines() if "No more " in line]
+    names = [line.split("No more ")[1].split(" in ")[0] for line in lines]
+    assert_that(names).is_equal_to(met[::-1])
     assert_that(said).contains(
         "verification warning(s)", ": could not " if refused[0] else "(could not "
     )
@@ -330,12 +348,64 @@ def test_a_refused_query_does_not_hide_a_moved_tag(check: Check) -> None:
     assert_that(said).contains(f"does not match v1; resolved {WRONG}")
 
 
-def test_any_other_error_stops_nothing_and_is_not_shown(check: Check) -> None:
-    """Words about a limit are no refusal, and can stand beside a secret."""
+def test_an_error_is_never_shown_as_it_is(check: Check) -> None:
+    """It can stand beside a secret; a wait GitHub asks for stops every request."""
     for number in range(3):
         check.pin(f"acme/a{number}", "v1")
     check.tags = {}
     check.refused = ["", "gh: You have exceeded a secondary rate limit, token=hunter2"]
     _, said = check.run()
-    assert_that(check.asked("gh")).is_length(4)
-    assert_that(said).does_not_contain(SENTENCE).does_not_contain("token=hunter2")
+    assert_that([line[:11] for line in check.asked("gh")]).is_equal_to(["api repos/a"])
+    assert_that(said).contains("GitHub asks to wait").does_not_contain("hunter2")
+
+
+@pytest.mark.parametrize("end", ["exit 3", "kill -9 $$"])
+def test_a_lookup_that_ends_early_confirms_nothing(check: Check, end: str) -> None:
+    """Not what it said before either: no match, no wrong pin, and no word of it."""
+    said = "".join(rf"acme/a{at}@v1\t{RIGHT}\n" for at in range(2))
+    text = f"printf '{said}'; echo '::error::hunter2' >&2; {end}"
+    check.pin("acme/a0", "v1")
+    check.pin("acme/a1", "v1", WRONG)
+    (check.root / "python3").write_text(f"#!/bin/sh\n{text}\n")
+    (check.root / "python3").chmod(0o755)
+    code, said = check.run()
+    assert_that(code).is_zero()
+    assert_that(said).contains("The lookup of the actions ended early")
+    assert_that(said.count("v1 via GitHub API: it was not looked up")).is_equal_to(2)
+    assert_that(said).does_not_contain("All action references")
+    assert_that(said).does_not_contain("hunter2")
+    assert_that(said).does_not_contain("does not match")
+
+
+def test_bytes_that_are_no_text_do_not_end_the_lookup(check: Check) -> None:
+    """One repository git fails on leaves the others, and is asked alone."""
+    check.pin("acme/odd", "v1")
+    check.pin("acme/tool", "v1", WRONG)
+    git = (check.root / "git").read_text()
+    odd = 'if "acme/odd" in words[1]:\n    sys.stderr.buffer.write(bytes([255]))\n'
+    (check.root / "git").write_text(git + odd + "    sys.exit(3)\n")
+    check.files["repos/acme/odd/commits/v1"] = WRONG
+    code, said = check.run()
+    assert_that(code).described_as(said).is_equal_to(1)
+    assert_that(said).contains("2 action pinning violation(s)")
+
+
+def test_a_query_that_failed_as_a_whole_is_no_answer(check: Check) -> None:
+    """Its files look right, but nothing says which part went wrong."""
+    check.pin("acme/tool", "v1")
+    check.ends = 1
+    _, said = check.run()
+    assert_that(said).contains("could not fetch composite action manifest")
+    assert_that(said).does_not_contain("All action references")
+
+
+def test_two_answers_of_git_for_one_tag_are_none(check: Check) -> None:
+    """The tag is asked alone then, and the pin that is wrong is found."""
+    check.pin("acme/tool", "v1")
+    git = (check.root / "git").read_text()
+    twice = f'print("{RIGHT}", "refs/tags/v1", sep="\\t")\n'
+    twice += f'print("{WRONG}", "refs/tags/v1", sep="\\t")\n'
+    (check.root / "git").write_text(git + twice)
+    check.files["repos/acme/tool/commits/v1"] = WRONG
+    code, said = check.run()
+    assert_that(code).described_as(said).is_equal_to(1)
