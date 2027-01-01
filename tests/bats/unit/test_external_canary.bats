@@ -128,55 +128,63 @@ teardown() {
 # MOCK_REF_FAIL, MOCK_DISPATCH_FAIL=<file>, MOCK_RUNS_FAIL_AT=<n>,
 # MOCK_DELETE_FAIL, MOCK_CONTENTS_FAIL, MOCK_COMPARE_FAIL. A compare without
 # --jq serves $MOCK_COMPARE_JSON (default: one changed docs file).
-# lgtm-ci contents lookups answer 404 for every "<ref> <path>" line of
-# $MOCK_ABSENT and 200 otherwise; the compare API answers $MOCK_MERGE_BASE.
-# Raw reusable reads serve $MOCK_REUSABLES/<ref>/<file>, else
-# $MOCK_REUSABLES/default/<file>, else a reusable with no inputs;
-# MOCK_RAW_FAIL injects an HTTP 502.
+# The compare API answers $MOCK_MERGE_BASE.
+#
+# git mock: lgtm-ci has every path but the "<ref> <path>" lines of $MOCK_ABSENT.
+# A reusable reads as $MOCK_REUSABLES/<ref>/<file>, else
+# $MOCK_REUSABLES/default/<file>, else as one with no inputs; MOCK_RAW_FAIL
+# fails that read, and MOCK_CONTENTS_FAIL the fetch.
 install_mock_gh() {
 	local bin="${BATS_TEST_TMPDIR}/bin"
 	mkdir -p "$bin"
+	REAL_GIT="$(command -v git)"
+	export REAL_GIT
+	cat >"$bin/git" <<'EOF'
+#!/usr/bin/env python3
+# No Bash: own_files.py starts it without the descriptor kcov traces into, and the
+# trace would land in what the test reads.
+import base64, os, sys
+from pathlib import Path
+
+env, words = os.environ, sys.argv[1:]
+# The copy of lgtm-ci: "git -C <copy> <command> ...". Any other call is for git.
+if words[:1] != ["-C"]:
+    os.execv(env["REAL_GIT"], [env["REAL_GIT"], *words])
+words = words[2:]
+with open(env["MOCK_CALLS"], "a", encoding="utf-8") as calls:
+    print("git", *words, file=calls)
+if words[0] == "fetch":
+    login = base64.b64encode(f"x-access-token:{env['LGTM_CI_TOKEN']}".encode()).decode()
+    if not env["GIT_CONFIG_VALUE_0"].endswith(login):
+        sys.exit(97)
+    if env.get("MOCK_CONTENTS_FAIL") == "1":
+        print("fatal: unable to access: The requested URL returned error: 502", file=sys.stderr)
+        sys.exit(128)
+elif words[0] == "ls-tree":
+    absent = Path(env["MOCK_ABSENT"])
+    gone = absent.read_text().splitlines() if absent.exists() else []
+    if f"{words[2].removeprefix('refs/canary/')} {words[4]}" not in gone:
+        print(words[4])
+elif words[0] == "show":
+    if env.get("MOCK_RAW_FAIL") == "1":
+        sys.exit(128)
+    ref, _, path = words[1].removeprefix("refs/canary/").partition(":")
+    for folder in (ref, "default"):
+        file = Path(env["MOCK_REUSABLES"], folder, Path(path).name)
+        if file.is_file():
+            sys.stdout.write(file.read_text())
+            sys.exit(0)
+    print("on:\n  workflow_call:\n    secrets:\n      GH_TOKEN:\n        required: true")
+elif words[0] != "init":
+    sys.exit(98)
+EOF
+	chmod +x "$bin/git"
 	cat >"$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$MOCK_CALLS"
 args="$*"
 case "$args" in
-*"Accept: application/vnd.github.raw+json repos/lgtm-hq/lgtm-ci/contents/"*"?ref="*)
-	if [[ "${MOCK_RAW_FAIL:-}" == "1" ]]; then
-		echo "gh: HTTP 502" >&2
-		exit 1
-	fi
-	path="${args##*/contents/}"
-	ref="${path#*\?ref=}"
-	ref="${ref%% *}"
-	path="${path%%\?*}"
-	if grep -qxF "${ref} ${path}" "$MOCK_ABSENT" 2>/dev/null; then
-		echo "gh: Not Found (HTTP 404)" >&2
-		exit 1
-	fi
-	for dir in "$MOCK_REUSABLES/$ref" "$MOCK_REUSABLES/default"; do
-		if [[ -f "$dir/$(basename "$path")" ]]; then
-			cat "$dir/$(basename "$path")"
-			exit 0
-		fi
-	done
-	printf 'on:\n  workflow_call:\n    secrets:\n      GH_TOKEN:\n        required: true\n'
-	;;
-*"repos/lgtm-hq/lgtm-ci/contents/"*"?ref="*" --silent")
-	if [[ "${MOCK_CONTENTS_FAIL:-}" == "1" ]]; then
-		echo "gh: HTTP 502" >&2
-		exit 1
-	fi
-	path="${args##*/contents/}"
-	ref="${path#*\?ref=}"
-	ref="${ref%% *}"
-	path="${path%%\?*}"
-	if grep -qxF "${ref} ${path}" "$MOCK_ABSENT" 2>/dev/null; then
-		echo "gh: Not Found (HTTP 404)" >&2
-		exit 1
-	fi
-	;;
 *"repos/lgtm-hq/lgtm-ci/compare/main..."*" --jq .merge_base_commit.sha")
 	if [[ "${MOCK_COMPARE_FAIL:-}" == "1" ]]; then
 		echo "gh: HTTP 500" >&2
@@ -1300,14 +1308,21 @@ EOF
 	assert_success
 }
 
-@test "external-canary: presence is decided by HTTP status, so action directories count as present" {
+@test "external-canary: the files of its own repository take one fetch and no API request (#2231)" {
+	run call_fn "for n in 1 2 3 4 5 6; do lgtm_ci_path_state .github/actions/a\$n '$CANDIDATE'; lgtm_ci_reusable_inputs .github/workflows/w\$n.yml '$CANDIDATE'; done"
+	assert_success
+	run grep -c "^git fetch" "$MOCK_CALLS"
+	assert_output "1"
+	run grep -v "^git " "$MOCK_CALLS"
+	refute_output
+}
+
+@test "external-canary: an action directory counts as present" {
 	run call_fn "lgtm_ci_path_state .github/actions/run-pytest '$CANDIDATE'; echo \"\$REPLY\""
 	assert_success
 	assert_output "present"
-	run grep -F "contents/.github/actions/run-pytest?ref=${CANDIDATE} --silent" "$MOCK_CALLS"
+	run grep -F "git ls-tree --name-only refs/canary/${CANDIDATE} -- .github/actions/run-pytest" "$MOCK_CALLS"
 	assert_success
-	run grep -F -- "--jq" "$MOCK_CALLS"
-	refute_output
 }
 
 # --- reference check against the candidate (#1128) --------------------------
@@ -1340,7 +1355,7 @@ EOF
 	assert_output "$(printf 'not_applicable\t.github/workflows/reusable-rust-test.yml')"
 	run grep -F "repos/lgtm-hq/lgtm-ci/compare/main...${CANDIDATE} --jq .merge_base_commit.sha" "$MOCK_CALLS"
 	assert_success
-	run grep -F "contents/.github/workflows/reusable-rust-test.yml?ref=main" "$MOCK_CALLS"
+	run grep -F "refs/canary/main -- .github/workflows/reusable-rust-test.yml" "$MOCK_CALLS"
 	assert_success
 }
 
@@ -1350,7 +1365,7 @@ EOF
 	assert_success
 	assert_output "$(printf 'removed_by_candidate\t.github/actions/run-pytest')"
 	# main is not consulted: the merge base already proves the removal.
-	run grep -F "contents/.github/actions/run-pytest?ref=main" "$MOCK_CALLS"
+	run grep -F "refs/canary/main -- .github/actions/run-pytest" "$MOCK_CALLS"
 	refute_output
 }
 
@@ -1568,7 +1583,7 @@ EOF
 	_add_scoped_caller
 	run env MOCK_RAW_FAIL=1 bash "$CANARY_EVAL" "reference_verdict '$MOCK_FIXTURE_DIR/vuln-suppression.yml' '$CANDIDATE'"
 	assert_failure
-	assert_output --partial "cannot read lgtm-hq/lgtm-ci/.github/workflows/reusable-vuln-suppression-check.yml at ${CANDIDATE}: gh: HTTP 502"
+	assert_output --partial "cannot read lgtm-hq/lgtm-ci/.github/workflows/reusable-vuln-suppression-check.yml at ${CANDIDATE}"
 }
 
 @test "external-canary: lgtm_ci_passed_inputs tolerates comments and either key order" {
@@ -5088,7 +5103,7 @@ prepare_gate_step_inventory() {
 		[[ -f "${PROJECT_ROOT}/${wf}" ]]
 	done
 	run bash "$CANARY_EVAL" 'printf "%s\n" "${CANARY_PREPARE_GATE_WATCHED[@]}"'
-	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/python-results-gate.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/annotation.sh\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/github/run-gh\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
+	assert_output $'.github/workflows/\n.github/actions/\nscripts/ci/bootstrap/fail-unknown-egress-preset.sh\nscripts/ci/bootstrap/python-results-gate.sh\nscripts/ci/bootstrap/recheck-harden-runner-agent.sh\nscripts/ci/bootstrap/verify-harden-runner-agent.sh\nscripts/ci/canary/\nscripts/ci/actions/external-canary.sh\nscripts/ci/lib/annotation.sh\nscripts/ci/lib/closed_git.py\nscripts/ci/lib/cosign.sh\nscripts/ci/lib/github/gh_launcher.py\nscripts/ci/lib/github/output.sh\nscripts/ci/lib/github/run-gh\nscripts/ci/lib/github_host.py\nscripts/ci/lib/infra-signatures.sh\nscripts/ci/lib/log.sh'
 }
 
 @test "external-canary: the step inventory fails on any dependency it cannot classify" {
@@ -5180,7 +5195,15 @@ canary_source_closure() {
 		# Other ways to run repository code are not followed, so they fail:
 		# eval, BASH_ENV, a shell or interpreter started on a file, jq -f, and
 		# exec of a command (exec {fd}... only moves a descriptor).
+		# A Python file by its path is one more file; test_own_files.py follows its
+		# imports.
 		while IFS= read -r line; do
+			if [[ "$line" =~ python3\ -I\ \"\$SCRIPT_DIR/([A-Za-z0-9_./-]+\.py)\"\  ]] &&
+				target="$(cd "$root/$dir/$(dirname "${BASH_REMATCH[1]}")" 2>/dev/null && pwd -P)/$(basename "${BASH_REMATCH[1]}")" &&
+				[[ "$target" == "$root"/* && -f "$target" ]]; then
+				printf '%s\n' "${target#"$root"/}"
+				continue
+			fi
 			echo "unclassified ${file}: ${line}"
 			status=1
 		done < <(grep -vE '^[[:space:]]*#' "$root/$file" |
