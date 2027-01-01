@@ -18,9 +18,8 @@ permissions: {}
 # the API. A run that fetched an older invalid title can still finish last.
 # Its failed check run stays on that head commit because later runs add check
 # runs rather than replace them; only a new head commit gets a clean set.
-# The next successful run deletes the failure comments it finds on the first
-# page of PR comments. Keep max-length unset: the length step reads the
-# possibly stale event payload.
+# The next successful run edits the failure comment: it then says that the
+# title is right (#2241).
 
 jobs:
   semantic-title:

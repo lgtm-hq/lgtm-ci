@@ -26,7 +26,9 @@ could not be checked. All values come from the environment:
     MESSAGE_FILE      where the text for the comment goes
 
 The output ``passed`` is true or false, or empty when the title was changed during the
-run or is not known: then an earlier comment stays as it is. Standard library only.
+run or is not known. The output ``title`` is the title it is about, as JSON, and only
+when GitHub still had it after the check; without it no comment is written, and the
+poster compares it once more (#2241). Standard library only.
 """
 
 from __future__ import annotations
@@ -79,6 +81,8 @@ def main() -> int:
         with Path(output).open("a", encoding="utf-8") as file:
             passed = str(decision.passed).lower() if decision.verified else ""
             file.write(f"passed={passed}\n")
+            if decision.verified and facts.now is not None:
+                file.write(f"title={json.dumps(facts.now)}\n")
     message = pr_title.message(env.get("CHECK_NAME", ""), facts, decision, own)
     page, comment = env.get(place.SUMMARY, ""), env.get("MESSAGE_FILE", "")
     place.send(message, page, comment, red=not decision.passed)

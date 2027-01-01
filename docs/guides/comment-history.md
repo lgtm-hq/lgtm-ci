@@ -39,12 +39,14 @@ Both inputs are accepted by:
   `reusable-validate.yml`;
 - `reusable-publish-site-comment.yml`.
 
-`reusable-semantic-pr-title.yml` (its failure comment is deleted on success)
-does not take them. Two suites that post on one pull request need two markers:
+`reusable-semantic-pr-title.yml` takes them for its failure comment. Two suites
+that post on one pull request need two markers:
 with one marker they share one comment. The file breakdown is already cumulative
-over the PR, and the links of an artifact preview and of a site comment expire
-with the artifact, so their archives add little; turn them off where they are in
-the way.
+over the PR, so its archive adds little; turn it off where it is in the way. An
+artifact preview keeps of each earlier run one line with its number, commit
+and time, because its download link may no longer work. A site
+comment keeps the whole text of earlier runs, and the download it names lasts
+seven days.
 
 ```yaml
 jobs:
@@ -58,6 +60,28 @@ jobs:
       coverage: true
       comment-history-limit: 5 # or comment-history: false for no archive
 ```
+
+## When the problem is gone
+
+Our own reports never delete a comment and never leave one with a result that no
+longer holds (#2241). They edit it, and where there is none they make none:
+
+| Comment         | When                                 | It then says                             |
+| --------------- | ------------------------------------ | ---------------------------------------- |
+| Title           | The title is right                   | "The title is right"                     |
+| Preview         | There is no address                  | "No preview was published for this run"  |
+| Preview         | The address is not plain `https://`  | "The preview of this run is not linked"  |
+| Artifact report | The report is missing or empty       | "No report was published for this run"   |
+| Artifact report | The artifact could not be downloaded | "We couldn't download this run's report" |
+
+A notice is written only for a pull request from the repository itself, and only
+while it still has the commit of the run; for a title, also only while it still has
+that title. When GitHub does not answer, the comment stays as it is and the run has a
+warning. The setup of the job, its security checks and a refused file still turn it red,
+and so does a report that cannot be posted.
+
+Somebody who uses the `post-pr-comment` action directly can still ask for a
+deletion with `delete-on-empty`, or for a new comment with `mode: create`.
 
 ## PR comment fields (`comment-fields`, #1677)
 

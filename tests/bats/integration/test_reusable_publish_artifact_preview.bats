@@ -60,11 +60,13 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-publish-artifact-preview.ym
 	assert_success
 }
 
-@test "reusable-publish-artifact-preview: reuses post-pr-comment with delete-on-empty" {
+@test "reusable-publish-artifact-preview: reuses post-pr-comment and never deletes (#2241)" {
 	run grep -F '.github/actions/post-pr-comment' "$WORKFLOW"
 	assert_success
-	run grep -F 'delete-on-empty: "true"' "$WORKFLOW"
+	run grep -E 'mode: .* steps\.notice\.outputs\.mode ' "$WORKFLOW"
 	assert_success
+	run grep -F 'delete-on-empty' "$WORKFLOW"
+	assert_failure
 }
 
 @test "reusable-publish-artifact-preview: sparse-checkout includes scripts/ci" {

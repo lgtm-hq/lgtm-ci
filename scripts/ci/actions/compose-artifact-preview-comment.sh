@@ -6,8 +6,8 @@
 # Environment variables expected:
 #   ARTIFACT_NAME - Display name of the uploaded artifact (required)
 #   ARTIFACT_URL  - actions/upload-artifact v4 `artifact-url` output. When empty
-#                   the script emits a warning and writes an empty body so the
-#                   caller can delete-on-empty rather than post a broken link.
+#                   the script emits a warning and writes an empty body rather
+#                   than a broken link.
 #   SUMMARY       - Optional inline markdown summary prepended to the comment
 #   SUMMARY_FILE  - Optional path to a markdown file; takes precedence over
 #                   SUMMARY when it exists and is non-empty
@@ -38,18 +38,14 @@ ARTIFACT_NAME="${ARTIFACT_NAME:-}"
 ARTIFACT_URL="${ARTIFACT_URL:-}"
 
 emit() {
-	if [[ -n "${COMMENT_OUTPUT:-}" ]]; then
-		# comment-safe: copies stdin, the body this script built from sanitised parts
-		cat >"$COMMENT_OUTPUT"
-	else
-		cat
-	fi
+	# comment-safe: copies stdin, the body this script built from sanitised parts
+	cat >"${COMMENT_OUTPUT:-/dev/stdout}"
 }
 
-# Graceful degrade: without a download URL there is nothing to link. Emit an
-# empty body so a delete-on-empty upsert removes any stale comment, and warn.
+# Graceful degrade: without a download URL there is nothing to link. Warn and
+# emit an empty body; comment_notice.py then says so on a comment that is there.
 if [[ -z "$ARTIFACT_URL" ]]; then
-	echo "::warning::artifact-url is empty — skipping artifact preview comment (upstream upload may have failed)"
+	echo "::warning::artifact-url is empty — this run has no preview to link (upstream upload may have failed)"
 	printf '' | emit
 	exit 0
 fi
@@ -63,7 +59,7 @@ fi
 # left empty, as for a missing URL.
 SAFE_ARTIFACT_URL="$(printf '%s' "$ARTIFACT_URL" | comment_sanitize url)"
 if [[ -z "$SAFE_ARTIFACT_URL" ]]; then
-	echo "::warning::artifact-url is not a plain HTTPS URL with an ASCII host — skipping artifact preview comment"
+	echo "::warning::artifact-url is not a plain HTTPS URL with an ASCII host — the preview of this run is not linked"
 	printf '' | emit
 	exit 0
 fi
@@ -83,10 +79,9 @@ if [[ -z "$SUMMARY_TEXT" && -n "${SUMMARY:-}" ]]; then
 fi
 
 TITLE="${TITLE:-$ARTIFACT_NAME}" # comment-safe: comment_chrome_heading sanitises TITLE
-STATUS_TEXT="$(comment_chrome_result_status "${UPSTREAM_RESULT:-}")"
 
 {
-	comment_chrome_heading "$TITLE" "$STATUS_TEXT"
+	comment_chrome_heading "$TITLE" "$(comment_chrome_result_status "${UPSTREAM_RESULT:-}")"
 	printf '\n'
 	if [[ -n "$SUMMARY_TEXT" ]]; then
 		printf '%s\n\n' "$(printf '%s' "$SUMMARY_TEXT" | comment_sanitize markdown)"

@@ -241,6 +241,7 @@ comment_body_trim_snapshot() {
 # and counts as missing (an empty body). A path that resolves under /proc,
 # /sys or /dev, that cannot be resolved, or that cannot be read, fails: an
 # empty body there could let delete-on-empty remove the previous comment.
+# Returns 3 when the path is refused, 1 when reading or storing it fails (#2241).
 # Usage: comment_body_file_load PATH
 comment_body_file_load() {
 	local path="$1" resolved temp_dir snapshot raw_copy counted raw size
@@ -256,13 +257,13 @@ comment_body_file_load() {
 	fi
 	if ! comment_body_resolve "$path"; then
 		github_annotation "::error::Cannot read comment file: ${shown} (its location cannot be resolved)"
-		return 1
+		return 3
 	fi
 	resolved="$COMMENT_BODY_RESOLVED"
 	case "$resolved" in
 	/proc | /proc/* | /sys | /sys/* | /dev | /dev/*)
 		github_annotation "::error::Cannot read comment file: ${shown} (it resolves under /proc, /sys or /dev)"
-		return 1
+		return 3
 		;;
 	esac
 	if [[ ! -f "$resolved" ]]; then
@@ -358,6 +359,7 @@ comment_body_file_load() {
 # is RUNNER_TEMP's, a regular file, not a symlink, owned by this user. These
 # checks establish location, name, type and owner; they do not authenticate
 # who wrote the file (see the top of this file). Fails with one ::error.
+# Returns 3 when the snapshot is refused (#2241).
 # Usage: comment_body_snapshot_check PATH
 comment_body_snapshot_check() {
 	local snapshot="$1" temp_dir snapshot_dir parent
@@ -374,7 +376,7 @@ comment_body_snapshot_check() {
 		! snapshot_dir="$(CDPATH='' cd -P -- "$parent" 2>/dev/null && pwd -P)" ||
 		[[ "$snapshot_dir" != "$temp_dir" || -L "$snapshot" || ! -f "$snapshot" || ! -O "$snapshot" ]]; then
 		echo "::error::The comment file snapshot is not the file the load step wrote; nothing is posted"
-		return 1
+		return 3
 	fi
 }
 

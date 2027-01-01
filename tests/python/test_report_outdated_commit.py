@@ -28,7 +28,7 @@ printf '%s\\n' "$*" >>"$GH_LOG"
 case "$*" in
 *graphql*) echo '{"data":{"viewer":{"login":"bot","databaseId":1}}}' ;;
 *" POST "* | *" PATCH "*) echo '{"id":99,"html_url":"https://github.com/c/99"}' ;;
-*/pulls/7*) [[ -n "$GH_HEAD" ]] && echo "$GH_HEAD" ;;
+*/pulls/7*) [ "$GH_HEAD" ] && printf '{"head":{"sha":"%s"},"title":"x"}' "$GH_HEAD" ;;
 */comments*) echo "$GH_COMMENTS" ;;
 *) exit 1 ;;
 esac

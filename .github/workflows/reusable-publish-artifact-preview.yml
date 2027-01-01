@@ -660,18 +660,32 @@ jobs:
           COMMENT_OUTPUT: artifact-preview-comment.md
         run: bash .lgtm-ci-tooling/scripts/ci/actions/compose-artifact-preview-comment.sh
 
-      # Missing/empty artifact-url yields an empty body above; delete-on-empty
-      # removes any stale comment instead of posting a broken link. Fork-PR skip
-      # is handled inside the post-pr-comment action.
+      # Without a link the body above is empty. A comment of an earlier run then
+      # says so; it is not deleted, and no new one is made (#2241).
+      - name: Say when there is no preview
+        id: notice
+        env:
+          TITLE: ${{ inputs.title != '' && inputs.title || inputs.artifact-name }}
+          ARTIFACT_URL: ${{ inputs.artifact-url }}
+          EVENT_NAME: ${{ github.event_name }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          MESSAGE_FILE: artifact-preview-comment.md
+        run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/comment_notice.py preview
+      # An earlier run is one line, without its link: the artifact may be gone.
+      # Fork-PR skip is handled inside the post-pr-comment action.
       - name: Publish artifact preview comment
+        if: steps.notice.outputs.mode != 'skip'
         uses: ./.lgtm-ci-tooling/.github/actions/post-pr-comment
         with:
           file: artifact-preview-comment.md
           marker: ${{ inputs.marker }}
           history: ${{ inputs.comment-history }}
           history-limit: ${{ inputs.comment-history-limit }}
+          history-entries: preview
           comment-fields: ${{ inputs.comment-fields }}
-          delete-on-empty: "true"
+          mode: ${{ steps.notice.outputs.mode }}
+          skip-outdated-commit: "true"
       - name: Recheck harden-runner agent
         # Last step (#1203): fails the job if the agent stopped enforcing mid-job.
         if: ${{ !cancelled() && steps.verify-harden-runner.outcome == 'success' }}

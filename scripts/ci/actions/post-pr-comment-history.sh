@@ -12,6 +12,8 @@
 #   HISTORY_LIMIT   - Earlier runs kept (default 3; 0 = unlimited within the cap;
 #                     at most nine digits)
 #   HISTORY_SUMMARY - Optional one-line text shown on this run's archived entry
+#   HISTORY_ENTRIES - "preview" keeps of each earlier run one line made from its
+#                     entry sentinel alone, nothing it wrote (default full; #2241)
 #   HISTORY_FIELDS  - Optional comment-fields stamp (#1677): base64 that
 #                     comment_fields.py wrote; the archived entry of this run
 #                     shows its fields compactly
@@ -446,6 +448,13 @@ done < <(
 
 if ((10#$HISTORY_LIMIT > 0 && ${#ordered[@]} > 10#$HISTORY_LIMIT)); then
 	ordered=("${ordered[@]:0:10#$HISTORY_LIMIT}")
+fi
+# Of an earlier preview only the numbers of its sentinel, in letters that are no
+# Markdown. What it wrote is HTML, and a list item would read that as Markdown.
+if [[ "${HISTORY_ENTRIES:-full}" == "preview" ]]; then
+	for idx in ${E_BLOCK[@]+"${!E_BLOCK[@]}"}; do
+		E_BLOCK[idx]="$(sed -nE -e p -e 's/^.* sha=([0-9A-Za-z]{1,7})[^ ]* .* number=([0-9]+) at=([0-9A-Za-z:-]+) -->$/- Run \2 · \1 · \3 · preview/' -e 's/^- Run 0 .*/- Earlier run · preview/' -e '/^- /p' <<<"${E_BLOCK[idx]%%$'\n'*}")"
+	done
 fi
 
 # -----------------------------------------------------------------------------

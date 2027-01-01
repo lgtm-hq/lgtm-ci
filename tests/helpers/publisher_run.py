@@ -159,7 +159,9 @@ def step(name: str, job_id: str, step_name: str) -> dict[str, Any]:
 
 
 def publisher_inputs(
-    job: Mapping[str, Any], context: Mapping[str, Any]
+    job: Mapping[str, Any],
+    context: Mapping[str, Any],
+    publisher: str = PUBLISHER,
 ) -> dict[str, Any]:
     """Bind the publisher's ``inputs.*``: the caller's ``with:`` over the defaults.
 
@@ -168,7 +170,7 @@ def publisher_inputs(
     """
     bound: dict[str, Any] = {}
     given = job.get("with") or {}
-    for input_name, spec in call_inputs(PUBLISHER).items():
+    for input_name, spec in call_inputs(publisher).items():
         value = spec.get("default")
         if input_name in given:
             rendered = render(given[input_name], context)

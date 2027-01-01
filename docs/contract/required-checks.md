@@ -61,7 +61,7 @@ The workflow passes newline-delimited
 `types`/`scopes` to amannn (empty `types` uses the built-in default;
 comma-separated overrides are normalized). On failure, `error_message` from
 amannn (or the optional `max-length` check) is posted via `post-pr-comment`;
-stale failure comments are cleared on success.
+on success that comment says that the title is right.
 
 <!-- End guidance -->
 

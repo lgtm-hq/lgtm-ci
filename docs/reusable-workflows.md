@@ -167,6 +167,8 @@ its inputs, secrets, outputs and examples.
 
 ## [PR comment run history (`comment-history`, #1346)](guides/comment-history.md)
 
+### [When the problem is gone](guides/comment-history.md#when-the-problem-is-gone)
+
 ### [PR comment fields (`comment-fields`, #1677)](guides/comment-history.md#pr-comment-fields-comment-fields-1677)
 
 ## [Prune build staging tags](guides/staging-tags.md)

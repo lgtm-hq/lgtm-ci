@@ -26,7 +26,10 @@ inputs:
     description: "Unique marker for comment identification"
     required: true
   mode:
-    description: "Comment mode: upsert (default), create, or update"
+    description: >-
+      Comment mode: upsert (default), create, update, or settle, which is update for
+      a problem that is gone: a request or a temporary file that fails is a warning
+      then. A file that is refused still fails the step (#2241)
     required: false
     default: "upsert"
   delete-on-empty:
@@ -53,6 +56,30 @@ inputs:
     description: >-
       Optional one-line text shown on this run's archived entry (e.g. "42 passed,
       1 failed"); defaults to the run metadata line alone
+    required: false
+    default: ""
+  history-entries:
+    description: >-
+      What the archive keeps of an earlier run: "full" (default) its whole text,
+      "preview" one line with its number, commit and time, for a text with links
+      that do not last
+    required: false
+    default: "full"
+  skip-outdated-commit:
+    description: >-
+      "true" writes nothing once the pull request has a newer commit than the one
+      of this run
+    required: false
+    default: "false"
+  expected-title:
+    description: >-
+      A title as JSON: writes nothing when the pull request has another title now
+    required: false
+    default: ""
+  only-over-failure-of:
+    description: >-
+      Name of a check: changes a comment only when its newest heading is
+      "<name> Failed"
     required: false
     default: ""
   comment-fields:
@@ -89,6 +116,7 @@ runs:
       shell: bash
       env:
         STEP: pr-number
+        MODE: ${{ inputs.mode }}
         GH_TOKEN: ${{ github.token }}
         INPUT_PR_NUMBER: ${{ inputs.pr-number }}
         EVENT_NAME: ${{ github.event_name }}
@@ -100,15 +128,20 @@ runs:
     # a bounded snapshot in RUNNER_TEMP; the post step reads only that.
     - name: Load test summary body
       id: read
-      if: inputs.file != ''
+      if: inputs.file != '' && (inputs.mode != 'settle' || steps.pr.outputs.number != '')
       shell: bash
       env:
         STEP: load-file
+        MODE: ${{ inputs.mode }}
         COMMENT_FILE: ${{ inputs.file }}
       run: $SCRIPTS_DIR/ci/actions/post-pr-comment.sh
 
     - name: Post comment
       id: post
+      # With settle an earlier step that failed has given its warning and no output.
+      if: >-
+        inputs.mode != 'settle' || (steps.pr.outputs.number != ''
+        && (inputs.file == '' || steps.read.outputs.state != ''))
       shell: bash
       env:
         STEP: post
@@ -130,6 +163,7 @@ runs:
         HISTORY: ${{ inputs.history }}
         HISTORY_LIMIT: ${{ inputs.history-limit }}
         HISTORY_SUMMARY: ${{ inputs.history-summary }}
+        HISTORY_ENTRIES: ${{ inputs.history-entries }}
         COMMENT_FIELDS: ${{ inputs.comment-fields }}
         GITHUB_SHA: ${{ github.sha }}
         GITHUB_RUN_ID: ${{ github.run_id }}
@@ -142,7 +176,9 @@ runs:
         LGTM_CI_COMMENT_FIELDS_STYLE: block
         LGTM_CI_FILE_PROVIDED: ""
         LGTM_CI_HISTORY_MAX_BYTES: "60000"
-        LGTM_CI_SKIP_OUTDATED_COMMIT: ""
+        LGTM_CI_SKIP_OUTDATED_COMMIT: ${{ inputs.skip-outdated-commit }}
+        LGTM_CI_EXPECTED_TITLE: ${{ inputs.expected-title }}
+        LGTM_CI_ONLY_OVER_FAILURE: ${{ inputs.only-over-failure-of }}
       run: $SCRIPTS_DIR/ci/actions/post-pr-comment.sh
 
 branding:
