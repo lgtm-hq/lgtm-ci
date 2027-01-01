@@ -9,6 +9,7 @@
 ## Guides and examples
 
 - [Egress block examples](../contract/egress-examples.md)
+- [Permissions by mode](../contract/permissions.md)
 - [Site + bundled CI reports (Model B)](../guides/reports.md)
 
 ## Inputs

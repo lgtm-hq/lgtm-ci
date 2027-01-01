@@ -9,7 +9,6 @@
 ## Guides and examples
 
 - [Documentation site quality](../guides/site-quality.md)
-- [Permissions by mode](../contract/permissions.md)
 - [Runner pinning](../guides/runners.md)
 
 ## Inputs

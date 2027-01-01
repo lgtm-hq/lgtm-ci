@@ -11,8 +11,8 @@ uv run python scripts/ci/quality/render_bash_audit.py --write
 
 ## Expected result
 
-**About 13,883 of 62,784 lines of Bash are expected to remain:**
-11,743 lines in the scripts that stay, and 10 for each of the
+**About 13,833 of 62,734 lines of Bash are expected to remain:**
+11,693 lines in the scripts that stay, and 10 for each of the
 214 ported or merged scripts whose path has to stay, because documents,
 workflows or scripts that stay name it. The old path then starts the new version.
 This is an estimate: a library that callers source needs more than that until it is
@@ -22,7 +22,7 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | -------- | ------------------------------------- | ------- | ------ |
 | `port`   | Port to Python                        | 220     | 50,700 |
 | `merge`  | Merge into another script, or inline  | 9       | 341    |
-| `keep`   | Keep in Bash, with tests              | 128     | 11,718 |
+| `keep`   | Keep in Bash, with tests              | 127     | 11,668 |
 | `glue`   | Untested glue, listed in the register | 2       | 25     |
 
 ## How to read the tables
@@ -101,7 +101,6 @@ retired by the [deprecation steps](../governance.md#deprecation-lifecycle).
 | [install-ai-review-cli.sh](../../scripts/ci/actions/install-ai-review-cli.sh)                                     | 184   | 16.2 shared                          | `test_reusable_ai_review.bats` (7 scripts), `test_tool_pins.bats` (10 scripts), `test_install_ai_review_cli.bats` (2 scripts), `test_installer_verification.bats` (11 scripts)                                                              | keep     | Installs a pinned tool with `npm ci` or a checked download.                                                              |
 | [install-playwright-browsers.sh](../../scripts/ci/actions/install-playwright-browsers.sh)                         | 161   | 28.1 shared                          | `test_install_playwright_browsers.bats` (3 scripts)                                                                                                                                                                                         | keep     | Checks its inputs, then runs the install library that stays Bash.                                                        |
 | [make-results-download-dir.sh](../../scripts/ci/actions/make-results-download-dir.sh)                             | 39    | 0.7, 0.5 shared                      | `test_make_results_download_dir.bats`, `test_reusable_required_check.bats` (3 scripts)                                                                                                                                                      | keep     | Makes one fresh directory and writes its path.                                                                           |
-| [merge-node-coverage.sh](../../scripts/ci/actions/merge-node-coverage.sh)                                         | 50    | 0.2                                  | `test_merge_node_coverage.bats`                                                                                                                                                                                                             | keep     | Copies one directory per artifact.                                                                                       |
 | [merge-playwright-reports.sh](../../scripts/ci/actions/merge-playwright-reports.sh)                               | 308   | 18.1 shared                          | `test_merge_playwright_reports.bats` (2 scripts)                                                                                                                                                                                            | port     | Checks and merges shard reports with `jq`. Its path has to stay.                                                         |
 | [move-sbom-tooling.sh](../../scripts/ci/actions/move-sbom-tooling.sh)                                             | 115   | not recorded                         | `test_sbom_tooling_exclusion.bats` (2 scripts)                                                                                                                                                                                              | port     | Path comparison decides what may be moved out of the way; port with the SBOM scripts. Its path has to stay.              |
 | [notify-discord.sh](../../scripts/ci/actions/notify-discord.sh)                                                   | 9     | 0.2 shared                           | `test_notify_wrappers.bats` (3 scripts)                                                                                                                                                                                                     | keep     | Starter for `notify/cli.py`; the logic is Python already.                                                                |

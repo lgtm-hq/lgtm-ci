@@ -23,7 +23,6 @@ from workflow_run import matches
 PREFIX = "same"
 #: Downloads that are meant for another workflow, by its name.
 MEANT = {
-    "reusable-test-node-publish.yml": ("reusable-test-node",),
     "reusable-coverage.yml": ("reusable-",),  # every artifact called *-coverage
     # The release takes every artifact with its prefix but the records, as documented.
     "reusable-publish-rust-release.yml": ("reusable-",),

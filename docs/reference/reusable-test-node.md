@@ -19,7 +19,6 @@
 - [Overlay variants](../guides/overlays.md)
 - [Package managers across Python and Node (#1982)](../contract/package-managers.md)
 - [Pages coverage HTML inputs (`reusable-test-node`)](../guides/node-coverage.md)
-- [Permissions by mode](../contract/permissions.md)
 - [PR comment run history (`comment-history`, #1346)](../guides/comment-history.md)
 - [Read-only variants](../guides/read-only.md)
 - [Release workflows (`reusable-release-auto-tag`, `reusable-release-version-pr`)](../contract/release-workflows.md)

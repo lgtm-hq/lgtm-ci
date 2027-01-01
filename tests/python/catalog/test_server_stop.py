@@ -529,23 +529,6 @@ def test_a_scratch_directory_leaves_the_repository_alone(
     assert_that(action.read_text(encoding="utf-8")).is_equal_to(committed)
 
 
-@pytest.mark.parametrize(
-    "name", ["reusable-test-node-publish", "reusable-test-python-publish"]
-)
-def test_a_publisher_with_nothing_to_upload_runs_on_a_server(name: str) -> None:
-    """`upload-coverage: false` reaches nothing a server lacks, so no stop."""
-    steps = document(name)["jobs"]["publish"]["steps"]
-    context: dict[str, Value] = {"inputs.upload-coverage": False}
-    lacking = [
-        step
-        for step in steps
-        if re.search("artifact@|publish-test-results", str(step.get("uses")))
-    ]
-    assert_that(lacking).is_not_empty()
-    assert_that([s["name"] for s in lacking if evaluate(s["if"], context)]).is_empty()
-    assert_that(STOPPED).does_not_contain(name)
-
-
 @pytest.mark.parametrize("change", [{"run": "true"}, {"continue-on-error": True}])
 def test_a_failure_step_name_alone_does_not_prove_a_red_check(
     change: dict[str, Any],

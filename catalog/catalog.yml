@@ -1420,24 +1420,6 @@ entries:
       - "Aggregate Node.js Results"
       - "publish-test-summary / Publish test summary"
 
-  - id: reusable-test-node-publish
-    kind: reusable-workflow
-    tier: preview
-    reason: "No external-fixture run yet; Pages publisher"
-    permissions:
-      actions: write
-      contents: read
-      id-token: write
-      pages: write
-    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
-    runners: [ubuntu-26.04]
-    package-managers: []
-    prerequisites: []
-    limitations: []
-    check-names:
-      - "Publish Results"
-
   - id: reusable-test-node-run
     kind: reusable-workflow
     tier: stable
@@ -1529,24 +1511,6 @@ entries:
       - "Collect Python Results"
       - "Aggregate Python Results"
       - "publish-test-summary / Publish test summary"
-
-  - id: reusable-test-python-publish
-    kind: reusable-workflow
-    tier: preview
-    reason: "No external-fixture run yet; Pages publisher"
-    permissions:
-      actions: write
-      contents: read
-      id-token: write
-      pages: write
-    platforms: {github.com: "yes", enterprise-cloud: "untested", enterprise-server: "untested"}
-    outside-test: not-yet
-    runners: [ubuntu-26.04]
-    package-managers: []
-    prerequisites: []
-    limitations: []
-    check-names:
-      - "Publish Results"
 
   - id: reusable-test-rust-build
     kind: reusable-workflow
@@ -2697,10 +2661,8 @@ deprecations:
       - reusable-test-e2e-playwright
       - reusable-test-node
       - reusable-test-node-custom
-      - reusable-test-node-publish
       - reusable-test-node-run
       - reusable-test-python
-      - reusable-test-python-publish
       - reusable-test-rust-build
       - reusable-test-shell
       - reusable-test-shell-run

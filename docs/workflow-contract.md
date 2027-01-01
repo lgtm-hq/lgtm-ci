@@ -186,8 +186,6 @@ steps:
 
 ### [Direct caller pattern (no orchestrator)](contract/permissions.md#direct-caller-pattern-no-orchestrator)
 
-### [Isolated publish jobs (Pages / coverage badge)](contract/permissions.md#isolated-publish-jobs-pages--coverage-badge)
-
 ## [Pin scope (#1829)](contract/tooling-app-pins.md)
 
 ### [Registering the tooling App, step by step](contract/tooling-app-pins.md#registering-the-tooling-app-step-by-step)
