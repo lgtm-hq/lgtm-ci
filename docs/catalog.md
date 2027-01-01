@@ -98,10 +98,10 @@ they try the released version and not the one under test.
 | Kind | Runs outside | Not yet | Left out |
 | ---- | ------------ | ------- | -------- |
 | Reusable workflows | 27 | 45 | 0 |
-| Composite actions | 14 | 31 | 8 |
+| Composite actions | 48 | 1 | 4 |
 
 - Reusable workflows, not yet: [`reusable-ai-review`](#reusable-ai-review), [`reusable-all-checks-gate-rerun`](#reusable-all-checks-gate-rerun), [`reusable-auto-rerun-on-infra-failure`](#reusable-auto-rerun-on-infra-failure), [`reusable-build-artifact`](#reusable-build-artifact), [`reusable-build-python-dist`](#reusable-build-python-dist), [`reusable-codeql`](#reusable-codeql), [`reusable-dependency-review`](#reusable-dependency-review), [`reusable-deploy-pages`](#reusable-deploy-pages), [`reusable-deploy-site-with-reports`](#reusable-deploy-site-with-reports), [`reusable-docker-build`](#reusable-docker-build), [`reusable-docker-smoke-test`](#reusable-docker-smoke-test), [`reusable-ghcr-cleanup`](#reusable-ghcr-cleanup), [`reusable-github-release`](#reusable-github-release), [`reusable-link-check`](#reusable-link-check), [`reusable-main-failure-notifier`](#reusable-main-failure-notifier), [`reusable-pending-approval-reporter`](#reusable-pending-approval-reporter), [`reusable-pr-auto-assign`](#reusable-pr-auto-assign), [`reusable-pr-labeler`](#reusable-pr-labeler), [`reusable-prune-build-staging-tags`](#reusable-prune-build-staging-tags), [`reusable-publish-artifact-preview`](#reusable-publish-artifact-preview), [`reusable-publish-artifact-report`](#reusable-publish-artifact-report), [`reusable-publish-file-breakdown`](#reusable-publish-file-breakdown), [`reusable-publish-gem`](#reusable-publish-gem), [`reusable-publish-npm-set`](#reusable-publish-npm-set), [`reusable-publish-rust-release`](#reusable-publish-rust-release), [`reusable-publish-security-audit-comment`](#reusable-publish-security-audit-comment), [`reusable-publish-test-results-pages`](#reusable-publish-test-results-pages), [`reusable-registry-health-check`](#reusable-registry-health-check), [`reusable-release-auto-tag`](#reusable-release-auto-tag), [`reusable-release-channel-check`](#reusable-release-channel-check), [`reusable-release-failure-notifier`](#reusable-release-failure-notifier), [`reusable-rust-build`](#reusable-rust-build), [`reusable-sbom`](#reusable-sbom), [`reusable-scorecards`](#reusable-scorecards), [`reusable-security-audit`](#reusable-security-audit), [`reusable-semantic-pr-title`](#reusable-semantic-pr-title), [`reusable-site-quality`](#reusable-site-quality), [`reusable-test-e2e`](#reusable-test-e2e), [`reusable-test-node-custom`](#reusable-test-node-custom), [`reusable-test-node-publish`](#reusable-test-node-publish), [`reusable-test-python-publish`](#reusable-test-python-publish), [`reusable-test-shell`](#reusable-test-shell), [`reusable-trivyignore-check`](#reusable-trivyignore-check), [`reusable-validate`](#reusable-validate), [`reusable-validate-lintro-version`](#reusable-validate-lintro-version)
-- Composite actions, not yet: [`build-docker`](#build-docker), [`bundle-workflow-artifacts`](#bundle-workflow-artifacts), [`calculate-version`](#calculate-version), [`check-coverage-threshold`](#check-coverage-threshold), [`create-release-tag`](#create-release-tag), [`deploy-pages`](#deploy-pages), [`detect-changes`](#detect-changes), [`docker-login`](#docker-login), [`egress-audit`](#egress-audit), [`generate-changelog`](#generate-changelog), [`generate-coverage-comment`](#generate-coverage-comment), [`generate-lighthouse-comment`](#generate-lighthouse-comment), [`generate-playwright-comment`](#generate-playwright-comment), [`generate-sbom`](#generate-sbom), [`install-playwright-browsers`](#install-playwright-browsers), [`notify-discord`](#notify-discord), [`notify-slack`](#notify-slack), [`prepare-pypi-upload`](#prepare-pypi-upload), [`pytest-results`](#pytest-results), [`run-quality`](#run-quality), [`run-tests`](#run-tests), [`scan-vulnerabilities`](#scan-vulnerabilities), [`secure-checkout`](#secure-checkout), [`setup-env`](#setup-env), [`setup-node`](#setup-node), [`setup-python`](#setup-python), [`setup-ruby`](#setup-ruby), [`validate-package`](#validate-package), [`verify-attestation`](#verify-attestation), [`verify-signature`](#verify-signature), [`wait-for-package`](#wait-for-package)
+- Composite actions, not yet: [`docker-login`](#docker-login)
 
 ## Reusable workflows
 
@@ -1884,7 +1884,7 @@ Create build attestations using GitHub attestations
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
 - **On Enterprise Server:** needs artifact attestations ([source](https://github.com/actions/attest#readme))
-- **Outside test:** left out, because it changes the project it runs in. Only our own tests; rust-release-build.yml attests with the same action.
+- **Outside test:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/recover.yml)
 - **Permissions:** `attestations: write`, `contents: read`, `id-token: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1899,7 +1899,7 @@ Build and optionally push Docker images with multi-platform support
 - **Path:** [`.github/actions/build-docker/action.yml`](../.github/actions/build-docker/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`, `packages: write`
 - **Runners:** —
 - **Package managers:** —
@@ -1930,7 +1930,7 @@ Download CI workflow artifacts into a GitHub Pages site tree via manifest
 - **Path:** [`.github/actions/bundle-workflow-artifacts/action.yml`](../.github/actions/bundle-workflow-artifacts/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `actions: read`, `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1945,7 +1945,7 @@ Calculate the next semantic version based on conventional commits
 - **Path:** [`.github/actions/calculate-version/action.yml`](../.github/actions/calculate-version/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1960,7 +1960,7 @@ Check if coverage meets its minimum thresholds, per metric
 - **Path:** [`.github/actions/check-coverage-threshold/action.yml`](../.github/actions/check-coverage-threshold/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -1990,7 +1990,7 @@ Create a GitHub release with changelog and optional assets
 - **Path:** [`.github/actions/create-github-release/action.yml`](../.github/actions/create-github-release/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** left out, because it changes the project it runs in. Only our own tests; recover.yml makes a release with the same script.
+- **Outside test:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/recover.yml)
 - **Permissions:** `contents: write`
 - **Runners:** —
 - **Package managers:** —
@@ -2005,7 +2005,7 @@ Create an annotated git tag for release
 - **Path:** [`.github/actions/create-release-tag/action.yml`](../.github/actions/create-release-tag/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: write`
 - **Runners:** —
 - **Package managers:** —
@@ -2020,7 +2020,7 @@ Create a GitHub-signed commit from working-tree files via the GraphQL createComm
 - **Path:** [`.github/actions/create-signed-commit/action.yml`](../.github/actions/create-signed-commit/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** left out, because it changes the project it runs in. Only our own tests cover it, with a stand-in for GitHub.
+- **Outside test:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/recover.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2036,7 +2036,7 @@ Prepare and upload content for GitHub Pages deployment
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
 - **On Enterprise Server:** needs `actions/upload-pages-artifact` v3 and later ([source](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml))
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `actions: write`, `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2051,7 +2051,7 @@ Map changed paths to named filters so conditional jobs always run and early-exit
 - **Path:** [`.github/actions/detect-changes/action.yml`](../.github/actions/detect-changes/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`, `pull-requests: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2081,7 +2081,7 @@ Audit and restrict network egress from workflows
 - **Path:** [`.github/actions/egress-audit/action.yml`](../.github/actions/egress-audit/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2096,7 +2096,7 @@ Generate changelog from conventional commits
 - **Path:** [`.github/actions/generate-changelog/action.yml`](../.github/actions/generate-changelog/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2126,7 +2126,7 @@ Generate coverage test summary markdown from coverage results
 - **Path:** [`.github/actions/generate-coverage-comment/action.yml`](../.github/actions/generate-coverage-comment/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2141,7 +2141,7 @@ Generate Lighthouse audit summary markdown from CI results
 - **Path:** [`.github/actions/generate-lighthouse-comment/action.yml`](../.github/actions/generate-lighthouse-comment/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2156,7 +2156,7 @@ Generate Playwright test summary markdown from test results
 - **Path:** [`.github/actions/generate-playwright-comment/action.yml`](../.github/actions/generate-playwright-comment/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2171,7 +2171,7 @@ Generate Software Bill of Materials (SBOM) using Syft
 - **Path:** [`.github/actions/generate-sbom/action.yml`](../.github/actions/generate-sbom/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2186,7 +2186,7 @@ Install Playwright browsers and their Linux system packages through any launcher
 - **Path:** [`.github/actions/install-playwright-browsers/action.yml`](../.github/actions/install-playwright-browsers/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** `ubuntu-24.04`, `ubuntu-26.04`
 - **Package managers:** —
@@ -2228,7 +2228,7 @@ Send a Discord notification via webhook
 - **Path:** [`.github/actions/notify-discord/action.yml`](../.github/actions/notify-discord/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2243,7 +2243,7 @@ Send a Slack notification via incoming webhook
 - **Path:** [`.github/actions/notify-slack/action.yml`](../.github/actions/notify-slack/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2274,7 +2274,7 @@ Download a workflow artifact, optionally validate with twine, and expose dist me
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
 - **On Enterprise Server:** needs `actions/upload-artifact` and `actions/download-artifact` v4 and later ([source](https://github.com/actions/upload-artifact#ghes-support)); needs artifact attestations in steps that a run can skip or that may fail ([source](https://github.com/actions/attest#readme))
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`, `id-token: write`
 - **Runners:** —
 - **Package managers:** —
@@ -2327,7 +2327,7 @@ Turn a pytest JSON report (pytest-json-report) that the caller's job wrote into 
 - **Path:** [`.github/actions/pytest-results/action.yml`](../.github/actions/pytest-results/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2356,7 +2356,7 @@ Run lintro via full ghcr.io/lgtm-hq/py-lintro image (all bundled tools)
 - **Path:** [`.github/actions/run-quality/action.yml`](../.github/actions/run-quality/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`, `packages: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2371,7 +2371,7 @@ Generic test runner that delegates to language-specific runners
 - **Path:** [`.github/actions/run-tests/action.yml`](../.github/actions/run-tests/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2386,7 +2386,7 @@ Scan for vulnerabilities using Grype
 - **Path:** [`.github/actions/scan-vulnerabilities/action.yml`](../.github/actions/scan-vulnerabilities/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2401,7 +2401,7 @@ Checkout repository with security-hardened defaults
 - **Path:** [`.github/actions/secure-checkout/action.yml`](../.github/actions/secure-checkout/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2416,7 +2416,7 @@ Configure common CI environment variables and PATH
 - **Path:** [`.github/actions/setup-env/action.yml`](../.github/actions/setup-env/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2431,7 +2431,7 @@ Setup Node.js with bun, npm or pnpm and dependency caching
 - **Path:** [`.github/actions/setup-node/action.yml`](../.github/actions/setup-node/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `bun`, `npm`, `pnpm`
@@ -2446,7 +2446,7 @@ Setup Python with uv, Pipenv or Poetry and dependency caching
 - **Path:** [`.github/actions/setup-python/action.yml`](../.github/actions/setup-python/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `uv`, `pipenv`, `poetry`
@@ -2461,7 +2461,7 @@ Setup Ruby with bundler and gem caching
 - **Path:** [`.github/actions/setup-ruby/action.yml`](../.github/actions/setup-ruby/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** `bundler`
@@ -2507,7 +2507,7 @@ Dispatch an update-formula event to lgtm-hq/homebrew-tap (or another tap reposit
 - **Path:** [`.github/actions/trigger-homebrew-update/action.yml`](../.github/actions/trigger-homebrew-update/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** left out, because it changes the project it runs in. Only our own tests cover it, with a stand-in for GitHub.
+- **Outside test:** [`recover.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/recover.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2553,7 +2553,7 @@ Validate package before publishing to PyPI, npm, or RubyGems
 - **Path:** [`.github/actions/validate-package/action.yml`](../.github/actions/validate-package/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2569,7 +2569,7 @@ Verify build attestations using gh attestation verify
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `no`
 - **On Enterprise Server:** needs artifact attestations ([source](https://github.com/actions/attest#readme))
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `attestations: read`, `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2584,7 +2584,7 @@ Verify Sigstore/Cosign signatures on artifacts
 - **Path:** [`.github/actions/verify-signature/action.yml`](../.github/actions/verify-signature/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
@@ -2599,7 +2599,7 @@ Wait for a package to be available on a registry
 - **Path:** [`.github/actions/wait-for-package/action.yml`](../.github/actions/wait-for-package/action.yml)
 - **Tier:** preview
 - **Platforms:** github.com `yes`, Enterprise Cloud `untested`, Enterprise Server `untested`
-- **Outside test:** not yet
+- **Outside test:** [`actions-tests.yml`](https://github.com/TurboCoder13/lgtm-ci-consumer-fixture/blob/main/.github/workflows/actions-tests.yml)
 - **Permissions:** `contents: read`
 - **Runners:** —
 - **Package managers:** —
