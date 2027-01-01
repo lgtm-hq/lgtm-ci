@@ -54,7 +54,7 @@ on:
         type: string
         default: "ghcr.io"
       image-name:
-        description: "Image name (default: github.repository)"
+        description: "Image name, used in lower case (default: github.repository)"
         required: false
         type: string
         default: ""
@@ -811,13 +811,20 @@ jobs:
       - name: Setup Docker Buildx
         # Pinned to SHA for supply chain security
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Prepare the name of the image
+        id: image
+        shell: bash
+        env:
+          STEP: image-name
+          IMAGE_NAME: ${{ inputs.image-name || github.repository }}
+        run: .lgtm-ci-tooling/scripts/ci/actions/build-docker.sh
       - name: Extract metadata
         id: meta
         # Pinned to SHA for supply chain security
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: |
-            ${{ inputs.registry }}/${{ inputs.image-name || github.repository }}
+            ${{ inputs.registry }}/${{ steps.image.outputs.name }}
           # Disable metadata-action's auto 'latest': the tag is controlled only
           # by the gated raw entry below, so backfills never move latest.
           flavor: |
@@ -848,7 +855,7 @@ jobs:
             ${{ inputs.health-check-cmd != '' || inputs.validate-on-pr || inputs.scan }}
           # yamllint disable rule:line-length
           tags: >-
-            ${{ format('{0}/{1}:validate-{2}', inputs.registry, inputs.image-name || github.repository, matrix.slug) }}
+            ${{ format('{0}/{1}:validate-{2}', inputs.registry, steps.image.outputs.name, matrix.slug) }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: ${{ inputs.build-args }}
           target: ${{ inputs.target }}
@@ -878,7 +885,7 @@ jobs:
           STEP: smoke-test-local
           REGISTRY: ${{ inputs.registry }}
           IMAGE: >-
-            ${{ inputs.registry }}/${{ inputs.image-name || github.repository }}:validate-${{
+            ${{ inputs.registry }}/${{ steps.image.outputs.name }}:validate-${{
             matrix.slug }}
           PLATFORM: ${{ matrix.platform }}
           SMOKE_TEST: ${{ inputs.smoke-test }}
@@ -892,7 +899,7 @@ jobs:
         env:
           STEP: health-check-local
           IMAGE: >-
-            ${{ inputs.registry }}/${{ inputs.image-name || github.repository }}:validate-${{
+            ${{ inputs.registry }}/${{ steps.image.outputs.name }}:validate-${{
             matrix.slug }}
           PLATFORM: ${{ matrix.platform }}
           HEALTH_CHECK_CMD: ${{ inputs.health-check-cmd }}
@@ -1034,7 +1041,7 @@ jobs:
           skip-setup-trivy: "true"
           trivyignores: ${{ steps.policy.outputs.path }}
           image-ref: >-
-            ${{ inputs.registry }}/${{ inputs.image-name || github.repository }}:validate-${{
+            ${{ inputs.registry }}/${{ steps.image.outputs.name }}:validate-${{
             matrix.slug }}
           format: "sarif"
           output: "trivy-results-${{ matrix.slug }}.sarif"

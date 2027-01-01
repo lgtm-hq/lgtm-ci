@@ -20,7 +20,7 @@
 - `file` (string, optional, default `"Dockerfile"`) — Path to Dockerfile
 - `platforms` (string, optional, default `"linux/amd64,linux/arm64"`) — Target platforms (comma-separated, for the summary)
 - `registry` (string, optional, default `"ghcr.io"`) — Container registry URL
-- `image-name` (string, optional, default `""`) — Image name (default: github.repository)
+- `image-name` (string, optional, default `""`) — Image name, used in lower case (default: github.repository)
 - `version` (string, optional, default `""`) — Version for the image's OCI labels (nothing is tagged or pushed)
 - `source-ref` (string, optional, default `""`) — Git ref to check out for the build context (app source), independent of tooling-ref. Empty uses the triggering ref.
 - `tag-latest` (boolean, optional, default `true`) — Also apply the 'latest' tag when version is set. Set false for historical backfills so republishing an old version does not move 'latest' backward.

@@ -17,7 +17,7 @@ on:
         type: string
         default: "ghcr.io"
       image-name:
-        description: "Image name (default: github.repository)"
+        description: "Image name, used in lower case (default: github.repository)"
         required: false
         type: string
         default: ""

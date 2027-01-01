@@ -247,7 +247,11 @@ Verify build attestations using `gh attestation verify`.
   with:
     target: "dist/myapp.tar.gz"
     target-type: "file" # 'file' or 'image'
+    repo: "octo-org/myapp" # Optional: only this repository may have signed it
 ```
+
+Without `repo`, any repository of `owner` may have signed it, and without `owner`, any of yours.
+`repo` is always `owner/name`. When both are given they have to name the same owner.
 
 **Outputs:** `verified`, `signer-identity`.
 

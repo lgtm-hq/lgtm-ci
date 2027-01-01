@@ -23,7 +23,7 @@ inputs:
     required: false
     default: "ghcr.io"
   image-name:
-    description: "Image name (default: github.repository)"
+    description: "Image name, used in lower case (default: github.repository)"
     required: false
     default: ${{ github.repository }}
   tags:
@@ -85,6 +85,7 @@ runs:
       shell: bash
       env:
         STEP: setup
+        IMAGE_NAME: ${{ inputs.image-name }}
       run: $SCRIPTS_DIR/ci/actions/build-docker.sh
 
     - name: Setup QEMU for multi-platform
@@ -150,7 +151,8 @@ runs:
       shell: bash
       env:
         STEP: summary
-        IMAGE_NAME: ${{ inputs.registry }}/${{ inputs.image-name }}
+        REGISTRY: ${{ inputs.registry }}
+        IMAGE_NAME: ${{ inputs.image-name }}
         TAGS: ${{ steps.build.outputs.tags }}
         PLATFORMS: ${{ inputs.platforms }}
         PUSH: ${{ inputs.push }}
@@ -159,7 +161,6 @@ runs:
         LGTM_CI_DIGEST: ""
         LGTM_CI_HEALTH_CHECK_ENABLED: "false"
         LGTM_CI_MATRIX: ""
-        LGTM_CI_REGISTRY: ghcr.io
         LGTM_CI_SCAN_ENABLED: "false"
         LGTM_CI_VALIDATE_ON_PR: "false"
       run: $SCRIPTS_DIR/ci/actions/build-docker.sh

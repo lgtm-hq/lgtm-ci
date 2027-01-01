@@ -47,9 +47,7 @@ source "$SCRIPT_DIR/../../lib/docker.sh"
 : "${LGTM_CI_BUILD_LOG=${BUILD_LOG:-${RUNNER_TEMP:-/tmp}/docker-build.log}}"
 
 # Validate required inputs
-if [[ -z "$IMAGE_NAME" ]]; then
-	die "IMAGE_NAME is required (or set GITHUB_REPOSITORY)"
-fi
+[[ -n "$IMAGE_NAME" ]] || die "IMAGE_NAME is required (or set GITHUB_REPOSITORY)"
 
 # Construct full image name
 full_image="${REGISTRY}/${IMAGE_NAME}"
@@ -64,18 +62,14 @@ BUILD_CMD=("docker" "buildx" "build")
 BUILD_CMD+=("--file" "$FILE")
 
 # Add platforms (--load only supports single-platform builds)
-if [[ "$LOAD" != "true" ]]; then
-	BUILD_CMD+=("--platform" "$PLATFORMS")
-fi
+[[ "$LOAD" == "true" ]] || BUILD_CMD+=("--platform" "$PLATFORMS")
 
 # Generate and add tags
 all_tags=()
 
 # Add SHA tag
 sha_tag=$(generate_sha_tag 2>/dev/null || echo "")
-if [[ -n "$sha_tag" ]]; then
-	all_tags+=("${full_image}:${sha_tag}")
-fi
+[[ -z "$sha_tag" ]] || all_tags+=("${full_image}:${sha_tag}")
 
 # Add version tags if provided
 if [[ -n "$VERSION" ]]; then
@@ -86,9 +80,7 @@ fi
 
 # Add branch tag
 branch_tag=$(generate_branch_tag 2>/dev/null || echo "")
-if [[ -n "$branch_tag" ]]; then
-	all_tags+=("${full_image}:${branch_tag}")
-fi
+[[ -z "$branch_tag" ]] || all_tags+=("${full_image}:${branch_tag}")
 
 # Add custom tags
 if [[ -n "$TAGS" ]]; then
@@ -133,12 +125,8 @@ BUILD_CMD+=("--label" "org.opencontainers.image.revision=${GITHUB_SHA:-unknown}"
 BUILD_CMD+=("--label" "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)")
 
 # Add cache configuration
-if [[ -n "$CACHE_FROM" ]]; then
-	BUILD_CMD+=("--cache-from" "$CACHE_FROM")
-fi
-if [[ -n "$CACHE_TO" ]]; then
-	BUILD_CMD+=("--cache-to" "$CACHE_TO")
-fi
+[[ -z "$CACHE_FROM" ]] || BUILD_CMD+=("--cache-from" "$CACHE_FROM")
+[[ -z "$CACHE_TO" ]] || BUILD_CMD+=("--cache-to" "$CACHE_TO")
 
 # Add push/load flags
 if [[ "$PUSH" == "true" ]]; then

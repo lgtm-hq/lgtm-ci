@@ -10,6 +10,9 @@
 # Guard against multiple sourcing
 [[ -n "${_PUBLISH_VALIDATE_LOADED:-}" ]] && return 0
 readonly _PUBLISH_VALIDATE_LOADED=1
+# Exported, because the functions below are too.
+LGTM_CI_PACKAGE_JSON_PY="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)/package_json.py"
+export LGTM_CI_PACKAGE_JSON_PY
 
 # Validate PyPI package distribution files
 # Usage: validate_pypi_package dist/
@@ -76,8 +79,11 @@ validate_npm_package() {
 
 	# Check required fields
 	local name version
-	name=$(grep -E '^[[:space:]]*"name"[[:space:]]*:' "$package_json" | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
-	version=$(grep -E '^[[:space:]]*"version"[[:space:]]*:' "$package_json" | sed 's/.*:[[:space:]]*"\([^"]*\)".*/\1/')
+	name=$(python3 -I "$LGTM_CI_PACKAGE_JSON_PY" name "$package_json") || (($? == 1)) || {
+		log_error "Cannot read $package_json"
+		return 1
+	}
+	version=$(python3 -I "$LGTM_CI_PACKAGE_JSON_PY" version "$package_json") || true
 
 	if [[ -z "$name" ]]; then
 		log_error "Missing required field: name"

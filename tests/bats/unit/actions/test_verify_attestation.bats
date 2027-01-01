@@ -69,14 +69,66 @@ teardown() {
 	assert_file_contains "$GITHUB_OUTPUT" "signer-identity=https://github.com/test-org/repo"
 }
 
-@test "verify-attestation: verify passes --repo when REPO is set" {
-	mock_command_record "gh" "[]"
+# gh refuses the two together, as this stand-in does (#2220).
+mock_gh_one_signer() {
+	mock_command_multi gh '
+*--owner*--repo* | *--repo*--owner*)
+	echo "if any flags in the group [owner repo] are set none of the others can be" >&2
+	exit 1
+	;;
+*) echo "$*" >"'"${BATS_TEST_TMPDIR}"'/call"; echo "[]" ;;'
+}
 
-	STEP="verify" TARGET="$TARGET_FILE" OWNER="test-org" REPO="test-org/repo" \
-		run bash "${PROJECT_ROOT}/${SCRIPT}"
-	assert_success
+@test "verify-attestation: names the repository or the owner, never both" {
+	mock_gh_one_signer
+	export STEP=verify TARGET="$TARGET_FILE" GITHUB_REPOSITORY_OWNER=own-org
+	local owner repo expected
+	while read -r owner repo expected; do
+		OWNER="${owner#-}" REPO="${repo#-}" run bash "${PROJECT_ROOT}/${SCRIPT}"
+		assert_success
+		run cat "${BATS_TEST_TMPDIR}/call"
+		assert_output "attestation verify $TARGET_FILE $expected --format json"
+	done <<'EOF'
+- - --owner own-org
+test-org - --owner test-org
+- test-org/repo --repo test-org/repo
+test-org test-org/repo --repo test-org/repo
+Test-Org test-org/repo --repo test-org/repo
+EOF
+}
 
-	grep -qF -- "--repo test-org/repo" "${BATS_TEST_TMPDIR}/mock_calls_gh"
+@test "verify-attestation: refuses a repo without its owner, and two owners" {
+	mock_gh_one_signer
+	export STEP=verify TARGET="$TARGET_FILE" GITHUB_REPOSITORY_OWNER=own-org
+	local repo
+	for repo in repo test-org/ /repo test-org/repo/x "test-org/a b" "https://github.com/test-org/repo"; do
+		REPO="$repo" run bash "${PROJECT_ROOT}/${SCRIPT}"
+		assert_failure
+		# What may name another server is refused by the check that all scripts share.
+		assert_output --regexp 'repo has to be owner/name, got: |REPO is not a plain repository'
+	done
+	OWNER="other*" REPO="other-org/repo" run bash "${PROJECT_ROOT}/${SCRIPT}"
+	assert_failure
+	assert_output --partial "leave owner out, or name the same one"
+	assert_file_not_exists "${BATS_TEST_TMPDIR}/call"
+}
+
+@test "verify-attestation: a changed file is refused, and the log says what gh said" {
+	mock_command_multi gh '*) echo "Error: no attestations found" >&2; exit 1 ;;'
+	export STEP=verify TARGET="$TARGET_FILE" GITHUB_REPOSITORY_OWNER=own-org
+	local given
+	for given in "" "OWNER=test-org" "REPO=test-org/repo"; do
+		: >"$GITHUB_OUTPUT"
+		run env ${given:+"$given"} bash "${PROJECT_ROOT}/${SCRIPT}"
+		assert_failure
+		assert_output --partial "no attestations found"
+		assert_file_contains "$GITHUB_OUTPUT" "verified=false"
+	done
+}
+
+@test "verify-attestation: the action leaves the default owner to the script" {
+	run grep -c "github.repository_owner" "${PROJECT_ROOT}/.github/actions/verify-attestation/action.yml"
+	assert_output 0
 }
 
 @test "verify-attestation: verify propagates gh failure" {

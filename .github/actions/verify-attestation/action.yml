@@ -14,11 +14,11 @@ inputs:
     required: false
     default: "file"
   owner:
-    description: "Repository owner for attestation lookup"
+    description: "Who has to have signed it: the owner of the repository (empty: yours)"
     required: false
     default: ""
   repo:
-    description: "Repository name for attestation lookup"
+    description: "The one repository that has to have signed it, as owner/name (empty: any of the owner)"
     required: false
     default: ""
 
@@ -58,7 +58,7 @@ runs:
         STEP: verify
         TARGET: ${{ inputs.target }}
         TARGET_TYPE: ${{ inputs.target-type }}
-        OWNER: ${{ inputs.owner || github.repository_owner }}
+        OWNER: ${{ inputs.owner }}
         REPO: ${{ inputs.repo }}
         # Our own names, so that no variable of the caller's job is taken for them (#2207).
         LGTM_CI_VERIFICATION_OUTPUT: ${{ runner.temp }}/attestation-verification.json

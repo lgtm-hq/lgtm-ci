@@ -24,7 +24,7 @@
 - `file` (string, optional, default `"Dockerfile"`) — Path to Dockerfile
 - `platforms` (string, optional, default `"linux/amd64,linux/arm64"`) — Target platforms (comma-separated)
 - `registry` (string, optional, default `"ghcr.io"`) — Container registry URL
-- `image-name` (string, optional, default `""`) — Image name (default: github.repository)
+- `image-name` (string, optional, default `""`) — Image name, used in lower case (default: github.repository)
 - `tags` (string, optional, default `""`) — Additional tags (comma-separated)
 - `version` (string, optional, default `""`) — Version for semver tags
 - `source-ref` (string, optional, default `""`) — Git ref to check out for the build context (app source), independent of tooling-ref. Empty uses the triggering ref. Set for historical backfills (e.g. build an old tag's source from a main dispatch).

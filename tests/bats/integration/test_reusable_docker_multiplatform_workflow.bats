@@ -190,7 +190,7 @@ sys.exit(1 if errors else 0)
 	# The per-platform staging tags are the merged index's child manifests and
 	# a separate pruner depends on this exact naming — do not change it.
 	# yamllint disable-line rule:line-length
-	run grep -F "format('{0}/{1}:build-{2}-{3}', inputs.registry, inputs.image-name || github.repository, github.run_id, matrix.slug)" "$PUBLISH"
+	run grep -F "format('{0}/{1}:build-{2}-{3}', inputs.registry, steps.image.outputs.name, github.run_id, matrix.slug)" "$PUBLISH"
 	assert_success
 }
 
