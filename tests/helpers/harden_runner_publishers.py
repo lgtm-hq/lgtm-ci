@@ -53,7 +53,6 @@ PRE_PUBLISH: tuple[StepKey, ...] = (
     ("reusable-build-python-dist.yml", "build", "Attest build provenance"),
     ("reusable-build-rust-binaries.yml", "build", "Attest build provenance"),
     ("reusable-deploy-pages.yml", "deploy", "Deploy to GitHub Pages"),
-    ("reusable-deploy-site-with-reports.yml", "deploy", "Deploy to GitHub Pages"),
     ("reusable-docker-build.yml", "build", "Build and push"),
     ("reusable-docker-build.yml", "build", "Push image after health check"),
     ("reusable-docker-build.yml", "build", "Generate artifact attestation"),

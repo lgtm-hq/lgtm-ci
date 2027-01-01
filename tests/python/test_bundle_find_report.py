@@ -65,7 +65,7 @@ class GitHub:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.known: dict[str, Any] = {"artifacts": {}, "workflows": [FLOW], "runs": []}
-        self.number, self.said = "1", ""
+        self.number = "1"
         program = root / "gh"
         program.write_text(GH.format(python=sys.executable))
         program.chmod(0o755)
@@ -95,7 +95,6 @@ class GitHub:
         )
         if done.returncode:
             return f"failed: {done.stderr.strip()}"
-        self.said = done.stderr
         return done.stdout.strip()
 
     def asked(self) -> list[str]:
@@ -238,16 +237,16 @@ def test_the_newest_upload_counts_and_not_the_largest_id(
 
 
 @pytest.mark.parametrize("created", [None, "", "yesterday", 5, "2027-01-01T08:00:00Z"])
-def test_two_uploads_without_a_clear_newest_are_no_report(
+def test_two_uploads_without_a_clear_newest_end_the_search(
     github: GitHub, created: object
 ) -> None:
-    """A missing date, or the same one twice; one alone needs none."""
+    """A missing date, or the same one twice. An older run does not stand in."""
     old = _upload(900, "2027-01-01T08:00:00Z")
     github.known["artifacts"] = {"10": [_upload(800, created), old]}
-    assert_that(github.answer([RUN], *COMMIT)).is_empty()
-    assert_that(github.said).contains(
-        "Run 10 has 2 artifacts html, none clearly newest"
-    )
+    said = "failed: Run 10 has 2 artifacts html, none clearly newest"
+    by_hand = RUN | {"id": 30, "event": "workflow_dispatch"}
+    for runs in ([RUN], [RUN, RUN | {"id": 5}], [RUN, by_hand]):
+        assert_that(github.answer(runs, *COMMIT)).is_equal_to(said)
     github.known["artifacts"] = {"10": [_upload(800, created)]}
     assert_that(github.answer([RUN], *COMMIT)).is_equal_to("10 800 commit")
 

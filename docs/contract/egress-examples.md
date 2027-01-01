@@ -120,7 +120,8 @@ egress-preset: github-pages
 
 `reusable-deploy-site-with-reports.yml` uses `egress-build-preset` (default
 `playwright`) on the build job and `egress-deploy-preset` (default `github-pages`)
-on deploy. Use `allowed-endpoints-build` or `allowed-endpoints-deploy` for
+for the publisher it calls, which always takes the hosts of `github-pages`. Use
+`allowed-endpoints-build` or `allowed-endpoints-deploy` for
 per-job overrides; shared `allowed-endpoints` / `allowed-endpoints-mode` apply to both jobs
 when the per-job inputs are empty.
 

@@ -12,7 +12,8 @@ comes before a run by hand and one by the clock, and the newest before an older 
 
 A run counts only when this repository started it on its own code, by an event the
 site is deployed for, and when it still has the report. What GitHub does not say counts
-as no. Exits 1 when GitHub does not answer: an older report must not stand in for it.
+as no. Exits 1 when GitHub does not answer, or when a run has two such artifacts and
+none is clearly the newest: an older report must not stand in for either.
 
 GITHUB_REPOSITORY and GITHUB_REPOSITORY_ID are those of the runner. Standard library
 only.
@@ -46,6 +47,10 @@ MOST_RUNS = 100
 
 class SilentError(Exception):
     """GitHub did not answer, or said something that is no answer."""
+
+
+class UnclearError(Exception):
+    """A run has the report twice, and nobody can say which one is newer."""
 
 
 def _say(words: str) -> None:
@@ -110,7 +115,10 @@ class Search:
         """Return the newest artifact of a run with this name that is still there.
 
         A failed job that runs again leaves the earlier one in the list, and ids do not
-        rise with time, so the date decides. Without a clear one there is no report.
+        rise with time, so the date decides.
+
+        Raises:
+            UnclearError: When the dates do not name one. The search ends then.
         """
         path = f"runs/{run}/artifacts"
         found = [
@@ -124,10 +132,9 @@ class Search:
             return found[0][1] if found else None
         moments = sorted(moment for moment, _ in found if moment)
         if len(moments) < len(found) or moments[-1] == moments[-2]:
-            _say(
+            raise UnclearError(
                 f"Run {run} has {len(found)} artifacts {artifact}, none clearly newest"
             )
-            return None
         return max((moment, number) for moment, number in found if moment)[1]
 
 
@@ -202,6 +209,9 @@ def main(arguments: list[str]) -> int:
     try:
         search = Search(given.gh, os.environ["GITHUB_REPOSITORY"], number)
         found = find(search, given)
+    except UnclearError as error:
+        _say(str(error))
+        return 1
     except SilentError as error:
         _say(f"GitHub did not answer for {error}")
         return 1

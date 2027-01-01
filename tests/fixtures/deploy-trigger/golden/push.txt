@@ -4,7 +4,4 @@ build runner files written: none
 build checkout ref: 1111111111111111111111111111111111111111
 build bundle commit-sha: 1111111111111111111111111111111111111111
 build job: reached
-deploy trigger check: exit 0
-deploy trigger check: deploy trigger accepted: push in example-org/site
-deploy runner files written: none
 deploy job: reached

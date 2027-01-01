@@ -69,15 +69,16 @@ _assert_trigger_refused() {
 }
 
 @test "reusable-deploy-site-with-reports: build job has actions permission" {
-	# actions: write (implies read) so it can both resolve/download workflow
-	# artifacts for bundling and prune stale same-run Pages artifacts (#415).
+	# actions: read finds and downloads the artifacts of other runs. Each attempt has
+	# an artifact of its own, so none has to be deleted (#2203).
 	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-deploy-site-with-reports.yml"
 	run awk '
 		/^  build:/ { in_build = 1 }
 		/^  deploy:/ { in_build = 0 }
-		in_build && /actions: (read|write)/ { actions = 1 }
+		in_build && /actions: read/ { actions = 1 }
+		in_build && /: write/ { bad = 1 }
 		in_build && /contents: read/ { contents = 1 }
-		END { exit !(actions && contents) }
+		END { exit !(actions && contents && !bad) }
 	' "$workflow"
 	assert_success
 }
@@ -95,10 +96,12 @@ _assert_trigger_refused() {
 	assert_success
 }
 
-@test "reusable-deploy-site-with-reports: uses official Pages deploy actions" {
+@test "reusable-deploy-site-with-reports: publishes through the one publisher (#2203)" {
 	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-deploy-site-with-reports.yml"
-	run grep -q 'actions/deploy-pages@' "$workflow"
-	assert_success
+	run grep -cE '^    uses: \./\.github/workflows/reusable-deploy-pages\.yml$' "$workflow"
+	assert_output "1"
+	run grep -cE 'actions/(deploy|configure)-pages@' "$workflow"
+	assert_output "0"
 	run grep -q 'bundle-workflow-artifacts' "$workflow"
 	assert_success
 }
@@ -134,41 +137,14 @@ _assert_trigger_refused() {
 	assert_success
 }
 
-@test "reusable-deploy-site-with-reports: deploy job runs configure-pages before deploy-pages" {
-	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-deploy-site-with-reports.yml"
-	run awk '
-		/^  deploy:/ { in_deploy = 1; next }
-		/^  [A-Za-z0-9_-]+:/ { in_deploy = 0 }
-		in_deploy && /^      pages: write/ { pages = 1 }
-		# Anchored so a commented-out step does not count as present.
-		in_deploy && /^ +(- )?name: Checkout and harden/ { harden = NR }
-		in_deploy && /^ +(- )?uses: actions\/configure-pages@/ { configure = NR; count++ }
-		in_deploy && /^ +(- )?uses: actions\/deploy-pages@/ { deploy = NR }
-		END {
-			exit !(pages && count == 1 && harden > 0 && deploy > 0 \
-				&& harden < configure && configure < deploy)
-		}
-	' "$workflow"
-	assert_success
-}
-
-@test "reusable-deploy-site-with-reports: the configure-pages step is unconditional" {
-	# A step switched off with if: or allowed to fail would pass the placement
-	# test while skipping the Pages check.
-	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-deploy-site-with-reports.yml"
-	run awk '
-		/^      - / { in_step = 0 }
-		/^      - name: Configure Pages$/ { in_step = 1; seen = 1; next }
-		in_step && /^ +(if|continue-on-error):/ { bad = 1 }
-		END { exit !(seen && !bad) }
-	' "$workflow"
-	assert_success
-}
-
-@test "reusable-deploy-site-with-reports: shared pages concurrency group" {
-	local workflow="${PROJECT_ROOT}/.github/workflows/reusable-deploy-site-with-reports.yml"
-	run grep -q 'group: pages-${{ github.repository }}-${{ github.ref }}' "$workflow"
-	assert_success
+@test "reusable-deploy-site-with-reports: its concurrency group is not that of the publisher it calls" {
+	# GitHub would let the called workflow wait for its caller for ever.
+	local own publisher
+	own="$(grep -E '^  group: ' "${PROJECT_ROOT}/.github/workflows/reusable-deploy-site-with-reports.yml")"
+	publisher="$(grep -E '^  group: ' "${PROJECT_ROOT}/.github/workflows/reusable-deploy-pages.yml")"
+	[[ "$own" == *'${{ github.repository }}-${{ github.ref }}' ]]
+	[[ "$publisher" == *'${{ github.repository }}-${{ github.ref }}' ]]
+	[[ "$own" != "$publisher" ]]
 }
 
 @test "reusable-deploy-site-with-reports: build job checkout order" {
@@ -215,20 +191,18 @@ _assert_trigger_refused() {
 	assert_success
 }
 
-@test "deploy trigger: the check is unconditional and precedes every checkout in both jobs" {
+@test "deploy trigger: the check is unconditional and precedes every checkout" {
 	require_python_yaml
 	run "$PY" "$TRIGGER_HELPER" placement "$DEPLOY_WORKFLOW"
 	assert_success
 	assert_line --index 0 --partial "build: trigger check after 3 hardening steps"
 	assert_line --index 0 --partial "first checkout 'Checkout repository'"
-	assert_line --index 1 --partial "deploy: trigger check after 3 hardening steps"
-	assert_line --index 1 --partial "first checkout 'Checkout repository'"
-	[ "${#lines[@]}" -eq 2 ]
+	[ "${#lines[@]}" -eq 1 ]
 }
 
 @test "deploy trigger: the check reads only the github context and the commit-sha input" {
 	# No secret, no token and no caller input other than commit-sha reaches
-	# the step, in either job. This workflow builds, so it has no MORE_EVENTS.
+	# the step. This workflow builds, so it has no MORE_EVENTS.
 	run awk '
 		/^      - name: / { in_step = 0; in_env = 0 }
 		/^      - name: Refuse an untrusted deploy trigger$/ { in_step = 1; steps++ }
@@ -241,7 +215,7 @@ _assert_trigger_refused() {
 				bad = 1
 			}
 		}
-		END { exit !(steps == 2 && keys == 18 && none == 2 && !bad) }
+		END { exit !(steps == 1 && keys == 9 && none == 1 && !bad) }
 	' "$DEPLOY_WORKFLOW"
 	assert_success
 }
@@ -367,15 +341,17 @@ _assert_trigger_refused() {
 		"the triggering run's head commit '' is missing or malformed"
 }
 
-@test "deploy trigger: deploy depends on build alone and sets no condition of its own" {
+@test "deploy trigger: deploy depends on build alone and runs only after its success" {
 	# The refusal fails build; deploy is unreachable only while it needs build
-	# and no if: overrides the implicit success().
+	# and no if: overrides the implicit success(). Its one condition has no status
+	# function, so GitHub still asks for that success (#2203).
 	run awk '
 		/^  deploy:/ { in_deploy = 1; next }
 		/^  [A-Za-z0-9_-]+:/ { in_deploy = 0 }
 		in_deploy && /^    needs: build$/ { needs = 1 }
-		in_deploy && /^    if:/ { condition = 1 }
-		END { exit !(needs && !condition) }
+		in_deploy && /^    if:/ { conditions++ }
+		in_deploy && /^    if: needs\.build\.outputs\.skip != '\''true'\''$/ { known++ }
+		END { exit !(needs && conditions == 1 && known == 1) }
 	' "$DEPLOY_WORKFLOW"
 	assert_success
 }

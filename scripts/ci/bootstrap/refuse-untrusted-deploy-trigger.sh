@@ -3,7 +3,7 @@
 # Purpose: Refuse to build or deploy a Pages site for an untrusted trigger (#1739)
 #
 # Source of truth for the inline "Refuse an untrusted deploy trigger" step of
-# both jobs of reusable-deploy-site-with-reports.yml and of the deploy job of
+# the build job of reusable-deploy-site-with-reports.yml and of the deploy job of
 # reusable-deploy-pages.yml. The build job of the first checks
 # out the commit it is given and runs the caller's build command, so the
 # trigger is judged first: the step has no if:, runs right after the

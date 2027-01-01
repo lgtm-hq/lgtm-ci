@@ -97,14 +97,15 @@ publishing CI reports; that document has the full comparison.
   model.
 - **Model B, bundled site** (`reusable-deploy-site-with-reports.yml`): builds
   a site, bundles HTML report artifacts from other workflow runs via a
-  manifest, and deploys once — for monorepos aggregating multiple CI reports.
+  manifest, and hands the result to `reusable-deploy-pages.yml`, which deploys
+  once — for monorepos aggregating multiple CI reports.
 
 **Model A, report subtree**, is the `publish-test-results` action and the
 publish workflows built on it (`reusable-publish-test-results-pages.yml`,
 `reusable-test-python-publish.yml`, `reusable-test-node-publish.yml`); see
 [testing.md](testing.md).
 
-All of them use official OIDC Pages actions and share the
+All of them use official OIDC Pages actions, and every deployment waits in the
 `pages-${{ github.repository }}-${{ github.ref }}` concurrency group.
 
 ### reusable-deploy-pages.yml
@@ -132,12 +133,13 @@ deploys.
 (default `false`), `node-version` / `package-manager` /
 `working-directory` / `frozen-lockfile` (build tooling), plus the standard
 contract inputs (`tooling-ref`, `egress-policy`, `allowed-endpoints`,
-`runner-image`, `timeout-minutes`, `artifact-name`, `environment`).
+`runner-image`, `timeout-minutes`, `artifact-name`, `environment`) and
+`confirm-public` ([who can read the site](../pages-publishing.md#who-can-read-the-site)).
 
-**Outputs:** `page-url`. Requires `contents: read`, `pages: write`,
-`id-token: write`, and `actions: write`. The build job needs `actions: write`
-today: it reads other workflow runs' artifacts for the bundle, and it deletes
-a stale same-run Pages artifact so a re-run can deploy (#415).
+**Outputs:** `page-url`, `site-facts`. Requires `contents: read`, `pages: write`,
+`id-token: write`, and `actions: read`, with which the build job reads the
+artifacts of other workflow runs for the bundle. Each attempt of a run uploads a
+package with a name of its own, so a re-run has nothing to delete (#2203).
 
 **Triggers:** the build job refuses, before its checkout, any trigger other
 than `push`, `workflow_dispatch`, `schedule`, or a `workflow_run` whose

@@ -138,7 +138,7 @@ def _step_runs(sync: ModuleType, step_name: str | tuple[str, ...]) -> list[str]:
         (EXTRACT, (EXTRACT_STEP, RESTORE_STEP)),
         (VERIFY, VERIFY_STEP),
         (RECHECK, RECHECK_STEP),
-        (PRESET, PRESET_STEP),
+        (PRESET, (PRESET_STEP, f"{PRESET_STEP} of the publisher")),
         (VISIBILITY, "Decide repository visibility"),
         ("scorecard-publication", "Decide Scorecard publication"),
     ],

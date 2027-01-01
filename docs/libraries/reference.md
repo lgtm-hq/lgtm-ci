@@ -213,8 +213,7 @@ The manager is never inferred from lockfiles (#181); see
 ## Pages bundle manifest (Model B)
 
 - `bundle_load_manifest` (bundle/workflow_artifacts.sh) - Load manifest JSON from inline JSON or a file path
-- `bundle_find_workflow_run` / `bundle_find_workflow_run_on_ref` (bundle/workflow_artifacts.sh) - Resolve a workflow run for a commit or fallback ref
-- `bundle_get_artifact_id` (bundle/workflow_artifacts.sh) - Resolve artifact ID from a workflow run
+- `bundle_find_report` (bundle/workflow_artifacts.sh) - Find the newest report a site may take, with its run and artifact
 - `bundle_validate_zip_members` (bundle/workflow_artifacts.sh) - Zip-slip/symlink defense before extraction
 - `bundle_download_artifact` (bundle/workflow_artifacts.sh) - Download and extract an artifact zip
 - `bundle_resolve_site_dest` / `bundle_copy_to_site` (bundle/workflow_artifacts.sh) - Resolve and copy into `SITE_ROOT`

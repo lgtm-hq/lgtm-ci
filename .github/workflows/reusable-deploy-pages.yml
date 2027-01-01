@@ -47,6 +47,14 @@ on:
         required: false
         type: string
         default: ""
+      site-commit:
+        description: >-
+          Optional full commit SHA the artifact was built from, to find the pull request
+          of its message. Needed only when it is not current-commit and not the commit of
+          the event (#2203)
+        required: false
+        type: string
+        default: ""
       confirm-public:
         description: >-
           "pages" confirms that the site of a repository that is not public may
@@ -719,7 +727,7 @@ jobs:
           FACTS_FILE: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
           # Nothing when it is not known: a run by hand or by the clock can build another.
           SITE_COMMIT: >-
-            ${{ github.event.pull_request.head.sha || inputs.current-commit
+            ${{ github.event.pull_request.head.sha || inputs.site-commit || inputs.current-commit
             || github.event.workflow_run.head_sha
             || github.event_name == 'push' && github.sha || '' }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look
@@ -1495,7 +1503,7 @@ jobs:
           FACTS_FILE: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
           # Nothing when it is not known: a run by hand or by the clock can build another.
           SITE_COMMIT: >-
-            ${{ github.event.pull_request.head.sha || inputs.current-commit
+            ${{ github.event.pull_request.head.sha || inputs.site-commit || inputs.current-commit
             || github.event.workflow_run.head_sha
             || github.event_name == 'push' && github.sha || '' }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look
@@ -1602,6 +1610,12 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: ${{ inputs.artifact-name }}
+      - name: Published ${{ steps.look.outputs.commit || 'a site whose commit is not known' }}
+        # GitHub keeps this name with the run, and published_site.py reads it, so that an
+        # older build does not replace this one (#2203). The commit has been checked.
+        if: ${{ !cancelled() && steps.deployment.outcome == 'success' }}
+        shell: bash
+        run: echo "The name of this step says which commit is on the site."
       - name: Say how it ended
         id: ended
         if: >-
@@ -1618,7 +1632,7 @@ jobs:
           FACTS_FILE: ${{ runner.temp }}/lgtm-ci-site-facts/facts.json
           # Nothing when it is not known: a run by hand or by the clock can build another.
           SITE_COMMIT: >-
-            ${{ github.event.pull_request.head.sha || inputs.current-commit
+            ${{ github.event.pull_request.head.sha || inputs.site-commit || inputs.current-commit
             || github.event.workflow_run.head_sha
             || github.event_name == 'push' && github.sha || '' }}
         run: python3 -I .lgtm-ci-tooling/scripts/ci/actions/pages_site.py look

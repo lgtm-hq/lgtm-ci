@@ -91,6 +91,9 @@ days then. Call the workflow without an `if:` for that. GitHub compares the righ
 with those of the call when a run starts, so the call keeps `pages: write` and `id-token: write`;
 the job that runs on a pull request has neither.
 
+`reusable-deploy-site-with-reports` publishes through this workflow, so all of this holds for it
+too, and `confirm-public` is an input of it. It refuses a pull request before it builds anything.
+
 **As a comment** the same text comes from `reusable-publish-site-comment`, a small workflow of its
 own, so that only a caller who wants it grants `pull-requests: write`. Give it the output
 `site-facts` of the publishing job. It is the number of an artifact with facts and no text, so no
@@ -105,9 +108,9 @@ scripts of a change nobody has reviewed could read what the real site keeps in a
 ([#2203](https://github.com/lgtm-hq/lgtm-ci/issues/2203)).
 
 > [!WARNING]
-> **These do not ask yet** and publish as before: `reusable-deploy-site-with-reports`, and the action
-> `publish-test-results` with the workflows that use it: `reusable-publish-test-results-pages`,
-> `reusable-test-python-publish` and `reusable-test-node-publish`.
+> **These do not ask yet** and publish as before: the action `publish-test-results`, and the workflows
+> that use it: `reusable-publish-test-results-pages`, `reusable-test-python-publish` and
+> `reusable-test-node-publish`.
 
 ## Migrating off the in-workflow publish jobs (#770)
 
@@ -252,7 +255,7 @@ itself, in the step `Refuse an untrusted deploy trigger`, before its checkout
 
 A refused trigger fails the build job with the error
 `deploy trigger refused`, which names the reason. Nothing is checked out or
-built, and the deploy job, which needs the build job, does not start.
+built, and the publisher, which waits for the build job, does not start.
 
 For `workflow_run`, checkout and artifact lookup use the triggering run's
 head commit even when `commit-sha` is empty. Keep the example's branch and
@@ -308,28 +311,15 @@ artifact on the current run before uploading a fresh one. Without it, re-running
 a failed Pages deploy uploads a second artifact and `actions/deploy-pages`
 hard-fails with "Artifact count is 2", so the run can never self-heal (#415).
 
-The Model B build job needs `actions: write` today, not only `actions: read`,
-for two different things. The bundle step lists other workflow runs and
-downloads their artifacts, which needs read. The upload step deletes a stale
-`github-pages` artifact of the same run before it uploads a new one, which
-needs write (#415). Both happen in the job that runs the caller's build
-command, so the caller grants `actions: write` to that job. This is one reason
-the workflow refuses an untrusted trigger before it checks anything out (see
-[Triggers the deployer accepts](#triggers-the-deployer-accepts)).
+For Model B (`reusable-deploy-site-with-reports`) `actions: read` is enough: the
+bundle step lists other workflow runs and downloads their artifacts. Each
+attempt of a run uploads a package with a name of its own, so a retry has
+nothing to delete (#2203). A call that still grants `actions: write` works.
 
-In `reusable-deploy-site-with-reports`, `actions/configure-pages` runs in the
-deploy job, which holds `pages: write`. The build job has no Pages permission,
-because it runs the caller's build command. On a private repository the Pages
-check needs that permission, so it cannot run in the build job (#1447). As a
-result, a repository without Pages enabled fails in the deploy job, after the
-build and after any environment approval.
-
-To check this on a private repository, call the workflow from a private
-repository that has Pages enabled with GitHub Actions as its source. Grant the
-calling job `contents: read`, `actions: write`, `pages: write` and
-`id-token: write`, and nothing else. The check passes when the build job
-succeeds and `Configure Pages` succeeds in the deploy job. The shared canary
-fixture is public, so it cannot show this case.
+Its build job has no Pages permission, because it runs the caller's build
+command. The publisher is a workflow of its own, called after it. A repository
+without Pages enabled therefore fails after the build; a private one is told how
+to enable it.
 
 Do **not** grant `contents: write` for Pages publish; branch-push deploy is no
 longer used.
@@ -351,23 +341,54 @@ allowed-endpoints: >
 
 ## Concurrency
 
-The Model B publisher (`reusable-deploy-site-with-reports`) and the Model A
-publishers (the coverage and test publish workflows) share a per-ref group:
+`reusable-deploy-pages`, which Model B (`reusable-deploy-site-with-reports`)
+calls, and the Model A publishers (the coverage and test publish workflows)
+share a per-ref group:
 
 ```text
 pages-${{ github.repository }}-${{ github.ref }}
 ```
 
-This serializes deployments to the same site on the same ref.
+This serializes deployments to the same site on the same ref. Model B has
+another group around it, `site-with-reports-…`, in which whole runs wait for each
+other. Two workflows of a project that both publish a site share only the first
+group: the last deployment wins.
 
-The deploy-only `reusable-deploy-pages` shares the same concurrency group as the
-other Pages publishers:
+**An older build does not replace a newer site**, as far as the runs of the same
+workflow show it. The publisher writes the commit it has published into the name of a
+step, `Published <sha>`, and GitHub keeps that with the run. Before it builds,
+`reusable-deploy-site-with-reports` asks:
 
-```text
-pages-${{ github.repository }}-${{ github.ref }}
-```
+| The commit of this run                                         | What happens                                                 |
+| -------------------------------------------------------------- | ------------------------------------------------------------ |
+| is the tip of its branch                                       | it is published                                              |
+| is part of the commit that is published                        | the run is overtaken: green, one line, nothing is built      |
+| is newer than the published one, on another line, or the first | it is published, also when newer commits are waiting         |
+| cannot be compared, because nobody can tell                    | nothing is published, the run stays green with a yellow line |
 
-with `cancel-in-progress: false`. Sharing one group (rather than the canonical
+That a newer commit exists is no reason to stop, because it may never start a
+deployment.
+
+**When nobody can tell:** Start a new deployment for the latest commit on this
+branch. If no run exists for it, use Run workflow on the branch or trigger the
+workflow that builds the site. To run the newest one again is not always enough:
+with a path filter it can be for an older commit.
+
+- **Once after the update to v0.136.0** nobody can tell, because the deployment before
+  it has no such name. The tip is published all the same, so only an overtaken run
+  sees the yellow line.
+- A retry of the publisher alone cannot ask. At the tip of the branch it publishes;
+  else it stays red, and "Re-run all jobs" asks again.
+- Not asked are a tag, a run by hand that builds another commit with `commit-sha`,
+  and a `workflow_run` on another branch than the default one.
+- **Not seen** are sites that another workflow publishes, or a run on another branch
+  or tag, also while this run builds.
+- The question takes about six requests, and 30 at most. When these, or the last
+  1,000 runs of the branch, do not show for certain what is published, nobody can
+  tell.
+- With `reusable-deploy-pages` alone, pass `current-commit`.
+
+`cancel-in-progress` is `false`. Sharing one group (rather than the canonical
 `pages` group from GitHub's official example) ensures a deploy-only run and any
 Model A report/coverage publisher for the same repo and ref are serialized
 against each other, so two complete Pages artifacts cannot race and overwrite
@@ -426,9 +447,6 @@ By default the prepare step mirrors `https://<owner>.github.io/<repo>/` with
 `wget`. That mirror can be **stale** (CDN/cache) and is unsuitable for private
 Pages without supplying `base-site-path`. Prefer **Model B**
 (`reusable-deploy-site-with-reports`) for monorepos that own the full site tree.
-
-**Current org usage:** py-lintro calls only `reusable-test-python-publish`—not
-affected.
 
 ## Isolated publish jobs
 

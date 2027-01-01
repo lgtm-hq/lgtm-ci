@@ -19,7 +19,8 @@ come from the environment:
     DOWNLOAD_URL      where the built site is in this run
     FACTS_FILE        where the facts go, for an artifact
 
-Its output ``news`` is "true" when there is something to post. The facts are no output:
+Its output ``news`` is "true" when there is something to post, and ``commit`` is the
+commit when it is a full one. The facts are no output:
 GitHub drops one that has a secret in it, and the name of an owner often is one.
 
 ``comment`` makes the same message from FACTS_FILE and writes it to MESSAGE_FILE. Its
@@ -151,7 +152,9 @@ def look() -> int:
     file = Path(_env("FACTS_FILE"))
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(site_facts.packed(facts, _env("SITE_COMMIT")), encoding="utf-8")
-    _output(news=str(news).lower())
+    commit = _env("SITE_COMMIT")
+    known = commit if site_facts.COMMIT.fullmatch(commit) else ""
+    _output(news=str(news).lower(), commit=known)
     if news or red:
         asked = red and site.posts(facts) and facts.answered
         aside = UNPOSTED if asked and not _comments() else ""
