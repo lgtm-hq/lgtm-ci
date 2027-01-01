@@ -17,13 +17,15 @@
 #   }
 #
 # The workflow field matches the workflow run display name or workflow file stem
-# (e.g. quality-ci-main matches path .../quality-ci-main.yml).
+# (e.g. quality-ci-main matches path .../quality-ci-main.yml). Without it the
+# artifact is one of this run (#2203); the caller's needs: makes sure it is there.
 
 [[ -n "${_LGTM_CI_BUNDLE_WORKFLOW_ARTIFACTS_LOADED:-}" ]] && return 0
 readonly _LGTM_CI_BUNDLE_WORKFLOW_ARTIFACTS_LOADED=1
 # shellcheck source=../annotation.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../annotation.sh"
 RUN_GH="$(cd "$(dirname "${BASH_SOURCE[0]}")/../github" && pwd)/run-gh"
+BUNDLE_PLACES="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../actions" && pwd)/bundle_places.py"
 
 # Load manifest JSON from inline JSON or a .json/.yaml/.yml file path.
 # Sets BUNDLE_MANIFEST_JSON.
@@ -77,6 +79,7 @@ bundle_load_manifest() {
 
 # Print "RUN_ID ARTIFACT_ID commit|branch" for the report a site may take, or nothing.
 # find_report.py says which runs count, and in which order they are asked.
+# An empty WORKFLOW_KEY means this run.
 # Usage: bundle_find_report WORKFLOW_KEY ARTIFACT_NAME COMMIT_SHA FALLBACK_REF REQUIRE_SUCCESS
 bundle_find_report() {
 	python3 -I "$(dirname "${BASH_SOURCE[0]}")/find_report.py" --gh "$RUN_GH" --workflow "$1" --artifact "$2" \
@@ -291,6 +294,7 @@ bundle_run_manifest() {
 		strict=true
 	fi
 
+	python3 -I "$BUNDLE_PLACES" folders <<<"$BUNDLE_MANIFEST_JSON" || return 1
 	bundle_count=$(jq '.bundles | length' <<<"$BUNDLE_MANIFEST_JSON")
 	if ((bundle_count == 0)); then
 		log_warn "Bundle manifest contains no entries"
@@ -312,20 +316,12 @@ bundle_run_manifest() {
 		local staging_dir staging_key="bundle-${index}"
 
 		bundle_id=$(jq -r ".bundles[$index].id // \"bundle-${index}\"" <<<"$BUNDLE_MANIFEST_JSON")
-		workflow=$(jq -r ".bundles[$index].workflow" <<<"$BUNDLE_MANIFEST_JSON")
+		workflow=$(jq -r ".bundles[$index].workflow // \"\"" <<<"$BUNDLE_MANIFEST_JSON")
 		artifact=$(jq -r ".bundles[$index].artifact" <<<"$BUNDLE_MANIFEST_JSON")
 		dest=$(jq -r ".bundles[$index].dest" <<<"$BUNDLE_MANIFEST_JSON")
 		# Not "// true": for jq a false is as good as missing there.
 		require_success=$(jq -r '.bundles['"$index"'].require_success | if . == null then true else . end' <<<"$BUNDLE_MANIFEST_JSON")
 
-		if [[ -z "$workflow" || "$workflow" == "null" ]]; then
-			log_error "Bundle ${bundle_id}: workflow is required"
-			((warnings++)) || true
-			if [[ "$strict" == "true" ]]; then
-				return 1
-			fi
-			continue
-		fi
 		if [[ -z "$artifact" || "$artifact" == "null" ]]; then
 			log_error "Bundle ${bundle_id}: artifact is required"
 			((warnings++)) || true
@@ -351,10 +347,10 @@ bundle_run_manifest() {
 			continue
 		fi
 
-		log_info "Bundle ${bundle_id}: looking for ${artifact} of ${workflow} for ${COMMIT_SHA}"
+		log_info "Bundle ${bundle_id}: looking for ${artifact} of ${workflow:-this run} for ${COMMIT_SHA}"
 		if ! found=$(bundle_find_report "$workflow" "$artifact" "$COMMIT_SHA" "${FALLBACK_REF:-}" "$require_success") ||
 			[[ -z "$found" ]]; then
-			log_warn "Bundle ${bundle_id}: no workflow run found for ${workflow} that has ${artifact}"
+			log_warn "Bundle ${bundle_id}: no workflow run found for ${workflow:-this run} that has ${artifact}"
 			((warnings++)) || true
 			if [[ "$strict" == "true" ]]; then
 				return 1
@@ -377,6 +373,7 @@ bundle_run_manifest() {
 			continue
 		fi
 
+		python3 -I "$BUNDLE_PLACES" files "$staging_dir" "$SITE_ROOT" "$dest" || return 1
 		if bundle_copy_to_site "$staging_dir" "$SITE_ROOT" "$dest"; then
 			local copied
 			copied=$(find "$staging_dir" -type f 2>/dev/null | wc -l | tr -d ' ')

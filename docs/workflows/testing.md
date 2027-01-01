@@ -116,8 +116,8 @@ jobs:
 ```
 
 **Inputs:** `python-version` (default '3.12'), `test-path` (default
-'tests'), `coverage` (default false), `coverage-format` (xml/json/lcov,
-default 'json'), `coverage-threshold` (default 0) and the per-metric
+'tests'), `coverage` (default false), `coverage-format` (xml/json/lcov/html, default 'json';
+html uploads the pages and keeps json for the figures), `coverage-threshold` (default 0) and the per-metric
 `coverage-threshold-lines`, `-branches`, `-functions` and `-statements`
 (default empty; see [Coverage thresholds](#coverage-thresholds)), `upload-coverage`
 (default false), `artifact-prefix` (default 'python'; artifacts upload as

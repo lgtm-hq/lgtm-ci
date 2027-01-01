@@ -19,7 +19,9 @@ inputs:
     required: false
     default: "false"
   coverage-format:
-    description: "Coverage output format: xml, json, lcov"
+    description: >-
+      Coverage output format: xml, json, lcov, or html, which writes the pages of
+      coverage.py into htmlcov/ beside coverage.json
     required: false
     default: "json"
   markers:

@@ -97,7 +97,7 @@ def test_python_publishes_the_coverage_report_and_the_badge(
     path = (
         upload["with"]["path"]
         .replace("${{ inputs.working-directory }}", ".")
-        .replace("${{ steps.run.outputs.coverage-file }}", report)
+        .replace("${{ steps.run.outputs.coverage-report }}", report)
     )
     assert_that(path).is_equal_to(f"./{report}")
     artifact = tmp_path / "coverage-report"

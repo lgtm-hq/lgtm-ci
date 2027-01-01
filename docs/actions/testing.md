@@ -117,7 +117,7 @@ runners.
     package-manager: npm # 'bun', 'npm', 'pnpm'; required when vitest/playwright run
     python-package-manager: uv # optional: 'uv' (default), 'pipenv' or 'poetry' for pytest
     coverage: "true" # optional
-    coverage-format: "json" # 'xml', 'json', 'lcov'
+    coverage-format: "json" # 'xml', 'json', 'lcov', 'html' (pages, and json for the figures)
 ```
 
 **Outputs:** `exit-code`, `runner`, `tests-passed`, `tests-failed`,

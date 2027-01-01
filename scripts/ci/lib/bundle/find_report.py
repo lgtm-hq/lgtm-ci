@@ -6,7 +6,8 @@ Usage: python3 -I find_report.py --workflow NAME --artifact NAME --commit SHA
            --gh PROGRAM [--branch NAME] [--require-success true|false]
 
 It prints the id of the run, the id of the artifact, and ``commit`` or ``branch`` for
-the search that found them, or nothing. ``--workflow`` is a display name or a file name.
+the search that found them, or nothing. ``--workflow`` is a display name or a file name;
+empty, the artifact is one of this run (GITHUB_RUN_ID), and the word is ``run``.
 The runs of the commit come first, then those of ``--branch``; in each of the two a push
 comes before a run by hand and one by the clock, and the newest before an older one.
 
@@ -181,6 +182,10 @@ def fitting(
 
 def find(search: Search, given: argparse.Namespace) -> tuple[int, int, str] | None:
     """Return the run, the artifact and the search that found them."""
+    if not given.workflow:
+        run = int(os.environ["GITHUB_RUN_ID"])
+        artifact = search.report(run, given.artifact)
+        return (run, artifact, "run") if artifact else None
     for run in fitting(search, given, "runs", {"head_sha": given.commit}):
         if artifact := search.report(run, given.artifact):
             return run, artifact, "commit"

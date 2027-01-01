@@ -256,8 +256,8 @@ content validation. Requires `pages: write`, `id-token: write`.
 
 ## bundle-workflow-artifacts
 
-Download HTML report artifacts from other workflow runs into a site tree
-before Pages deployment (Model B).
+Download HTML report artifacts from other workflow runs, or from the same run, into a site
+tree before Pages deployment (Model B).
 
 ```yaml
 - uses: lgtm-hq/lgtm-ci/.github/actions/bundle-workflow-artifacts@<sha> # vX.Y.Z

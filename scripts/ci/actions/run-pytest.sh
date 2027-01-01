@@ -8,7 +8,8 @@
 # Optional environment variables:
 #   TEST_PATH - Path to test files (default: tests)
 #   COVERAGE - Whether to collect coverage (true/false)
-#   COVERAGE_FORMAT - Coverage output format: xml, json, lcov (default: json)
+#   COVERAGE_FORMAT - Coverage output format: xml, json, lcov (default: json),
+#                     or html: the pages in htmlcov/, and json for the figures
 #   MARKERS - pytest markers to filter tests (e.g., "not slow")
 #   EXTRA_ARGS - Additional arguments to pass to pytest
 #   JUNIT_REASONS - run step: "true" (default) lets the run add its own JUnit
@@ -26,7 +27,8 @@
 #                            false (unset means false); any other value,
 #                            empty included, exits 2 in both steps.
 #
-# Outputs of the run step: exit-code, results-file, coverage-file and
+# Outputs of the run step: exit-code, results-file, coverage-file, coverage-report
+# (what to upload: the folder htmlcov for html, else the coverage file) and
 # junit-file, the JUnit report this run wrote: a file under RUNNER_TEMP the
 # run adds with --junitxml when nothing mentions JUnit settings, or the
 # caller's own --junitxml file when its path is plain in the arguments.
@@ -246,6 +248,9 @@ run)
 		lcov)
 			PYTEST_ARGS+=("--cov-report=lcov:coverage.lcov")
 			;;
+		html)
+			PYTEST_ARGS+=("--cov-report=json:coverage.json" "--cov-report=html:htmlcov")
+			;;
 		*)
 			log_warn "Unknown COVERAGE_FORMAT '$COVERAGE_FORMAT', defaulting to json"
 			PYTEST_ARGS+=("--cov-report=json:coverage.json")
@@ -318,6 +323,8 @@ run)
 		esac
 		if [[ -f "$coverage_file" ]]; then
 			set_github_output "coverage-file" "$coverage_file"
+			[[ "$COVERAGE_FORMAT" != "html" || ! -d htmlcov ]] || coverage_file="htmlcov"
+			set_github_output "coverage-report" "$coverage_file"
 		fi
 	fi
 
