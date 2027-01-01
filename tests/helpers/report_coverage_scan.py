@@ -428,8 +428,9 @@ def _not_measured(root: ElementTree.Element, said: Pair, own: Pair) -> bool:
         return False
     if any(packages):
         return True
-    same = own[0] * said[1] == said[0] * own[1] if own[1] else said[0] == said[1]
-    return bool(same)
+    if not own[1]:
+        return bool(said[0] == said[1])
+    return bool(own[0] * said[1] == said[0] * own[1])
 
 
 def _rate_fits(text: str, figure: Pair) -> bool:
