@@ -140,40 +140,43 @@ install_mock_gh() {
 	REAL_GIT="$(command -v git)"
 	export REAL_GIT
 	cat >"$bin/git" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+# No Bash: own_files.py starts it without the descriptor kcov traces into, and the
+# trace would land in what the test reads.
+import base64, os, sys
+from pathlib import Path
+
+env, words = os.environ, sys.argv[1:]
 # The copy of lgtm-ci: "git -C <copy> <command> ...". Any other call is for git.
-[[ "$1" == "-C" ]] || exec "$REAL_GIT" "$@"
-shift 2
-echo "git $*" >>"$MOCK_CALLS"
-case "$1" in
-init) ;;
-fetch)
-	[[ "$GIT_CONFIG_VALUE_0" == *"$(printf 'x-access-token:%s' "$LGTM_CI_TOKEN" | base64)" ]] || exit 97
-	if [[ "${MOCK_CONTENTS_FAIL:-}" == "1" ]]; then
-		echo "fatal: unable to access: The requested URL returned error: 502" >&2
-		exit 128
-	fi
-	;;
-ls-tree)
-	ref="${3#refs/canary/}"
-	grep -qxF "${ref} ${5}" "$MOCK_ABSENT" 2>/dev/null || echo "$5"
-	;;
-show)
-	[[ "${MOCK_RAW_FAIL:-}" != "1" ]] || exit 128
-	path="${2#*:}"
-	ref="${2%%:*}"
-	ref="${ref#refs/canary/}"
-	for dir in "$MOCK_REUSABLES/$ref" "$MOCK_REUSABLES/default"; do
-		if [[ -f "$dir/$(basename "$path")" ]]; then
-			cat "$dir/$(basename "$path")"
-			exit 0
-		fi
-	done
-	printf 'on:\n  workflow_call:\n    secrets:\n      GH_TOKEN:\n        required: true\n'
-	;;
-*) exit 98 ;;
-esac
+if words[:1] != ["-C"]:
+    os.execv(env["REAL_GIT"], [env["REAL_GIT"], *words])
+words = words[2:]
+with open(env["MOCK_CALLS"], "a", encoding="utf-8") as calls:
+    print("git", *words, file=calls)
+if words[0] == "fetch":
+    login = base64.b64encode(f"x-access-token:{env['LGTM_CI_TOKEN']}".encode()).decode()
+    if not env["GIT_CONFIG_VALUE_0"].endswith(login):
+        sys.exit(97)
+    if env.get("MOCK_CONTENTS_FAIL") == "1":
+        print("fatal: unable to access: The requested URL returned error: 502", file=sys.stderr)
+        sys.exit(128)
+elif words[0] == "ls-tree":
+    absent = Path(env["MOCK_ABSENT"])
+    gone = absent.read_text().splitlines() if absent.exists() else []
+    if f"{words[2].removeprefix('refs/canary/')} {words[4]}" not in gone:
+        print(words[4])
+elif words[0] == "show":
+    if env.get("MOCK_RAW_FAIL") == "1":
+        sys.exit(128)
+    ref, _, path = words[1].removeprefix("refs/canary/").partition(":")
+    for folder in (ref, "default"):
+        file = Path(env["MOCK_REUSABLES"], folder, Path(path).name)
+        if file.is_file():
+            sys.stdout.write(file.read_text())
+            sys.exit(0)
+    print("on:\n  workflow_call:\n    secrets:\n      GH_TOKEN:\n        required: true")
+elif words[0] != "init":
+    sys.exit(98)
 EOF
 	chmod +x "$bin/git"
 	cat >"$bin/gh" <<'EOF'
