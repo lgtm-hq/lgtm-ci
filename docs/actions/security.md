@@ -166,8 +166,12 @@ comments.
     enforce: "true" # optional, default: true
     allow-tag-exceptions: "" # optional, comma-separated action names
     scan-paths: ".github/workflows .github/actions" # optional
-    verify-tags: "true" # optional
+    verify-tags: "true" # optional; "false" where GitHub cannot be reached
 ```
+
+With `verify-tags`, a version that GitHub gave no answer for fails the check, just
+as a wrong one does. `enforce: "false"` only reports. The switches take `true` or
+`false`; anything else, also an empty value, is an error. The report needs `python3`.
 
 Used by `reusable-validate-action-pinning.yml`. See
 [workflow-contract.md](../workflow-contract.md#action-pinning-policy).

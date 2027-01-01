@@ -38,7 +38,7 @@ on:
         type: string
         default: "Validate Action Pinning"
       fail-on-error:
-        description: "Fail if non-pinned actions are found"
+        description: "Fail when a pin is wrong, or GitHub gave no answer about it"
         required: false
         type: boolean
         default: true
@@ -59,8 +59,9 @@ on:
         description: >-
           Verify Renovate version comments resolve to the pinned SHA via GitHub
           API. Defaults to true so a lying `sha # vX.Y.Z` comment fails
-          validation. Offline/air-gapped or token-restricted callers can set
-          this to false to opt out of API tag resolution.
+          validation, and so does one GitHub gave no answer for (#2240).
+          Offline/air-gapped callers can set this to false; the report then
+          says that nothing was compared.
         required: false
         type: boolean
         default: true

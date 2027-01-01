@@ -73,6 +73,7 @@ print(base64.b64encode(text.encode()).decode())
 """
 #: In the place of python3: github.com never answers. No test asks the real one.
 ALONE = """#!/bin/sh
+shift
 exec {python} -I -c '
 import runpy, sys, urllib.request
 def connect(*_, **__):
@@ -80,7 +81,7 @@ def connect(*_, **__):
 urllib.request.OpenerDirector.open = connect
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
-' "$2" "$3" "$4"
+' "$@"
 """
 PLAIN = "name: x\nruns:\n  using: node24\n"
 NESTED = "runs:\n  using: composite\n  steps:\n    - uses: acme/inner@v1\n"
@@ -199,7 +200,7 @@ def test_what_has_no_answer_is_asked_alone(check: Check) -> None:
     del check.files[f"acme/known@{RIGHT}:action.yml"]
     check.files["alone acme/known"] = NESTED
     code, said = check.run()
-    assert_that(code).is_zero()
+    assert_that(code).is_equal_to(1)
     assert_that(said).contains("acme/gone@", "could not resolve v1 via GitHub API")
     assert_that(said).contains("nested acme/inner@v1 uses mutable tag ref")
     assert_that(check.asked("gh")).is_length(3)
@@ -325,7 +326,8 @@ def test_the_check_stops_after_a_refusal(
         check.tags = {}
     check.refused = refused
     code, said = check.run()
-    assert_that(code).described_as(said).is_zero()
+    # Red for a version nobody could ask about, never for a manifest alone (#2240).
+    assert_that(code).described_as(said).is_equal_to(int(silent))
     assert_that([line[:11] for line in check.asked("gh")]).is_equal_to(asked)
     met = [name for name, used in zip(KINDS, refused, strict=True) if used]
     met = met if silent else met[:1]
@@ -366,10 +368,11 @@ def test_a_lookup_that_ends_early_confirms_nothing(check: Check, end: str) -> No
     text = f"printf '{said}'; echo '::error::hunter2' >&2; {end}"
     check.pin("acme/a0", "v1")
     check.pin("acme/a1", "v1", WRONG)
-    (check.root / "python3").write_text(f"#!/bin/sh\n{text}\n")
+    other = f'case "$*" in *action_lookup*) ;; *) exec "{sys.executable}" "$@" ;; esac'
+    (check.root / "python3").write_text(f"#!/bin/sh\n{other}\n{text}\n")
     (check.root / "python3").chmod(0o755)
     code, said = check.run()
-    assert_that(code).is_zero()
+    assert_that(code).is_equal_to(1)
     assert_that(said).contains("The lookup of the actions ended early")
     assert_that(said.count("v1 via GitHub API: it was not looked up")).is_equal_to(2)
     assert_that(said).does_not_contain("All action references")

@@ -15,10 +15,10 @@
 ## Inputs
 
 - `job-name` (string, optional, default `"Validate Action Pinning"`) — GitHub check name for the validation job
-- `fail-on-error` (boolean, optional, default `true`) — Fail if non-pinned actions are found
+- `fail-on-error` (boolean, optional, default `true`) — Fail when a pin is wrong, or GitHub gave no answer about it
 - `allow-tag-exceptions` (string, optional, default `""`) — Comma-separated full action names allowed to use tag refs when no SHA is available (narrow escape hatch; SHA + version comment is required otherwise)
 - `scan-paths` (string, optional, default `".github/workflows .github/actions"`) — Space-separated paths to scan
-- `verify-tags` (boolean, optional, default `true`) — Verify Renovate version comments resolve to the pinned SHA via GitHub API. Defaults to true so a lying `sha # vX.Y.Z` comment fails validation. Offline/air-gapped or token-restricted callers can set this to false to opt out of API tag resolution.
+- `verify-tags` (boolean, optional, default `true`) — Verify Renovate version comments resolve to the pinned SHA via GitHub API. Defaults to true so a lying `sha # vX.Y.Z` comment fails validation, and so does one GitHub gave no answer for (#2240). Offline/air-gapped callers can set this to false; the report then says that nothing was compared.
 - `audit-transitive` (boolean, optional, default `false`) — Warn when pinned composite actions reference nested actions by mutable tag
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).

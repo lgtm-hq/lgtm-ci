@@ -4,6 +4,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -567,11 +568,15 @@ def test_workflow_contract() -> None:
     assert_that(notifier["if"]).contains("inputs.dry-run")
 
 
-def test_governor_action_pinning_offline() -> None:
-    """Validate the governor action pins without tag or transitive reads."""
+def test_governor_action_pinning_offline(tmp_path: Path) -> None:
+    """Validate the governor action pins without tag or transitive reads.
+
+    The check reads folders, so the file is copied into one of its own.
+    """
+    shutil.copy(ROOT / ".github/workflows/runner-governor.yml", tmp_path)
     env = {
         **os.environ,
-        "INPUT_SCAN_PATHS": ".github/workflows/runner-governor.yml",
+        "INPUT_SCAN_PATHS": str(tmp_path),
         "INPUT_VERIFY_TAGS": "false",
         "INPUT_AUDIT_TRANSITIVE": "false",
     }
@@ -584,6 +589,7 @@ def test_governor_action_pinning_offline() -> None:
         check=False,
     )
     assert_that(result.returncode).described_as(result.stderr).is_equal_to(0)
+    assert_that(result.stdout).contains("Workflow files: 1")
 
 
 def test_installer_rejects_wrong_bytes_without_escape_hatch(tmp_path: Path) -> None:

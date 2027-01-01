@@ -4,8 +4,8 @@
 
 Usage: python3 -I action_lookup.py FOLDER < QUEUE
 
-``validate-action-pinning.sh`` hands over its two queues: ``FILE|LINE|ACTION|SHA|TAG``
-for a version comment, ``ACTION|SHA`` for the manifest of an action. It gets one line
+``validate-action-pinning.sh`` hands over its two queues: ``SHA|TAG|ACTION`` for a
+version comment, ``SHA||ACTION`` for the manifest of an action. It gets one line
 for each answer, with a tab between the two parts:
 
     OWNER/REPO@TAG             the commit of the tag, as the API would name it
@@ -68,16 +68,14 @@ def queued(
     tags: dict[str, set[str]] = {}
     actions: set[Action] = set()
     for line in lines:
-        words = line.rstrip("\n").split("|")
-        about = len(words) >= 5
-        action, sha = words[-3:-1] if about else words[-2:]
+        sha, tag, action = line.rstrip("\n").split("|", 2)
         name, folder = "/".join(action.split("/")[:2]), "/".join(action.split("/")[2:])
         if not REPOSITORY.fullmatch(name) or not SHA.fullmatch(sha):
             continue
-        if about and TAG.fullmatch(words[-1]):
-            tags.setdefault(name, set()).add(words[-1])
+        if TAG.fullmatch(tag):
+            tags.setdefault(name, set()).add(tag)
         elif (
-            not about
+            not tag
             and PATH.fullmatch(folder)
             and not folder.endswith((".yml", ".yaml"))
         ):
@@ -163,9 +161,12 @@ def manifests(api: Any, actions: list[Action]) -> Iterator[tuple[Action, str]]:
             continue
         if "m0" not in answer:
             continue
-        first = answer["m0"] or answer.get("m1") or {}
-        if first.get("text") and first.get("isTruncated") is False:
-            yield actions[number], str(first["text"])
+        first = answer.get("m1") if answer["m0"] is None else answer["m0"]
+        # Anything but a whole text is no answer, and the file is asked for alone.
+        if not isinstance(first, dict) or first.get("isTruncated") is not False:
+            continue
+        if isinstance(first.get("text"), str) and first["text"]:
+            yield actions[number], first["text"]
 
 
 def _say_commits(api: Any, tags: dict[str, set[str]], server: str) -> None:
@@ -206,7 +207,8 @@ def _say_manifests(api: Any, actions: list[Action], folder: Path) -> None:
             if text is None and refused:
                 raise refused
             places = [f"{sub}/{one}".lstrip("/") for one in MANIFESTS]
-            file.write_text(text or api.manifest(name, sha, places), encoding="utf-8")
+            text = text or api.manifest(name, sha, places)
+            file.write_text(text, encoding="utf-8", errors="replace")
             print(key, file, sep="\t")
         except Unanswered as why:
             print(key, f"!{why.code} {why}", sep="\t")
