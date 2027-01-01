@@ -24,10 +24,7 @@ source "$LIB_DIR/log.sh"
 # post-publication check verified; GitHub refuses it when the head differs.
 args=(--auto --squash)
 if [[ -n "${HEAD_SHA:-}" ]]; then
-	if [[ ! "$HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-		log_error "HEAD_SHA '${HEAD_SHA}' is not a commit SHA"
-		exit 1
-	fi
+	[[ "$HEAD_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "HEAD_SHA '${HEAD_SHA}' is not a commit SHA"
 	args+=(--match-head-commit "$HEAD_SHA")
 fi
 

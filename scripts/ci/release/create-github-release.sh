@@ -82,10 +82,7 @@ if [[ -z "$REPO" ]]; then
 			REPO="${REPO%.git}"
 		fi
 	fi
-	if [[ -z "$REPO" ]]; then
-		log_error "Could not determine repository; set REPO or GITHUB_REPOSITORY"
-		exit 1
-	fi
+	[[ -n "$REPO" ]] || die "Could not determine repository; set REPO or GITHUB_REPOSITORY"
 fi
 
 "$LIB_DIR/github/check-input" repository REPO "$REPO"
