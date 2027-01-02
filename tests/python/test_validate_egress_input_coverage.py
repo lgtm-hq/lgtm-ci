@@ -287,3 +287,17 @@ def test_live_tree_passes(
     listed = (PROJECT_ROOT / LISTED).read_text(encoding="utf-8")
     assert_that(listed).does_not_contain("reusable-publish-site-comment.yml")
     assert_that(listed).does_not_contain("reusable-scorecards.yml")
+    assert_that(out).contains("OK: 2 known exception(s)")
+
+
+def test_only_the_sbom_validate_jobs_stay_listed() -> None:
+    """Every gap but the two SBOM validate jobs (#1960) is closed (#2287)."""
+    listed = (PROJECT_ROOT / LISTED).read_text(encoding="utf-8").splitlines()
+    keys = [
+        " ".join(line.split()[:2])
+        for line in listed
+        if line.strip() and not line.startswith("#")
+    ]
+    assert_that(keys).is_equal_to(
+        ["reusable-sbom-release-upload.yml validate", "reusable-sbom.yml validate"],
+    )

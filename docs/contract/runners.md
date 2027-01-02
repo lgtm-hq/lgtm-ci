@@ -299,10 +299,12 @@ opted out with `LGTM_CI_EGRESS_POLICY=audit`
 and GitHub release jobs check the block-only input in their verify steps and
 validate the runner policy at tier `strict`, passing the effective policy as
 `effective-egress-policy`; with the opt-out the tier passes with a warning.
-Callers can extend the allowlist for the binary build job through `allowed-endpoints`
-and `allowed-endpoints-mode`; the tag verification and GitHub release jobs
-keep their fixed presets (`github-minimal` and `github-tooling`) and do not
-accept caller endpoints.
+Callers can extend the allowlist of every job through `allowed-endpoints`
+and `allowed-endpoints-mode` (#2287). The baselines stay fixed: `rust-release`
+in the binary build job, `github-minimal` in tag verification and
+`github-tooling` in the GitHub release job. In the default `append` mode each
+job adds the caller's hosts to its baseline; in `replace` mode a non-empty list
+is used alone in every job, so it must cover all three.
 
 See [reusable-workflows.md](../reusable-workflows.md) (CodeQL build-mode) for
 interpreted-language scanning guidance.

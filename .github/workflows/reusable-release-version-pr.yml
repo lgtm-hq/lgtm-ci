@@ -4178,8 +4178,16 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
-          # Fixed preset from the literal map in env (not caller-selectable).
-          allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}
+          # Fixed github-minimal baseline (not caller-selectable): this job talks
+          # to the GitHub API only, so it gets none of the egress-preset hosts.
+          # allowed-endpoints still applies as for every other job: replace mode
+          # uses it alone, append mode adds it (#2287).
+          allowed-endpoints: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'],
+            inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
@@ -4686,8 +4694,9 @@ jobs:
           # disablePullRequestAutoMerge without it, as it refuses enabling
           # (live runs 46597037577, 46597652982 on #910); version-pr holds the
           # same grant in this run. Acceptable here: no caller code, no
-          # artifact, pinned tooling only, fixed github-minimal egress, used
-          # by one step. Never workflows. Draft, draft-and-ready and close
+          # artifact, pinned tooling only, github-minimal baseline (with any
+          # caller allowed-endpoints override, #2287), used by one step.
+          # Never workflows. Draft, draft-and-ready and close
           # were rejected: they change what callers see, and a later push
           # to a draft skips lgtm-ci's test workflows by default, so an
           # untested commit could merge. Keep both literal: the action
@@ -4850,8 +4859,16 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
-          # Fixed preset from the literal map in env (not caller-selectable).
-          allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}
+          # Fixed github-minimal baseline (not caller-selectable): this job talks
+          # to the GitHub API only, so it gets none of the egress-preset hosts.
+          # allowed-endpoints still applies as for every other job: replace mode
+          # uses it alone, append mode adds it (#2287).
+          allowed-endpoints: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'],
+            inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.

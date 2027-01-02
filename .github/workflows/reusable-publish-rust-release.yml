@@ -63,17 +63,21 @@ on:
         default: ""
       allowed-endpoints:
         description: >-
-          Extra or replacement host:port list for the nested build job only
-          (reusable-build-rust-binaries, rust-release preset). The tag
-          verification and GitHub release jobs keep fixed github-minimal /
-          github-tooling presets. Composed at job start, so it is enforced (#913).
+          Extra or replacement host:port list (whitespace-separated) for every
+          job, for example the hosts of GitHub Enterprise Cloud (*.ghe.com,
+          #2276). Baselines: rust-release in the nested build job
+          (reusable-build-rust-binaries), github-minimal in tag verification,
+          github-tooling in the GitHub release job. replace mode: a non-empty
+          list is used alone in each job, so it must cover all three; append
+          mode: merged with each baseline. Composed at job start, so it is
+          enforced (#913).
         required: false
         type: string
         default: ""
       allowed-endpoints-mode:
         description: >-
-          append (default): rust-release preset plus allowed-endpoints in the
-          build job; replace: non-empty allowed-endpoints is used instead
+          append (default): each job's baseline preset plus allowed-endpoints;
+          replace: non-empty allowed-endpoints is used instead
         required: false
         type: string
         default: "append"
@@ -230,8 +234,15 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
-          # Fixed preset from the literal map in env (not caller-selectable).
-          allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}
+          # Fixed github-minimal baseline (not caller-selectable): this job only
+          # checks the tag through the GitHub API. allowed-endpoints applies as in
+          # the build job: replace mode uses it alone, append mode adds it (#2287).
+          allowed-endpoints: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'],
+            inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.
@@ -888,9 +899,17 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
-          # Fixed preset from the literal map in env (not caller-selectable).
-          # GitHub artifact transfers use harden-runner's implicit endpoints.
-          allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-tooling'] }}
+          # Fixed github-tooling baseline (not caller-selectable): this job creates
+          # the GitHub release and uploads its assets. allowed-endpoints applies as
+          # in the build job: replace mode uses it alone, append mode adds it
+          # (#2287). GitHub artifact transfers use harden-runner's implicit
+          # endpoints.
+          allowed-endpoints: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-tooling'],
+            inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.

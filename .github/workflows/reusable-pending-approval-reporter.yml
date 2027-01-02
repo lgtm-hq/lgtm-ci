@@ -80,6 +80,23 @@ name: Reusable - Pending Approval Reporter
         required: false
         type: string
         default: "block"
+      allowed-endpoints:
+        description: >-
+          Extra or replacement host:port list (whitespace-separated) for
+          harden-runner, for example the hosts of GitHub Enterprise Cloud
+          (*.ghe.com, #2276). replace mode: a non-empty list is used alone;
+          append mode: merged with the github-minimal preset. Composed at job
+          start, so it is enforced (#913).
+        required: false
+        type: string
+        default: ""
+      allowed-endpoints-mode:
+        description: >-
+          replace (default): non-empty allowed-endpoints is used instead of
+          github-minimal; append: github-minimal plus allowed-endpoints
+        required: false
+        type: string
+        default: "replace"
       runner-image:
         description: >-
           Runner label override. Empty (default) resolves to the org variable
@@ -165,8 +182,15 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
-          # Fixed preset from the literal map in env (not caller-selectable).
-          allowed-endpoints: ${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}
+          # Composed from inputs and the literal map in env only: harden-runner's
+          # pre hook runs before any step, so nothing computed later can reach it.
+          # The baseline is always github-minimal (no egress-preset input).
+          allowed-endpoints: >-
+            ${{ (inputs.allowed-endpoints-mode != 'append' && inputs.allowed-endpoints != '')
+            && inputs.allowed-endpoints
+            || format('{0} {1}',
+            fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'],
+            inputs.allowed-endpoints) }}
       - name: Verify harden-runner agent
         id: verify-harden-runner
         # Every runner (#1203): rejects non-block egress; checks the agent on hosted Linux.

@@ -31,6 +31,8 @@
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
+- `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner, for example the hosts of GitHub Enterprise Cloud (\*.ghe.com, #2276). replace mode: a non-empty list is used alone, so it must name the registries too; append mode: merged with the github-minimal preset and the per-registry hosts. Composed at job start, so it is enforced (#913).
+- `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of github-minimal and the per-registry hosts; append: those plus allowed-endpoints
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `timeout-minutes` (number, optional, default `45`) — Job timeout in minutes
 

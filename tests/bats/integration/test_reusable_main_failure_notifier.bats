@@ -28,6 +28,8 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-main-failure-notifier.yml"
 	assert_success
 	run grep -F "fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal']" "$WORKFLOW"
 	assert_success
+	run grep -F "inputs.allowed-endpoints) }}" "$WORKFLOW"
+	assert_success
 }
 
 @test "main-failure-notifier: delegates to the parameterized failure reporter" {

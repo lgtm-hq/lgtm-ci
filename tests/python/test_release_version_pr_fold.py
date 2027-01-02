@@ -301,6 +301,30 @@ def _strip_hook_endpoints(projection: dict[str, Any]) -> dict[str, Any]:
     return projection
 
 
+# report-release-failure keeps its fixed github-minimal baseline but now takes
+# the caller's allowed-endpoints on top, like every other job (#2287). The
+# pre-fold workflow selected the baseline alone. This evaluator renders the
+# allow-list raw (no format()), so the composed form is mapped back here;
+# test_egress_preset_equivalence.py evaluates the real expression and proves it
+# reaches exactly github-minimal while allowed-endpoints keeps its empty default.
+MINIMAL_SELECTOR = "fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal']"
+REPORTER_ENDPOINTS = (
+    "raw: ${{ (inputs.allowed-endpoints-mode != 'append'"
+    " && inputs.allowed-endpoints != '') && inputs.allowed-endpoints"
+    f" || format('{{0}} {{1}}', {MINIMAL_SELECTOR}, inputs.allowed-endpoints) }}}}"
+)
+PRE_FOLD_REPORTER_ENDPOINTS = f"raw: ${{{{ {MINIMAL_SELECTOR} }}}}"
+
+
+def _strip_reporter_endpoints(projection: dict[str, Any]) -> dict[str, Any]:
+    for step in projection["jobs"]["report-release-failure"]["steps"]:
+        endpoints = (step.get("with") or {}).get("allowed-endpoints")
+        if endpoints is not None:
+            assert_that(endpoints).is_equal_to(REPORTER_ENDPOINTS)
+            step["with"]["allowed-endpoints"] = PRE_FOLD_REPORTER_ENDPOINTS
+    return projection
+
+
 def _strip_version_step_env(projection: dict[str, Any]) -> dict[str, Any]:
     for job in projection["jobs"].values():
         for step in job["steps"]:
@@ -619,11 +643,13 @@ def test_default_projection_matches_the_pre_fold_workflow(
     expected = project(evaluator, baseline)
     actual = _strip_hold_job(
         evaluator,
-        _strip_hook_endpoints(
-            _strip_harden_verify(
-                _strip_version_step_env(
-                    _strip_release_window(
-                        project(evaluator, _without_tooling_app(current)),
+        _strip_reporter_endpoints(
+            _strip_hook_endpoints(
+                _strip_harden_verify(
+                    _strip_version_step_env(
+                        _strip_release_window(
+                            project(evaluator, _without_tooling_app(current)),
+                        ),
                     ),
                 ),
             ),
