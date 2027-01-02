@@ -118,7 +118,8 @@ tokenless `version-update-hook` job only. That job's harden-runner value is
 the expression above followed by `${{ inputs.hook-allowed-endpoints }}`;
 `prepare` and `version-pr` keep exactly the expression above, in both modes
 and for every preset, `hold-auto-merge` and `report-release-failure` keep
-their fixed `github-minimal` selection, and the hook hosts never select or revive a
+their fixed `github-minimal` baseline (with `allowed-endpoints` applied as in
+every other job), and the hook hosts never select or revive a
 preset. The input accepts only exact entries of a
 short approved list, `hook-approved` in `presets.yml`
 (today `registry.npmjs.org:443` and `release-assets.githubusercontent.com:443`),
@@ -144,15 +145,24 @@ Consequences of the contract:
   scorecard job in `reusable-scorecards.yml`, which takes exactly
   `needs.egress-preset.outputs.allowed-endpoints` (#1173, see below).
 - Every harden-runner block in a workflow honours the same caller inputs,
-  coordinator jobs (`prepare`, `aggregate`, …) included. A few jobs that
-  must never be widened by a caller (failure reporters, the Rust release tag
-  verification / GitHub release jobs) select a fixed preset:
-  `fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal']`. The Homebrew
-  re-dispatch and record jobs of `reusable-release-recover-resume.yml` also
-  take the fixed `github-minimal` baseline instead of `egress-preset`: they
-  talk to the GitHub API only and read no log or artifact, so they carry no
-  results storage (#1644). They still honour `allowed-endpoints` like every
-  other job, so a caller's replacement list keeps applying to them.
+  coordinator jobs (`prepare`, `aggregate`, …) included. A few jobs select a
+  fixed baseline instead of `egress-preset`: the failure reporters and
+  notifiers, the pending-approval reporter, the release channel check and the
+  Rust release tag verification take
+  `fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal']`, and the Rust
+  GitHub release job takes `['github-tooling']`. The Homebrew re-dispatch and
+  record jobs of `reusable-release-recover-resume.yml` also take the fixed
+  `github-minimal` baseline: they talk to the GitHub API only and read no log
+  or artifact, so they carry no results storage (#1644). A caller cannot
+  select another preset for any of these jobs, but each still honours
+  `allowed-endpoints` and `allowed-endpoints-mode` like every other job
+  (#2287), so a caller on GitHub Enterprise Cloud can add its tenant hosts and
+  a replacement list keeps applying to them. The release channel check adds one
+  exact host per registry its inputs name to that baseline; append mode keeps
+  them, a non-empty replacement list must name them itself.
+  `scripts/ci/workflows/validate_egress_input_coverage.py` enforces this for
+  every hardened reusable; its only exceptions are the two SBOM `validate`
+  jobs (#1960).
 - A reusable job that calls another reusable hands on `runner-image`,
   `allowed-endpoints` and `allowed-endpoints-mode` whenever both declare
   them, so the test-summary and link-check publishers and the Rust release
@@ -160,10 +170,12 @@ Consequences of the contract:
   in `replace` mode a caller's list also replaces the publisher's baseline:
   list the GitHub hosts it needs as well, or use `append`.
   `validate_nested_egress_forwarding.py` enforces the forwarding.
-- `allowed-endpoints` defaults to `""` everywhere. A caller who passes a list
-  without `allowed-endpoints-mode: append` opts out of the preset entirely,
-  so the list must include the GitHub hosts the job needs (see the
-  `github-minimal` preset for the floor).
+- `allowed-endpoints` defaults to `""` everywhere. On workflows whose
+  `allowed-endpoints-mode` defaults to `replace` (most reusables; Rust
+  reusables default to `append`), passing a list without
+  `allowed-endpoints-mode: append` opts out of the preset entirely, so the
+  list must include the GitHub hosts the job needs (see the `github-minimal`
+  preset for the floor).
 - An unknown `egress-preset` name selects nothing from the map (the pre hook
   cannot refuse it), so the step right after harden-runner —
   `Fail on unknown egress-preset` — fails the job by name under `block`, before

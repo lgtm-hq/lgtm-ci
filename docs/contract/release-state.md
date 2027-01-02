@@ -181,9 +181,11 @@ showed `Resource not accessible by integration (disablePullRequestAutoMerge)`
 with `contents: read`, and the hold working with `contents: write`. That
 grant carries branch and merge authority the job does not use; it is
 acceptable because the job runs no caller code and no artifact, checks out
-only the pinned lgtm-ci tooling behind the divergence guard, uses the fixed
-`github-minimal` egress preset, mints the token only for its one hold step,
-and `version-pr` already holds the same grant in the same run. Converting the
+only the pinned lgtm-ci tooling behind the divergence guard, starts from the
+`github-minimal` egress baseline (with any caller `allowed-endpoints` /
+`allowed-endpoints-mode` override, #2287), mints the token only for its one
+hold step, and `version-pr` already holds the same grant in the same run.
+Converting the
 PR to draft, converting and marking it ready again, or closing it would work
 with `pull-requests: write`, and were rejected: they change what callers see,
 and a push to a draft PR skips lgtm-ci's test workflows by default

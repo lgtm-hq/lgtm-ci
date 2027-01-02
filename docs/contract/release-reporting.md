@@ -9,11 +9,13 @@ a failure is reported.
 
 Both release reusables include an optional `report-release-failure` follow-up job
 that runs when the primary job fails (`needs.<job>.result == 'failure'`). The
-job uses `egress-preset: github-minimal` (GitHub API only) and declares its own
-`actions: read`, `contents: read`, and `issues: write` permissions. Callers
-must grant at least `actions: read` and `issues: write` on the reusable-workflow
-call job (in addition to the [release permissions](release-workflows.md)) or GitHub rejects
-the workflow at startup.
+job starts from the `github-minimal` egress baseline and honours the caller's
+`allowed-endpoints` and `allowed-endpoints-mode` overrides (#2287); it declares
+its own `actions: read`, `contents: read`, and `issues: write` permissions.
+Callers must grant at least `actions: read` and `issues: write` on the
+reusable-workflow call job (in addition to the
+[release permissions](release-workflows.md)) or GitHub rejects the workflow at
+startup.
 
 <!-- markdownlint-disable MD013 -->
 

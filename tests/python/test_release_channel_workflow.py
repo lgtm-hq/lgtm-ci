@@ -77,6 +77,56 @@ def test_egress_opens_exactly_the_registries_named(named: tuple[str, ...]) -> No
     assert_that(reached).contains("api.github.com:443")
 
 
+def _reached(named: tuple[str, ...], endpoints: str, mode: str) -> set[str]:
+    """Return the hosts the harden-runner step allows for these inputs."""
+    document = _workflow()
+    value = _step("step-security/harden-runner@", "uses")["with"]["allowed-endpoints"]
+    context: dict[str, Any] = {
+        f"inputs.{name}": "x" if name in named else "" for name in _call()["inputs"]
+    }
+    context["inputs.allowed-endpoints"] = endpoints
+    context["inputs.allowed-endpoints-mode"] = mode
+    context["env.LGTM_CI_EGRESS_PRESETS"] = document["env"]["LGTM_CI_EGRESS_PRESETS"]
+    return set(_text(evaluate(value, context)).split())
+
+
+def test_the_caller_can_set_the_allowlist() -> None:
+    """The check declares the standard egress inputs with their defaults (#2287)."""
+    inputs = _call()["inputs"]
+
+    assert_that(inputs["allowed-endpoints"]["default"]).is_equal_to("")
+    assert_that(inputs["allowed-endpoints-mode"]["default"]).is_equal_to("replace")
+
+
+@pytest.mark.parametrize("mode", ["append", "replace"])
+def test_an_empty_list_keeps_the_registry_hosts(mode: str) -> None:
+    """No caller list leaves the named registries open in either mode."""
+    reached = _reached(tuple(HOSTS), "", mode)
+
+    assert_that(reached).contains(*HOSTS.values())
+    assert_that(reached).contains("api.github.com:443")
+
+
+def test_append_mode_adds_to_the_registry_hosts() -> None:
+    """Append keeps github-minimal and the registries, then adds the caller's hosts."""
+    reached = _reached(("pypi-packages",), "example.ghe.com:443", "append")
+
+    assert_that(reached).contains(
+        "api.github.com:443",
+        "pypi.org:443",
+        "example.ghe.com:443",
+    )
+    assert_that(reached).does_not_contain("registry.npmjs.org:443")
+    assert_that(reached).does_not_contain("ghcr.io:443")
+
+
+def test_replace_mode_uses_the_list_alone() -> None:
+    """A non-empty list in replace mode is the whole allowlist."""
+    reached = _reached(tuple(HOSTS), "example.ghe.com:443 pypi.org:443", "replace")
+
+    assert_that(reached).is_equal_to({"example.ghe.com:443", "pypi.org:443"})
+
+
 def test_inputs_reach_the_script_only_through_the_environment() -> None:
     """No input is interpolated into the command line, and none is forgotten."""
     step = _step("Check release channels")
@@ -84,6 +134,8 @@ def test_inputs_reach_the_script_only_through_the_environment() -> None:
         "tooling-ref",
         "tooling-ref-allow-divergence",
         "egress-policy",
+        "allowed-endpoints",
+        "allowed-endpoints-mode",
         "runner-image",
     }
 

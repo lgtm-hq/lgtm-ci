@@ -9,19 +9,5 @@
 # matches a gap fails the check until it is deleted, and in a pull request an
 # entry the base revision does not list fails too. Add the inputs instead of
 # adding a line.
-reusable-main-failure-notifier.yml - failure reporter with a fixed github-minimal allowlist
-reusable-main-failure-notifier.yml notify failure reporter with a fixed github-minimal allowlist
-reusable-pending-approval-reporter.yml - predates the check; fixed github-minimal allowlist
-reusable-pending-approval-reporter.yml report predates the check; fixed github-minimal allowlist
-reusable-publish-rust-release.yml github-release fixed github-tooling preset (docs/contract/runners.md)
-reusable-publish-rust-release.yml verify-tag fixed github-minimal preset (docs/contract/runners.md)
-reusable-registry-health-check.yml open-registry-health-issue failure reporter with a fixed github-minimal allowlist
-reusable-release-auto-tag.yml report-release-failure failure reporter with a fixed github-minimal allowlist
-reusable-release-channel-check.yml - predates the check; github-minimal plus per-registry hosts
-reusable-release-channel-check.yml check predates the check; github-minimal plus per-registry hosts
-reusable-release-failure-notifier.yml - failure reporter with a fixed github-minimal allowlist
-reusable-release-failure-notifier.yml notify failure reporter with a fixed github-minimal allowlist
-reusable-release-version-pr.yml hold-auto-merge predates the check; fixed github-minimal allowlist
-reusable-release-version-pr.yml report-release-failure failure reporter with a fixed github-minimal allowlist
 reusable-sbom-release-upload.yml validate private baseline until the caller's endpoints are checked (#1960)
 reusable-sbom.yml validate private baseline until the caller's endpoints are checked (#1960)

@@ -147,7 +147,11 @@ PyPI, the GitHub release and GHCR); the table shows the others as skipped. Add
 
 **Egress.** On top of the `github-minimal` preset, `pypi.org`,
 `registry.npmjs.org` and `ghcr.io` are allowed only when the matching input is
-set. Releases and taps are read through `api.github.com`.
+set. Releases and taps are read through `api.github.com`. A caller on
+GitHub Enterprise Cloud adds its tenant hosts with `allowed-endpoints` and
+`allowed-endpoints-mode: append`, which keeps those registry hosts; a
+non-empty list in the default `replace` mode is used alone, so it must name
+the registries too.
 
 <!-- End guidance -->
 

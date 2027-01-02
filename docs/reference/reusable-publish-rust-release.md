@@ -27,8 +27,8 @@
 - `version-file` (string, optional, default `"Cargo.toml"`) — Cargo.toml path for tag/version verification
 - `build-script` (string, optional, default `""`) — Override path to build script
 - `package-script` (string, optional, default `""`) — Override path to packaging script
-- `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list for the nested build job only (reusable-build-rust-binaries, rust-release preset). The tag verification and GitHub release jobs keep fixed github-minimal / github-tooling presets. Composed at job start, so it is enforced (#913).
-- `allowed-endpoints-mode` (string, optional, default `"append"`) — append (default): rust-release preset plus allowed-endpoints in the build job; replace: non-empty allowed-endpoints is used instead
+- `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for every job, for example the hosts of GitHub Enterprise Cloud (\*.ghe.com, #2276). Baselines: rust-release in the nested build job (reusable-build-rust-binaries), github-minimal in tag verification, github-tooling in the GitHub release job. replace mode: a non-empty list is used alone in each job, so it must cover all three; append mode: merged with each baseline. Composed at job start, so it is enforced (#913).
+- `allowed-endpoints-mode` (string, optional, default `"append"`) — append (default): each job's baseline preset plus allowed-endpoints; replace: non-empty allowed-endpoints is used instead
 - `tag-name` (string, optional, default `""`) — Release tag (defaults to github.ref\_name)
 - `generate-release-notes` (boolean, optional, default `true`) — Use GitHub auto-generated release notes
 - `draft` (boolean, optional, default `false`) — Create as draft release

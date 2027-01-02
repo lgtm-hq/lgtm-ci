@@ -22,6 +22,7 @@ import gha_expr
 import pytest
 import yaml
 from assertpy import assert_that
+from test_egress_preset_equivalence import _text, evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "reusable-release-version-pr.yml"
@@ -36,7 +37,7 @@ CHECKOUT = "actions/checkout@"
 HOLD_STEP = "Hold auto-merge off on every own version PR"
 HOLD_SCRIPT = ".lgtm-ci-tooling/scripts/ci/release/hold-version-pr-auto-merge.sh"
 RECHECK = "Recheck harden-runner agent"
-MINIMAL = "${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['github-minimal'] }}"
+GHE = "example.ghe.com:443"
 VERSION_PR_GROUP = "reusable-release-version-pr-${{ github.repository }}"
 RESULTS = ("success", "failure", "cancelled", "skipped")
 # version-pr's step list (id|name, in order) as #910's hold job found it: the
@@ -257,12 +258,41 @@ def test_the_job_runs_no_caller_code() -> None:
         assert_that(text).does_not_contain("hook-")
 
 
-def test_the_job_uses_the_fixed_minimal_egress_preset() -> None:
-    """The harden-runner allow-list is github-minimal, not caller-selectable."""
+@pytest.mark.parametrize(
+    ("mode", "endpoints", "expected"),
+    [
+        ("replace", "", "minimal"),
+        ("append", "", "minimal"),
+        ("append", GHE, "minimal+ghe"),
+        ("replace", GHE, "ghe"),
+    ],
+)
+def test_the_job_keeps_the_minimal_baseline_and_honours_the_caller(
+    mode: str,
+    endpoints: str,
+    expected: str,
+) -> None:
+    """github-minimal whatever egress-preset says; allowed-endpoints applies (#2287)."""
     steps = _job(HOLD)["steps"]
     harden = [s for s in steps if str(s.get("uses", "")).startswith(HARDEN)]
     assert_that(harden).is_length(1)
-    assert_that(harden[0]["with"]["allowed-endpoints"]).is_equal_to(MINIMAL)
+    presets = json.loads(_workflow()["env"]["LGTM_CI_EGRESS_PRESETS"])
+    minimal = set(presets["github-minimal"].split())
+    context = {
+        "env.LGTM_CI_EGRESS_PRESETS": _workflow()["env"]["LGTM_CI_EGRESS_PRESETS"],
+        "inputs.egress-preset": "release-version-pr",
+        "inputs.allowed-endpoints": endpoints,
+        "inputs.allowed-endpoints-mode": mode,
+        "inputs.hook-allowed-endpoints": "registry.npmjs.org:443",
+    }
+    value = harden[0]["with"]["allowed-endpoints"]
+    reached = set(_text(evaluate(value, context)).split())
+    want = {
+        "minimal": minimal,
+        "minimal+ghe": minimal | {GHE},
+        "ghe": {GHE},
+    }[expected]
+    assert_that(reached).is_equal_to(want)
 
 
 def test_the_hold_holds_every_own_pr_with_the_release_token() -> None:
