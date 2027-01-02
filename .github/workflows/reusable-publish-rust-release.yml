@@ -842,6 +842,7 @@ jobs:
       LGTM_CI_TOOLING_APP_PRIVATE_KEY: ${{ secrets.LGTM_CI_TOOLING_APP_PRIVATE_KEY }}
     with:
       egress-policy: ${{ inputs.egress-policy }}
+      runner-image: ${{ inputs.runner-image }}
       # The nested reusable resolves its own job.workflow_sha; `job` is not
       # available at jobs.<id>.with, so only the override is passed through.
       tooling-ref: ${{ inputs.tooling-ref }}

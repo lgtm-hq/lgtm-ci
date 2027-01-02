@@ -284,7 +284,7 @@ def test_live_tree_passes(
     validator: ModuleType,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The repository's reusables match the committed exception list exactly."""
+    """Every nested call in the repository forwards, with no known gap left (#2286)."""
     code, out = run(validator, PROJECT_ROOT, capsys)
     assert_that(code).is_equal_to(0)
-    assert_that(out).contains("none stale")
+    assert_that(out).contains("OK: 0 known exception(s)", "none stale")

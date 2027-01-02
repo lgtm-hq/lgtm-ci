@@ -843,6 +843,9 @@ jobs:
       pull-requests: write
     with:
       egress-policy: ${{ inputs.egress-policy }}
+      runner-image: ${{ inputs.runner-image }}
+      allowed-endpoints: ${{ inputs.allowed-endpoints }}
+      allowed-endpoints-mode: ${{ inputs.allowed-endpoints-mode }}
       artifact-name: ${{ inputs.link-report-artifact-name }}
       report-file: lychee-report.md
       title: Link Check Report

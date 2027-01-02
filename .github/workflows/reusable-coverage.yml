@@ -1052,6 +1052,9 @@ jobs:
       pull-requests: write
     with:
       egress-policy: ${{ inputs.egress-policy }}
+      runner-image: ${{ inputs.runner-image }}
+      allowed-endpoints: ${{ inputs.allowed-endpoints }}
+      allowed-endpoints-mode: ${{ inputs.allowed-endpoints-mode }}
       test-suite-name: ${{ inputs.comment-title }}
       comment-marker: ${{ inputs.comment-marker }}
       comment-history: ${{ inputs.comment-history }}

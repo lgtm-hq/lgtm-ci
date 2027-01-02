@@ -153,6 +153,13 @@ Consequences of the contract:
   talk to the GitHub API only and read no log or artifact, so they carry no
   results storage (#1644). They still honour `allowed-endpoints` like every
   other job, so a caller's replacement list keeps applying to them.
+- A reusable job that calls another reusable hands on `runner-image`,
+  `allowed-endpoints` and `allowed-endpoints-mode` whenever both declare
+  them, so the test-summary and link-check publishers and the Rust release
+  build follow the caller too (#2286). The publisher keeps its own preset, so
+  in `replace` mode a caller's list also replaces the publisher's baseline:
+  list the GitHub hosts it needs as well, or use `append`.
+  `validate_nested_egress_forwarding.py` enforces the forwarding.
 - `allowed-endpoints` defaults to `""` everywhere. A caller who passes a list
   without `allowed-endpoints-mode: append` opts out of the preset entirely,
   so the list must include the GitHub hosts the job needs (see the
