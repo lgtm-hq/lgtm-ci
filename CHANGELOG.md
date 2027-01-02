@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.138.1] - 2027-01-02
+
+### Fixed
+
+- **ai-review**: accept Lintro Codex project isolation flags safely (#2293) (f94df3b)
+
 ## [0.138.0] - 2027-01-02
 
 ### Added
@@ -4610,7 +4616,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.138.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.138.1...HEAD
+[0.138.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.138.0...v0.138.1
 [0.138.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.137.0...v0.138.0
 [0.137.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.136.0...v0.137.0
 [0.136.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...v0.136.0
