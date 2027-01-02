@@ -76,10 +76,10 @@ gh variable delete LGTM_CI_RUNNER --repo <owner>/<repo>
 
 ## macOS runner images
 
-`runner-image` moves every job that follows it, coordinator jobs included,
-so a macOS label runs the aggregate job on macOS too. The hosted macOS
-images run `bash` 3.2 and ship no coreutils `timeout`. What is known on them
-(#1729):
+`runner-image` moves every job that follows it, coordinator jobs and nested
+publishers included (#2286), so a macOS label runs the aggregate job and the
+test-summary publisher on macOS too. The hosted macOS images run `bash` 3.2
+and ship no coreutils `timeout`. What is known on them (#1729):
 
 ### Known to work on macOS
 
