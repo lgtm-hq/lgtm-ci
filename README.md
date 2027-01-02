@@ -35,7 +35,7 @@ on:
 
 jobs:
   quality:
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-quality-lint.yml@d55bb0183982546466f7c03bff99da0f790f0fe0 # v0.138.0
     permissions:
       contents: read
       packages: read
