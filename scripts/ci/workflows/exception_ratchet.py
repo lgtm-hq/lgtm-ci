@@ -120,20 +120,20 @@ def parse(text: str, fields: int) -> tuple[dict[Key, str], list[str]]:
         repeated line.
     """
     entries: dict[Key, str] = {}
-    errors: list[str] = []
+    problems: list[str] = []
     for number, raw in enumerate(text.splitlines(), start=1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-        words = line.split(maxsplit=fields)
+        words = stripped.split(maxsplit=fields)
         if len(words) <= fields:
-            errors.append(f"line {number}: expected {fields} fields and a reason")
+            problems.append(f"line {number}: expected {fields} fields and a reason")
             continue
         key = tuple(words[:fields])
         if key in entries:
-            errors.append(f"line {number}: {' '.join(key)} is listed twice")
+            problems.append(f"line {number}: {' '.join(key)} is listed twice")
         entries[key] = words[fields]
-    return entries, errors
+    return entries, problems
 
 
 def compare(
