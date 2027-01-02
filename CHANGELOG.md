@@ -19,6 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.137.0] - 2027-01-02
+
+### Changed
+
+- **security**: fail closed on PR titles, Pages validation, and release signatures;
+  support Enterprise egress (#2280) (a4cdabe)
+- **egress**: switch workflow sync to Python and retire Bash preset stack (#2285)
+  (f2d55f0)
+- **ci**: enforce nested forwarding, Enterprise egress coverage, and example pin
+  integrity (#2284) (036bd25)
+- **egress**: read presets.json in site and maintenance checks (#2283) (d42c3c4)
+- **egress**: add declarative presets data, Python renderer, and Bash parity tests
+  (#2282) (eb854ad)
+
+### Fixed
+
+- **ci**: reconcile coverage staging, validation forwarding, and renamed-copy pin checks
+  (#2275) (063a2c5)
+
 ## [0.136.0] - 2027-01-01
 
 ### Added
@@ -4579,7 +4598,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.136.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.137.0...HEAD
+[0.137.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.136.0...v0.137.0
 [0.136.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...v0.136.0
 [0.135.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.1...v0.135.2
 [0.135.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.0...v0.135.1
