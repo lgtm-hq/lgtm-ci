@@ -19,6 +19,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.136.0] - 2027-01-01
+
+### Added
+
+- **reports**: route AI review notices and superseded PR links through shared poster
+  (#2273) (eed7c05)
+- **reports**: settle outdated comments and keep preview history safe (#2271) (66e23c7)
+- **reports**: keep earlier runs in each pull request comment by default (#2262)
+  (628e175)
+- **catalog**: say for every action and workflow whether the test project runs it
+  (#2249) (b6a3cef)
+- **title**: say what is wrong with this very title and show a right one (#2234)
+  (bb6dc6b)
+- **catalog**: `reusable-publish-site-comment` added as `preview`
+
+### Changed
+
+- **validate**: settle passing validation comments and isolate report artifacts (#2272)
+  (f055a5c)
+- **pages**: one way to publish a site (#2270) (ff72d46)
+- **pages**: remove the Python and Node publishers (#2269) (f48164a)
+- **pages**: put reports of the same run on the site (#2266) (a74d910)
+- **pages**: publish the site with reports through the one publisher (#2265) (c765eb6)
+- **pages**: stop before a private repository publishes a public site (#2263) (18f0b77)
+- **security**: the pin check is red when GitHub gave no answer (#2260) (ad5bbf4)
+- **catalog**: name the outside test of 34 more actions (#2250) (7768e4d)
+- **reports**: add the subject "Site" and its decision table (#2252) (c583f60)
+- **ci**: ask GitHub less often in the trial and stop at the limit (#2242) (59285e2)
+- **security**: check all pinned actions with one or two requests (#2238) (90bf19e)
+- **reports**: give every message one structure (#2233) (1e41d37)
+
+### Deprecated
+
+- **catalog**: input `deploy-job-name` on
+  `reusable-deploy-site-with-reports` (#2203): Remove it; the check is
+  called `Publish / Deploy to GitHub Pages`
+- **catalog**: input `tooling-ref` on `reusable-publish-site-comment`
+  (#995): Delete the input; the tooling checkout follows the workflow
+  pin (`job.workflow_sha`), and a diverging value now fails unless
+  `tooling-ref-allow-divergence` is true (#1368)
+
+### Removed
+
+- **catalog**: `publish-test-results` removed (was `preview`)
+- **catalog**: `reusable-publish-test-results-pages` removed (was
+  `preview`)
+- **catalog**: `reusable-test-node-publish` removed (was `preview`)
+- **catalog**: `reusable-test-python-publish` removed (was `preview`)
+
+### Fixed
+
+- **pages**: harden coverage staging, bundle collisions, and publish ordering (#2268)
+  (fec0a54)
+- **security**: keep the test results out of the coverage artifact (#2264) (af9016b)
+- **security**: say why a pinned version could not be checked (#2259) (8dcc714)
+- **release**: publish every version PR from the commit that was checked (#2258)
+  (4128eaf)
+- **canary**: start again by itself when GitHub fails to start a trial (#2257) (0f44888)
+- **actions**: repair three actions that failed in the test project (#2255) (7594334)
+- **docker**: ask the registry again when it wrongly says "not found" (#2251) (ded67ac)
+- **reports**: read only the inputs a step names (#2248) (04945e8)
+- **reports**: read the LCOV of ReportGenerator (#2247) (3dbd4fd)
+- **actions**: a variable of the caller's job must not change what an action does
+  (#2246) (c4f25b5)
+- **ruby**: setup-ruby names the version of Bundler 4 too (#2245) (e8b699b)
+- **docker**: docker-login finds its script in every project (#2236) (79db208)
+- **reports**: make the comment and the page of the run one text (#2237) (ce083de)
+- **enterprise**: ask the GitHub server of the run, with its own token (#2228) (fc001d0)
+
 ## [0.135.2] - 2027-01-01
 
 ### Fixed
@@ -4510,7 +4579,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.136.0...HEAD
+[0.136.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...v0.136.0
 [0.135.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.1...v0.135.2
 [0.135.1]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.0...v0.135.1
 [0.135.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.134.0...v0.135.0
