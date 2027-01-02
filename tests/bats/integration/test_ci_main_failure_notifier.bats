@@ -12,7 +12,7 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/ci.yml"
 }
 
 @test "ci.yml: notify-failure depends on main jobs" {
-	run grep -F "needs: [quality, shell-tests, python-tests, python-tests-oldest, caller-permissions, support-catalog, deprecation-gate, doc-pins, callee-concurrency, inline-shell, test-standard, source-standard]" "$WORKFLOW"
+	run grep -F "needs: [quality, shell-tests, python-tests, python-tests-oldest, caller-permissions, support-catalog, deprecation-gate, doc-pins, callee-concurrency, nested-egress-forwarding, egress-input-coverage, example-pins, inline-shell, test-standard, source-standard]" "$WORKFLOW"
 	assert_success
 }
 

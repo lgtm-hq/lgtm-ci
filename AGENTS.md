@@ -62,6 +62,9 @@ uv sync --extra dev --extra test
   uv run python scripts/ci/docs/validate-doc-pins.py
   uv run python scripts/ci/docs/validate-caller-permissions.py
   uv run python scripts/ci/docs/validate-callee-concurrency.py
+  uv run python scripts/ci/docs/validate_example_pins.py
+  uv run python scripts/ci/workflows/validate_nested_egress_forwarding.py
+  uv run python scripts/ci/workflows/validate_egress_input_coverage.py
   uv run python scripts/ci/quality/validate_inline_shell.py
   uv run python scripts/ci/quality/validate_test_standard.py
   uv run python scripts/ci/quality/validate_source_standard.py
@@ -69,7 +72,8 @@ uv sync --extra dev --extra test
   uv run bash scripts/ci/quality/validate-tooling-token.sh
   ```
 
-  The privacy check and the deprecation gate compare with `origin/main`, so fetch it first. The
+  The privacy check and the deprecation gate compare with `origin/main`, so fetch it first; the
+  example-pins check reads pinned commits and tags, so fetch those (`git fetch --tags`). The
   `uv run bash` form puts the synced interpreter (with PyYAML) on `PATH` for the shell entry
   points. Rules:
   [governance.md](docs/governance.md#commands), [inline-shell.md](docs/inline-shell.md),

@@ -119,6 +119,19 @@ Python under `scripts/ci` has a docstring on every module, class and function an
 [source-standard.md](source-standard.md) for the rules, the exception list and the keyword-argument
 decision.
 
+Three guardrails hold the workflows and examples in place (#2277). Nested reusable calls forward
+`runner-image`, `allowed-endpoints` and `allowed-endpoints-mode` (`🔁 Nested Egress Forwarding`);
+every hardened reusable lets its caller set the egress allowlist (`🌐 Egress Input Coverage`);
+every lgtm-ci reference in `examples/*.yml` resolves at its pin, read offline with `git cat-file`
+(`🧷 Example Pins`). The first two keep their known gaps in exception lists beside the scripts in
+`scripts/ci/workflows/`, which may only shrink: a stale entry fails. Run them locally:
+
+```bash
+uv run python scripts/ci/workflows/validate_nested_egress_forwarding.py
+uv run python scripts/ci/workflows/validate_egress_input_coverage.py
+uv run python scripts/ci/docs/validate_example_pins.py
+```
+
 CI and `reusable-quality-lint.yml` run **lintro inside the pinned
 `ghcr.io/lgtm-hq/py-lintro` image** so every bundled tool is available.
 Mirror CI locally:
