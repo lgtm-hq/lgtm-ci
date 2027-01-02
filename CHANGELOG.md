@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.138.0] - 2027-01-02
+
+### Added
+
+- **egress**: wire allowed-endpoints inputs on remaining 14 Enterprise Cloud jobs
+  (#2290) (7b816bb)
+
+### Fixed
+
+- **workflows**: forward runner and egress inputs across all 10 nested callers (#2288)
+  (cf964ab)
+
 ## [0.137.0] - 2027-01-02
 
 ### Changed
@@ -4598,7 +4610,8 @@ See [docs/python-release-publish.md](docs/python-release-publish.md).
 - Setup composite actions for Python, Node, Rust, and environment ([#2])
 - Foundation structure and core shell libraries ([#1])
 
-[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.137.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.138.0...HEAD
+[0.138.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.137.0...v0.138.0
 [0.137.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.136.0...v0.137.0
 [0.136.0]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.2...v0.136.0
 [0.135.2]: https://github.com/lgtm-hq/lgtm-ci/compare/v0.135.1...v0.135.2
