@@ -16,17 +16,12 @@
 # that only when it was created through the API with the App's token and no
 # custom author or committer, which is how the workflow publishes.
 #
-# On github.com and *.ghe.com there is no second kind of proof. An unsigned commit, a
+# There is no second kind of proof, on any server (#2276). An unsigned commit, a
 # commit whose verification GitHub did not report, and a pull request with an empty or
 # clean event history prove nothing about who wrote the head: a writer can put an
 # unsigned commit with the bot's name and the release subject on the branch before the
-# pull request exists, and no event of that pull request records it.
-#
-# Another server may not sign the commits an App creates (GitHub Enterprise Server
-# without web commit signing). There, and only when it reports a commit as unsigned, the
-# author and the committer must both be the App's bot account, by its id (#2219). This
-# keeps a person's commit from being overwritten by mistake. It is no proof against
-# somebody with write access who pretends to be the bot.
+# pull request exists, and no event of that pull request records it. GitHub Enterprise
+# Server therefore needs web commit signing.
 #
 # Usage:
 #   source "$LIB_DIR/release_state.sh"
@@ -51,8 +46,8 @@ readonly RS_COMMIT_SHAPE='
 		and (.commit.verification.reason == null or (.commit.verification.reason | type == "string"))))'
 
 # jq: one commit object as a TSV row: sha, author login, committer login,
-# verified, verification reason, parent count, first parent, author id, committer
-# id, message without trailing whitespace. No field but the last can be empty. Only an explicit
+# verified, verification reason, parent count, first parent, message without
+# trailing whitespace. No field but the last can be empty. Only an explicit
 # "verified": true prints true; a commit without a verification object is
 # "false" with the reason "not-reported", never something that counts.
 # shellcheck disable=SC2016 # jq program, not shell
@@ -60,53 +55,22 @@ readonly RS_COMMIT_ROW='[.sha, (.author.login // "-"), (.committer.login // "-")
 	((.commit.verification.verified == true) | tostring),
 	(if .commit.verification == null then "not-reported" else (.commit.verification.reason // "no-reason") end),
 	((.parents // []) | length | tostring), ((.parents // [])[0].sha // "-"),
-	((.author.id // 0) | tostring), ((.committer.id // 0) | tostring),
 	(.commit.message | sub("[ \t\r\n]+$"; ""))] | @tsv'
 
 # What to do with a version PR the workflow will not write to.
 readonly RS_MODIFIED_RECOVERY="Its branch was not changed. Move the changes it holds to the default branch through their own pull request, close it, delete or rename its branch, then re-run all jobs of this run"
 
 # What counts as the workflow's own commit.
-readonly RS_UNSIGNED_NOTE="A commit counts as the workflow's own only with GitHub's verified signature for the release App or, on a server other than github.com and *.ghe.com that reports it as unsigned, when the App's bot account is its author and committer"
-
-# Return 0 when the server of this run signs the commits an App creates.
-rs_server_signs() {
-	local server="${GITHUB_SERVER_URL:-https://github.com}"
-	[[ "${server%/}" == "https://github.com" || "${server%/}" == https://*.ghe.com ]]
-}
-
-# Learn the id of <bot> in RS_APP_ACCOUNT where the server may not sign, once. Fails when
-# the server cannot tell it: then nobody can say whose an unsigned commit is.
-# Usage: rs_learn_bot <bot> || exit 1
-RS_APP_ACCOUNT=""
-rs_learn_bot() {
-	local bot="$1" raw
-	if rs_server_signs || [[ -n "$RS_APP_ACCOUNT" ]]; then
-		return 0
-	fi
-	raw="$(rs_gh_read "release identity unknown" "could not read the account of ${bot}" api "users/$(jq -rn --arg b "$bot" '$b | @uri')")" || return 1
-	if ! RS_APP_ACCOUNT="$(jq -er --arg b "$bot" 'select(.login == $b and .type == "Bot") | .id | select(type == "number" and . > 0)' <<<"$raw" 2>/dev/null)"; then
-		rs_fail "release identity unknown" "this server does not say which account ${bot} is, and it may not sign commits, so nobody can tell the workflow's commits from others. Nothing was published"
-		return 1
-	fi
-}
+readonly RS_UNSIGNED_NOTE="A commit counts as the workflow's own only with GitHub's verified signature for the release App, on every server"
 
 # Return 0 only when GitHub's record of one commit says that the release App
 # <bot> wrote it: the signature is verified, the author is <bot> and the committer
-# is <bot> or GitHub's web-flow. On a server that does not sign, a commit it reports
-# as unsigned counts when both accounts are the bot's by id (rs_learn_bot first);
-# RS_UNSIGNED then is true. Everything else returns 1: another author, a signature
-# GitHub did not verify, or one that is someone else's.
-# Usage: rs_commit_is_apps <author-login> <committer-login> <verified> <bot> <reason> <author-id> <committer-id>
-RS_UNSIGNED=false
+# is <bot> or GitHub's web-flow. Everything else returns 1: another author, an
+# unsigned commit, a signature GitHub did not verify, or one that is someone else's.
+# Usage: rs_commit_is_apps <author-login> <committer-login> <verified> <bot>
 rs_commit_is_apps() {
-	local login="$1" committer="$2" verified="$3" bot="$4" reason="$5" author_id="$6" committer_id="$7"
-	if [[ "$verified" == "true" ]]; then
-		[[ "$login" == "$bot" && ("$committer" == "$bot" || "$committer" == "web-flow") ]]
-		return
-	fi
-	[[ -n "$RS_APP_ACCOUNT" && "$reason" == "unsigned" && "$author_id" == "$RS_APP_ACCOUNT" && "$committer_id" == "$RS_APP_ACCOUNT" ]] || return 1
-	RS_UNSIGNED=true
+	local login="$1" committer="$2" verified="$3" bot="$4"
+	[[ "$verified" == "true" && "$login" == "$bot" && ("$committer" == "$bot" || "$committer" == "web-flow") ]]
 }
 
 # Require that own PR <number> holds exactly the one commit this workflow
@@ -118,8 +82,7 @@ rs_commit_is_apps() {
 # Usage: rs_require_unmodified_own_pr <repo> <number> <head-sha> <author> <version>
 rs_require_unmodified_own_pr() {
 	local repo="$1" number="$2" head="$3" author="$4" version="$5"
-	local raw rows count=0 sha login committer verified reason author_id committer_id message expected
-	rs_learn_bot "$author" || return 1
+	local raw rows count=0 sha login committer verified reason message expected
 	raw="$(rs_gh_read "version PR unreadable" "could not list the commits of pull request #${number}" \
 		api --paginate "repos/${repo}/pulls/${number}/commits?per_page=100")" || return
 	# --paginate prints one JSON array per page; every element is checked.
@@ -138,7 +101,7 @@ rs_require_unmodified_own_pr() {
 			"${RS_MODIFIED_RECOVERY}"
 		return 1
 	fi
-	IFS=$'\t' read -r sha login committer verified reason _ _ author_id committer_id message <<<"$rows"
+	IFS=$'\t' read -r sha login committer verified reason _ _ message <<<"$rows"
 	if [[ "$sha" != "$head" ]]; then
 		rs_fail "release branch moved" "version PR #${number} changed while it was read: its commit is ${sha}, its head was ${head}." \
 			"Re-run all jobs of this run"
@@ -151,7 +114,7 @@ rs_require_unmodified_own_pr() {
 			"not ${author}'s release commit for ${version} with the message '${expected}' alone. ${RS_MODIFIED_RECOVERY}"
 		return 1
 	fi
-	if ! rs_commit_is_apps "$login" "$committer" "$verified" "$author" "$reason" "$author_id" "$committer_id"; then
+	if ! rs_commit_is_apps "$login" "$committer" "$verified" "$author"; then
 		rs_fail "version PR modified" "commit ${sha} of version PR #${number} names ${author} as its author, but GitHub does not report it as signed by the release App" \
 			"(committer ${committer}, verified ${verified}, signature ${reason}): it is not proven to be the workflow's. ${RS_UNSIGNED_NOTE}. ${RS_MODIFIED_RECOVERY}"
 		return 1
@@ -170,8 +133,7 @@ rs_require_unmodified_own_pr() {
 # Usage: rs_require_own_release_commit <repo> <branch> <sha> <author> <version> <base-sha> [<where>]
 rs_require_own_release_commit() {
 	local repo="$1" branch="$2" sha="$3" author="$4" version="$5" base="$6"
-	local raw row csha login committer verified reason parents parent author_id committer_id message why="" rc=0 title="release branch occupied"
-	rs_learn_bot "$author" || return 1
+	local raw row csha login committer verified reason parents parent message why="" rc=0 title="release branch occupied"
 	[[ -z "${7:-}" ]] || title="release branch moved"
 	local recovery="Delete or rename the branch (move anything it holds elsewhere first)"
 	# The branch of an open pull request cannot be deleted on GitHub's page.
@@ -185,12 +147,12 @@ rs_require_own_release_commit() {
 		rs_fail "release branch unreadable" "commit ${sha}, the head of ${branch}, came back without the expected fields"
 		return 1
 	fi
-	IFS=$'\t' read -r csha login committer verified reason parents parent author_id committer_id message <<<"$row"
+	IFS=$'\t' read -r csha login committer verified reason parents parent message <<<"$row"
 	if [[ "$csha" != "$sha" ]]; then
 		rs_fail "release branch unreadable" "asked for commit ${sha} and got ${csha}"
 		return 1
 	fi
-	if ! rs_commit_is_apps "$login" "$committer" "$verified" "$author" "$reason" "$author_id" "$committer_id"; then
+	if ! rs_commit_is_apps "$login" "$committer" "$verified" "$author"; then
 		why="its head commit is not proven to be the release workflow's (author ${login}, committer ${committer}, verified ${verified}, signature ${reason}). ${RS_UNSIGNED_NOTE}"
 	elif [[ "$message" != "chore(release): version ${version}" ]]; then
 		# @tsv writes a line break inside the message as the two characters \n.

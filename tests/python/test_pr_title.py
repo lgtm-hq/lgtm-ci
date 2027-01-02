@@ -217,13 +217,14 @@ def test_a_title_that_changes_during_the_run_gets_no_verdict(
 UNREAD: list[tuple[str, str | None, str | None, str, str | None, bool, bool]] = [
     # Nobody knows the title, also when that of the event fits: it can have a "!" now.
     ("fix: it", None, None, "", None, True, False),
-    ("fix: it", None, None, "7", None, True, False),
-    ("fix!: it", None, None, "7", None, True, False),
     ("fix: it", "fix: it", None, "7", "fix: it", True, True),
     ("bad", "fix: it", None, "", "fix: it", True, True),
     ("bad", None, "fix!: it", "8", "fix!: it", True, True),
     ("bad", None, None, "", None, True, False),
-    ("bad and far too long", None, None, "7", None, True, False),
+    # With a limit, the length of no known title is checked: it fails closed (#2276).
+    ("fix: it", None, None, "7", None, False, True),
+    ("fix!: it", None, None, "7", None, False, True),
+    ("bad and far too long", None, None, "7", None, False, True),
     # Wrong in any case.
     ("fix: it", None, None, "6", None, False, True),
     ("fix: it", "fix: it", None, "6", "fix: it", False, True),
@@ -232,7 +233,7 @@ UNREAD: list[tuple[str, str | None, str | None, str, str | None, bool, bool]] = 
 
 
 @pytest.mark.parametrize("case", UNREAD)
-def test_no_answer_to_our_own_question_never_fails_a_run(
+def test_no_answer_to_our_own_question_fails_only_a_length_nobody_can_check(
     case: tuple[str, str | None, str | None, str, str | None, bool, bool],
 ) -> None:
     """The action found the format right; the message says what could not be read."""
@@ -248,6 +249,8 @@ def test_no_answer_to_our_own_question_never_fails_a_run(
     assert_that("✏️ **Title**" in whole).is_equal_to(title is not None)
     if title is None:
         said = "The format of the title is right" if passed else "at least 7 characters"
+        if not passed and not decision.over:
+            said = "The length of the title could not be checked"
         assert_that(whole).contains(said).does_not_contain(f"`{event}`")
 
 

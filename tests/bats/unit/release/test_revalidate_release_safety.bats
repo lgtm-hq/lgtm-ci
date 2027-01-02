@@ -426,16 +426,18 @@ calculated_version() {
 	assert_output --partial "came back without the expected fields"
 }
 
-@test "#2219 a server that does not sign: the bot's leftover branch is replaced, for every caller" {
+@test "#2276 an unsigned leftover branch with the bot's name is never replaced, on Enterprise Server too" {
 	local head bump
 	head="$(rs_push_release_branch 1.1.0 "$PATCH_BASE")"
 	touch "$RS_GH/unsigned"
 	for bump in refuse supersede; do
 		run_revalidate BUMP_CHANGE="$bump" GITHUB_SERVER_URL="$GHES"
-		assert_success
-		assert_line "publish=true"
-		assert_line "expected-head=${head}"
+		assert_failure
+		assert_output --partial "::error title=release branch occupied::"
+		assert_output --partial "signature unsigned"
+		refute_output --partial "publish=true"
 	done
+	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
 }
 
 @test "#2219 without the opt-in a person's commit on the branch is refused as well, and says what to do" {
@@ -561,33 +563,10 @@ calculated_version() {
 	refute_output --partial "outcome=unchanged"
 }
 
-# An instance that does not sign the commits an App creates reports them with
-# verification.reason "unsigned" (#2219). There the bot's account, by its id, as
-# author and committer is enough. It keeps a person's commit from being overwritten
-# by mistake; it is no proof against a writer who pretends to be the bot.
+# A commit reported as unsigned proves nothing on any server (#2276): GitHub Enterprise
+# Server without web commit signing cannot publish, and the bot's account is never asked.
 
-@test "#2219 a server that does not sign: the bot's own PR is refreshed, and its account is asked for once" {
-	local head bump
-	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
-	touch "$RS_GH/unsigned"
-	for bump in refuse supersede; do
-		: >"$RS_GH/calls.log"
-		run_revalidate BUMP_CHANGE="$bump" GITHUB_SERVER_URL="$GHES"
-		assert_success
-		assert_line "publish=true"
-		assert_line "pr-number=43"
-		assert_line "expected-head=${head}"
-		assert_equal "$(calls '^api users/' | wc -l | tr -d ' ')" "1"
-	done
-	# A server that signs is not asked.
-	rm "$RS_GH/unsigned"
-	: >"$RS_GH/calls.log"
-	run_revalidate
-	assert_success
-	assert_equal "$(calls '^api users/')" ""
-}
-
-# What stops a run on a server that does not sign. Usage: refused_there <title>
+# What stops a run on GitHub Enterprise Server. Usage: refused_there <title>
 refused_there() {
 	local bump
 	for bump in refuse supersede; do
@@ -599,22 +578,20 @@ refused_there() {
 	done
 }
 
-@test "#2219 a server that does not sign: a person's commit is never overwritten" {
+@test "#2276 Enterprise Server: an unsigned commit is never overwritten, whoever it names" {
 	local head who
 	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "by hand" on)"
-	# As author, as committer, and with a login that only looks like the bot's.
-	for who in "alice alice" "${RS_BOT} alice" "alice ${RS_BOT}"; do
+	# As author, as committer, both the bot's logins, and a login that only looks like it.
+	for who in "alice alice" "${RS_BOT} alice" "alice ${RS_BOT}" "${RS_BOT} ${RS_BOT}"; do
 		# shellcheck disable=SC2086 # two words on purpose
 		pr_commit 43 "$head" "chore(release): version 1.1.0" $who false unsigned
 		refused_there "version PR modified"
 	done
-	rs_commit_json "$head" "chore(release): version 1.1.0" "" "" false unsigned |
-		jq -s --arg bot "$RS_BOT" '.[0].author = {login: $bot, id: 7} | .[0].committer = {login: $bot, id: 7}' >"$RS_GH/commits-43.json"
-	refused_there "version PR modified"
 	assert_equal "$(git -C "$RS_REMOTE" rev-parse refs/heads/release/v1.1.0)" "$head"
+	assert_equal "$(calls '^api users/')" ""
 }
 
-@test "#2219 a server that does not sign: a bad or unknown signature is not the same as none" {
+@test "#2219 Enterprise Server: a bad or unknown signature is refused like none" {
 	local head reason
 	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
 	for reason in bad_email unknown_key unknown_signature_type gpgverify_error invalid malformed_signature; do
@@ -625,27 +602,14 @@ refused_there() {
 	refused_there "version PR modified"
 }
 
-@test "#2219 a server that does not sign and cannot tell the bot's account: a clear error, nothing is published" {
-	local account
-	rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on >/dev/null
-	touch "$RS_GH/unsigned"
-	for account in '{}' '{"login": "release-app[bot]", "type": "Bot"}' '{"login": "other[bot]", "id": 4242, "type": "Bot"}' \
-		'{"login": "release-app[bot]", "id": 4242, "type": "User"}' '{"login": "release-app[bot]", "id": "4242", "type": "Bot"}'; do
-		echo "$account" >"$RS_GH/account.json"
-		refused_there "release identity unknown"
-		assert_output --partial "does not say which account ${RS_BOT} is"
-	done
-	echo 1 >"$RS_GH/account.rc"
-	refused_there "release identity unknown"
-	assert_output --partial "could not read the account of ${RS_BOT}"
-}
-
-@test "#2219 a server that does not sign: the bot's obsolete PR is retired as anywhere else" {
+@test "#2276 Enterprise Server: an unsigned obsolete PR is not retired" {
 	open_patch_pr on
 	touch "$RS_GH/unsigned"
 	run_revalidate BUMP_CHANGE=supersede GITHUB_SERVER_URL="$GHES"
-	assert_success
-	assert_line "superseded-pr=41"
+	assert_failure
+	assert_output --partial "::error title=version PR modified::"
+	refute_output --partial "superseded-pr=41"
+	assert_equal "$(calls '^pr close')" ""
 }
 
 @test "a commit GitHub reports no verification for proves nothing: refresh, unchanged and retirement are refused" {
@@ -680,14 +644,18 @@ refused_there() {
 	assert_failure
 }
 
-@test "#2219 github.com and *.ghe.com sign: the bot's account alone is never enough there" {
-	local head server
+@test "#2276 every server refuses the bot's unsigned commit, and no account is asked" {
+	local head server bump
 	head="$(rs_publish_pr 43 1.1.0 "$PATCH_BASE" "release 1.1.0" on)"
 	touch "$RS_GH/unsigned"
-	for server in https://github.com https://github.com/ https://acme.ghe.com; do
-		run_revalidate GITHUB_SERVER_URL="$server"
-		assert_failure
-		assert_output --partial "::error title=version PR modified::commit ${head}"
+	for server in https://github.com https://github.com/ https://acme.ghe.com "$GHES" "$GHES/"; do
+		for bump in refuse supersede; do
+			run_revalidate BUMP_CHANGE="$bump" GITHUB_SERVER_URL="$server"
+			assert_failure
+			assert_output --partial "::error title=version PR modified::commit ${head}"
+			assert_output --partial "on every server"
+			refute_output --partial "publish=true"
+		done
 	done
 	assert_equal "$(calls '^api users/')" ""
 }

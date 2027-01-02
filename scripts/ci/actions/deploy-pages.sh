@@ -76,19 +76,20 @@ validate)
 		exit 1
 	fi
 
-	# Check for common issues
+	# Files over 100MB and symbolic links (including a symlinked site root) are not
+	# supported by Pages. A directory find cannot read is an issue too; any issue stops upload.
+	norm_source="$SOURCE_PATH"
+	while [[ "$norm_source" != "/" && "$norm_source" == */ ]]; do norm_source="${norm_source%/}"; done
 	issues=()
-
-	# Check for extremely large files (>100MB)
-	large_files=$(find "$SOURCE_PATH" -type f -size +100M 2>/dev/null || true)
-	if [[ -n "$large_files" ]]; then
-		issues+=("Large files detected (>100MB)")
-	fi
-
-	# Check for symlinks (not supported by Pages)
-	symlinks=$(find "$SOURCE_PATH" -type l 2>/dev/null || true)
-	if [[ -n "$symlinks" ]]; then
+	unread=0
+	if [[ -L "$norm_source" ]]; then
 		issues+=("Symbolic links detected (not supported)")
+	else
+		large_files=$(find "$norm_source" -type f -size +100M) || unread=1
+		symlinks=$(find "$norm_source" -type l) || unread=1
+		[[ -z "$large_files" ]] || issues+=("Large files detected (>100MB)")
+		[[ -z "$symlinks" ]] || issues+=("Symbolic links detected (not supported)")
+		[[ "$unread" == 0 ]] || issues+=("Some of $SOURCE_PATH could not be read")
 	fi
 
 	if [[ ${#issues[@]} -gt 0 ]]; then
@@ -98,6 +99,7 @@ validate)
 		done
 		set_github_output "valid" "false"
 		log_error "Content validation failed with ${#issues[@]} issue(s)"
+		exit 1
 	else
 		set_github_output "valid" "true"
 		log_success "Content validation passed"

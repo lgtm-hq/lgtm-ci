@@ -402,3 +402,23 @@ def test_settlement_forwards_runner_override(tmp_path: Path) -> None:
     )
     given = _publishes(scene) or {}
     assert_that(given).contains_entry({"inputs.runner-image": "self-hosted-linux"})
+
+
+def test_settlement_forwards_the_callers_hosts_and_not_its_preset(
+    tmp_path: Path,
+) -> None:
+    """Enterprise Cloud hosts reach the report job; its preset stays github-minimal."""
+    hosts = "acme.ghe.com:443 api.acme.ghe.com:443"
+    scene = _validate(
+        tmp_path,
+        passes=True,
+        earlier="unknown",
+        allowed_endpoints=hosts,
+        allowed_endpoints_mode="append",
+        egress_preset="github-tooling",
+    )
+    given = _publishes(scene) or {}
+    assert_that(given).contains_entry({"inputs.allowed-endpoints": hosts})
+    assert_that(given).contains_entry({"inputs.allowed-endpoints-mode": "append"})
+    minimal = {"inputs.egress-preset": "github-minimal"}
+    assert_that(given).contains_entry(minimal)

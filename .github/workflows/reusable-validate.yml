@@ -857,6 +857,10 @@ jobs:
       pull-requests: write
     with:
       egress-policy: ${{ inputs.egress-policy }}
+      # The caller's hosts, for example those of GitHub Enterprise Cloud (#2276). Its
+      # egress-preset is not forwarded: the report job accepts github-minimal only.
+      allowed-endpoints: ${{ inputs.allowed-endpoints }}
+      allowed-endpoints-mode: ${{ inputs.allowed-endpoints-mode }}
       runner-image: ${{ inputs.runner-image }}
       artifact-name: ${{ needs.validate.outputs.report-artifact }}
       artifact-id: ${{ needs.validate.outputs.report-id || 'none' }}

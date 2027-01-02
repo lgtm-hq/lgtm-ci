@@ -5,6 +5,11 @@ Apply changes starting with the oldest applicable release.
 
 ## v0.120 and later
 
+- [v0.137](v0.137.md) — **Breaking.** The title check is red when a `max-length` is set and
+  GitHub gives no title. `deploy-pages` stops on a large file, a symbolic link or an unreadable
+  directory. Release commits need GitHub's signature on every server, so GitHub Enterprise Server
+  needs web commit signing. New `allowed-endpoints` inputs for the site comment and the validation
+  report, for GitHub Enterprise Cloud.
 - [v0.136](v0.136.md) — **Breaking** for a private repository with a public site: confirm it
   once with `confirm-public: pages`. Pages are no longer published from a pull request or
   while GitHub's API is down. Every other way to Pages is removed: the Python, Node and results

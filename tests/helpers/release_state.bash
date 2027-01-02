@@ -26,8 +26,6 @@
 #                           the PR head, by the release bot, signed by GitHub)
 #   unsigned              - when present, GitHub reports the App's commits
 #                           without a signature (no web commit signing)
-#   account.json / .rc    - reply and exit code for the bot's account (default:
-#                           a bot with the id RS_APP_ACCOUNT_THERE)
 #   events-<n>.json / .rc - reply and exit code of the event list of PR <n>
 #                           (default: no events). Nothing reads it any more:
 #                           the stub answers so that a test can show that
@@ -66,8 +64,6 @@
 
 RS_REPO="acme/widget"
 RS_BOT="release-app[bot]"
-# The id of the bot's account. rs_commit_json gives every other login another one.
-RS_APP_ACCOUNT_THERE=4242
 
 rs_git_env() {
 	export GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/gitconfig"
@@ -86,7 +82,7 @@ rs_setup_world() {
 	RS_WORK="${BATS_TEST_TMPDIR}/work"
 	RS_OTHER="${BATS_TEST_TMPDIR}/other"
 	RS_GH="${BATS_TEST_TMPDIR}/gh-stub"
-	export RS_REMOTE RS_WORK RS_OTHER RS_GH RS_REPO RS_BOT RS_APP_ACCOUNT_THERE
+	export RS_REMOTE RS_WORK RS_OTHER RS_GH RS_REPO RS_BOT
 	git init -q --bare "$RS_REMOTE"
 	# As on GitHub: a commit made through the API can be fetched by its SHA
 	# before any branch points at it.
@@ -222,8 +218,8 @@ case "$*" in
 		# signed by GitHub for it (unsigned with the "unsigned" flag), with
 		# the release subject for the version in the head branch.
 		detail_file "$n" || { echo "HTTP 404" >&2; exit 1; }
-		jq --arg bot "$RS_BOT" --argjson id "$RS_APP_ACCOUNT_THERE" --argjson signature "$(signature)" '[{
-			sha: .head.sha, author: {login: $bot, id: $id}, committer: {login: $bot, id: $id},
+		jq --arg bot "$RS_BOT" --argjson signature "$(signature)" '[{
+			sha: .head.sha, author: {login: $bot}, committer: {login: $bot},
 			commit: {
 				message: ("chore(release): version " + (.head.ref | sub("^.*v(?<v>[0-9]+\\.[0-9]+\\.[0-9]+.*)$"; "\(.v)"))),
 				verification: $signature
@@ -368,8 +364,8 @@ case "$*" in
 		message="$(git -C "$RS_REMOTE" log -1 --format=%B "$sha" 2>/dev/null)" || { echo "HTTP 404" >&2; exit 1; }
 		parents="$(git -C "$RS_REMOTE" log -1 --format=%P "$sha")"
 		jq -n --arg sha "$sha" --arg bot "$RS_BOT" --arg message "$message" --arg parents "$parents" \
-			--argjson id "$RS_APP_ACCOUNT_THERE" --argjson signature "$(signature)" '{
-			sha: $sha, author: {login: $bot, id: $id}, committer: {login: $bot, id: $id},
+			--argjson signature "$(signature)" '{
+			sha: $sha, author: {login: $bot}, committer: {login: $bot},
 			parents: ($parents | split(" ") | map(select(length > 0) | {sha: .})),
 			commit: {message: $message, verification: $signature}
 		}'
@@ -464,14 +460,6 @@ case "$*" in
 	fi
 	jq --argjson n "$n" 'map(select(.number != $n))' "$RS_GH/pulls.json" >"$RS_GH/tmp" &&
 		mv "$RS_GH/tmp" "$RS_GH/pulls.json"
-	;;
-"api users/release-app%5Bbot%5D")
-	if [[ -f "$RS_GH/account.json" ]]; then
-		cat "$RS_GH/account.json"
-	else
-		jq -n --arg bot "$RS_BOT" --argjson id "$RS_APP_ACCOUNT_THERE" '{login: $bot, id: $id, type: "Bot"}'
-	fi
-	exit "$(cat "$RS_GH/account.rc" 2>/dev/null || echo 0)"
 	;;
 *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
@@ -575,11 +563,10 @@ rs_record_baseline() {
 # Usage: rs_commit_json <sha> <message> [author] [committer] [verified] [reason] [parent]
 rs_commit_json() {
 	jq -n --arg sha "$1" --arg message "$2" --arg author "${3-$RS_BOT}" --arg committer "${4-$RS_BOT}" \
-		--arg bot "$RS_BOT" --argjson id "$RS_APP_ACCOUNT_THERE" \
 		--argjson verified "${5:-true}" --arg reason "${6:-valid}" --arg parent "${7:-}" '{
 		sha: $sha,
-		author: (if $author == "" then null else {login: $author, id: (if $author == $bot then $id else 7 end)} end),
-		committer: (if $committer == "" then null else {login: $committer, id: (if $committer == $bot then $id else 7 end)} end),
+		author: (if $author == "" then null else {login: $author} end),
+		committer: (if $committer == "" then null else {login: $committer} end),
 		parents: (if $parent == "" then [] else [{sha: $parent}] end),
 		commit: {message: $message, verification: {verified: $verified, reason: $reason}}
 	}'

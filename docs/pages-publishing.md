@@ -64,7 +64,9 @@ other job can post words with it. After the merge the same comment says "Publish
 posted when the pull request is closed or has a newer commit, or when it is not clear which one was
 merged: a run that no push has started needs `current-commit` for that. A public repository has no
 such message. A whole example for a private project:
-[deploy-pages-private.yml](../examples/deploy-pages-private.yml).
+[deploy-pages-private.yml](../examples/deploy-pages-private.yml). Its egress baseline is
+`github-minimal`; on GitHub Enterprise Cloud add your hosts with `allowed-endpoints` and
+`allowed-endpoints-mode: append` (since v0.137.0).
 
 There is no preview to open in the browser. It would share its address with the real site, so
 scripts of a change nobody has reviewed could read what the real site keeps in a visitor's browser
