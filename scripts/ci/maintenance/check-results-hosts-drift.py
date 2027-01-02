@@ -57,8 +57,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from egress_preset_reader import (  # noqa: E402  # pylint: disable=wrong-import-position
     PRESETS,
-    REFRESH,
     SOURCE,
+    SYNC,
     PresetReadError,
     results_storage_hosts,
 )
@@ -247,19 +247,17 @@ to an added shard is blocked by harden-runner (#1495).
 
 ## What to change
 
-1. `{PRESET_LIST}` in `{SOURCE}` (and the temporary Bash mirror in
-   `scripts/ci/lib/egress/presets.sh` until #2278 retires it): update the
-   `shards` ranges and the "Source, checked" date in its comment, then run
-   `{REFRESH}` and commit the refreshed `scripts/ci/egress/presets.json`.
+1. `{PRESET_LIST}` in `{SOURCE}`: update the `shards` ranges and the
+   "Source, checked" date in its comment.
 2. `expected_results_storage_hosts` in
-   `tests/bats/unit/lib/egress/test_presets.bats` (the deliberate second copy).
+   `tests/python/test_egress_presets.py` (the deliberate second copy).
 3. The host lists in `examples/publish-python-release.yml` and
    `examples/publish-npm-set.yml`.
 4. The host list in `docs/workflow-contract.md`.
-5. Run `bash scripts/ci/egress/sync-workflow-presets.sh` and commit the
-   regenerated workflows.
+5. Run `{SYNC}` and commit the refreshed `scripts/ci/egress/presets.json`
+   and the regenerated workflows.
 
-`test_presets.bats` keeps the example and the contract list equal to
+`test_egress_presets.py` keeps the example and the contract list equal to
 `{PRESET_LIST}`. This issue is updated by the scheduled
 `.github/workflows/results-hosts-drift.yml` run and closed by it once the
 lists match again.

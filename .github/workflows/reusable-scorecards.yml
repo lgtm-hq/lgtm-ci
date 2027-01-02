@@ -61,7 +61,7 @@ on:
         default: "replace"
       egress-preset:
         description: >-
-          Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
+          Named baseline allowlist from scripts/ci/egress/presets.yml.
           Accepted presets: scorecard. Any other name fails (#1623)
           (default scorecard). Selected at job start inside every harden-runner
           step, so it is enforced (#913).
@@ -93,8 +93,8 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     env:
-      # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
-      # scripts/ci/egress/sync-workflow-presets.sh — do not edit by hand.
+      # Egress presets rendered from scripts/ci/egress/presets.yml by
+      # scripts/ci/egress/sync_workflow_presets.py — do not edit by hand.
       # lgtm-ci-egress-accepts: scorecard
       # lgtm-ci-egress-presets:begin
       LGTM_CI_EGRESS_PRESETS: >-

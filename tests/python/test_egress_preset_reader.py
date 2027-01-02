@@ -42,7 +42,7 @@ def test_default_path_is_the_committed_snapshot(reader: ModuleType) -> None:
     assert_that(reader.PRESETS).is_equal_to(ROOT / "scripts/ci/egress/presets.json")
     assert_that(reader.PRESETS.is_file()).is_true()
     assert_that(reader.SOURCE).is_equal_to("scripts/ci/egress/presets.yml")
-    assert_that(reader.REFRESH).contains("presets.py --write-json")
+    assert_that(reader.SYNC).contains("scripts/ci/egress/sync_workflow_presets.py")
 
 
 def test_real_snapshot_lists_match_the_file(reader: ModuleType) -> None:
@@ -71,20 +71,6 @@ def test_results_storage_is_part_of_each_storage_preset(reader: ModuleType) -> N
     for name in snapshot["results-storage-presets"]:
         hosts = reader.preset_hosts(name)
         assert_that(hosts[-len(storage) :]).described_as(name).is_equal_to(storage)
-
-
-def test_legacy_function_names_map_to_the_snapshot_lists(reader: ModuleType) -> None:
-    """The shell function names the checks used before #2278 still read."""
-    storage = reader.preset_function_lines("egress_github_results_storage_endpoints")
-    store = reader.preset_function_lines("egress_github_attestation_store_endpoints")
-
-    assert_that(storage).is_equal_to(reader.results_storage_hosts())
-    assert_that(store).is_equal_to(reader.group_hosts("attestation-store"))
-    assert_that(reader.preset_function_lines).raises(
-        reader.PresetReadError,
-    ).when_called_with("egress_preset_names", caller="a-check").contains(
-        "a-check: no snapshot list for egress_preset_names",
-    )
 
 
 def test_unknown_preset_or_group_is_an_error(reader: ModuleType) -> None:

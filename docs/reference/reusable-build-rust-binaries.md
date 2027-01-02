@@ -27,7 +27,7 @@
 - `binary-names` (string, optional, default `""`) — Optional comma-separated binary names parallel to packages (defaults via cargo metadata)
 - `targets` (string, optional, default `""`) — JSON matrix override: array of {target, builder, archive} objects where builder is native (cargo), cross, or xwin (cargo-xwin, MSVC targets only); the legacy cross:true key still selects cross. cross with an \*-msvc target is rejected before the build (#1076). Defaults to Linux musl (native) + aarch64 gnu (cross) + Windows MSVC (xwin).
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
-- `egress-preset` (string, optional, default `"rust-release"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: rust-release. Any other name fails (#1623) (default rust-release). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"rust-release"`) — Named baseline allowlist from scripts/ci/egress/presets.yml. Accepted presets: rust-release. Any other name fails (#1623) (default rust-release). Selected at job start inside every harden-runner step, so it is enforced (#913).
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"append"`) — append (default): egress-preset plus allowed-endpoints; replace: non-empty allowed-endpoints is used instead of egress-preset
 - `build-script` (string, optional, default `""`) — Override path to build script

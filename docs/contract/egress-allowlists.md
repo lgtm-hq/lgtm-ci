@@ -25,10 +25,10 @@ step from job-start values only:
 
 <!-- markdownlint-enable MD013 -->
 
-Presets are defined once in `scripts/ci/lib/egress/presets.sh`
-(`egress_preset_names` lists them). Because the workflow cannot read that file
-at run time, `scripts/ci/egress/render-presets.sh` renders presets into a
-JSON map and `scripts/ci/egress/sync-workflow-presets.sh` writes it into each
+Presets are defined once in `scripts/ci/egress/presets.yml`
+(`presets.py names` lists them). Because the workflow cannot read that file
+at run time, `scripts/ci/egress/presets.py` renders presets into a
+JSON map and `scripts/ci/egress/sync_workflow_presets.py` writes it into each
 reusable as the workflow-level literal `env.LGTM_CI_EGRESS_PRESETS` (between
 `# lgtm-ci-egress-presets:begin/end` markers; `reusable-scorecards.yml` carries
 it as a job-level literal instead, see #1173 below). Each harden-runner step then
@@ -57,7 +57,7 @@ env:
 ```
 
 The declaration is what the sync script renders
-(`sync-workflow-presets.sh --accepted <file>` prints it). The script also
+(`sync_workflow_presets.py --accepted <file>` prints it). The script also
 derives the set from the workflow itself (`--derived <file>`): the quoted
 names in its `fromJSON(env.LGTM_CI_EGRESS_PRESETS)[...]` selectors, including
 ones split over several lines, and the defaults of the inputs those selectors
@@ -74,7 +74,7 @@ preset passes them in `allowed-endpoints` with
 `allowed-endpoints-mode: append`.
 
 GitHub's results storage hosts (`productionresultssa<N>.blob.core.windows.net`,
-140 of them, see `egress_github_results_storage_endpoints`) belong to three
+140 of them, see `results-storage` in `presets.yml`) belong to three
 presets: `github-results`, `npm-publish` and `release-recover`. They appear
 once per workflow, under `env.LGTM_CI_EGRESS_RESULTS_STORAGE`, and only in a
 workflow that accepts one of those presets. The map holds each preset's own
@@ -95,13 +95,13 @@ not keep a job away from GitHub's own storage, which stays a reachable
 destination for any job whose preset includes it, however many hosts are
 listed. `tests/python/test_egress_preset_equivalence.py` evaluates every
 selector for every workflow and every preset name and checks the hosts each
-job may reach against `egress_preset_endpoints`.
+job may reach against `presets.py --json`.
 
 Every other exact host on a domain where anyone can register a name (a
 storage account, a bucket) carries its evidence of ownership next to it in
-`presets.sh`: an upstream source file and line, GitHub's or the vendor's API,
+`presets.yml`: an upstream source file and line, GitHub's or the vendor's API,
 or the fixture job that reached it (#1644). A host without evidence is
-removed. `tests/bats/unit/lib/egress/test_presets.bats` pins these hosts
+removed. `tests/python/test_egress_presets.py` pins these hosts
 (`PINNED_PUBLIC_REGISTRATION_HOSTS`, plus the results storage shards): a new
 exact host on such a domain fails it until it is pinned with its evidence,
 and any wildcard that could match a name on such a domain fails too, whether
@@ -120,7 +120,7 @@ the expression above followed by `${{ inputs.hook-allowed-endpoints }}`;
 and for every preset, `hold-auto-merge` and `report-release-failure` keep
 their fixed `github-minimal` selection, and the hook hosts never select or revive a
 preset. The input accepts only exact entries of a
-short approved list, `egress_hook_approved_endpoints` in `presets.sh`
+short approved list, `hook-approved` in `presets.yml`
 (today `registry.npmjs.org:443` and `release-assets.githubusercontent.com:443`),
 which the sync script renders as `env.LGTM_CI_EGRESS_HOOK_APPROVED` into the
 workflows that read it. **Adding a host to that list is an owner decision**:
@@ -132,9 +132,11 @@ and the runner restriction are in
 
 Consequences of the contract:
 
-- **Add hosts to a preset, not to a workflow.** Edit `presets.sh`, run
-  `bash scripts/ci/egress/sync-workflow-presets.sh`, commit both. The BATS
-  contract test (`tests/bats/integration/test_egress_presets_rendered.bats`)
+- **Add hosts to a preset, not to a workflow.** Edit `presets.yml`, run
+  `uv run python scripts/ci/egress/sync_workflow_presets.py`, and commit the
+  workflows and `presets.json` with it. The contract tests
+  (`tests/python/test_sync_workflow_presets.py`,
+  `tests/python/test_egress_workflow_contract.py`)
   and `scripts/ci/actions/validate-harden-runner-action-ref.sh` fail on any
   embedded copy that differs from the render, on any harden-runner block that
   carries a literal host list, and on any block that reads `steps.*`,

@@ -6,7 +6,7 @@ storage hosts once, under ``env.LGTM_CI_EGRESS_RESULTS_STORAGE``; the
 expression that indexes the preset map appends them for the presets listed in
 ``env.LGTM_CI_EGRESS_RESULTS_STORAGE_PRESETS``. Until #1623 every workflow
 embedded every preset with the storage hosts written into three of them, so a
-job hardened with preset P could reach exactly ``egress_preset_endpoints P``.
+job hardened with preset P could reach exactly ``presets.py hosts P``.
 
 This module evaluates the real ``allowed-endpoints`` expression of every
 harden-runner step (and the scorecard job output that feeds one) and the
@@ -23,8 +23,8 @@ Sigstore (#1960). Their guards must still check the name the caller asked
 for, so a typo fails even when the private baseline is in use; the harness
 evaluates that env expression and checks both outcomes separately.
 
-The baseline is ``render-presets.sh --json`` (each preset's effective list
-from ``presets.sh``). Set ``EGRESS_BASELINE_REF`` to a git revision, for
+The baseline is ``presets.py --json`` (each preset's effective list from
+``scripts/ci/egress/presets.yml``). Set ``EGRESS_BASELINE_REF`` to a git revision, for
 example the commit before #1623, to compare with the map each workflow
 embedded at that revision instead.
 """
@@ -37,6 +37,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
@@ -49,7 +50,7 @@ from workflow_fixtures import workflow_document
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
-RENDER = ROOT / "scripts" / "ci" / "egress" / "render-presets.sh"
+RENDER = ROOT / "scripts" / "ci" / "egress" / "presets.py"
 BEGIN_MARK = "# lgtm-ci-egress-presets:begin"
 MAP_KEY = "LGTM_CI_EGRESS_PRESETS"
 GUARD_NAME = "Fail on unknown egress-preset"
@@ -463,7 +464,7 @@ def _baseline(name: str) -> dict[str, frozenset[str]]:
             presets = json.loads(embedded[MAP_KEY])
             return {key: frozenset(value.split()) for key, value in presets.items()}
     rendered = subprocess.run(
-        ["bash", str(RENDER), "--json"],
+        [sys.executable, str(RENDER), "--json"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -476,7 +477,7 @@ def _baseline(name: str) -> dict[str, frozenset[str]]:
 @cache
 def _all_presets() -> tuple[str, ...]:
     rendered = subprocess.run(
-        ["bash", str(RENDER), "--json"],
+        [sys.executable, str(RENDER), "--json"],
         cwd=ROOT,
         capture_output=True,
         text=True,

@@ -62,7 +62,7 @@ jobs:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # The playwright preset's hosts this job reaches (checkout, the
           # browser download, the apt mirrors) and the pypi preset's two
-          # package hosts (scripts/ci/lib/egress/presets.sh); no new host.
+          # package hosts (scripts/ci/egress/presets.yml); no new host.
           allowed-endpoints: >-
             github.com:443 api.github.com:443 codeload.github.com:443
             pipelines.actions.githubusercontent.com:443

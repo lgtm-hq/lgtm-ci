@@ -149,7 +149,8 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-ai-review.yml"
 	assert_output --partial 'default: "ai-review"'
 	run grep -F "fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'ai-review']" "$WORKFLOW"
 	assert_success
-	run bash -c "source '${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh' && egress_preset_endpoints ai-review"
+	require_python_yaml
+	run "$PY" "${PROJECT_ROOT}/scripts/ci/egress/presets.py" hosts ai-review
 	assert_success
 	refute_output --partial "api.anthropic.com"
 	refute_output --partial "api.openai.com"

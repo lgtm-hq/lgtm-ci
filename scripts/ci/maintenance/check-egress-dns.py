@@ -103,8 +103,8 @@ from egress_dns_transport import (  # noqa: E402  # pylint: disable=wrong-import
 )
 from egress_preset_reader import (  # noqa: E402  # pylint: disable=wrong-import-position
     PRESETS,
-    REFRESH,
     SOURCE,
+    SYNC,
     PresetReadError,
     preset_hosts,
     preset_names,
@@ -711,8 +711,7 @@ whose allow-list carries one of these hosts runs **unhardened** (#1203,
    mentions `allowed-endpoints`: if it is not a real host, reword it, use a
    reserved name such as `registry.example.com`, or add it to `IGNORED_HOSTS`
    in `scripts/ci/maintenance/check-egress-dns.py` with a reason.
-2. After a preset change, run `{REFRESH}` and
-   `bash scripts/ci/egress/sync-workflow-presets.sh`, and commit the
+2. After a preset change, run `{SYNC}` and commit the
    refreshed `scripts/ci/egress/presets.json` and the regenerated workflows.
 
 This issue is updated by the scheduled

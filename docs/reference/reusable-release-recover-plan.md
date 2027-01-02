@@ -35,7 +35,7 @@
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of egress-preset; append: egress-preset plus allowed-endpoints
-- `egress-preset` (string, optional, default `"release-recover"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: release-recover. Any other name fails (#1623) (default release-recover). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"release-recover"`) — Named baseline allowlist from scripts/ci/egress/presets.yml. Accepted presets: release-recover. Any other name fails (#1623) (default release-recover). Selected at job start inside every harden-runner step, so it is enforced (#913).
 - `tooling-ref` (string, required) — lgtm-ci commit SHA for the tooling checkout; pin it to the same SHA as the `uses:` reference. Kept required here so the tooling an operator runs against an older release is an explicit choice (other reusables default to job.workflow\_sha, #995). Never the release tag.
 
 ## Secrets

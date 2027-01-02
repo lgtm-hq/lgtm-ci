@@ -216,7 +216,7 @@ hosts = re.findall(r"(?<![\w.*-])[A-Za-z0-9*][A-Za-z0-9.*-]*:[0-9]+(?![\w.*-])",
 if hosts:
     print(
         "step-security/harden-runner allowed-endpoints contains a literal host:port "
-        f"({', '.join(hosts)}); add it to a preset in scripts/ci/lib/egress/presets.sh instead"
+        f"({', '.join(hosts)}); add it to a preset in scripts/ci/egress/presets.yml instead"
     )
 PY
 }

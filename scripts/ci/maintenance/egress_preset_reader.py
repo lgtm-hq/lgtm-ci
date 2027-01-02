@@ -24,15 +24,8 @@ from typing import Any
 
 PRESETS = Path(__file__).resolve().parents[3] / "scripts/ci/egress/presets.json"
 SOURCE = "scripts/ci/egress/presets.yml"
-REFRESH = "uv run python scripts/ci/egress/presets.py --write-json"
+SYNC = "uv run python scripts/ci/egress/sync_workflow_presets.py"
 ATTESTATION_STORE_GROUP = "attestation-store"
-
-# The shell functions the checks named before #2278, for callers that still
-# ask by function name; each maps to one list of the snapshot.
-FUNCTION_LISTS = {
-    "egress_github_results_storage_endpoints": ("results-storage",),
-    "egress_github_attestation_store_endpoints": ("groups", ATTESTATION_STORE_GROUP),
-}
 
 
 class PresetReadError(Exception):
@@ -135,31 +128,3 @@ def group_hosts(name: str, presets: Path = PRESETS) -> list[str]:
         PresetReadError: When no group has that name or its list is malformed.
     """
     return _host_list(read_snapshot(presets), ("groups", name), f"group {name}")
-
-
-def preset_function_lines(
-    function: str,
-    presets: Path = PRESETS,
-    caller: str = "egress-preset-reader",
-) -> list[str]:
-    """Return the list a ``presets.sh`` function printed before #2278.
-
-    Kept so a caller that still asks by shell function name reads the same
-    hosts from the snapshot.
-
-    Args:
-        function: The shell function's name, e.g.
-            ``egress_github_results_storage_endpoints``.
-        presets: Path to ``scripts/ci/egress/presets.json``.
-        caller: The calling check, named in the error for an unknown function.
-
-    Returns:
-        The hosts the function printed, one per entry.
-
-    Raises:
-        PresetReadError: When the function is unknown or its list cannot be read.
-    """
-    keys = FUNCTION_LISTS.get(function)
-    if keys is None:
-        raise PresetReadError(f"{caller}: no snapshot list for {function}")
-    return _host_list(read_snapshot(presets), keys, keys[-1])

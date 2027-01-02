@@ -41,7 +41,7 @@ jobs:
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # PyPI (pipenv and the project), Docker Hub (the services' images;
-          # the docker preset in scripts/ci/lib/egress/presets.sh) and
+          # the docker preset in scripts/ci/egress/presets.yml) and
           # GitHub's results storage for upload-artifact: the
           # productionresultssa<N> hosts are listed exactly, from
           # api.github.com/meta (.domains.actions), because a

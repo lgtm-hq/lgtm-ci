@@ -95,7 +95,7 @@ allowed-endpoints: >
 
 ## Quality / Lintro (Docker `lintro chk`)
 
-Prefer the preset (canonical list in `scripts/ci/lib/egress/presets.sh`):
+Prefer the preset (canonical list in `scripts/ci/egress/presets.yml`):
 
 ```yaml
 egress-policy: block

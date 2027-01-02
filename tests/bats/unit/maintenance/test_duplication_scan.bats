@@ -1006,7 +1006,8 @@ check_case() {
 }
 
 @test "duplication scan and other generated workflow preset maps stay in sync" {
-	run bash "${PROJECT_ROOT}/scripts/ci/egress/sync-workflow-presets.sh" --check
+	require_python_yaml
+	run "$PY" "${PROJECT_ROOT}/scripts/ci/egress/sync_workflow_presets.py" --check
 	assert_success
 }
 

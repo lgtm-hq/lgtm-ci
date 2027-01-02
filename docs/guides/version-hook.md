@@ -118,8 +118,8 @@ file or the latest release. The two Bun inputs are mutually exclusive. The
 toolchain inputs work on any runner.
 
 **Extra hosts.** `hook-allowed-endpoints` takes only exact entries of the
-approved list kept with the egress presets (`egress_hook_approved_endpoints`
-in `scripts/ci/lib/egress/presets.sh`), separated by spaces or newlines:
+approved list kept with the egress presets (`hook-approved`
+in `scripts/ci/egress/presets.yml`), separated by spaces or newlines:
 
 - `registry.npmjs.org:443`, for `bun install` / `npm ci` of the lockfile;
 - `release-assets.githubusercontent.com:443`, the Bun and Node downloads

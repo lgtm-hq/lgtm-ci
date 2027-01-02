@@ -19,7 +19,7 @@ concurrency:
 
 env:
   # GitHub API and the default-branch checkout only (verify-release-base).
-  # Generated from scripts/ci/lib/egress/presets.sh.
+  # Generated from scripts/ci/egress/presets.yml.
   # lgtm-ci-egress-accepts: github-minimal
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-

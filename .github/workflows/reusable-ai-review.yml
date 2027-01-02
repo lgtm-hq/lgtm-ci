@@ -173,7 +173,7 @@ on:
         default: "block"
       egress-preset:
         description: >-
-          Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
+          Named baseline allowlist from scripts/ci/egress/presets.yml.
           Accepted presets: ai-review. Any other name fails (#1623)
           (default ai-review: GitHub + PyPI/uv, no provider hosts — those are
           appended from the provider/transport pair). Selected at job start
@@ -282,8 +282,8 @@ on:
 permissions: {}
 
 env:
-  # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
-  # scripts/ci/egress/sync-workflow-presets.sh — do not edit by hand. Every
+  # Egress presets rendered from scripts/ci/egress/presets.yml by
+  # scripts/ci/egress/sync_workflow_presets.py — do not edit by hand. Every
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).
@@ -386,7 +386,7 @@ jobs:
           # (GitHub + PyPI/uv by default), then provider hosts gated on the pair
           # visible here — never the union. These inline lists are the
           # production append (no checkout exists yet, so no script can
-          # compute them); egress_ai_review_provider_endpoints in
+          # compute them); the egress column of
           # scripts/ci/lib/ai_review_matrix.sh is canonical. The sync generator
           # renders these literal expressions and integration Bats checks drift.
           # ai-review-egress:begin

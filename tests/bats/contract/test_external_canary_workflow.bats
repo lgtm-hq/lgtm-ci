@@ -14,8 +14,8 @@ load "../../helpers/common"
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/external-consumer-canary.yml"
 SCRIPT="${PROJECT_ROOT}/scripts/ci/actions/external-canary.sh"
 VALIDATOR="${PROJECT_ROOT}/scripts/ci/actions/validate-harden-runner-action-ref.sh"
-PRESETS="${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh"
-SYNC="${PROJECT_ROOT}/scripts/ci/egress/sync-workflow-presets.sh"
+PRESETS="${PROJECT_ROOT}/scripts/ci/egress/presets.py"
+SYNC="${PROJECT_ROOT}/scripts/ci/egress/sync_workflow_presets.py"
 
 # Runner *file* for calling functions of the script. Under kcov (CI
 # coverage) `bash -c "source ..."` leaves BASH_SOURCE unbound and the
@@ -62,10 +62,11 @@ _header_list() {
 	run grep -cF "\${{ fromJSON(env.LGTM_CI_EGRESS_PRESETS)['external-canary'] }}" "$WORKFLOW"
 	assert_output "2"
 	# The preset exists, is exactly the GitHub API pair, and the embedded map is current.
-	run bash -c "source '$PRESETS' && egress_preset_endpoints external-canary"
+	require_python_yaml
+	run "$PY" "$PRESETS" hosts external-canary
 	assert_success
 	assert_output "$(printf 'github.com:443\napi.github.com:443')"
-	run bash "$SYNC" --check
+	run "$PY" "$SYNC" --check
 	assert_success
 	run grep -cF "# lgtm-ci-egress-presets:begin" "$WORKFLOW"
 	assert_output "1"

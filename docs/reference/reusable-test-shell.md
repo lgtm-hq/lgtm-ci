@@ -51,7 +51,7 @@
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of egress-preset; append: egress-preset plus allowed-endpoints
-- `egress-preset` (string, optional, default `"shell-test"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: shell-test. Any other name fails (#1623) (default shell-test). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"shell-test"`) — Named baseline allowlist from scripts/ci/egress/presets.yml. Accepted presets: shell-test. Any other name fails (#1623) (default shell-test). Selected at job start inside every harden-runner step, so it is enforced (#913).
 
 ## Secrets
 

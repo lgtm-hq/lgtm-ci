@@ -16,7 +16,7 @@
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of egress-preset; append: egress-preset plus allowed-endpoints
-- `egress-preset` (string, optional, default `"docker"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: docker, github-minimal. Any other name fails (#1623) (default docker). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"docker"`) — Named baseline allowlist from scripts/ci/egress/presets.yml. Accepted presets: docker, github-minimal. Any other name fails (#1623) (default docker). Selected at job start inside every harden-runner step, so it is enforced (#913).
 - `job-name` (string, optional, default `"Registry Health Check"`) — GitHub check name
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `timeout-minutes` (number, optional, default `10`) — Job timeout in minutes

@@ -463,8 +463,8 @@ it creates a temporary read token without changing the App or its installation.
 repository-scoped `GH_TOKEN` with Contents: read and Issues: write. Both jobs use
 the literal `ubuntu-26.04` runner, pinned actions and block-mode harden-runner.
 The dedicated `duplication-scan` egress preset is registered in
-`scripts/ci/lib/egress/presets.sh`; generated workflow maps are maintained by
-`scripts/ci/egress/sync-workflow-presets.sh`. It permits only `github.com:443` and
+`scripts/ci/egress/presets.yml`; generated workflow maps are maintained by
+`scripts/ci/egress/sync_workflow_presets.py`. It permits only `github.com:443` and
 `api.github.com:443`. No package installation or consumer source checkout is
 needed.
 

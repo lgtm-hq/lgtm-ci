@@ -65,8 +65,8 @@ from attestation_bundles import (  # noqa: E402  # pylint: disable=wrong-import-
 from egress_preset_reader import (  # noqa: E402  # pylint: disable=wrong-import-position
     ATTESTATION_STORE_GROUP,
     PRESETS,
-    REFRESH,
     SOURCE,
+    SYNC,
     PresetReadError,
     group_hosts,
 )
@@ -230,10 +230,9 @@ egress preset allows for them (the `{PRESET_GROUP}` group in
   owner's approval). Never allow a wildcard on `blob.core.windows.net`.
 - No bundle_url any more: `gh` reads the inline bundle, so remove the host.
 
-Then mirror the change in `scripts/ci/lib/egress/presets.sh` (until #2278
-retires it), run `{REFRESH}` and
-`bash scripts/ci/egress/sync-workflow-presets.sh`, and update the
-host lists in `docs/workflow-contract.md`, `docs/python-release-publish.md`,
+Then run `{SYNC}`, commit the refreshed `scripts/ci/egress/presets.json`
+and the regenerated workflows, and update the host lists in
+`docs/workflow-contract.md`, `docs/python-release-publish.md`,
 `docs/reusable-workflows.md` and `examples/publish-python-release.yml`.
 This issue is updated by the scheduled
 `.github/workflows/results-hosts-drift.yml` run and closed by it once the

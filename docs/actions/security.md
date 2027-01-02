@@ -69,7 +69,7 @@ Security hardening using [StepSecurity](https://stepsecurity.io). Invoke
 The `pre` hook runs at **job start**, before any step exists. Reusable
 workflows compose the allowlist from **workflow inputs** and a **literal
 preset map** carried in the workflow's `env` (rendered from
-`scripts/ci/lib/egress/presets.sh`, see
+`scripts/ci/egress/presets.yml`, see
 [workflow-contract.md](../workflow-contract.md#egress-allowlists)) — never
 from `steps.*.outputs` (those are empty at `pre` time and block all egress).
 

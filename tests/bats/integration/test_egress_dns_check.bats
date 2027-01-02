@@ -28,7 +28,7 @@ setup() {
 
 # A fake interpreter that stands in for the DNS check: it writes a failure
 # body to the --issue-body path ($2) and exits 1, so tests can simulate a
-# failing preset host without editing presets.sh.
+# failing preset host without editing presets.yml.
 fake_failing_check() {
 	write_fake_python "${BATS_TEST_TMPDIR}/fake-python" \
 		"printf '%s\\nfailing host\\n' '${MARKER}' >\"\$3\"

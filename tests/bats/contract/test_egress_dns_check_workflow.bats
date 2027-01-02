@@ -11,8 +11,8 @@
 load "../../helpers/common"
 
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/egress-dns-check.yml"
-PRESETS="${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh"
-SYNC="${PROJECT_ROOT}/scripts/ci/egress/sync-workflow-presets.sh"
+PRESETS="${PROJECT_ROOT}/scripts/ci/egress/presets.py"
+SYNC="${PROJECT_ROOT}/scripts/ci/egress/sync_workflow_presets.py"
 JOB="wf['jobs']['egress-dns-check']"
 
 # Evaluate a Python expression against the parsed workflow as `wf`.
@@ -101,13 +101,14 @@ print(eval(sys.argv[2]))
 }
 
 @test "egress-dns-check preset: GitHub API pair plus the agent's resolvers only" {
-	run bash -c "source '$PRESETS' && egress_preset_endpoints egress-dns-check"
+	require_python_yaml
+	run "$PY" "$PRESETS" hosts egress-dns-check
 	assert_success
 	assert_output "$(printf 'github.com:443\napi.github.com:443\ndns.google:443')"
 	refute_output --partial '*'
 	run grep -F '"egress-dns-check":"github.com:443 api.github.com:443 dns.google:443"' "$WORKFLOW"
 	assert_success
-	run bash "$SYNC" --check
+	run "$PY" "$SYNC" --check
 	assert_success
 }
 

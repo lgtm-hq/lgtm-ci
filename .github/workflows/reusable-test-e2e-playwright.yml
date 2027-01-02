@@ -192,7 +192,7 @@ on:
         default: "block"
       # Folded scalar (>-): space-separated host:port for harden-runner pre-hook.
       # Non-empty replace overrides egress-preset — keep in sync with playwright
-      # preset (scripts/ci/lib/egress/presets.sh); see #512.
+      # preset (scripts/ci/egress/presets.yml); see #512.
       allowed-endpoints:
         description: >-
           Extra or replacement host:port list (whitespace-separated) for
@@ -212,7 +212,7 @@ on:
 
       egress-preset:
         description: >-
-          Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
+          Named baseline allowlist from scripts/ci/egress/presets.yml.
           Accepted presets: playwright. Any other name fails (#1623)
           (default playwright). Selected at job start inside every harden-runner
           step, so it is enforced (#913).
@@ -280,8 +280,8 @@ on:
         required: false
 
 env:
-  # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
-  # scripts/ci/egress/sync-workflow-presets.sh — do not edit by hand. Every
+  # Egress presets rendered from scripts/ci/egress/presets.yml by
+  # scripts/ci/egress/sync_workflow_presets.py — do not edit by hand. Every
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).

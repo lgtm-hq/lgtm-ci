@@ -137,15 +137,15 @@ scripts for standalone sourcing — the canonical versions are in `fs.sh` and
 
 ## Egress allowlist
 
-- `egress_preset_names` (egress/presets.sh) - List every preset name, in render order
-- `egress_preset_endpoints` (egress/presets.sh) - Resolve a named egress preset to its endpoint list
-- `egress_preset_own_endpoints` (egress/presets.sh) - A preset's own hosts, without GitHub's results storage
-- `egress_results_storage_preset_names` (egress/presets.sh) - List the presets that include GitHub's results storage
-- `egress_preset_uses_results_storage` (egress/presets.sh) - Succeed when a preset includes GitHub's results storage
-- `egress_ai_review_provider_endpoints` (egress/presets.sh) - Canonical provider/transport host matrix for `reusable-ai-review.yml`
+The presets are data, not shell functions: `scripts/ci/egress/presets.yml`,
+read by the Python library `scripts/ci/lib/egress_presets.py` (`names`,
+`own_hosts`, `hosts`, `results_storage_hosts`, `results_storage_preset_names`,
+`hook_approved_hosts`, `group`) and by standard-library readers through the
+snapshot `scripts/ci/egress/presets.json`. The AI review provider hosts are the
+egress column of `scripts/ci/lib/ai_review_matrix.sh` (`ai_review_matrix_field`).
 
 Presets reach the reusable workflows as a generated literal map
-(`scripts/ci/egress/render-presets.sh`, `scripts/ci/egress/sync-workflow-presets.sh`);
+(`scripts/ci/egress/presets.py`, `scripts/ci/egress/sync_workflow_presets.py`);
 see [workflow-contract.md](../workflow-contract.md#egress-allowlists).
 
 ## Node package-manager dispatch

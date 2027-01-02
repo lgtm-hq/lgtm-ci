@@ -58,7 +58,7 @@
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of egress-preset; append: egress-preset plus allowed-endpoints
-- `egress-preset` (string, optional, default `"pypi"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: pypi. Any other name fails (#1623) (default pypi). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"pypi"`) — Named baseline allowlist from scripts/ci/egress/presets.yml. Accepted presets: pypi. Any other name fails (#1623) (default pypi). Selected at job start inside every harden-runner step, so it is enforced (#913).
 - `job-name` (string, optional, default `"Python Tests"`) — GitHub check name for the test job
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label.
 - `draft-pr-skip` (boolean, optional, default `true`) — Skip jobs on draft pull requests
