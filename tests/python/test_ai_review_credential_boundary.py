@@ -242,7 +242,6 @@ def test_codex_exec_pins_cwd_only(installed: Path, arguments: list[str]) -> None
         ["--enable", "shell_tool"],
         ["--enable=shell_tool"],
         ["--disable", "a_security_feature"],
-        ["--ignore-user-config"],
         ["--image", "/dummy/credential-file"],
         ["--cd", "/"],
         ["--oss"],
@@ -258,6 +257,13 @@ def test_codex_exec_pins_cwd_only(installed: Path, arguments: list[str]) -> None
         ["-c", "profiles.other.features.shell_tool=true"],
         ["-c", "model_provider='other'"],
         ["-c", "unknown_future_security_setting=true"],
+        ["-c", "project_doc_max_bytes=1"],
+        ["-c", "project_doc_max_bytes=1024"],
+        ["-c", "project_doc_max_bytes=00"],
+        ["-c", "profiles.x.project_doc_max_bytes=0"],
+        ["--config=project_doc_max_bytes=1"],
+        ["-cproject_doc_max_bytes=1"],
+        ["--ignore-user-config", "--ignore-user-config"],
         ["-c"],
         ["--config"],
         ["--sandbox"],
@@ -317,6 +323,34 @@ def test_cli_refuses_permission_overrides(installed: Path, override: list[str]) 
         ],
         ["exec", "--sandbox", "read-only", '--config=model="fixture-model"', "-"],
         ["exec", "--sandbox", "read-only", '-cmodel_reasoning_effort="medium"', "-"],
+        [
+            "exec",
+            "--json",
+            "--sandbox",
+            "read-only",
+            "-c",
+            "project_doc_max_bytes=0",
+            "--model",
+            "fixture-model",
+            "-",
+        ],
+        [
+            "exec",
+            "--json",
+            "--sandbox",
+            "read-only",
+            "--config=project_doc_max_bytes=0",
+            "--ignore-user-config",
+            "-",
+        ],
+        [
+            "exec",
+            "--json",
+            "--sandbox",
+            "read-only",
+            "-cproject_doc_max_bytes=0",
+            "-",
+        ],
     ],
 )
 def test_cli_preserves_review_arguments(installed: Path, arguments: list[str]) -> None:
@@ -343,6 +377,8 @@ def test_cli_preserves_review_arguments(installed: Path, arguments: list[str]) -
         check=False,
     )
     expected = arguments.copy()
+    if "--ignore-user-config" in expected:
+        expected.remove("--ignore-user-config")
     if "--sandbox" in expected:
         index = expected.index("--sandbox")
         del expected[index : index + 2]
