@@ -205,9 +205,7 @@ export function readEgressPresets(root = REPO_ROOT) {
       );
     }
     if (hosts.some((host) => typeof host !== "string" || !host.trim())) {
-      throw new Error(
-        `incomplete egress presets from ${snapshot}: preset ${name}: invalid host`,
-      );
+      throw new Error(`incomplete egress presets from ${snapshot}: preset ${name}: invalid host`);
     }
     return { name, endpoints: [...new Set(hosts)] };
   });
