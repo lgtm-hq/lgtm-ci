@@ -1708,6 +1708,7 @@ jobs:
           NODE_VERSION: ${{ matrix.node-version }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           COVERAGE_SUMMARY_FILE: ${{ inputs.coverage-summary-file }}
+          STAGE_DIR: ${{ runner.temp }}/lgtm-ci-node-coverage-${{ matrix.node-version }}
         run: bash .lgtm-ci-tooling/scripts/ci/actions/stage-node-coverage.sh
       - name: Upload coverage report
         id: upload-coverage
@@ -1718,7 +1719,7 @@ jobs:
           # Namespaced by artifact-prefix (#1091); the version suffix
           # separates matrix legs.
           name: ${{ inputs.artifact-prefix }}-coverage-${{ matrix.node-version }}
-          path: node-coverage-${{ matrix.node-version }}/
+          path: ${{ runner.temp }}/lgtm-ci-node-coverage-${{ matrix.node-version }}/
           retention-days: 7
           if-no-files-found: ignore
           # Feeds the coverage publish path (pattern <artifact-prefix>-coverage-*),

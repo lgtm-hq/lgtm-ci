@@ -857,6 +857,7 @@ jobs:
       pull-requests: write
     with:
       egress-policy: ${{ inputs.egress-policy }}
+      runner-image: ${{ inputs.runner-image }}
       artifact-name: ${{ needs.validate.outputs.report-artifact }}
       artifact-id: ${{ needs.validate.outputs.report-id || 'none' }}
       report-file: validation-report.md

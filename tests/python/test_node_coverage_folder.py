@@ -173,3 +173,22 @@ def test_the_coverage_of_another_package_is_not_taken(tmp_path: Path) -> None:
     played = scenes.play(tmp_path / "run", "node", "passed", stands=stands, **given)
     assert_that(played.tests[0].result).is_equal_to("failure")
     assert_that(played.tests[0].page).contains("there is no coverage report")
+
+
+def test_working_directory_named_like_artifact_is_preserved(tmp_path: Path) -> None:
+    """Staging under runner temp never deletes a directory named node-coverage-22."""
+    done, app = _run(tmp_path, folder="node-coverage-22", sources="keep.js")
+    assert_that(done.result).described_as(done.page).is_equal_to("success")
+    assert_that((app / "keep.js").read_text("utf-8")).is_equal_to("a source")
+    assert_that((app / "coverage" / SUMMARY).is_file()).is_true()
+
+
+def test_leading_dot_slash_summary_path_stages_coverage(tmp_path: Path) -> None:
+    """./coverage/coverage-summary.json is treated identically to the default path."""
+    done, app = _run(
+        tmp_path,
+        folder="apps/web",
+        coverage_summary_file=f"./coverage/{SUMMARY}",
+    )
+    assert_that(done.result).described_as(done.page).is_equal_to("success")
+    assert_that((app / "coverage" / SUMMARY).is_file()).is_true()

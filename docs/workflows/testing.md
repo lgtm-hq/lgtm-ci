@@ -290,7 +290,9 @@ its own `root` or `coverage.reportsDirectory` does not change it. Your folder co
 
 If your report then goes elsewhere, name it with `coverage-summary-file`.
 
-The uploaded coverage artifact has the content of `coverage/` only.
+The uploaded coverage artifact has the content of `coverage/` only, and is staged only when
+`coverage-summary-file` is the default `coverage/coverage-summary.json` (a custom path logs a
+warning if `coverage/` exists and skips staging it).
 
 **Outputs:** `tests-passed`, `tests-failed`, `tests-total`, `tests-xfailed`,
 `tests-xpassed`, `coverage-percent`, `passed`. `tests-xfailed` and
