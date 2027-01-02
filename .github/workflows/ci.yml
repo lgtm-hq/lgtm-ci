@@ -210,6 +210,62 @@ jobs:
       contents: read
       pull-requests: write
 
+  nested-egress-forwarding:
+    uses: ./.github/workflows/reusable-validate.yml
+    with:
+      job-name: "🔁 Nested Egress Forwarding"
+      # A reusable that calls another forwards runner-image, allowed-endpoints
+      # and allowed-endpoints-mode as inputs.* (#2277). Known gaps are in
+      # scripts/ci/workflows/nested-egress-forwarding-exceptions.txt, which
+      # only shrinks: a stale entry fails, and on a pull request or merge
+      # group so does an entry HEAD^1 does not list. fetch-depth 2 checks that
+      # commit out, as for test-standard.
+      script: scripts/ci/workflows/validate_nested_egress_forwarding.py
+      fetch-depth: 2
+      publish-validation-report: true
+      comment-marker: nested-egress-forwarding
+    permissions:
+      contents: read
+      pull-requests: write
+
+  egress-input-coverage:
+    uses: ./.github/workflows/reusable-validate.yml
+    with:
+      job-name: "🌐 Egress Input Coverage"
+      # Every hardened reusable declares allowed-endpoints and
+      # allowed-endpoints-mode and hands them to harden-runner, so an
+      # Enterprise Cloud caller can name its tenant hosts (#2277). Known gaps
+      # are in scripts/ci/workflows/egress-input-exceptions.txt, ratcheted as
+      # for nested-egress-forwarding.
+      script: scripts/ci/workflows/validate_egress_input_coverage.py
+      fetch-depth: 2
+      publish-validation-report: true
+      comment-marker: egress-input-coverage
+    permissions:
+      contents: read
+      pull-requests: write
+
+  example-pins:
+    uses: ./.github/workflows/reusable-validate.yml
+    with:
+      job-name: "🧷 Example Pins"
+      script: scripts/ci/docs/validate_example_pins.py
+      # Every lgtm-ci reference in examples/*.yml resolves at its pin, read
+      # with git cat-file (#2277): the pinned release commits and the tags
+      # that check the `# vX.Y.Z` comments must be local. The checkout is
+      # shallow and has no tags, so fetch main, the full history and the
+      # tags; --unshallow errors on a complete clone.
+      setup-commands: >-
+        main=+refs/heads/main:refs/remotes/origin/main;
+        if [ "$(git rev-parse --is-shallow-repository)" = true ];
+        then git fetch --quiet --tags --unshallow origin "$main";
+        else git fetch --quiet --tags origin "$main"; fi
+      publish-validation-report: true
+      comment-marker: example-pins
+    permissions:
+      contents: read
+      pull-requests: write
+
   inline-shell:
     uses: ./.github/workflows/reusable-validate.yml
     with:
@@ -271,7 +327,7 @@ jobs:
 
   notify-failure:
     # yamllint disable-line rule:line-length
-    needs: [quality, shell-tests, python-tests, python-tests-oldest, caller-permissions, support-catalog, deprecation-gate, doc-pins, callee-concurrency, inline-shell, test-standard, source-standard]
+    needs: [quality, shell-tests, python-tests, python-tests-oldest, caller-permissions, support-catalog, deprecation-gate, doc-pins, callee-concurrency, nested-egress-forwarding, egress-input-coverage, example-pins, inline-shell, test-standard, source-standard]
     if: failure() && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/reusable-main-failure-notifier.yml
     with:

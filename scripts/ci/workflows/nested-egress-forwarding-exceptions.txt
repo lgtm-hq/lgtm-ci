@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# Nested reusable calls that do not yet forward a runner or egress input,
+# read by scripts/ci/workflows/validate_nested_egress_forwarding.py (#2277).
+#
+# One entry per line: <file> <job> <input> <reason>. A reusable job that calls
+# another reusable must forward runner-image, allowed-endpoints and
+# allowed-endpoints-mode whenever both caller and callee declare them, as an
+# expression that reads inputs.<same name>. This list may only shrink: an entry
+# that no longer matches a violation fails the check until it is deleted, and in
+# a pull request an entry the base revision does not list fails too. Fix the
+# call instead of adding a line.
+reusable-coverage.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-coverage.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-coverage.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
+reusable-link-check.yml publish-link-check-report allowed-endpoints predates the check; the publisher uses its defaults
+reusable-link-check.yml publish-link-check-report allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-link-check.yml publish-link-check-report runner-image predates the check; the publisher uses its defaults
+reusable-publish-rust-release.yml build-binaries runner-image predates the check; the build uses its default runner
+reusable-rust-test.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-rust-test.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-rust-test.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
+reusable-site-quality.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-site-quality.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-site-quality.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
+reusable-test-e2e-playwright.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-test-e2e-playwright.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-test-e2e-playwright.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
+reusable-test-node-custom.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-test-node-custom.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-test-node-custom.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
+reusable-test-node.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-test-node.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-test-node.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
+reusable-test-python.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-test-python.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-test-python.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
+reusable-test-shell.yml publish-test-summary allowed-endpoints predates the check; the publisher uses its defaults
+reusable-test-shell.yml publish-test-summary allowed-endpoints-mode predates the check; the publisher uses its defaults
+reusable-test-shell.yml publish-test-summary runner-image predates the check; the publisher uses its defaults
