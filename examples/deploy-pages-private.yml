@@ -38,7 +38,7 @@ jobs:
       - name: Upload the site
         # On a pull request an ordinary ZIP for 7 days, else the package for Pages.
         # yamllint disable-line rule:line-length
-        uses: lgtm-hq/lgtm-ci/.github/actions/deploy-pages@50d5515c5f40b5198243c09848b8cf091dfd04d3 # v0.136.0
+        uses: lgtm-hq/lgtm-ci/.github/actions/deploy-pages@d55bb0183982546466f7c03bff99da0f790f0fe0 # v0.138.0
         with:
           source-path: dist
           artifact-name: site-${{ github.run_attempt }}
@@ -48,7 +48,7 @@ jobs:
     # needed on a pull request too. No job of a pull request gets them.
     needs: build
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-pages.yml@50d5515c5f40b5198243c09848b8cf091dfd04d3 # v0.136.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-pages.yml@d55bb0183982546466f7c03bff99da0f790f0fe0 # v0.138.0
     permissions:
       contents: read
       id-token: write
@@ -64,7 +64,7 @@ jobs:
     needs: site
     if: ${{ !cancelled() }}
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-site-comment.yml@50d5515c5f40b5198243c09848b8cf091dfd04d3 # v0.136.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-site-comment.yml@d55bb0183982546466f7c03bff99da0f790f0fe0 # v0.138.0
     permissions:
       contents: read
       pull-requests: write
