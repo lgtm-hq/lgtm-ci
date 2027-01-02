@@ -278,7 +278,7 @@ publishing".
 
 Reusable workflows default to `egress-policy: block` with a per-workflow
 `egress-preset` baseline (canonical definitions:
-`scripts/ci/lib/egress/presets.sh`; full preset table in
+`scripts/ci/egress/presets.yml`; full preset table in
 workflow-contract.md ["Egress presets"](workflow-contract.md#egress-presets)).
 Repositories with standard toolchains usually pass on the preset alone. If
 your build pulls from hosts outside the preset, the first run fails with

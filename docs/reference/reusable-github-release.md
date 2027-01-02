@@ -27,7 +27,7 @@
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"replace"`) — replace (default): non-empty allowed-endpoints is used instead of egress-preset; append: egress-preset plus allowed-endpoints
-- `egress-preset` (string, optional, default `"github-tooling"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: github-tooling. Any other name fails (#1623) (default github-tooling). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"github-tooling"`) — Named baseline allowlist from scripts/ci/egress/presets.yml. Accepted presets: github-tooling. Any other name fails (#1623) (default github-tooling). Selected at job start inside every harden-runner step, so it is enforced (#913).
 - `tooling-ref` (string, optional, default `""`) — Optional lgtm-ci tooling override; unset tracks the workflow pin (job.workflow\_sha), set emits a deprecation warning (#995).
 - `tooling-ref-allow-divergence` (boolean, optional, default `false`) — GHES/mirror escape hatch only. By default a tooling-ref that checks out a commit other than job.workflow\_sha fails the job (#1368); set true to downgrade that failure to a warning. Removing tooling-ref is the real fix (#995).
 - `job-name` (string, optional, default `"Create GitHub Release"`) — GitHub check name for the release job

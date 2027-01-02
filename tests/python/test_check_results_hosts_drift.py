@@ -104,13 +104,13 @@ def test_added_shard_is_reported(
     assert_that(text).contains(f"- `{_host(200)}`")
     for target in (
         "`results-storage` in `scripts/ci/egress/presets.yml`",
-        "scripts/ci/egress/presets.py --write-json",
+        "uv run python scripts/ci/egress/sync_workflow_presets.py",
+        "tests/python/test_egress_presets.py",
         "examples/publish-python-release.yml",
         "docs/workflow-contract.md",
-        "sync-workflow-presets.sh",
     ):
         assert_that(text).contains(target)
-    assert_that(text).contains("temporary Bash mirror in")
+    assert_that(text).does_not_contain("presets.sh")
 
 
 def test_removed_shard_is_reported(

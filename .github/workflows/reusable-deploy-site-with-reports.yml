@@ -136,7 +136,7 @@ on:
       egress-build-preset:
         description: >-
           Named baseline allowlist for the build job from
-          scripts/ci/lib/egress/presets.sh (default playwright: npm build and
+          scripts/ci/egress/presets.yml (default playwright: npm build and
           artifact download). Accepted presets: github-pages, playwright.
           Any other name fails (#1623). Enforced at job start (#913).
         required: false
@@ -145,7 +145,7 @@ on:
       egress-deploy-preset:
         description: >-
           Named baseline allowlist for the deploy job from
-          scripts/ci/lib/egress/presets.sh (default github-pages: GitHub Pages
+          scripts/ci/egress/presets.yml (default github-pages: GitHub Pages
           OIDC deploy). Accepted presets: github-pages, playwright. Any other
           name fails (#1623). Both give the hosts of github-pages, which is all the
           publisher needs (#2203). Enforced at job start (#913).
@@ -219,8 +219,8 @@ concurrency:
   queue: max
 
 env:
-  # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
-  # scripts/ci/egress/sync-workflow-presets.sh — do not edit by hand. Every
+  # Egress presets rendered from scripts/ci/egress/presets.yml by
+  # scripts/ci/egress/sync_workflow_presets.py — do not edit by hand. Every
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).

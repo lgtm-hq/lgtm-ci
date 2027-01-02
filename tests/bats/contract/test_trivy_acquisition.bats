@@ -187,14 +187,14 @@ exercise_boundaries() {
 }
 
 @test "Trivy egress: production Docker preset has no obsolete binary or notification hosts" {
-	run bash -c 'source "$1"; egress_preset_endpoints docker' test \
-		"${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh"
+	require_python_yaml
+	run "$PY" "${PROJECT_ROOT}/scripts/ci/egress/presets.py" hosts docker
 	assert_success
 	refute_output --partial get.trivy.dev
 	refute_output --partial check.trivy.dev
 	assert_line mirror.gcr.io:443
 	assert_line release-assets.githubusercontent.com:443
-	run bash "${PROJECT_ROOT}/scripts/ci/egress/sync-workflow-presets.sh" --check
+	run "$PY" "${PROJECT_ROOT}/scripts/ci/egress/sync_workflow_presets.py" --check
 	assert_success
 }
 

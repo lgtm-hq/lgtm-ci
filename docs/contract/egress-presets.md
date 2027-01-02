@@ -4,7 +4,7 @@
 
 Reusable workflows default to `egress-policy: block` and
 `allowed-endpoints-mode: replace`. Presets are defined in
-`scripts/ci/lib/egress/presets.sh` and reach harden-runner's pre hook as the
+`scripts/ci/egress/presets.yml` and reach harden-runner's pre hook as the
 literal map described in [Egress allowlists](egress-allowlists.md#egress-allowlists); since #913
 `egress-preset` and `allowed-endpoints-mode` are **enforced**, not advisory.
 
@@ -87,7 +87,7 @@ GitHub's own Sigstore instance, which `actions/attest` signs with when the
 repository is not public. `npm-publish` and `release-recover` carry GitHub's
 attestation store (`tmaproduction.blob.core.windows.net`), where
 `gh attestation verify` fetches each bundle. Each host's evidence is in
-`scripts/ci/lib/egress/presets.sh` (#1824).
+`scripts/ci/egress/presets.yml` (#1824).
 
 ```yaml
 egress-policy: block
@@ -116,9 +116,9 @@ are outside this repository's allow-lists and are not checked here.
 `workflow_dispatch`) and resolves the same way, through
 `scripts/ci/maintenance/egress-dns-check.sh` and `check-egress-dns.py`:
 
-- **Hosts:** every host of every preset in `egress_preset_names`, of
-  `egress_github_results_storage_endpoints` and of
-  `egress_ai_review_provider_endpoints` for every AI review matrix row, plus
+- **Hosts:** every host of every preset and of `results-storage` in
+  `scripts/ci/egress/presets.json`, and of the egress column of every row of
+  `scripts/ci/lib/ai_review_matrix.sh`, plus
   the hosts that documents tell users to allow-list. Duplicates are merged;
   each host keeps every place it is listed, so the report says what to
   edit. Wildcards are listed as skipped.

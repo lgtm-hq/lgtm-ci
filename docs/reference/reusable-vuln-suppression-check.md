@@ -28,7 +28,7 @@
 - `egress-policy` (string, optional, default `"block"`) — harden-runner egress policy (block only; audit rejected)
 - `allowed-endpoints` (string, optional, default `""`) — Extra or replacement host:port list (whitespace-separated) for harden-runner. replace mode: a non-empty list is used alone; append mode: merged with egress-preset. Composed at job start, so it is enforced (#913).
 - `allowed-endpoints-mode` (string, optional, default `"append"`) — append (default): egress-preset plus allowed-endpoints; replace: non-empty allowed-endpoints is used instead of egress-preset
-- `egress-preset` (string, optional, default `"osv-scanner"`) — Named baseline allowlist from scripts/ci/lib/egress/presets.sh. Accepted presets: osv-scanner. Any other name fails (#1623) (default osv-scanner). Selected at job start inside every harden-runner step, so it is enforced (#913).
+- `egress-preset` (string, optional, default `"osv-scanner"`) — Named baseline allowlist from scripts/ci/egress/presets.yml. Accepted presets: osv-scanner. Any other name fails (#1623) (default osv-scanner). Selected at job start inside every harden-runner step, so it is enforced (#913).
 - `runner-image` (string, optional, default `""`) — Runner label override. Empty (default) resolves to the org variable LGTM\_CI\_RUNNER, else the standard GitHub-hosted label. Linux only (the install script downloads linux\_\* binaries).
 - `timeout-minutes` (number, optional, default `10`) — Job timeout in minutes for the suppression check job
 - `concurrency-scope` (string, optional, default `""`) — Override the automatic group suffix (per PR, per run for other reports, empty for cleanup). Does not enable cleanup. Keep writers in one group to avoid duplicate cleanup PRs (#1134, #1888).

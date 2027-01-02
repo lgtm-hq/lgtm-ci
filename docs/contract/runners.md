@@ -67,8 +67,8 @@ harden-runner logs `TLS_NOT_ENABLED`, skips its agent, and neither enforces
 nor reports egress, so there is no blocked-endpoint report to read (accepted
 in #1233; seen again in #1994). Where the agent does run, read blocked
 endpoints from the harden-runner summary; add any required hosts to the
-relevant presets in `scripts/ci/lib/egress/presets.sh`, then run
-`bash scripts/ci/egress/sync-workflow-presets.sh`.
+relevant presets in `scripts/ci/egress/presets.yml`, then run
+`uv run python scripts/ci/egress/sync_workflow_presets.py`.
 
 The auto-rerun matcher already recognizes
 `The runner has received a shutdown signal` and

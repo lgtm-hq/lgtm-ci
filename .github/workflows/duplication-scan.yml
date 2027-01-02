@@ -21,7 +21,7 @@ concurrency:
 env:
   # Dedicated preset: the scanner only reads GitHub blobs and reconciles issues.
   # No package downloads, raw-content hosts or scanned-repository execution.
-  # Generated from scripts/ci/lib/egress/presets.sh.
+  # Generated from scripts/ci/egress/presets.yml.
   # lgtm-ci-egress-accepts: duplication-scan
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-

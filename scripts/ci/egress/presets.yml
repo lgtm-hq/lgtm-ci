@@ -3,22 +3,20 @@
 #
 # One declarative source for every egress preset, GitHub's results storage,
 # the shared host groups and the hosts a release hook may add. Read it with
-# scripts/ci/lib/egress_presets.py, render it with scripts/ci/egress/presets.py
-# (`presets.py --write-json` refreshes the snapshot scripts/ci/egress/presets.json).
+# scripts/ci/lib/egress_presets.py and render it with
+# scripts/ci/egress/presets.py. After an edit, run
+# `uv run python scripts/ci/egress/sync_workflow_presets.py`: it rewrites the
+# embedded maps and the snapshot scripts/ci/egress/presets.json.
 #
 # Reusable workflows do NOT read this file at run time:
 # step-security/harden-runner installs its agent in the action pre hook,
 # before any step (and therefore before any checkout) runs, so the allowlist
-# must be a literal at job start. The renderer turns the presets a workflow
-# accepts into a JSON map, and the sync script writes that map into each
+# must be a literal at job start. presets.py turns the presets a workflow
+# accepts into a JSON map, and sync_workflow_presets.py writes it into each
 # reusable workflow's `env.LGTM_CI_EGRESS_PRESETS`; the workflow selects a
 # preset by expression (`fromJSON(env.LGTM_CI_EGRESS_PRESETS)[...]`). GitHub's
 # results storage hosts are carried once per workflow, beside the map, and
 # appended by that expression for the presets that include them (#1623).
-#
-# Until the Bash renderer is retired (#2278), scripts/ci/lib/egress/presets.sh
-# carries the same data. tests/python/test_egress_presets_parity.py fails when
-# the two render differently, so edit both in the same change.
 #
 # Layout:
 #   hook-approved    hosts a release hook job may add (never part of a preset)
@@ -62,9 +60,10 @@ hook-approved:
 # download-artifact v4+) and the Actions cache. Exact hosts, never a
 # wildcard over blob.core.windows.net: anyone can create an Azure storage
 # account under that domain, so a wildcard would let a compromised step upload
-# a token to an account an attacker controls (#1495). test_presets.bats
-# rejects a `*.` entry on that domain (and on the other public-registration
-# domains it lists) in any preset.
+# a token to an account an attacker controls (#1495). The loader rejects any
+# `*` entry, and tests/python/test_egress_presets.py rejects a wildcard or an
+# unpinned host on that domain (and the other public-registration domains it
+# lists) in any preset.
 #
 # Source, checked 2026-11-12: `GET https://api.github.com/meta`,
 # `.domains.actions`, lists exactly productionresultssa0-19, 30-49 and
@@ -81,8 +80,9 @@ hook-approved:
 # never silently. .github/workflows/results-hosts-drift.yml compares this
 # list with /meta daily and opens a tracking issue on a difference (#1498).
 # The fix is to add the new range here and to the expected ranges in
-# test_presets.bats, then re-run the sync script. Inclusive ranges, in numeric
-# order, as the meta API lists them; `{n}` in `host` is the shard number.
+# tests/python/test_egress_presets.py, then re-run the sync script. Inclusive
+# ranges, in numeric order, as the meta API lists them; `{n}` in `host` is the
+# shard number.
 #
 # `presets` lists the presets whose allow-list includes this storage. Their own
 # hosts never list the storage hosts: each workflow carries those once, under

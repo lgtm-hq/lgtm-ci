@@ -39,7 +39,7 @@ jobs:
         with:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # PyPI, the Playwright browser download and the Ubuntu apt mirrors
-          # (the playwright and pypi presets in scripts/ci/lib/egress/presets.sh).
+          # (the playwright and pypi presets in scripts/ci/egress/presets.yml).
           allowed-endpoints: >-
             github.com:443 api.github.com:443 codeload.github.com:443
             pipelines.actions.githubusercontent.com:443

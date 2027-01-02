@@ -213,7 +213,8 @@ _check_policy() {
 @test "reusable-vuln-suppression-check: default osv-scanner preset includes api.github.com" {
 	run grep -F "fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'osv-scanner']" "$WORKFLOW"
 	assert_success
-	run bash -c "source '${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh' && egress_preset_endpoints osv-scanner"
+	require_python_yaml
+	run "$PY" "${PROJECT_ROOT}/scripts/ci/egress/presets.py" hosts osv-scanner
 	assert_success
 	assert_output --partial 'api.github.com:443'
 }

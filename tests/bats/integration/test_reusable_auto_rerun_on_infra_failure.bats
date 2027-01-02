@@ -62,7 +62,8 @@ WORKFLOW="${PROJECT_ROOT}/.github/workflows/reusable-auto-rerun-on-infra-failure
 	# GitHub publishes, by exact host: a wildcard over blob.core.windows.net
 	# would admit any Azure storage account (#1495). The hosts live in the
 	# github-results preset, not in a literal.
-	run bash -c "source '${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh' && egress_preset_endpoints github-results"
+	require_python_yaml
+	run "$PY" "${PROJECT_ROOT}/scripts/ci/egress/presets.py" hosts github-results
 	assert_success
 	assert_line "productionresultssa4.blob.core.windows.net:443"
 	assert_line "productionresultssa11.blob.core.windows.net:443"

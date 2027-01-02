@@ -10,7 +10,7 @@ egress-preset: sbom
 Covers GitHub, Anchore (Syft/Grype), Sigstore attestation/cosign hosts
 (`fulcio.sigstore.dev`, `rekor.sigstore.dev`, `oauth2.sigstore.dev`), and
 artifact storage. The separate release uploader uses `sbom-upload`. See
-`scripts/ci/lib/egress/presets.sh` (preset name `sbom`). With
+`scripts/ci/egress/presets.yml` (preset name `sbom`). With
 `allowed-endpoints-mode: replace`, a non-empty `allowed-endpoints` input
 overrides the preset — callers that pass a custom allowlist must include the
 full baseline (see #512).

@@ -83,7 +83,7 @@ jobs:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # The github-pages preset (checkout, setup-node and setup-bun
           # downloads, Pages artifact upload) plus the npm registry for bun
-          # install (scripts/ci/lib/egress/presets.sh); no other host.
+          # install (scripts/ci/egress/presets.yml); no other host.
           allowed-endpoints: >-
             github.com:443 api.github.com:443 codeload.github.com:443
             objects.githubusercontent.com:443

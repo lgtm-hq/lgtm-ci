@@ -12,8 +12,8 @@ Usage:
     presets.py --check-json                 # exit 1 when presets.json is stale
 
 The default mode prints the env block a workflow embeds between its
-``lgtm-ci-egress-presets`` markers, byte for byte what
-``scripts/ci/egress/render-presets.sh`` prints for the same flags:
+``lgtm-ci-egress-presets`` markers; ``sync_workflow_presets.py`` splices it
+into each workflow:
 
     LGTM_CI_EGRESS_PRESETS: >-                  {"<preset>":"<own hosts>",...}
     LGTM_CI_EGRESS_RESULTS_STORAGE_PRESETS: >-  ["<preset>",...]
@@ -41,7 +41,9 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import import_module
@@ -90,7 +92,7 @@ class Options:
 
 
 def parse_render(args: Sequence[str]) -> Options:
-    """Parse the render flags the way ``render-presets.sh`` does.
+    """Parse the render flags.
 
     Raises:
         UsageError: On an unknown flag or a missing or empty ``--presets`` value.
@@ -222,18 +224,48 @@ def read_snapshot(path: Path) -> Any:
         return None
 
 
-def sync_json(presets: Any, source: Path, check: bool) -> int:
-    """Write or check ``presets.json``; return the exit status."""
-    target = snapshot_path(source)
+def snapshot_is_current(presets: Any, target: Path) -> bool:
+    """Return whether ``target`` holds the presets' data in their order."""
     wanted = presets.snapshot()
     existing = read_snapshot(target)
-    if (
+    return (
         isinstance(existing, dict)
         and existing == wanted
         and list(existing) == list(wanted)
         and isinstance(existing.get("presets"), dict)
         and list(existing["presets"]) == list(wanted["presets"])
-    ):
+    )
+
+
+def atomic_write(path: Path, data: bytes) -> None:
+    """Atomically replace ``path`` without following a destination symlink."""
+    mode = (
+        stat.S_IMODE(path.lstat().st_mode)
+        if path.exists() and not path.is_symlink()
+        else 0o644
+    )
+    fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def write_snapshot(presets: Any, target: Path) -> None:
+    """Write the presets' snapshot to ``target`` and say so on stdout."""
+    text = json.dumps(presets.snapshot(), indent=2) + "\n"
+    atomic_write(target, text.encode("utf-8"))
+    print(f"updated {target.name}")
+
+
+def sync_json(presets: Any, source: Path, check: bool) -> int:
+    """Write or check ``presets.json``; return the exit status."""
+    target = snapshot_path(source)
+    if snapshot_is_current(presets, target):
         return 0
     if check:
         print(f"{PROG}: {target.name} differs from {source.name}", file=sys.stderr)
@@ -241,8 +273,7 @@ def sync_json(presets: Any, source: Path, check: bool) -> int:
             f"run: uv run python scripts/ci/egress/{PROG} --write-json", file=sys.stderr
         )
         return 1
-    target.write_text(json.dumps(wanted, indent=2) + "\n", encoding="utf-8")
-    print(f"updated {target.name}")
+    write_snapshot(presets, target)
     return 0
 
 

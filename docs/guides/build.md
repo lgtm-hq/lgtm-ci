@@ -114,7 +114,7 @@ jobs:
 (`build-artifact`); any other name, such as `rust-release`, fails the
 unknown-preset guard (#1623). The list above is the part of the `rust-release`
 preset that `cross` uses and `build-artifact` lacks, host for host, from
-`egress_preset_own_endpoints` in `scripts/ci/lib/egress/presets.sh`. Every
+the `rust-release` entry of `scripts/ci/egress/presets.yml`. Every
 host is exact: the Docker Hub blob redirect is named, not covered by an
 `*.amazonaws.com` wildcard. `rust-release` also carries hosts this example does
 not need: `aka.ms:443` and `download.visualstudio.microsoft.com:443`, where

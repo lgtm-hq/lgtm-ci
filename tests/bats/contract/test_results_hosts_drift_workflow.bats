@@ -10,8 +10,8 @@
 load "../../helpers/common"
 
 WORKFLOW="${PROJECT_ROOT}/.github/workflows/results-hosts-drift.yml"
-PRESETS="${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh"
-SYNC="${PROJECT_ROOT}/scripts/ci/egress/sync-workflow-presets.sh"
+PRESETS="${PROJECT_ROOT}/scripts/ci/egress/presets.py"
+SYNC="${PROJECT_ROOT}/scripts/ci/egress/sync_workflow_presets.py"
 
 # Evaluate a Python expression against the parsed workflow as `wf`.
 wf() {
@@ -66,13 +66,14 @@ print(eval(sys.argv[2]))
 }
 
 @test "results-hosts-drift preset: exactly the GitHub API pair, no results storage" {
-	run bash -c "source '$PRESETS' && egress_preset_endpoints results-hosts-drift"
+	require_python_yaml
+	run "$PY" "$PRESETS" hosts results-hosts-drift
 	assert_success
 	assert_output "$(printf 'github.com:443\napi.github.com:443')"
 	refute_output --partial 'blob.core.windows.net'
 	run grep -F '"results-hosts-drift":"github.com:443 api.github.com:443"' "$WORKFLOW"
 	assert_success
-	run bash "$SYNC" --check
+	run "$PY" "$SYNC" --check
 	assert_success
 }
 

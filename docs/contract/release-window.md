@@ -260,9 +260,9 @@ but a runner whose global git configuration changes version ordering
 one recorded here. The opt-in paths have run against a local git remote and a
 stubbed API only.
 
-Canonical preset definitions live in `scripts/ci/lib/egress/presets.sh`;
-after editing them run `bash scripts/ci/egress/sync-workflow-presets.sh` so
-every reusable's embedded map matches (the BATS contract test fails otherwise).
+Canonical preset definitions live in `scripts/ci/egress/presets.yml`;
+after editing them run `uv run python scripts/ci/egress/sync_workflow_presets.py` so
+every reusable's embedded map matches (the contract tests fail otherwise).
 
 Do **not** use `.lgtm-ci-egress` sparse checkouts for the composite.
 

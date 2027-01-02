@@ -1,206 +1,115 @@
 # SPDX-License-Identifier: MIT
-"""The YAML presets and the Python renderer match the Bash stack byte for byte.
+"""``presets.yml``, ``presets.py``, ``presets.json`` and the workflows agree (#2278).
 
-Issue #2278 moves the egress presets from ``scripts/ci/lib/egress/presets.sh``
-to ``scripts/ci/egress/presets.yml`` and the renderer from ``render-presets.sh``
-to ``presets.py``. Until the Bash files are retired, this suite proves the two
-stacks agree:
+``scripts/ci/egress/presets.yml`` is the single source of the egress presets.
+This suite proves that what is derived from it stays consistent:
 
-- every preset's own and effective hosts, the results storage, the hook hosts
-  and the shared groups;
-- the rendered env block of every preset alone, of every workflow that embeds
-  the markers (with the flags the sync script passes it), and of the whole map,
-  under ``--json``, ``--without-results-storage``, ``--with-hook-approved`` and
-  several wrap widths;
-- ``--presets`` parsing and its errors, on the real file and on a small pair of
-  equivalent test files;
-- the Python loader's validation, which refuses files the Bash stack would
-  render silently wrong, and the ``presets.json`` snapshot.
+- the library, the ``names``/``hosts`` CLI and the ``presets.json`` snapshot
+  list the same presets, hosts, results storage, hook hosts and groups;
+- the rendered env block of every workflow that embeds the markers equals the
+  committed block, and every rendered block folds back to the ``--json`` map;
+- the render flags, the wrap width and ``--presets`` parsing and its errors,
+  pinned on a small test file whose output the retired Bash renderer produced;
+- the loader's validation, which refuses files that would render a wrong
+  allowlist, and the snapshot's write and check modes.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
-import sys
-from functools import cache
-from importlib import import_module
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 from assertpy import assert_that
-
-ROOT = Path(__file__).resolve().parents[2]
-EGRESS = ROOT / "scripts" / "ci" / "egress"
-PRESETS_SH = ROOT / "scripts" / "ci" / "lib" / "egress" / "presets.sh"
-PRESETS_YML = EGRESS / "presets.yml"
-RENDER_SH = EGRESS / "render-presets.sh"
-SYNC_SH = EGRESS / "sync-workflow-presets.sh"
-PRESETS_PY = EGRESS / "presets.py"
-WORKFLOWS = ROOT / ".github" / "workflows"
-BEGIN_MARK = "# lgtm-ci-egress-presets:begin"
-END_MARK = "# lgtm-ci-egress-presets:end"
-SELECTOR = re.compile(r"fromJSON\(env\.LGTM_CI_EGRESS_PRESETS\)\[[^]]*\]")
-SEAMS = ("EGRESS_PRESETS_FILE", "EGRESS_RENDER_WRAP_WIDTH")
-
-sys.path.insert(0, str(ROOT / "scripts" / "ci" / "lib"))
-egress_presets: ModuleType = import_module("egress_presets")
-NAMES = egress_presets.names(PRESETS_YML)
-
-
-def _marked(path: Path) -> bool:
-    """Return whether a workflow carries both egress preset markers."""
-    content = path.read_text(encoding="utf-8")
-    return BEGIN_MARK in content and END_MARK in content
-
-
-MARKED = sorted(path.name for path in WORKFLOWS.glob("*.yml") if _marked(path))
-RENDER_FLAGS = (
-    (),
-    ("--without-results-storage",),
-    ("--with-hook-approved",),
-    ("--json",),
+from egress_preset_support import (
+    HOOK_APPROVED_KEY,
+    MAP_KEY,
+    PRESETS_JSON,
+    PRESETS_PY,
+    PRESETS_YML,
+    STORAGE_KEY,
+    STORAGE_PRESETS_KEY,
+    egress_presets,
+    embedded_block,
+    folded_values,
+    marked_workflows,
+    run_cli,
+    sync,
 )
 
-
-def _env(**seams: str) -> dict[str, str]:
-    """Return the process environment with only the given test seams set."""
-    env = {key: value for key, value in os.environ.items() if key not in SEAMS}
-    env.update(seams)
-    return env
+PRESETS = egress_presets.load(PRESETS_YML)
+NAMES = PRESETS.names()
+MARKED = marked_workflows()
+STORAGE_LINE = '  ["github-results","npm-publish","release-recover"]'
 
 
-def run_bash(args: tuple[str, ...], **seams: str) -> subprocess.CompletedProcess[str]:
-    """Run ``render-presets.sh`` with the given flags and seams."""
-    return subprocess.run(
-        ["bash", str(RENDER_SH), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_env(**seams),
-    )
-
-
-def run_python(args: tuple[str, ...], **seams: str) -> subprocess.CompletedProcess[str]:
+def run_python(args: tuple[str, ...], **seams: str) -> Any:
     """Run ``presets.py`` with the given flags and seams."""
-    return subprocess.run(
-        [sys.executable, str(PRESETS_PY), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_env(**seams),
+    return run_cli(PRESETS_PY, *args, **seams)
+
+
+def rendered(args: tuple[str, ...], **seams: str) -> str:
+    """Return ``presets.py`` stdout after asserting it succeeded."""
+    completed = run_python(args, **seams)
+    assert_that(completed.returncode).described_as(completed.stderr).is_equal_to(0)
+    output: str = completed.stdout
+    return output
+
+
+def composed(block: str) -> dict[str, list[str]]:
+    """Return each preset's effective hosts as the workflow expression adds them."""
+    values = folded_values(block)
+    users = json.loads(values.get(STORAGE_PRESETS_KEY, "[]"))
+    storage = values.get(STORAGE_KEY, "").split()
+    return {
+        name: sorted({*hosts.split(), *(storage if name in users else [])})
+        for name, hosts in json.loads(values[MAP_KEY]).items()
+    }
+
+
+def sorted_json(text: str) -> dict[str, list[str]]:
+    """Return a ``--json`` map with each host list sorted."""
+    return {name: sorted(set(v.split())) for name, v in json.loads(text).items()}
+
+
+def test_names_and_hosts_cli_match_the_library() -> None:
+    """``names`` lists render order; ``hosts`` prints each effective list."""
+    assert_that(rendered(("names",)).splitlines()).is_equal_to(NAMES)
+    assert_that(NAMES[0]).is_equal_to("github-minimal")
+    for name in ("github-minimal", "github-results", "sbom-private"):
+        assert_that(rendered(("hosts", name)).splitlines()).is_equal_to(
+            PRESETS.hosts(name),
+        )
+
+
+def test_shared_lists_are_resolved() -> None:
+    """Results storage, its presets, hook hosts and groups resolve from the file."""
+    assert_that(egress_presets.results_storage_hosts(PRESETS_YML)).is_length(140)
+    assert_that(egress_presets.results_storage_preset_names(PRESETS_YML)).is_equal_to(
+        ["github-results", "npm-publish", "release-recover"],
+    )
+    assert_that(egress_presets.hook_approved_hosts(PRESETS_YML)).is_length(2)
+    assert_that(egress_presets.group("attestation-store", PRESETS_YML)).is_equal_to(
+        ["tmaproduction.blob.core.windows.net:443"],
+    )
+    assert_that(egress_presets.own_hosts("github-results", PRESETS_YML)).is_equal_to(
+        PRESETS.hosts("github-minimal"),
     )
 
 
-@cache
-def bash_lines(function: str, *args: str) -> list[str]:
-    """Return the lines one ``presets.sh`` function prints."""
-    completed = subprocess.run(
-        ["bash", "-c", 'source "$1"; shift; "$@"', "presets", str(PRESETS_SH)]
-        + [function, *args],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=_env(),
-    )
-    return completed.stdout.splitlines()
-
-
-def assert_same(args: tuple[str, ...], **seams: str) -> str:
-    """Assert both renderers succeed with identical stdout; return it."""
-    bash = run_bash(args, **seams)
-    python = run_python(args, **seams)
-    assert_that(bash.returncode).described_as(bash.stderr).is_equal_to(0)
-    assert_that(python.returncode).described_as(python.stderr).is_equal_to(0)
-    assert_that(python.stdout).is_equal_to(bash.stdout)
-    return python.stdout
-
-
-def workflow_flags(path: Path) -> tuple[str, ...]:
-    """Return the render flags ``sync-workflow-presets.sh`` passes for a workflow."""
-    accepted = subprocess.run(
-        ["bash", str(SYNC_SH), "--accepted", str(path)],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=_env(),
-    ).stdout.strip()
-    text = path.read_text(encoding="utf-8")
+@pytest.mark.parametrize("path", MARKED, ids=lambda path: path.name)
+def test_workflow_block_renders_as_committed(path: Path) -> None:
+    """Each marker workflow's block is what presets.py renders for its flags."""
+    accepted = sync.declared_presets(path)
     flags: tuple[str, ...] = ("--presets", accepted)
-    if not SELECTOR.search(text.replace("\n", " ")):
+    text = path.read_text(encoding="utf-8")
+    if not sync.selectors(text):
         flags += ("--without-results-storage",)
     if "env.LGTM_CI_EGRESS_HOOK_APPROVED" in text:
         flags += ("--with-hook-approved",)
-    return flags
-
-
-def embedded_block(path: Path) -> str:
-    """Return the block between a workflow's markers, dedented to the marker."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if BEGIN_MARK in line)
-    end = next(i for i, line in enumerate(lines) if END_MARK in line)
-    indent = len(lines[start]) - len(lines[start].lstrip(" "))
-    return "".join(f"{line[indent:]}\n" for line in lines[start + 1 : end])
-
-
-def test_names_match_bash_render_order() -> None:
-    """The YAML lists exactly the Bash preset names, in the same order."""
-    assert_that(NAMES).is_equal_to(bash_lines("egress_preset_names"))
-    assert_that(run_python(("names",)).stdout.splitlines()).is_equal_to(NAMES)
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_own_and_effective_hosts_match_bash(name: str) -> None:
-    """Each preset's own and effective hosts equal the Bash functions' output."""
-    own = bash_lines("egress_preset_own_endpoints", name)
-    assert_that(egress_presets.own_hosts(name, PRESETS_YML)).is_equal_to(own)
-    effective = bash_lines("egress_preset_endpoints", name)
-    assert_that(egress_presets.hosts(name, PRESETS_YML)).is_equal_to(effective)
-    python = run_python(("hosts", name))
-    assert_that(python.returncode).is_equal_to(0)
-    assert_that(python.stdout.splitlines()).is_equal_to(effective)
-
-
-def test_shared_lists_match_bash() -> None:
-    """Results storage, its presets, hook hosts and groups equal the Bash lists."""
-    lib = egress_presets
-    pairs = {
-        "egress_github_results_storage_endpoints": lib.results_storage_hosts,
-        "egress_results_storage_preset_names": lib.results_storage_preset_names,
-        "egress_hook_approved_endpoints": lib.hook_approved_hosts,
-    }
-    for function, reader in pairs.items():
-        assert_that(reader(PRESETS_YML)).described_as(function).is_equal_to(
-            bash_lines(function),
-        )
-    assert_that(egress_presets.results_storage_hosts(PRESETS_YML)).is_length(140)
-    groups = {
-        "attestation-store": "egress_github_attestation_store_endpoints",
-        "private-sigstore": "egress_github_private_sigstore_endpoints",
-    }
-    for group, function in groups.items():
-        assert_that(egress_presets.group(group, PRESETS_YML)).is_equal_to(
-            bash_lines(function),
-        )
-
-
-@pytest.mark.parametrize("flags", RENDER_FLAGS, ids=lambda f: " ".join(f) or "block")
-@pytest.mark.parametrize("name", NAMES)
-def test_single_preset_renders_identically(name: str, flags: tuple[str, ...]) -> None:
-    """One preset alone renders the same block or JSON under every flag."""
-    assert_same(("--presets", name, *flags))
-
-
-@pytest.mark.parametrize("workflow", MARKED)
-def test_workflow_block_renders_identically(workflow: str) -> None:
-    """Each marker workflow's block renders identically and equals the committed one."""
-    path = WORKFLOWS / workflow
-    output = assert_same(workflow_flags(path))
-    assert_that(output).is_equal_to(embedded_block(path))
+    assert_that(rendered(flags)).is_equal_to(embedded_block(path))
 
 
 def test_every_marker_workflow_is_covered() -> None:
@@ -208,38 +117,96 @@ def test_every_marker_workflow_is_covered() -> None:
     assert_that(MARKED).is_length(78)
 
 
+def test_json_covers_every_preset_with_its_effective_hosts() -> None:
+    """--json is one object: every preset, in order, with its effective hosts."""
+    mapping = json.loads(rendered(("--json",)))
+    assert_that(list(mapping)).is_equal_to(NAMES)
+    for name, hosts in mapping.items():
+        assert_that(hosts.split()).described_as(name).is_equal_to(PRESETS.hosts(name))
+
+
 @pytest.mark.parametrize(
-    "args",
+    ("block", "json_args"),
     [
-        (),
-        ("--json",),
-        ("--without-results-storage",),
-        ("--with-hook-approved",),
-        ("--without-results-storage", "--with-hook-approved"),
-        ("--json", "--without-results-storage", "--with-hook-approved"),
-        ("--presets", "release-recover,github-minimal,npm-publish"),
-        ("--presets", "docker,docker,github-results", "--with-hook-approved"),
-        ("--presets", "docker,"),
-        ("--presets", "quality", "--presets", "github-results"),
-        ("--json", "--presets", "npm-publish,sbom-private"),
+        ((), ("--json",)),
+        (("--with-hook-approved",), ("--json",)),
+        (
+            ("--presets", "quality,npm-publish"),
+            ("--json", "--presets", "npm-publish,quality"),
+        ),
+        (
+            ("--presets", "release-recover,github-minimal"),
+            ("--json", "--presets", "github-minimal,release-recover"),
+        ),
     ],
     ids=lambda args: " ".join(args) or "block",
 )
-def test_whole_map_renders_identically(args: tuple[str, ...]) -> None:
-    """The full map and its flag combinations render identically."""
-    assert_same(args)
+def test_folded_block_composes_to_the_json_map(
+    block: tuple[str, ...], json_args: tuple[str, ...]
+) -> None:
+    """Folding the block and appending storage gives the --json allow-lists."""
+    assert_that(composed(rendered(block))).is_equal_to(sorted_json(rendered(json_args)))
 
 
-@pytest.mark.parametrize("width", ["1", "20", "60", "100", "119", "1000"])
-def test_wrap_width_matches(width: str) -> None:
-    """EGRESS_RENDER_WRAP_WIDTH wraps both renderers at the same host boundaries."""
-    assert_same(("--with-hook-approved",), EGRESS_RENDER_WRAP_WIDTH=width)
+def test_results_storage_renders_once_for_presets_that_use_it() -> None:
+    """Storage keys appear once, listing only storage presets (#1623)."""
+    whole = rendered(())
+    assert_that(len(re.findall(r"productionresultssa[0-9]*\.", whole))).is_equal_to(140)
+    assert_that(whole.splitlines()).contains(f"{STORAGE_PRESETS_KEY}: >-", STORAGE_LINE)
+    for args in (
+        ("--presets", "quality,github-minimal"),
+        ("--presets", "release-recover", "--without-results-storage"),
+    ):
+        block = rendered(args)
+        assert_that(block).does_not_contain(STORAGE_KEY).does_not_contain(
+            "productionresultssa"
+        )
+    pair = rendered(("--presets", "github-minimal,npm-publish"))
+    assert_that(pair.splitlines()).contains('  ["npm-publish"]')
+
+
+def test_hook_hosts_render_after_the_map_only_on_request() -> None:
+    """--with-hook-approved adds the approved hook hosts last (#1753)."""
+    block = rendered(("--presets", "release-version-pr", "--with-hook-approved"))
+    assert_that(block).contains(
+        f"{HOOK_APPROVED_KEY}: >-\n",
+        "  registry.npmjs.org:443 release-assets.githubusercontent.com:443\n",
+    )
+    assert_that(block.endswith("release-assets.githubusercontent.com:443\n")).is_true()
+    plain = rendered(("--presets", "release-version-pr"))
+    assert_that(plain).does_not_contain(HOOK_APPROVED_KEY)
+
+
+def test_presets_keeps_render_order() -> None:
+    """--presets selects in render order, whatever order it is given in."""
+    output = rendered(("--json", "--presets", "quality,github-minimal"))
+    assert_that(output).matches(r'^\{"github-minimal":".*","quality":".*"\}\n$')
+
+
+@pytest.mark.parametrize("width", [1, 20, 60, 100, 119])
+def test_lines_wrap_between_hosts_within_the_width(width: int) -> None:
+    """No line passes the width unless it holds one host; wrapping keeps every host."""
+    block = rendered(("--with-hook-approved",), EGRESS_RENDER_WRAP_WIDTH=str(width))
+    for line in block.splitlines():
+        body = line.removeprefix("  ")
+        if line.startswith("  ") and len(body) > width:
+            assert_that(body.strip('{}",').split('":"')[-1]).does_not_contain(" ")
+    assert_that(folded_values(block)).is_equal_to(
+        folded_values(rendered(("--with-hook-approved",))),
+    )
+
+
+def test_lines_stay_under_yamllint_limit_once_indented() -> None:
+    """The deepest copy (scorecards, six spaces) stays within 120 columns."""
+    for line in rendered(("--with-hook-approved",)).splitlines():
+        assert_that(len(line) + 6).described_as(line).is_less_than_or_equal_to(120)
 
 
 @pytest.mark.parametrize(
     ("args", "status"),
     [
         (("--presets", "nope"), 1),
+        (("--presets", "quality,typo"), 1),
         (("--presets", ",docker"), 1),
         (("--presets", "docker,,quality"), 1),
         (("--presets", "docker quality"), 1),
@@ -251,47 +218,17 @@ def test_wrap_width_matches(width: str) -> None:
     ],
     ids=lambda value: " ".join(value) if isinstance(value, tuple) else str(value),
 )
-def test_argument_errors_match(args: tuple[str, ...], status: int) -> None:
-    """Bad arguments fail with the Bash exit status and print nothing."""
-    bash = run_bash(args)
+def test_argument_errors(args: tuple[str, ...], status: int) -> None:
+    """Bad arguments fail with the renderer's exit status and print nothing."""
     python = run_python(args)
-    assert_that(bash.returncode).is_equal_to(status)
     assert_that(python.returncode).is_equal_to(status)
-    assert_that(python.stdout).is_equal_to(bash.stdout).is_empty()
+    assert_that(python.stdout).is_empty()
     if status == 1:
         assert_that(python.stderr).starts_with("presets.py: unknown preset '")
     else:
         assert_that(python.stderr).starts_with("usage: presets.py")
 
 
-FAKE_SH = """\
-egress_preset_names() { printf '%s\\n' base derived mixed trimmed; }
-egress_results_storage_preset_names() { printf '%s\\n' derived; }
-egress_preset_uses_results_storage() { [[ "$1" == derived ]]; }
-egress_github_results_storage_endpoints() {
-\tprintf 'store%s.example.net:443\\n' 0 1 2 5
-}
-egress_hook_approved_endpoints() { printf '%s\\n' hook.example.org:443; }
-_group() { printf '%s\\n' g1.example.dev:443 g2.example.dev:443; }
-egress_preset_endpoints() {
-\tegress_preset_own_endpoints "$1" || return 1
-\tif egress_preset_uses_results_storage "$1"; then
-\t\tegress_github_results_storage_endpoints
-\tfi
-}
-egress_preset_own_endpoints() {
-\tcase "$1" in
-\tbase) printf '%s\\n' a.example.com:443 b.sig.example:443 c.example.com:80 ;;
-\tderived) egress_preset_own_endpoints base; echo d.example.com:443 ;;
-\tmixed) echo m1.example.com:443; _group; echo m2.example.com:443 ;;
-\ttrimmed)
-\t\tegress_preset_own_endpoints mixed | grep -v 'm2\\.'
-\t\tegress_preset_own_endpoints base | grep -v '\\.sig\\.example:'
-\t\t;;
-\t*) echo "unknown egress preset: $1" >&2; return 1 ;;
-\tesac
-}
-"""
 FAKE_YML = """\
 hook-approved: [hook.example.org:443]
 results-storage:
@@ -315,54 +252,88 @@ presets:
 """
 
 
-@pytest.fixture(name="fake_pair")
-def _fake_pair(tmp_path: Path) -> tuple[Path, Path]:
-    """Write an equivalent small ``presets.sh`` and ``presets.yml``."""
-    shell = tmp_path / "presets.sh"
-    shell.write_text(FAKE_SH, encoding="utf-8")
+@pytest.fixture(name="fake_file")
+def _fake_file(tmp_path: Path) -> Path:
+    """Write the small test ``presets.yml``."""
     data = tmp_path / "presets.yml"
     data.write_text(FAKE_YML, encoding="utf-8")
-    return shell, data
+    return data
+
+
+# What the retired Bash renderer printed for FAKE_YML's shell equivalent,
+# captured before #2278 deleted it.
+FAKE_BLOCK_40 = """\
+LGTM_CI_EGRESS_PRESETS: >-
+  {"base":"a.example.com:443
+  b.sig.example:443 c.example.com:80",
+  "derived":"a.example.com:443
+  b.sig.example:443 c.example.com:80
+  d.example.com:443",
+  "mixed":"m1.example.com:443
+  g1.example.dev:443 g2.example.dev:443
+  m2.example.com:443",
+  "trimmed":"m1.example.com:443
+  g1.example.dev:443 g2.example.dev:443
+  a.example.com:443 c.example.com:80"}
+LGTM_CI_EGRESS_RESULTS_STORAGE_PRESETS: >-
+  ["derived"]
+LGTM_CI_EGRESS_RESULTS_STORAGE: >-
+  store0.example.net:443
+  store1.example.net:443
+  store2.example.net:443
+  store5.example.net:443
+LGTM_CI_EGRESS_HOOK_APPROVED: >-
+  hook.example.org:443
+"""
+FAKE_BLOCK_12 = """\
+LGTM_CI_EGRESS_PRESETS: >-
+  {"derived":"a.example.com:443
+  b.sig.example:443
+  c.example.com:80
+  d.example.com:443",
+  "trimmed":"m1.example.com:443
+  g1.example.dev:443
+  g2.example.dev:443
+  a.example.com:443
+  c.example.com:80"}
+"""
+FAKE_JSON = (
+    '{"base":"a.example.com:443 b.sig.example:443 c.example.com:80",'
+    '"derived":"a.example.com:443 b.sig.example:443 c.example.com:80'
+    " d.example.com:443 store0.example.net:443 store1.example.net:443"
+    ' store2.example.net:443 store5.example.net:443",'
+    '"mixed":"m1.example.com:443 g1.example.dev:443 g2.example.dev:443'
+    ' m2.example.com:443",'
+    '"trimmed":"m1.example.com:443 g1.example.dev:443 g2.example.dev:443'
+    ' a.example.com:443 c.example.com:80"}\n'
+)
 
 
 @pytest.mark.parametrize(
-    "args",
+    ("args", "width", "expected"),
     [
-        (),
-        ("--json",),
-        ("--with-hook-approved",),
-        ("--without-results-storage",),
-        ("--presets", "mixed,trimmed"),
-        ("--presets", "derived", "--with-hook-approved"),
+        (("--with-hook-approved",), "40", FAKE_BLOCK_40),
+        (
+            ("--presets", "trimmed,derived", "--without-results-storage"),
+            "12",
+            FAKE_BLOCK_12,
+        ),
+        (("--json",), "12", FAKE_JSON),
     ],
-    ids=lambda args: " ".join(args) or "block",
+    ids=["block-40", "selected-12", "json"],
 )
-@pytest.mark.parametrize("width", ["12", "40", "100"])
-def test_test_files_render_identically(
-    fake_pair: tuple[Path, Path],
-    args: tuple[str, ...],
-    width: str,
+def test_test_file_renders_the_pinned_output(
+    fake_file: Path, args: tuple[str, ...], width: str, expected: str
 ) -> None:
-    """EGRESS_PRESETS_FILE points each renderer at an equivalent test file."""
-    shell, data = fake_pair
-    bash = run_bash(
-        args, EGRESS_PRESETS_FILE=str(shell), EGRESS_RENDER_WRAP_WIDTH=width
+    """EGRESS_PRESETS_FILE renders extends, groups, storage and widths as pinned."""
+    output = rendered(
+        args, EGRESS_PRESETS_FILE=str(fake_file), EGRESS_RENDER_WRAP_WIDTH=width
     )
-    python = run_python(
-        args,
-        EGRESS_PRESETS_FILE=str(data),
-        EGRESS_RENDER_WRAP_WIDTH=width,
-    )
-    assert_that(bash.returncode).described_as(bash.stderr).is_equal_to(0)
-    assert_that(python.returncode).described_as(python.stderr).is_equal_to(0)
-    assert_that(python.stdout).is_equal_to(bash.stdout)
+    assert_that(output).is_equal_to(expected)
 
 
-def test_empty_preset_fails_in_both(tmp_path: Path) -> None:
-    """A preset with no host fails both renderers; Python fails before printing."""
-    shell = tmp_path / "presets.sh"
-    base = "base) printf '%s\\n' a.example.com:443 b.sig.example:443 c.example.com:80"
-    shell.write_text(FAKE_SH.replace(base, "base) true"), encoding="utf-8")
+def test_empty_preset_fails_before_printing(tmp_path: Path) -> None:
+    """A preset with no host fails instead of rendering an empty allowlist."""
     data = tmp_path / "presets.yml"
     data.write_text(
         "hook-approved: [h.example:443]\n"
@@ -370,10 +341,7 @@ def test_empty_preset_fails_in_both(tmp_path: Path) -> None:
         "presets:\n  base: {}\n",
         encoding="utf-8",
     )
-    bash = run_bash(("--presets", "base"), EGRESS_PRESETS_FILE=str(shell))
     python = run_python(("--presets", "base"), EGRESS_PRESETS_FILE=str(data))
-    assert_that(bash.returncode).is_equal_to(1)
-    assert_that(bash.stderr).contains("rendered empty")
     assert_that(python.returncode).is_equal_to(1)
     assert_that(python.stdout).is_empty()
     assert_that(python.stderr).contains("preset 'base': lists no host")
@@ -496,11 +464,11 @@ def test_invalid_wrap_width_fails() -> None:
 
 
 def test_env_seam_selects_the_file(
-    fake_pair: tuple[Path, Path],
+    fake_file: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """EGRESS_PRESETS_FILE redirects the library; unset, it reads the canonical file."""
-    _, data = fake_pair
+    data = fake_file
     monkeypatch.setenv("EGRESS_PRESETS_FILE", str(data))
     assert_that(egress_presets.names()).is_equal_to(
         ["base", "derived", "mixed", "trimmed"]
@@ -510,31 +478,27 @@ def test_env_seam_selects_the_file(
 
 
 def test_committed_snapshot_is_current() -> None:
-    """presets.json is fresh and carries the Bash effective map and shared lists."""
+    """presets.json is fresh and carries the effective map and shared lists."""
     checked = run_python(("--check-json",))
     assert_that(checked.returncode).described_as(checked.stderr).is_equal_to(0)
-    snapshot = json.loads((EGRESS / "presets.json").read_text(encoding="utf-8"))
-    effective = json.loads(run_bash(("--json",)).stdout)
+    snapshot = json.loads(PRESETS_JSON.read_text(encoding="utf-8"))
+    effective = json.loads(rendered(("--json",)))
     assert_that(list(snapshot["presets"])).is_equal_to(list(effective))
     for name, hosts in snapshot["presets"].items():
         assert_that(" ".join(hosts)).described_as(name).is_equal_to(effective[name])
-    assert_that(snapshot["results-storage"]).is_equal_to(
-        bash_lines("egress_github_results_storage_endpoints"),
-    )
+    assert_that(snapshot["results-storage"]).is_equal_to(list(PRESETS.storage_hosts))
     assert_that(snapshot["results-storage-presets"]).is_equal_to(
-        bash_lines("egress_results_storage_preset_names"),
+        list(PRESETS.storage_presets),
     )
-    assert_that(snapshot["hook-approved"]).is_equal_to(
-        bash_lines("egress_hook_approved_endpoints"),
-    )
-    assert_that(snapshot["groups"]["attestation-store"]).is_equal_to(
-        bash_lines("egress_github_attestation_store_endpoints"),
+    assert_that(snapshot["hook-approved"]).is_equal_to(list(PRESETS.hook_approved))
+    assert_that(snapshot["groups"]).is_equal_to(
+        {name: list(hosts) for name, hosts in PRESETS.groups.items()},
     )
 
 
-def test_snapshot_write_and_check(fake_pair: tuple[Path, Path]) -> None:
+def test_snapshot_write_and_check(fake_file: Path) -> None:
     """--write-json writes once, keeps a reformatted file; --check-json sees drift."""
-    _, data = fake_pair
+    data = fake_file
     seam = {"EGRESS_PRESETS_FILE": str(data)}
     snapshot = data.with_suffix(".json")
     assert_that(run_python(("--check-json",), **seam).returncode).is_equal_to(1)

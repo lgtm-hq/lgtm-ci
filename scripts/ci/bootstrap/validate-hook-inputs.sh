@@ -16,8 +16,8 @@
 # What it refuses (each a red step with a ::error title):
 #   - any hook input when no version-update-script is configured;
 #   - hook-allowed-endpoints: anything but exact entries of the approved list
-#     (APPROVED_HOOK_ENDPOINTS, rendered from egress_hook_approved_endpoints in
-#     scripts/ci/lib/egress/presets.sh), separated by spaces, tabs or newlines.
+#     (APPROVED_HOOK_ENDPOINTS, rendered from hook-approved in
+#     scripts/ci/egress/presets.yml), separated by spaces, tabs or newlines.
 #     Wildcards, IP literals, ports other than 443, schemes, paths, userinfo,
 #     non-canonical spellings, duplicates, control characters, more entries
 #     than the list holds and input over 512 bytes are named in the error;

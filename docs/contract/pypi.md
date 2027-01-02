@@ -15,8 +15,8 @@ exact host, as below: anyone can create a storage account under
 send the OIDC token to an attacker's account (#1495). The hosts are the
 `productionresultssa<N>` entries of `GET https://api.github.com/meta`
 (`.domains.actions`): 0-19, 30-49 and 100-199 as of 2026-11-12, the same list
-as `egress_github_results_storage_endpoints` in
-`scripts/ci/lib/egress/presets.sh`. When GitHub adds a shard, a download
+as `results-storage` in
+`scripts/ci/egress/presets.yml`. When GitHub adds a shard, a download
 routed to it is blocked and the job fails; add the new host.
 `.github/workflows/results-hosts-drift.yml` compares the list with `/meta`
 daily and keeps one tracking issue open while they differ (#1498). Every host in

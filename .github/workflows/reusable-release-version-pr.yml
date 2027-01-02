@@ -287,7 +287,7 @@ name: "Reusable: Release Version PR"
 
       egress-preset:
         description: >-
-          Named baseline allowlist from scripts/ci/lib/egress/presets.sh.
+          Named baseline allowlist from scripts/ci/egress/presets.yml.
           Accepted presets: github-minimal, release-version-pr. Any other name fails (#1623)
           (default release-version-pr: github-tooling plus PyPI for the
           python/pep621 tomlkit install and the rustup/crates.io hosts for
@@ -368,8 +368,8 @@ name: "Reusable: Release Version PR"
         required: true
 
 env:
-  # Egress presets rendered from scripts/ci/lib/egress/presets.sh by
-  # scripts/ci/egress/sync-workflow-presets.sh — do not edit by hand. Every
+  # Egress presets rendered from scripts/ci/egress/presets.yml by
+  # scripts/ci/egress/sync_workflow_presets.py — do not edit by hand. Every
   # harden-runner step below indexes this map by expression: the
   # step-security pre hook installs the agent before any step runs, so the
   # allowlist must be composed from literals and inputs only (#412/#420/#913).

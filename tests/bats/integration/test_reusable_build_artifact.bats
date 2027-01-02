@@ -205,12 +205,14 @@ PYTHON
 	run grep -F "fromJSON(env.LGTM_CI_EGRESS_PRESETS)[inputs.egress-preset || 'build-artifact']" "$WORKFLOW"
 	assert_success
 	local endpoint
+	require_python_yaml
+	run "$PY" "${PROJECT_ROOT}/scripts/ci/egress/presets.py" hosts build-artifact
+	assert_success
 	for endpoint in \
 		nodejs.org:443 registry.npmjs.org:443 \
 		pypi.org:443 files.pythonhosted.org:443 astral.sh:443 \
 		static.rust-lang.org:443 sh.rustup.rs:443 crates.io:443; do
-		run bash -c "source '${PROJECT_ROOT}/scripts/ci/lib/egress/presets.sh' && egress_preset_endpoints build-artifact | grep -Fx '${endpoint}'"
-		assert_success
+		assert_line "$endpoint"
 	done
 }
 
