@@ -98,7 +98,9 @@ run)
 		# The workflow reads one place, so vitest writes there, whatever root or
 		# reportsDirectory its config has (#2207). Vitest deletes that folder
 		# first, so one that exists is never given to it: it may hold sources.
-		if [[ "${LGTM_CI_COVERAGE_SUMMARY:-}" == coverage/coverage-summary.json &&
+		cov_summary="${LGTM_CI_COVERAGE_SUMMARY:-}"
+		while [[ "$cov_summary" == ./* ]]; do cov_summary="${cov_summary#./}"; done
+		if [[ "$cov_summary" == coverage/coverage-summary.json &&
 			! -e coverage && ! -L coverage && "$EXTRA_ARGS" != *--coverage.reportsDirectory* ]]; then
 			VITEST_ARGS+=("--coverage.reportsDirectory=${PWD}/coverage")
 		fi

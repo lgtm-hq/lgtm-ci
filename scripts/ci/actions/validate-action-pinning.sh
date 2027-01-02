@@ -155,25 +155,16 @@ normalize_sha() {
 }
 
 parse_action_repo() {
-	local action_name="$1"
-	local org repo subpath remainder
-
+	local action_name="$1" org repo subpath="" remainder
 	org="${action_name%%/*}"
 	remainder="${action_name#*/}"
 	repo="${remainder%%/*}"
-	subpath=""
-
-	if [[ "$remainder" == */* ]]; then
-		subpath="${remainder#*/}"
-	fi
-
+	[[ "$remainder" != */* ]] || subpath="${remainder#*/}"
 	printf '%s %s %s' "$org" "$repo" "$subpath"
 }
 
 cache_get() {
-	local key="$1"
-	local i
-
+	local key="$1" i
 	for i in "${!TAG_SHA_CACHE_KEYS[@]}"; do
 		if [[ "${TAG_SHA_CACHE_KEYS[i]}" == "$key" ]]; then
 			printf '%s' "${TAG_SHA_CACHE_VALUES[i]}"
@@ -184,11 +175,8 @@ cache_get() {
 }
 
 cache_set() {
-	local key="$1"
-	local value="$2"
-
-	TAG_SHA_CACHE_KEYS+=("$key")
-	TAG_SHA_CACHE_VALUES+=("$value")
+	TAG_SHA_CACHE_KEYS+=("$1")
+	TAG_SHA_CACHE_VALUES+=("$2")
 }
 
 # =============================================================================
@@ -406,100 +394,85 @@ done
 log_info "Found ${#yaml_files[@]} workflow file(s) to scan"
 
 scan_uses_line() {
-	local file="$1"
-	local line_number="$2"
-	local line="$3"
-
+	local file="$1" line_number="$2" line="$3"
+	REPLY_TOOLING_REPO=""
 	uses_ref "$line" || return 0
-	local action_ref="$REPLY"
-
+	local action_ref="$REPLY" action_name version_ref
 	if [[ "$action_ref" != *@* ]]; then
 		record_offender "$file" "$line_number" "$action_ref" "no version specified"
 		return 0
 	fi
-
-	local action_name="${action_ref%@*}"
-	local version_ref="${action_ref##*@}"
-
+	action_name="${action_ref%@*}"
+	version_ref="${action_ref##*@}"
+	if [[ "$action_name" == */*/.github/* ]]; then
+		local _org="${action_name%%/*}" _rem="${action_name#*/}"
+		REPLY_TOOLING_REPO="${_org}/${_rem%%/*}"
+	fi
 	if is_valid_sha "$version_ref"; then
 		if ! has_acceptable_pin_comment "$action_name" "$line"; then
 			local hint="# vX.Y.Z"
-			if [[ "$action_name" == "$LGTM_CI_HARDEN_RUNNER_ACTION" ]]; then
-				hint="# vX.Y.Z\" or \"# lgtm-ci harden-runner"
-			fi
+			[[ "$action_name" != "$LGTM_CI_HARDEN_RUNNER_ACTION" ]] || hint="# vX.Y.Z\" or \"# lgtm-ci harden-runner"
 			record_offender "$file" "$line_number" \
 				"$action_ref" "SHA pin missing version comment; add \"${hint}\""
 		else
 			if [[ "$INPUT_VERIFY_TAGS" == "true" ]] && has_renovate_version_comment "$line"; then
 				queue_pin_verification "$file" "$line_number" "$action_name" "$version_ref" "$line"
 			fi
-			if [[ "$INPUT_AUDIT_TRANSITIVE" == "true" ]]; then
-				queue_transitive_audit "$action_name" "$version_ref"
-			fi
+			[[ "$INPUT_AUDIT_TRANSITIVE" != "true" ]] || queue_transitive_audit "$action_name" "$version_ref"
 		fi
 		return 0
 	fi
-
-	if is_tag_exception "$action_name"; then
-		return 0
-	fi
-
+	if is_tag_exception "$action_name"; then return 0; fi
 	record_offender "$file" "$line_number" \
 		"$action_ref" "tag pin not allowed; pin to SHA with \"# vX.Y.Z\" comment"
 }
 
 scan_literal_sha_field() {
-	local file="$1"
-	local line_number="$2"
-	local line="$3"
-	local field_name="$4"
-	local sha_ref
-
-	if ! sha_ref="$(extract_literal_ref "$line" "$field_name")"; then
-		return 0
-	fi
-
+	local file="$1" line_number="$2" line="$3" field_name="$4" target_repo="${5:-$LGTM_CI_REPO_SLUG}" sha_ref
+	sha_ref="$(extract_literal_ref "$line" "$field_name")" || return 0
 	if has_renovate_version_comment "$line"; then
-		if [[ "$INPUT_VERIFY_TAGS" == "true" ]]; then
-			# tooling-ref/ref SHAs always target the lgtm-ci repository itself.
-			queue_pin_verification "$file" "$line_number" "$LGTM_CI_REPO_SLUG" "$sha_ref" "$line"
-		fi
+		[[ "$INPUT_VERIFY_TAGS" != "true" ]] || queue_pin_verification "$file" "$line_number" "$target_repo" "$sha_ref" "$line"
 		return 0
 	fi
-
 	record_offender "$file" "$line_number" \
 		"${field_name}: ${sha_ref}" "SHA pin missing Renovate version comment; add \"# vX.Y.Z\""
 }
 
-scan_file() {
-	local file="$1"
-	local line_number=0
-	local in_lgtm_ci_checkout=false
+flush_tooling_refs() {
+	local file="$1" target_repo="${2:-$LGTM_CI_REPO_SLUG}" entry
+	for entry in ${PENDING_TOOLING_REFS[@]+"${PENDING_TOOLING_REFS[@]}"}; do
+		scan_literal_sha_field "$file" "${entry%%|*}" "${entry#*|}" "tooling-ref" "$target_repo"
+	done
+	PENDING_TOOLING_REFS=()
+}
 
+scan_file() {
+	local file="$1" line_number=0 in_lgtm_ci_checkout=false tooling_repo="" REPLY_TOOLING_REPO="" in_jobs=false job_indent=""
+	local -a PENDING_TOOLING_REFS=()
 	# shellcheck disable=SC2094
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		line_number=$((line_number + 1))
-
-		if [[ "$line" =~ ^jobs:[[:space:]]*$ ]] ||
-			[[ "$line" =~ ^[[:space:]]{2}[a-zA-Z_][a-zA-Z0-9_-]*:[[:space:]]*($|[[:space:]]*#) ]]; then
-			in_lgtm_ci_checkout=false
+		local _reset=0
+		if [[ "$line" =~ ^jobs:[[:space:]]*$ ]]; then
+			in_jobs=true job_indent="" _reset=1
+		elif [[ "$line" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*: ]]; then
+			in_jobs=false job_indent="" _reset=1
+		elif [[ "$in_jobs" == true && "$line" =~ ^([[:space:]]+)[a-zA-Z_][a-zA-Z0-9_-]*:[[:space:]]*($|[[:space:]]*#) && (-z "$job_indent" || "${BASH_REMATCH[1]}" == "$job_indent") ]]; then
+			job_indent="${BASH_REMATCH[1]}" _reset=1
+		elif [[ "$line" =~ ^[[:space:]]*-[[:space:]]+[a-zA-Z_][a-zA-Z0-9_-]*:[[:space:]]* ]]; then
+			_reset=1
 		fi
-
-		if [[ "$line" =~ ^[[:space:]]*-[[:space:]]+(uses|name):[[:space:]]* ]]; then
-			in_lgtm_ci_checkout=false
+		if ((_reset)); then
+			flush_tooling_refs "$file" "$tooling_repo"
+			in_lgtm_ci_checkout=false tooling_repo=""
 		fi
-
-		if [[ "$line" =~ $LGTM_CI_REPOSITORY_PATTERN ]]; then
-			in_lgtm_ci_checkout=true
-		fi
-
+		[[ ! "$line" =~ $LGTM_CI_REPOSITORY_PATTERN ]] || in_lgtm_ci_checkout=true
 		scan_uses_line "$file" "$line_number" "$line"
-		scan_literal_sha_field "$file" "$line_number" "$line" "tooling-ref"
-
-		if [[ "$in_lgtm_ci_checkout" == true ]]; then
-			scan_literal_sha_field "$file" "$line_number" "$line" "ref"
-		fi
+		[[ -z "$REPLY_TOOLING_REPO" ]] || tooling_repo="$REPLY_TOOLING_REPO"
+		! extract_literal_ref "$line" "tooling-ref" >/dev/null || PENDING_TOOLING_REFS+=("${line_number}|${line}")
+		[[ "$in_lgtm_ci_checkout" != true ]] || scan_literal_sha_field "$file" "$line_number" "$line" "ref" "$LGTM_CI_REPO_SLUG"
 	done <"$file"
+	flush_tooling_refs "$file" "$tooling_repo"
 }
 
 for file in ${yaml_files[@]+"${yaml_files[@]}"}; do

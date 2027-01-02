@@ -397,3 +397,56 @@ def test_one_pin_is_one_pin(run: Run) -> None:
     run.check(_pin("acme/a"), {"acme/a/commits": BROKEN})
     assert_that(run.page).contains("One version could not be checked")
     assert_that(run.page).contains("Follow the instructions next to each unchecked pin")
+
+
+def test_renamed_copy_tooling_ref_verifies_against_called_repo(run: Run) -> None:
+    """Literal tooling-ref checks the called renamed copy, regardless of key order."""
+    wf = f"acme/my-ci/.github/workflows/reusable-test.yml@{RIGHT} # v1.2.3"
+    ref = f"tooling-ref: {RIGHT} # v1.2.3"
+    flows = (
+        f"jobs:\n  ci:\n    uses: {wf}\n    with:\n      {ref}\n",
+        f"jobs:\n  ci:\n    with:\n      {ref}\n    uses: {wf}\n",
+    )
+    for flow in flows:
+        run.check(
+            flow,
+            {
+                "acme/my-ci/commits": RIGHT,
+                "lgtm-hq/lgtm-ci/commits": GONE,
+            },
+        )
+        assert_that(run.code).described_as(run.said).is_equal_to(0)
+        assert_that(_counts(run)).is_equal_to(["0", "0"])
+        assert_that(run.said).contains("Checked: 2 (2 right, 0 wrong)")
+
+        run.check(
+            flow,
+            {
+                "acme/my-ci/commits": WRONG,
+                "lgtm-hq/lgtm-ci/commits": RIGHT,
+            },
+        )
+        assert_that(run.code).described_as(run.said).is_equal_to(1)
+        assert_that(run.page).contains("acme/my-ci")
+
+    four_space = (
+        "jobs:\n"
+        "    first:\n"
+        f"        uses: {wf}\n"
+        "        with:\n"
+        f"            tooling-ref: {RIGHT} # v1.2.3\n"
+        "    second:\n"
+        f"        uses: beta/other-ci/.github/workflows/run.yml@{WRONG} # v2.0.0\n"
+        "        with:\n"
+        f"            tooling-ref: {WRONG} # v2.0.0\n"
+    )
+    run.check(
+        four_space,
+        {
+            "acme/my-ci/commits": RIGHT,
+            "beta/other-ci/commits": WRONG,
+            "lgtm-hq/lgtm-ci/commits": GONE,
+        },
+    )
+    assert_that(run.code).described_as(run.said).is_equal_to(0)
+    assert_that(run.said).contains("Checked: 4 (4 right, 0 wrong)")

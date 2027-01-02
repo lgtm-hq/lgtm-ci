@@ -390,3 +390,15 @@ def test_the_name_of_an_artifact_has_only_letters_it_may_have(
         assert_that(one).matches(
             r"^validation-report-[A-Za-z0-9._-]{0,60}-[0-9a-f]{12}$"
         )
+
+
+def test_settlement_forwards_runner_override(tmp_path: Path) -> None:
+    """Passing private PR settlement stays on the caller's runner."""
+    scene = _validate(
+        tmp_path,
+        passes=True,
+        earlier="unknown",
+        runner_image="self-hosted-linux",
+    )
+    given = _publishes(scene) or {}
+    assert_that(given).contains_entry({"inputs.runner-image": "self-hosted-linux"})
