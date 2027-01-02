@@ -26,7 +26,7 @@ export async function catalogEntries() {
     );
 }
 
-/** Egress presets in presets.sh order. */
+/** Egress presets in presets.yml order. */
 export async function egressPresets() {
   const presets = await getCollection("egressPresets");
   return presets.map((preset) => preset.data).sort((a, b) => a.order - b.order);

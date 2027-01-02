@@ -95,8 +95,12 @@ def test_fixture_matches_the_preset(
     assert_that(body.exists()).is_false()
 
 
-def test_expected_host_comes_from_the_preset_function(check: ModuleType) -> None:
-    """The expected host is the function's one line, without the port."""
+def test_expected_host_comes_from_the_snapshot_group(check: ModuleType) -> None:
+    """The expected host is the attestation-store group's one entry, less the port."""
+    snapshot = json.loads(check.PRESETS.read_text("utf-8"))
+
+    assert_that(check.PRESETS.name).is_equal_to("presets.json")
+    assert_that(snapshot["groups"]["attestation-store"]).is_equal_to([f"{STORE}:443"])
     assert_that(check.expected_host()).is_equal_to(STORE)
 
 
@@ -260,38 +264,54 @@ def test_unrecognised_release_fails_closed(
     assert_that(code).is_equal_to(2)
 
 
-def test_a_broken_preset_function_fails_closed(
-    check: ModuleType,
-    tmp_path: Path,
-) -> None:
-    """A presets file whose function prints two hosts is an error."""
-    presets = tmp_path / "presets.sh"
+def _snapshot(tmp_path: Path, store: list[str]) -> Path:
+    """Write a presets.json whose attestation-store group lists ``store``."""
+    presets = tmp_path / "presets.json"
     presets.write_text(
-        "egress_github_attestation_store_endpoints() {\n"
-        "  printf 'a.example:443\\nb.example:443\\n'\n"
-        "}\n",
+        json.dumps({"groups": {"attestation-store": store}}),
         encoding="utf-8",
     )
+    return presets
+
+
+def test_a_group_with_two_hosts_fails_closed(check: ModuleType, tmp_path: Path) -> None:
+    """A snapshot whose attestation-store group lists two hosts is an error."""
+    presets = _snapshot(tmp_path, ["a.example:443", "b.example:443"])
 
     assert_that(check.expected_host).raises(check.StoreCheckError).when_called_with(
         presets,
-    ).contains("2 lines")
+    ).contains("2 hosts, not 1")
 
 
 def test_a_preset_host_that_is_no_dns_name_fails_closed(
     check: ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A presets file whose one host is not a plain DNS name is an error."""
-    presets = tmp_path / "presets.sh"
-    presets.write_text(
-        "egress_github_attestation_store_endpoints() { echo '*.example:443'; }\n",
-        encoding="utf-8",
-    )
+    """A snapshot whose one host is not a plain DNS name is an error."""
+    presets = _snapshot(tmp_path, ["*.example:443"])
 
     assert_that(check.expected_host).raises(check.StoreCheckError).when_called_with(
         presets,
-    ).contains("printed")
+    ).contains("lists '*.example:443'")
+
+
+def test_a_missing_or_empty_group_fails_closed(
+    check: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A snapshot without the group, or with an empty one, is an error."""
+    missing = tmp_path / "missing.json"
+    missing.write_text(json.dumps({"groups": {}}), encoding="utf-8")
+
+    assert_that(check.expected_host).raises(check.StoreCheckError).when_called_with(
+        missing,
+    ).contains("reading the presets failed", "has no group attestation-store")
+    assert_that(check.expected_host).raises(check.StoreCheckError).when_called_with(
+        _snapshot(tmp_path, []),
+    ).contains("not a non-empty list")
+    assert_that(check.expected_host).raises(check.StoreCheckError).when_called_with(
+        tmp_path / "absent.json",
+    ).contains("could not read")
 
 
 def test_usage_error_is_exit_two(check: ModuleType) -> None:

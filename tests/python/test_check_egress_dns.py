@@ -3,8 +3,9 @@
 
 Fully offline: every lookup goes through an injected fetch function or the
 recorded answers in ``tests/fixtures/egress-dns-check``; the one test of the
-real fetch function replaces the opener. Host collection sources the real
-``presets.sh`` with bash and reads the real ``docs/`` and ``examples/``.
+real fetch function replaces the opener. Host collection reads the real
+``scripts/ci/egress/presets.json``, sources the real AI review matrix with
+bash and reads the real ``docs/`` and ``examples/``.
 """
 
 from __future__ import annotations
@@ -311,12 +312,16 @@ def test_ignored_placeholders_carry_a_reason(dns: ModuleType) -> None:
 # --- host collection from the repository ------------------------------------
 
 
-def test_preset_endpoints_cover_every_preset_and_function(dns: ModuleType) -> None:
+def test_preset_endpoints_cover_every_preset_and_list(dns: ModuleType) -> None:
     """Every preset name, the results storage list and every AI review row."""
-    sources = {source for source, _ in dns.preset_endpoints()}
+    pairs = dns.preset_endpoints()
+    sources = {source for source, _ in pairs}
     presets = [source for source in sources if source.startswith("preset ")]
     names = {source.split(" ", 1)[1] for source in presets}
+    snapshot = json.loads(dns.PRESETS.read_text("utf-8"))
 
+    assert_that(dns.PRESETS.name).is_equal_to("presets.json")
+    assert_that(names).is_equal_to(set(snapshot["presets"]))
     assert_that(names).contains(
         "github-minimal",
         "github-results",
@@ -324,10 +329,14 @@ def test_preset_endpoints_cover_every_preset_and_function(dns: ModuleType) -> No
         "egress-dns-check",
         "runner-governor",
     )
-    assert_that(sources).contains("egress_github_results_storage_endpoints")
+    assert_that(sources).contains(dns.STORAGE_SOURCE)
     assert_that(sources).contains(
-        "egress_ai_review_provider_endpoints anthropic/api/api_key",
-        "egress_ai_review_provider_endpoints cursor/cli/api_key",
+        "ai-review anthropic/api/api_key",
+        "ai-review cursor/cli/api_key",
+    )
+    assert_that(pairs).contains(
+        ("ai-review anthropic/api/api_key", "api.anthropic.com:443"),
+        ("ai-review openai/cli/oauth", "registry.npmjs.org:443"),
     )
 
 
@@ -352,12 +361,31 @@ def test_preset_endpoints_fail_closed_on_a_broken_presets_file(
     dns: ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A presets file whose functions fail is an error, never an empty list."""
-    broken = tmp_path / "presets.sh"
-    broken.write_text("egress_preset_names() { return 3; }\n", encoding="utf-8")
+    """A snapshot that is not JSON, or missing, is an error, never an empty list."""
+    broken = tmp_path / "presets.json"
+    broken.write_text("{not json", encoding="utf-8")
 
     with pytest.raises(dns.DnsCheckError, match="reading the presets failed"):
         dns.preset_endpoints(presets=broken)
+    with pytest.raises(dns.DnsCheckError, match="reading the presets failed"):
+        dns.preset_endpoints(presets=tmp_path / "missing.json")
+
+
+def test_ai_review_matrix_rejects_whitespace_only_egress_column(
+    dns: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A whitespace-only egress column fails even when another row is valid."""
+    matrix = tmp_path / "ai_review_matrix.sh"
+    matrix.write_text(
+        "ai_review_matrix_rows() {\n"
+        '  printf "%s\\n" "claude|api|key|a|b|c|d|api.anthropic.com:443"\n'
+        '  printf "%s\\n" "codex|api|key|a|b|c|d|   "\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(dns.DnsCheckError, match="unexpected AI review matrix row"):
+        dns.ai_review_endpoints(matrix)
 
 
 def test_document_endpoints_read_docs_and_examples(dns: ModuleType) -> None:
@@ -614,7 +642,7 @@ def test_preset_endpoints_ignore_an_inherited_shell_environment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BASH_ENV and a tracer's settings never reach the preset shell."""
+    """BASH_ENV and a tracer's settings never reach the AI review matrix shell."""
     planted = tmp_path / "bash_env.sh"
     planted.write_text("echo planted >&2; exit 9\n", encoding="utf-8")
     monkeypatch.setenv("BASH_ENV", str(planted))
@@ -627,25 +655,39 @@ def test_preset_endpoints_ignore_an_inherited_shell_environment(
     assert_that(pairs).is_not_empty()
 
 
-def test_preset_endpoints_fail_closed_when_a_later_preset_fails(
+def test_preset_endpoints_fail_closed_when_a_later_preset_is_empty(
     dns: ModuleType,
     tmp_path: Path,
 ) -> None:
-    """A preset that fails after another printed hosts is never dropped."""
-    broken = tmp_path / "presets.sh"
+    """A preset without hosts after one with hosts is never dropped."""
+    broken = tmp_path / "presets.json"
     broken.write_text(
-        "egress_preset_names() { printf '%s\\n' good broken; }\n"
-        "egress_preset_endpoints() {\n"
-        '  case "$1" in\n'
-        "    good) echo good.example.org:443 ;;\n"
-        "    *) return 23 ;;\n"
-        "  esac\n"
-        "}\n",
+        json.dumps(
+            {
+                "presets": {"good": ["good.example.org:443"], "broken": []},
+                "results-storage": ["productionresultssa0.blob.core.windows.net:443"],
+            },
+        ),
         encoding="utf-8",
     )
 
-    with pytest.raises(dns.DnsCheckError, match=r"reading the presets failed \(23\)"):
+    with pytest.raises(dns.DnsCheckError, match="preset broken .* not a non-empty"):
         dns.preset_endpoints(presets=broken)
+
+
+def test_preset_endpoints_fail_closed_on_a_broken_ai_review_matrix(
+    dns: ModuleType,
+    tmp_path: Path,
+) -> None:
+    """A matrix that fails to load, or a row without hosts, is an error."""
+    missing = tmp_path / "missing.sh"
+    short = tmp_path / "short.sh"
+    short.write_text("ai_review_matrix_rows() { echo 'a|b|c'; }\n", encoding="utf-8")
+
+    with pytest.raises(dns.DnsCheckError, match="reading the AI review matrix failed"):
+        dns.ai_review_endpoints(matrix=missing)
+    with pytest.raises(dns.DnsCheckError, match="unexpected AI review matrix row"):
+        dns.ai_review_endpoints(matrix=short)
 
 
 @pytest.mark.parametrize(

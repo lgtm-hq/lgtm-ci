@@ -16,7 +16,6 @@ import json
 import os
 import random
 import stat
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -560,22 +559,11 @@ def test_target_hosts_are_in_every_apt_preset(
     fixtures_dir: Path,
 ) -> None:
     """Every egress preset that carries an Ubuntu host carries every target host."""
-    presets = fixtures_dir.parent.parent / "scripts/ci/lib/egress/presets.sh"
-    script = (
-        f'source "{presets}"; for name in $(egress_preset_names); do '
-        'hosts=$(egress_preset_endpoints "$name" | tr "\\n" " "); '
-        'printf "%s %s\\n" "$name" "$hosts"; done'
-    )
-    out = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    ).stdout
+    presets = fixtures_dir.parent.parent / "scripts/ci/egress/presets.json"
+    snapshot = json.loads(presets.read_text("utf-8"))
     apt_presets = {}
-    for line in out.splitlines():
-        name, _, endpoints = line.partition(" ")
+    for name, hosts in snapshot["presets"].items():
+        endpoints = " ".join(hosts)
         if "ubuntu.com" in endpoints:
             apt_presets[name] = mirrors.parse_endpoints(endpoints)
 

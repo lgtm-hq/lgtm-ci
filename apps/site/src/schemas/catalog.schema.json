@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lgtm-hq.github.io/lgtm-ci/schemas/catalog.schema.json",
   "title": "lgtm-ci catalog",
-  "description": "Every lgtm-ci reusable workflow, composite action and egress preset, generated from catalog/catalog.yml and scripts/ci/lib/egress/presets.sh.",
+  "description": "Every lgtm-ci reusable workflow, composite action and egress preset, generated from catalog/catalog.yml and scripts/ci/egress/presets.json (the snapshot of presets.yml).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -45,7 +45,10 @@
           "const": "catalog/catalog.yml"
         },
         "egress_presets": {
-          "const": "scripts/ci/lib/egress/presets.sh"
+          "enum": [
+            "scripts/ci/egress/presets.json",
+            "scripts/ci/lib/egress/presets.sh"
+          ]
         }
       }
     },

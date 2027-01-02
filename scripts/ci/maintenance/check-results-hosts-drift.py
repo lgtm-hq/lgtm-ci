@@ -6,16 +6,16 @@
 The egress presets ``github-results``, ``npm-publish`` and ``release-recover``
 allow GitHub's Actions results storage accounts by exact host
 (``productionresultssa<N>.blob.core.windows.net``), never by wildcard (#1495).
-The list lives in ``egress_github_results_storage_endpoints`` in
-``scripts/ci/lib/egress/presets.sh``. When GitHub adds a shard, a job routed to
+The list is the ``results-storage`` shard ranges in
+``scripts/ci/egress/presets.yml``. When GitHub adds a shard, a job routed to
 it is blocked by harden-runner until someone adds the host; this script
 notices the difference first (#1498).
 
 Inputs:
 
 - the ``GET https://api.github.com/meta`` document, from a file or stdin;
-- the expected hosts, read by sourcing ``presets.sh`` and calling
-  ``egress_github_results_storage_endpoints`` (never a second copy here).
+- the expected hosts, the ``results-storage`` list of the snapshot
+  ``scripts/ci/egress/presets.json`` (never a second copy here).
 
 Only ``productionresultssa<N>.blob.core.windows.net`` entries of
 ``.domains.actions`` are compared. Other entries, including other
@@ -57,11 +57,13 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from egress_preset_reader import (  # noqa: E402  # pylint: disable=wrong-import-position
     PRESETS,
+    REFRESH,
+    SOURCE,
     PresetReadError,
-    preset_function_lines,
+    results_storage_hosts,
 )
 
-PRESET_FUNCTION = "egress_github_results_storage_endpoints"
+PRESET_LIST = "results-storage"
 ISSUE_MARKER = "<!-- lgtm-ci:results-hosts-drift -->"
 RESULTS_HOST = re.compile(r"^productionresultssa(\d+)\.blob\.core\.windows\.net$")
 PRESET_ENTRY = re.compile(r"^(productionresultssa\d+\.blob\.core\.windows\.net):443$")
@@ -144,33 +146,28 @@ def meta_results_hosts(meta: Any) -> set[str]:
 
 
 def expected_results_hosts(presets: Path = PRESETS) -> set[str]:
-    """Read the preset's results storage hosts from ``presets.sh``.
+    """Read the results storage hosts from ``presets.json``.
 
     Args:
-        presets: Path to ``scripts/ci/lib/egress/presets.sh``.
+        presets: Path to ``scripts/ci/egress/presets.json``.
 
     Returns:
         The hosts, without the ``:443`` port suffix.
 
     Raises:
-        DriftCheckError: When the function fails or prints an unexpected line.
+        DriftCheckError: When the list cannot be read or holds an entry that
+            is not a results storage host on port 443.
     """
     try:
-        lines = preset_function_lines(
-            PRESET_FUNCTION,
-            presets,
-            "check-results-hosts-drift",
-        )
+        entries = results_storage_hosts(presets)
     except PresetReadError as error:
-        raise DriftCheckError(str(error)) from error
+        raise DriftCheckError(f"reading the presets failed: {error}") from error
     hosts: set[str] = set()
-    for line in lines:
-        match = PRESET_ENTRY.match(line)
+    for entry in entries:
+        match = PRESET_ENTRY.match(entry)
         if match is None:
-            raise DriftCheckError(f"{PRESET_FUNCTION} printed {line!r}")
+            raise DriftCheckError(f"{PRESET_LIST} in {presets.name} lists {entry!r}")
         hosts.add(match.group(1))
-    if not hosts:
-        raise DriftCheckError(f"{PRESET_FUNCTION} printed no host")
     return hosts
 
 
@@ -235,9 +232,8 @@ def render_issue_body(drift: Drift) -> str:
 ## Summary
 
 `GET https://api.github.com/meta` (`.domains.actions`) no longer lists the
-same GitHub Actions results storage hosts as
-`egress_github_results_storage_endpoints` in
-`scripts/ci/lib/egress/presets.sh`. The `github-results`, `npm-publish` and
+same GitHub Actions results storage hosts as the `{PRESET_LIST}` shard ranges
+in `{SOURCE}`. The `github-results`, `npm-publish` and
 `release-recover` egress presets allow only the listed hosts, so a job routed
 to an added shard is blocked by harden-runner (#1495).
 
@@ -251,9 +247,10 @@ to an added shard is blocked by harden-runner (#1495).
 
 ## What to change
 
-1. `egress_github_results_storage_endpoints` in
-   `scripts/ci/lib/egress/presets.sh`: update the ranges and the
-   "Source, checked" date in its comment.
+1. `{PRESET_LIST}` in `{SOURCE}` (and the temporary Bash mirror in
+   `scripts/ci/lib/egress/presets.sh` until #2278 retires it): update the
+   `shards` ranges and the "Source, checked" date in its comment, then run
+   `{REFRESH}` and commit the refreshed `scripts/ci/egress/presets.json`.
 2. `expected_results_storage_hosts` in
    `tests/bats/unit/lib/egress/test_presets.bats` (the deliberate second copy).
 3. The host lists in `examples/publish-python-release.yml` and
@@ -262,8 +259,8 @@ to an added shard is blocked by harden-runner (#1495).
 5. Run `bash scripts/ci/egress/sync-workflow-presets.sh` and commit the
    regenerated workflows.
 
-`test_presets.bats` keeps the example and the contract list equal to the
-function. This issue is updated by the scheduled
+`test_presets.bats` keeps the example and the contract list equal to
+`{PRESET_LIST}`. This issue is updated by the scheduled
 `.github/workflows/results-hosts-drift.yml` run and closed by it once the
 lists match again.
 """
@@ -331,7 +328,7 @@ def _run(argv: list[str] | None) -> int:
         return EXIT_MATCH
 
     print(
-        f"[ERROR] /meta results storage hosts differ from {PRESET_FUNCTION}: "
+        f"[ERROR] /meta results storage hosts differ from {PRESET_LIST}: "
         f"{len(drift.added)} added, {len(drift.removed)} removed",
         file=sys.stderr,
     )

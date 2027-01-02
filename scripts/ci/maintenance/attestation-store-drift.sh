@@ -113,7 +113,7 @@ main() {
 	0)
 		tracking_issue_close \
 			"Attestation bundles are on the allowed host; no tracking issue to close" \
-			"Every attestation \`bundle_url\` is on the host \`egress_github_attestation_store_endpoints\` allows again."
+			"Every attestation \`bundle_url\` is on the host the \`attestation-store\` group in \`scripts/ci/egress/presets.yml\` allows again."
 		;;
 	1)
 		tracking_issue_upsert "$body" mismatch

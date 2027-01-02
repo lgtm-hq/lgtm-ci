@@ -16,7 +16,7 @@ name: Site quality
 # No secrets. Egress is blocked to the github-tooling preset plus the npm
 # registry for `bun install`, and, in the test job only, Playwright's browser
 # download (cdn.playwright.dev and storage.googleapis.com, the two hosts the
-# playwright preset in scripts/ci/lib/egress/presets.sh already lists for it).
+# playwright preset in scripts/ci/egress/presets.yml already lists for it).
 # Not a required check: adding one is an owner decision.
 
 'on':
@@ -30,7 +30,8 @@ name: Site quality
       - 'catalog/catalog.yml'
       - 'CHANGELOG.md'
       - 'lychee.toml'
-      - 'scripts/ci/lib/egress/presets.sh'
+      # The site reads the preset host lists from the generated snapshot.
+      - 'scripts/ci/egress/presets.json'
       - 'scripts/ci/site/**'
       # The site reads each catalog entry's name, description and accepted
       # egress presets from its workflow or action file.
@@ -46,7 +47,7 @@ name: Site quality
       - 'catalog/catalog.yml'
       - 'CHANGELOG.md'
       - 'lychee.toml'
-      - 'scripts/ci/lib/egress/presets.sh'
+      - 'scripts/ci/egress/presets.json'
       - 'scripts/ci/site/**'
       - '.github/workflows/reusable-*.yml'
       - '.github/actions/*/action.yml'
@@ -116,7 +117,7 @@ jobs:
           egress-policy: ${{ vars.LGTM_CI_EGRESS_POLICY == 'audit' && 'audit' || 'block' }}
           # The github-tooling preset (checkout, setup-node and setup-bun
           # downloads, artifact upload) plus the npm registry for bun install
-          # (scripts/ci/lib/egress/presets.sh); Lighthouse audits a local
+          # (scripts/ci/egress/presets.yml); Lighthouse audits a local
           # server with the runner's Chrome, so no other host.
           allowed-endpoints: >-
             github.com:443 api.github.com:443 codeload.github.com:443

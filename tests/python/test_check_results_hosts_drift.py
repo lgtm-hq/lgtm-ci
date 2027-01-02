@@ -76,24 +76,13 @@ def test_fixture_matches_preset(
     assert_that(body.exists()).is_false()
 
 
-def test_expected_list_comes_from_the_preset_function(drift: ModuleType) -> None:
-    """The expected hosts are the function's output, without the port."""
-    completed = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'source "$1" && egress_github_results_storage_endpoints',
-            "_",
-            str(drift.PRESETS),
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    lines = completed.stdout.splitlines()
-    function_hosts = {line.removesuffix(":443") for line in lines}
+def test_expected_list_comes_from_the_snapshot(drift: ModuleType) -> None:
+    """The expected hosts are the snapshot's results-storage list, without the port."""
+    snapshot = json.loads(drift.PRESETS.read_text("utf-8"))
+    listed = {host.removesuffix(":443") for host in snapshot["results-storage"]}
 
-    assert_that(drift.expected_results_hosts()).is_equal_to(function_hosts)
+    assert_that(drift.PRESETS.name).is_equal_to("presets.json")
+    assert_that(drift.expected_results_hosts()).is_equal_to(listed)
 
 
 def test_added_shard_is_reported(
@@ -114,12 +103,14 @@ def test_added_shard_is_reported(
     assert_that(text).starts_with(drift.ISSUE_MARKER)
     assert_that(text).contains(f"- `{_host(200)}`")
     for target in (
-        "egress_github_results_storage_endpoints",
+        "`results-storage` in `scripts/ci/egress/presets.yml`",
+        "scripts/ci/egress/presets.py --write-json",
         "examples/publish-python-release.yml",
         "docs/workflow-contract.md",
         "sync-workflow-presets.sh",
     ):
         assert_that(text).contains(target)
+    assert_that(text).contains("temporary Bash mirror in")
 
 
 def test_removed_shard_is_reported(
@@ -215,19 +206,21 @@ def test_preset_failure_fails_closed(
     meta: dict[str, Any],
     tmp_path: Path,
 ) -> None:
-    """A presets file whose function fails or prints junk is an error."""
-    broken = tmp_path / "presets.sh"
+    """A snapshot that is missing, lists a wildcard or no host is an error."""
+    broken = tmp_path / "presets.json"
     broken.write_text(
-        "egress_github_results_storage_endpoints() {\n"
-        "  echo '*.blob.core.windows.net:443'\n"
-        "}\n",
+        json.dumps({"results-storage": ["*.blob.core.windows.net:443"]}),
         encoding="utf-8",
     )
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"results-storage": []}), encoding="utf-8")
 
-    with pytest.raises(drift.DriftCheckError, match="printed"):
+    with pytest.raises(drift.DriftCheckError, match="lists '\\*"):
         drift.expected_results_hosts(broken)
-    with pytest.raises(drift.DriftCheckError, match="failed"):
-        drift.expected_results_hosts(tmp_path / "missing.sh")
+    with pytest.raises(drift.DriftCheckError, match="not a non-empty list"):
+        drift.expected_results_hosts(empty)
+    with pytest.raises(drift.DriftCheckError, match="reading the presets failed"):
+        drift.expected_results_hosts(tmp_path / "missing.json")
     assert_that(drift.meta_results_hosts(meta)).is_not_empty()
 
 

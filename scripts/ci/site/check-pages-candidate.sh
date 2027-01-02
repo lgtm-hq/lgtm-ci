@@ -50,7 +50,7 @@ SITE_PATHS=(
 	'catalog/catalog.yml'
 	'CHANGELOG.md'
 	'lychee.toml'
-	'scripts/ci/lib/egress/presets.sh'
+	'scripts/ci/egress/presets.json'
 	'scripts/ci/site/*'
 	'.github/workflows/reusable-*.yml'
 	'.github/actions/*/action.yml'

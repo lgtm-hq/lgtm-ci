@@ -77,7 +77,7 @@ main() {
 	0)
 		tracking_issue_close \
 			"Results storage hosts match /meta; no tracking issue to close" \
-			"The results storage hosts in \`/meta\` match \`egress_github_results_storage_endpoints\` again."
+			"The results storage hosts in \`/meta\` match \`results-storage\` in \`scripts/ci/egress/presets.yml\` again."
 		;;
 	1)
 		tracking_issue_upsert "$body" difference
