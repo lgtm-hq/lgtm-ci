@@ -98,9 +98,10 @@ def decide(facts: Facts) -> Decision:
     title before and after the check, when both are the same to the letter: the outputs
     of the action leave out a "!" and blanks.
 
-    GitHub may not answer our own question. That alone never fails a run: the verdict of
-    the action counts, and the message says so. Without any answer only the format does,
-    for the title can have a "!" that nobody saw.
+    GitHub may not answer our own question. When the action still names the title, its
+    verdict counts and the message says so. Without any answer only the format is known,
+    for the title can have a "!" that nobody saw: that passes when no length is set, and
+    fails closed as "unchecked" when one is, for the length cannot be checked (#2276).
     """
     said = [one for one in (facts.before, facts.now) if one is not None]
     if len({*said}) > 1:
@@ -112,7 +113,10 @@ def decide(facts: Facts) -> Decision:
         length = len(f"{kind}{f'({scope})' if scope else ''}: {subject}")
     if found.problem == "changed" or not facts.rules.most:
         return found
-    return replace(found, over=max(length - facts.rules.most, 0))
+    over = max(length - facts.rules.most, 0)
+    if found.title is None and found.passed and not over:
+        return replace(found, problem="unchecked")
+    return replace(found, over=over)
 
 
 def _wrong(facts: Facts, said: Sequence[str]) -> Decision:
@@ -160,7 +164,7 @@ def message(
         own: Fields of the caller.
     """
     unknown = decision.problem in ("unchecked", "changed")
-    results = [_result(decision)] if decision.problem else []
+    results = [_result(facts, decision)] if decision.problem else []
     if decision.over:
         many = f"{decision.over} character{'' if decision.over == 1 else 's'} too long"
         many = many if decision.title is not None or unknown else f"at least {many}"
@@ -174,15 +178,24 @@ def message(
         with_icon(name or "Pull request title", "📝"),
         box,
         results[0],
-        said=" ".join(f"{one}." for one in results[1:]) or _said(decision),
+        said=" ".join(f"{one}." for one in results[1:]) or _said(facts, decision),
         facts=(*_facts(facts, decision), *own),
         steps=_steps(facts, decision),
         parts=() if decision.passed or unknown else (_built(facts),),
     )
 
 
-def _result(decision: Decision) -> str:
+def _unread_length(facts: Facts, decision: Decision) -> bool:
+    """Tell whether only the length is unchecked, for GitHub did not give the title."""
+    kind, _, subject = facts.judged
+    unchecked = decision.problem == "unchecked" and facts.outcome == "success"
+    return unchecked and bool(kind and subject)
+
+
+def _result(facts: Facts, decision: Decision) -> str:
     """Return the problem with the format in a few words."""
+    if _unread_length(facts, decision):
+        return "The length of the title could not be checked"
     empty = not visible(decision.title or "")
     return {
         "no-type": f"The title {'is empty' if empty else 'does not start with a type'}",
@@ -199,10 +212,12 @@ def _result(decision: Decision) -> str:
     }[decision.problem]
 
 
-def _said(decision: Decision) -> str:
+def _said(facts: Facts, decision: Decision) -> str:
     """Return the sentence beside a single result."""
     if decision.passed:
         return UNREAD if decision.unread else ""
+    if _unread_length(facts, decision):
+        return "The format of the title is right, but a length limit is set."
     if decision.problem == "changed":
         return "A new run judges the new title."
     if decision.problem == "unchecked":
@@ -230,7 +245,9 @@ def _facts(facts: Facts, decision: Decision) -> list[tuple[str, Value]]:
         rows.append(("🔖 Allowed scopes", Value(", ".join(facts.rules.scopes))))
     if problem == "unchecked":
         reason = facts.reason.strip() or "The check gave no reason"
-        if facts.outcome == "success":
+        if _unread_length(facts, decision):
+            reason = "GitHub did not return the title, so its length is unknown"
+        elif facts.outcome == "success":
             reason = "It is not certain which title was checked"
         rows.append(("🔍 Reason", Value(reason)))
     if decision.unread and not decision.passed:

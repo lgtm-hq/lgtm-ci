@@ -210,8 +210,8 @@ def test_a_title_changed_during_the_run_leaves_the_comment_alone(
 UNREAD = "The current title could not be read from GitHub"
 
 
-def test_no_answer_of_github_turns_no_run_red(tmp_path: Path) -> None:
-    """A runner that cannot ask judges as before, and the message says so."""
+def test_no_answer_of_github_turns_no_run_red_without_a_limit(tmp_path: Path) -> None:
+    """A runner that cannot ask judges the format as before, and the message says so."""
     done = _run(tmp_path / "a", RIGHT, before=None, now=None)
     assert_that(done.result).is_equal_to("success")
     assert_that(done.page).contains("The format of the title is right").contains(UNREAD)
@@ -232,6 +232,15 @@ def test_no_answer_of_github_turns_no_run_green(tmp_path: Path) -> None:
     done = _run(tmp_path / "b", RIGHT, before=None, now=None, max_length="6")
     assert_that((done.result, done.steps[POST])).is_equal_to(("failure", "skipped"))
     assert_that(done.page).contains(UNREAD)
+
+
+def test_no_answer_of_github_fails_a_length_limit_closed(tmp_path: Path) -> None:
+    """A title that may fit is not passed unseen; no comment is posted or cleared."""
+    done = _run(tmp_path, RIGHT, before=None, now=None, max_length="72")
+    assert_that(done.result).is_equal_to("failure")
+    assert_that((done.steps[POST], done.steps[CLEAR])).is_equal_to(NEITHER)
+    assert_that(done.page).contains("The length of the title could not be checked")
+    assert_that(done.page).contains(UNREAD).does_not_contain("[!TIP]")
 
 
 @pytest.mark.parametrize(

@@ -1126,33 +1126,17 @@ close_41_before_write() {
 
 # --- the signature ------------------------------------------------------------
 
-@test "#2219 a server that does not sign: default and supersede callers get, refresh and replace their version PR" {
-	export GITHUB_SERVER_URL=https://ghe.example.test
-	touch "$RS_GH/unsigned"
-	OPT_WINDOW="" OPT_BUMP="refuse"
-	rs_land "fix: a change"
-	release_run push
-	assert_equal "$RUN_RESULT" "published:41"
-	rs_land "fix: another change, same bump"
-	release_run push
-	assert_equal "$RUN_RESULT" "published:41"
-	release_run push
-	assert_equal "$RUN_RESULT" "noop:unchanged"
-	OPT_BUMP="supersede"
-	rs_land "feat: the bump grows"
-	release_run push
-	assert_equal "$RUN_RESULT" "published:42"
-	assert_equal "$(open_prs)" "42:release/v1.2.0"
-}
-
-@test "github.com reports the App's commits unsigned: nothing is published there, for any caller" {
+@test "#2276 the App's commits reported unsigned: nothing is published on any server, for any caller" {
+	local server
 	touch "$RS_GH/unsigned"
 	rs_land "fix: a change"
-	for OPT_BUMP in refuse supersede; do
-		OPT_WINDOW=""
-		release_run push
-		assert_equal "$RUN_RESULT" "failed:publish"
-		assert_run_log "::error title=release commit not signed::"
+	for server in https://github.com https://ghe.example.test; do
+		for OPT_BUMP in refuse supersede; do
+			OPT_WINDOW=""
+			GITHUB_SERVER_URL="$server" release_run push
+			assert_equal "$RUN_RESULT" "failed:publish"
+			assert_run_log "::error title=release commit not signed::"
+		done
 	done
 	assert_equal "$(open_prs)$(release_branches)" ""
 }

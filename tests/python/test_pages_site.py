@@ -289,6 +289,35 @@ def test_the_comment_keeps_earlier_runs_like_every_other() -> None:
     assert_that(given).contains_entry(limit)
 
 
+@pytest.mark.parametrize(
+    ("hosts", "mode", "extra", "alone"),
+    [
+        ("", "replace", "", False),
+        ("acme.ghe.com:443", "replace", "acme.ghe.com:443", True),
+        ("acme.ghe.com:443", "append", "acme.ghe.com:443", False),
+    ],
+)
+def test_the_comment_job_takes_the_hosts_of_the_caller(
+    hosts: str, mode: str, extra: str, alone: bool
+) -> None:
+    """Enterprise Cloud needs its own hosts; github-minimal is the only baseline."""
+    document = load(COMMENT)
+    declared = document[True]["workflow_call"]["inputs"]  # YAML 1.1 reads "on" so
+    assert_that(declared["allowed-endpoints"]["default"]).is_empty()
+    assert_that(declared["allowed-endpoints-mode"]["default"]).is_equal_to("replace")
+    presets = document["env"]["LGTM_CI_EGRESS_PRESETS"]
+    steps = document["jobs"]["publish-site-comment"]["steps"]
+    harden = next(step for step in steps if step.get("name") == "Harden runner")
+    context = {
+        "inputs.allowed-endpoints": hosts,
+        "inputs.allowed-endpoints-mode": mode,
+        "env.LGTM_CI_EGRESS_PRESETS": presets,
+    }
+    allowed = string(render(harden["with"]["allowed-endpoints"], context)).split()
+    minimal = [] if alone else json.loads(presets)["github-minimal"].split()
+    assert_that(allowed).is_equal_to(minimal + extra.split())
+
+
 def test_the_comment_takes_facts_and_no_words(tmp_path: Path) -> None:
     """Text of another job and damaged facts are never posted."""
     _say("private", (200, PUBLIC_SITE))

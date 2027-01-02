@@ -203,26 +203,25 @@ Then move the other commit to the default branch through a PR of its own, close 
 version PR, delete its branch and run all jobs again.
 
 A commit's author is whatever its writer typed, so the bot's name and the release
-subject prove nothing. On github.com and `*.ghe.com` a commit counts as the
+subject prove nothing. On every server a commit counts as the
 workflow's own only when GitHub reports its signature as verified and both its
 author and its committer are the release App's bot (or GitHub's `web-flow` as
 committer). GitHub signs a commit that way only when it was created through the API
 with the App's token and no custom author, which is how the workflow publishes.
 
-**A server that does not sign.** GitHub Enterprise Server without web commit
-signing signs nothing an App creates. There, and only when the server reports the
-commit as unsigned, it is enough that author and committer are the App's own bot
-account, by its id. A bad or unknown signature is refused there, too. This is a
-weaker proof than a signature, so turn on web commit signing where you can;
-the log and the job summary say so in one line. A person's commit still stops the
-run. When the server does not tell the id of the bot account, the run stops red
-before the branch is written (`release-identity-unknown`).
+**GitHub Enterprise Server needs web commit signing.** Without it the server
+signs nothing an App creates, so no release commit can be proven the workflow's:
+the publication stops red before the branch is written
+(`release-commit-not-signed`), and an unsigned commit already on a release branch
+or in a version PR is never refreshed, replaced or retired. Before v0.137.0 such a
+server accepted an unsigned commit whose author and committer were the App's bot
+account; that weaker fallback is gone (#2276).
 
 **Publication from the validated state only.**
 `publish-version-pr.sh` creates the commit through the API and:
 
 - requires GitHub's reply to say the commit is verified before anything points at
-  it, with the one exception above. Otherwise the step stops red
+  it, on every server. Otherwise the step stops red
   (`release-commit-not-signed`) with the branch unwritten;
 - for an update, reads the pull request right before the write: it must
   still be the workflow's own, open, at the head that was validated;

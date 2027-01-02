@@ -151,6 +151,7 @@ trap 'exit 143' TERM
 # branch must still be at the commit this run published (#2219).
 # Usage: close_released <outcome> <why>
 close_released() {
+	rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
 	rs_hold_auto_merge_off "$REPO" "$PR_NUMBER" "${ID[@]}" || exit 1
 	rs_close_own_pr "$REPO" "$PR_NUMBER" "${ID[@]}" "Closed by the release workflow: $2" "$EXPECTED_HEAD" "$EXPECTED_HEAD" || exit 1
 	SETTLED="true"
@@ -247,11 +248,6 @@ fi
 # itself reports for the PR's commits must be the one release commit of the release
 # App. A failure here is red and the trap turns auto-merge off.
 rs_require_unmodified_own_pr "$REPO" "$PR_NUMBER" "$PR_HEAD" "$RELEASE_AUTHOR" "$NEXT_VERSION" || exit 1
-if [[ "$RS_UNSIGNED" == "true" ]]; then
-	NOTE="This server does not sign the release App's commits, so its bot account alone says that the commit is the workflow's own."
-	log_info "$NOTE"
-	add_github_summary "- **Signature:** ${NOTE}"
-fi
 
 SETTLED="true"
 log_success "Version PR #${PR_NUMBER} is ${PR_HEAD} on ${BASE_SHA}, and ${DEFAULT_BRANCH} has not moved"

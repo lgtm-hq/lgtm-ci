@@ -131,15 +131,11 @@ person's own signed commit that names the bot as author has that person as commi
 and is refused, and a commit created through the API with a custom author is not
 signed at all.
 
-There is one exception (`rs_server_signs`). On a server other than github.com and
-`*.ghe.com`, a commit it reports with `verification.verified: false` and
-`verification.reason: unsigned` counts when `author.id` and `committer.id` are both
-the id of the bot account (`GET /users/{bot}`). This proof is weaker than a signature,
-and "Verify published version PR" says so in the log and the job summary.
-An id that cannot be read is red
-(`release-identity-unknown`). Every other reason, a commit object without a
-`verification` field and an empty event list prove nothing on any server
-(`version-pr-modified`). The event list is not read.
+There is no exception, on any server (#2276). A commit reported as
+`verification.reason: unsigned`, any other reason, a commit object without a
+`verification` field and an empty event list prove nothing
+(`version-pr-modified`). The bot account's id is not read, and neither is the
+event list. GitHub Enterprise Server therefore needs web commit signing.
 
 A release branch with no open pull request is checked through
 `GET /repos/{owner}/{repo}/commits/{sha}` and accepted only with that same
@@ -151,8 +147,8 @@ version PR from the validated head"), with its own pre-publish agent
 recheck. The script uploads the prepared tree through the Git data
 API (blobs, then the tree, whose SHA must equal the prepared tree) and
 creates the commit through the API with no author or committer so GitHub
-signs it for the App. The reply must pass the ownership proof, with the one
-exception above; anything else is red (`release-commit-not-signed`) before any ref
+signs it for the App. The reply must pass the ownership proof; anything else is
+red (`release-commit-not-signed`) before any ref
 points at the commit. It then fetches that commit, reads
 the pull request it is to update (own, open, at `expected-head`), checks that no
 other pull request is open from the branch, whatever its base is, and moves
@@ -209,8 +205,8 @@ newest ten are not looked at.
 | `release-candidate-changed`, `release-candidate-unknown`                                                         | the run is outside its window and the version PR it went on for is no longer the open one (or none was named): at the window step after a hook, at the PR check, at the revalidation, or right before the branch write. No pull request was created   | the next window, or an urgent dispatch                                                                |
 | `release-branch-occupied`                                                                                        | another PR is open from the release branch, into any base, or the branch has no open version PR and its head is not provably an earlier release commit of the workflow. It was not overwritten and nothing was retired                                | close that PR, move what the branch holds elsewhere, delete or rename the branch, re-run all jobs     |
 | `release-branch-moved`                                                                                           | the release branch is not in the state the revalidation saw (a commit was added, the branch was replaced, created or deleted, or it already holds the commit this run built). It was not overwritten and no pull request was opened or updated        | look at the branch, then re-run all jobs                                                              |
-| `release-commit-not-signed`                                                                                      | GitHub did not report the release commit as verified, or reported no verification. The branch was not written                                                                                                                                         | re-run all jobs; on another server look at the reason in the log                                      |
-| `release-identity-unknown`                                                                                       | the server does not sign and did not tell the id of the release App's bot account. The branch was not written                                                                                                                                         | re-run all jobs; if it stays, check that the App's bot account can be read                            |
+| `release-commit-not-signed`                                                                                      | GitHub did not report the release commit as verified, or reported no verification, on any server. The branch was not written                                                                                                                          | on GitHub Enterprise Server turn on web commit signing; then re-run all jobs                          |
+| `release-identity-unknown`                                                                                       | the release author is not a release App bot login (for example an empty App slug). Nothing was published                                                                                                                                              | check the release App configuration, then re-run all jobs                                             |
 | `version-pr-not-open`                                                                                            | the pull request the publication was to update is closed. Its branch was not written, or was not followed by any pull request write; none was opened                                                                                                  | rerun scheduled or authorized urgent runs. For outside-window pushes, see below                       |
 | `prepared-tree-mismatch`, `release-commit-upload-failed`, `release-commit-failed`, `release-branch-write-failed` | the publication step could not store the prepared tree or the commit, or GitHub refused the branch update for another reason. The branch was not written                                                                                              | re-run all jobs                                                                                       |
 | `version-pr-creation-failed`, `version-pr-update-failed`, `version-pr-label-failed`                              | the branch was written and the pull request could not be opened, updated or labelled. "Hold auto-merge off after a failure" holds an own PR on the branch                                                                                             | rerun all jobs if a candidate remains open. If creation failed, see below                             |
@@ -261,8 +257,8 @@ its tag exists; older ones are not seen. The calculation tag is read with
 the pattern and order of `latest_stable_tag`; a test pins the two together,
 but a runner whose global git configuration changes version ordering
 (`versionsort.suffix`) could make the calculation pick another tag than the
-one recorded here. The opt-in paths, and a server that does not sign, have run
-against a local git remote and a stubbed API only.
+one recorded here. The opt-in paths have run against a local git remote and a
+stubbed API only.
 
 Canonical preset definitions live in `scripts/ci/lib/egress/presets.sh`;
 after editing them run `bash scripts/ci/egress/sync-workflow-presets.sh` so

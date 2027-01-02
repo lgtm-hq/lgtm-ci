@@ -473,19 +473,17 @@ auto_merge_on() {
 	assert_not_ready
 }
 
-@test "#2219 a server that does not sign: the bot's commit is ready, and one line says why" {
+@test "#2276 Enterprise Server: an unsigned head is never ready either, and a signed one is" {
+	auto_merge_on
 	touch "$RS_GH/unsigned"
 	run_verify GITHUB_SERVER_URL=https://ghe.example.test
-	assert_success
-	assert_line "ready=true"
-	assert_output --partial "This server does not sign the release App's commits"
-	run grep -c "This server does not sign the release App's commits" "$GITHUB_STEP_SUMMARY"
-	assert_output "1"
-	# A signed commit there, and any commit on github.com, has no such line.
+	assert_output --partial "::error title=version PR modified::"
+	assert_output --partial "verified false, signature unsigned"
+	assert_not_ready
 	rm "$RS_GH/unsigned"
 	run_verify GITHUB_SERVER_URL=https://ghe.example.test
 	assert_success
-	refute_output --partial "does not sign"
+	assert_line "ready=true"
 }
 
 @test "#1870 signed: a commit GitHub reports no verification for is never ready" {
@@ -533,12 +531,14 @@ auto_merge_on() {
 	assert_not_ready
 }
 
-@test "#1870 signed: a tag that landed meanwhile still closes the own PR green, signature or not" {
+@test "#1870 signed: a tag that landed meanwhile refuses to close an unsigned PR" {
+	auto_merge_on
 	touch "$RS_GH/unsigned"
 	rs_land_tag v1.1.0 "$BASE"
 	run_verify
-	assert_success
-	assert_line "outcome=closed-tagged"
+	assert_output --partial "version PR modified"
+	assert_equal "$(jq -r '.state' "$RS_GH/pr-42.json")" "open"
+	assert_not_ready
 }
 
 @test "#2064 runs 51944202904 and 52360033545: after publication hand over with no review or auto-merge" {

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -51,17 +52,59 @@ def test_prepare_fails_without_a_site(
 
 
 @pytest.mark.parametrize("linked", [False, True])
-def test_validate_reports_symbolic_links(script: BashScript, linked: bool) -> None:
-    """Pages takes no symbolic links, so a site with one is not valid."""
+def test_validate_fails_on_symbolic_links(script: BashScript, linked: bool) -> None:
+    """Pages takes no symbolic links, so a site with one is not valid and stops."""
     site = script.cwd / "site"
     site.mkdir()
     if linked:
         (site / "link").symlink_to("elsewhere")
     result = script.run(STEP="validate", SOURCE_PATH="site")
-    # The step reports the problem in its output and does not fail.
-    assert_that(result.returncode).is_equal_to(0)
+    assert_that(result.returncode).is_equal_to(1 if linked else 0)
     expected = [f"valid={str(not linked).lower()}"]
     assert_that(script.lines("GITHUB_OUTPUT")).is_equal_to(expected)
+    if linked:
+        assert_that(result.stdout + result.stderr).contains("Symbolic links detected")
+
+
+def test_validate_fails_on_a_file_over_100_megabytes(script: BashScript) -> None:
+    """A file Pages refuses stops the upload; a sparse file takes no disk space."""
+    site = script.cwd / "site"
+    site.mkdir()
+    (site / "index.html").write_text("ok", "utf-8")
+    with (site / "big.bin").open("wb") as big:
+        big.truncate(101 * 1024 * 1024)
+    result = script.run(STEP="validate", SOURCE_PATH="site")
+    assert_that(result.returncode).is_equal_to(1)
+    assert_that(script.lines("GITHUB_OUTPUT")).is_equal_to(["valid=false"])
+    assert_that(result.stdout + result.stderr).contains("Large files detected")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_validate_fails_when_a_directory_cannot_be_read(script: BashScript) -> None:
+    """A find error is an issue, not a pass: what it did not see may be refused."""
+    closed = script.cwd / "site" / "closed"
+    closed.mkdir(parents=True)
+    (closed / "link").symlink_to("elsewhere")
+    closed.chmod(0)
+    try:
+        result = script.run(STEP="validate", SOURCE_PATH="site")
+    finally:
+        closed.chmod(0o755)
+    assert_that(result.returncode).is_equal_to(1)
+    assert_that(script.lines("GITHUB_OUTPUT")).is_equal_to(["valid=false"])
+    assert_that(result.stdout + result.stderr).contains("site could not be read")
+
+
+@pytest.mark.parametrize("suffix", ["", "/"])
+def test_validate_rejects_symlink_site_root(script: BashScript, suffix: str) -> None:
+    """A symlink used as the site root fails even with a trailing slash."""
+    real = script.cwd / "real_site"
+    real.mkdir()
+    (real / "index.html").write_text("ok", "utf-8")
+    (script.cwd / "link_site").symlink_to(real)
+    result = script.run(STEP="validate", SOURCE_PATH=f"link_site{suffix}")
+    assert_that(result.returncode).is_equal_to(1)
+    assert_that(script.lines("GITHUB_OUTPUT")).is_equal_to(["valid=false"])
 
 
 def test_validate_fails_without_the_directory(script: BashScript) -> None:

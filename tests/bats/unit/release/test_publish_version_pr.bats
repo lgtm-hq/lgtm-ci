@@ -442,25 +442,14 @@ assert_nothing_published() {
 	assert_nothing_published
 }
 
-@test "#2219 a server that does not sign: the commit is published, when the bot's account is known" {
+@test "#2276 Enterprise Server: an unsigned or badly signed commit stops before the branch is written" {
 	touch "$RS_GH/unsigned"
 	run_publish EXPECTED_HEAD=absent GITHUB_SERVER_URL=https://ghe.example.test
-	assert_success
-	assert_line "pull-request-operation=created"
-	assert_line "pull-request-commits-verified=false"
-	assert_equal "$(branch_head)" "$(tail -n 1 "$RS_GH/api-commits")"
-}
-
-@test "#2219 a server that does not sign: an unknown account or a bad signature stops before the branch is written" {
-	touch "$RS_GH/unsigned"
-	echo '{}' >"$RS_GH/account.json"
-	run_publish EXPECTED_HEAD=absent GITHUB_SERVER_URL=https://ghe.example.test
-	assert_output --partial "::error title=release identity unknown::"
-	assert_failure
-	assert_equal "$(failure_reason)" "release-identity-unknown"
-	assert_equal "$(branch_head)" ""
-	assert_equal "$(calls '--method POST')" ""
-	rm "$RS_GH/account.json"
+	assert_output --partial "::error title=release commit not signed::"
+	assert_output --partial "On GitHub Enterprise Server turn on web commit signing"
+	assert_nothing_published
+	assert_equal "$(calls '^api users/')" ""
+	rm "$RS_GH/unsigned"
 	echo '{"verified": false, "reason": "bad_email"}' >"$RS_GH/commit.verification"
 	run_publish EXPECTED_HEAD=absent GITHUB_SERVER_URL=https://ghe.example.test
 	assert_output --partial "::error title=release commit not signed::"

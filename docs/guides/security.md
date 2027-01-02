@@ -22,7 +22,10 @@ caller needs the `edited` type of the `pull_request` event.
 
 For that the job asks the API of your server for the title, without `gh`. When it
 gets no answer, the result of the check counts as it did before, and the message
-says that the current title could not be read.
+says that the current title could not be read. With a `max-length` above 0 and no
+title at all from GitHub, the job fails closed: the length cannot be checked, so
+the run is red, no comment is posted or cleared, and running the job again asks
+once more. Without a limit, a right format still passes.
 
 | Input                  | Notes                              |
 | ---------------------- | ---------------------------------- |

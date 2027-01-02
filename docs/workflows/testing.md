@@ -1235,7 +1235,13 @@ merged file is `merged-coverage.json`, `.lcov` or `.xml` by format; the
 
 `reusable-quality-lint.yml` runs lintro in the pinned py-lintro Docker
 image; pair with `reusable-publish-quality-summary.yml` for a PR comment.
-`reusable-validate.yml` runs a caller-provided validation script.
+`reusable-validate.yml` runs a caller-provided validation script. Its
+`allowed-endpoints` and `allowed-endpoints-mode` also reach the job that posts
+or settles the validation report (`publish-validation-report`), for example the
+hosts of GitHub Enterprise Cloud (since v0.137.0). Its `egress-preset` does not:
+that job always starts from `github-minimal`. In `replace` mode (the default) a
+non-empty list replaces `github-minimal` for the report job as well, so list
+every host it needs, or use `append`.
 `reusable-validate-lintro-version.yml` resolves or validates the pinned
 py-lintro digest used by the quality/testing reusables.
 

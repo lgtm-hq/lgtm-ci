@@ -252,7 +252,9 @@ Prepare and upload content for GitHub Pages deployment using OIDC.
 ```
 
 **Outputs:** `artifact-id`, `file-count`. Automatic `.nojekyll` creation and
-content validation. Only builds and uploads the Pages artifact (`contents: read`
+content validation: a file over 100 MB, a symbolic link, or a directory that cannot
+be read fails the step before anything is uploaded (since v0.137.0; before, the step
+only warned). Only builds and uploads the Pages artifact (`contents: read`
 when checking out the repo); grant `pages: write` and `id-token: write` on the
 deployment job calling `reusable-deploy-pages.yml`.
 

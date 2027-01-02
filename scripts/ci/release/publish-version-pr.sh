@@ -12,9 +12,7 @@
 #      token and no custom author or committer, so GitHub signs it. Nothing
 #      points at it yet. GitHub's reply must say verified: true, or this stops
 #      ("release commit not signed"): a later run could not tell an unsigned
-#      commit from one a person wrote with the bot's name. Only on a server that
-#      does not sign may it be unsigned, with the id of the App's bot account
-#      (release_supersede.sh).
+#      commit from one a person wrote with the bot's name.
 #   3. The commit is fetched and checked again (parent, tree). With PR_NUMBER
 #      the pull request is read: it must still be the workflow's own, open,
 #      at EXPECTED_HEAD. No other pull request may be open from the branch,
@@ -140,9 +138,6 @@ if ! BASE_TREE="$(rs_local_git rev-parse --verify --quiet "${BASE_SHA}^{tree}")"
 	exit 1
 fi
 
-# Before anything is sent: without the id a later run could not prove this commit.
-rs_learn_bot "$RELEASE_AUTHOR" || exit 1
-
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
 
@@ -218,7 +213,7 @@ if ! rs_valid_sha "$COMMIT" ||
 	rs_fail "release commit failed" "GitHub's reply for the release commit does not name the prepared tree on the release base. Nothing was published"
 	exit 1
 fi
-if [[ "$VERIFIED" != "true" ]] && ! [[ -n "$RS_APP_ACCOUNT" && "$VERIFIED" == "false" && "$SIGNATURE" == "unsigned" ]]; then
+if [[ "$VERIFIED" != "true" ]]; then
 	# Never published (#1870): a later run proves a version PR its own by
 	# GitHub's verified signature and by nothing else.
 	rs_fail "release commit not signed" "GitHub did not report release commit ${COMMIT} as verified (verified: ${VERIFIED:-unreadable}, reason: ${SIGNATURE:-none given})." \
