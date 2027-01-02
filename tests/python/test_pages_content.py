@@ -63,10 +63,22 @@ def test_the_node_artifact_holds_the_folder_of_the_tool(
     (source / "vitest-results.json").write_text(SECRET, "utf-8")
     found = steps("reusable-test-node.yml", "test-vitest")
     script = ROOT / found["Stage coverage report"]["run"].split(".lgtm-ci-tooling/")[1]
+    runner_temp = tmp_path / "_runner_temp"
+    runner_temp.mkdir()
+
+    def render(value: str) -> str:
+        return value.replace("${{ runner.temp }}", str(runner_temp)).replace(
+            "${{ matrix.node-version }}", "22"
+        )
+
+    stage_env = found["Stage coverage report"].get("env", {})
     env = {"NODE_VERSION": "22", "WORKING_DIRECTORY": folder}
+    if "STAGE_DIR" in stage_env:
+        env["STAGE_DIR"] = render(stage_env["STAGE_DIR"])
     assert_that(run(["bash", str(script)], tmp_path, **env).returncode).is_zero()
-    path = found["Upload coverage report"]["with"]["path"]
-    artifact = tmp_path / path.replace("${{ matrix.node-version }}", "22")
+    artifact = Path(render(found["Upload coverage report"]["with"]["path"]))
+    if not artifact.is_absolute():
+        artifact = tmp_path / artifact
     place = "" if folder == "." else f"{folder}/"
     wanted = ("coverage-summary.json", "index.html", "src/a.ts.html")
     want = [f"{place}coverage/{name}" for name in wanted]
