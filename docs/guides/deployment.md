@@ -107,8 +107,8 @@ The snippet below is abbreviated: it shows 2 of the 140 GitHub results
 storage hosts. Copy the full list from
 [`examples/publish-python-release.yml`](../../examples/publish-python-release.yml)
 or the list under [PyPI upload (OIDC + attestation)](../contract/pypi.md#pypi-upload-oidc--attestation);
-both are tested against `egress_github_results_storage_endpoints` in
-`scripts/ci/lib/egress/presets.sh`.
+both are tested against the `results-storage` shard ranges in
+`scripts/ci/egress/presets.yml`.
 
 ```yaml
 jobs:

@@ -35,12 +35,12 @@ Cloudflare, the agent's fallback when Google cannot be reached, is not asked:
 a run that cannot reach Google fails closed instead, and the job's allow-list
 stays one host shorter.
 
-Hosts checked: every host of every preset in ``egress_preset_names``, of
-``egress_github_results_storage_endpoints`` and of
-``egress_ai_review_provider_endpoints`` for every AI review matrix row (read
-by sourcing ``scripts/ci/lib/egress/presets.sh``), plus the ``host:port``
-values of ``*allowed-endpoints*`` keys in ``examples/`` and in the fenced code
-blocks of ``docs/``, plus ``--extra-hosts``.
+Hosts checked: every host of every preset and of the results storage list in
+``scripts/ci/egress/presets.json`` (the snapshot of ``presets.yml``, read
+through ``egress_preset_reader.py``), the egress column of every AI review
+matrix row (read by sourcing ``scripts/ci/lib/ai_review_matrix.sh``), plus
+the ``host:port`` values of ``*allowed-endpoints*`` keys in ``examples/`` and
+in the fenced code blocks of ``docs/``, plus ``--extra-hosts``.
 
 Verdict per host: it resolves when an attempt returns an A record. It fails
 only when it collects the full number of DNS-level negative answers (with
@@ -101,12 +101,24 @@ from egress_dns_answer import (  # noqa: E402  # pylint: disable=wrong-import-po
 from egress_dns_transport import (  # noqa: E402  # pylint: disable=wrong-import-position
     https_get,
 )
+from egress_preset_reader import (  # noqa: E402  # pylint: disable=wrong-import-position
+    PRESETS,
+    REFRESH,
+    SOURCE,
+    PresetReadError,
+    preset_hosts,
+    preset_names,
+    results_storage_hosts,
+)
 
-__all__ = ["allow_list_entries", "document_endpoints"]
+__all__ = ["PRESETS", "allow_list_entries", "document_endpoints"]
 
 ROOT = Path(__file__).resolve().parents[3]
-PRESETS = ROOT / "scripts/ci/lib/egress/presets.sh"
 AI_REVIEW_MATRIX = ROOT / "scripts/ci/lib/ai_review_matrix.sh"
+STORAGE_SOURCE = "results-storage"
+AI_REVIEW_SOURCE = "ai-review"
+# provider|transport|auth|default|secret/env|binary|cli_bare|egress
+AI_REVIEW_FIELDS = 8
 ISSUE_MARKER = "<!-- lgtm-ci:egress-dns-check -->"
 GOOGLE = "https://dns.google/resolve"
 EXTRA_SOURCE = "workflow_dispatch input extra-hosts"
@@ -122,33 +134,8 @@ RESERVED_TOP_LEVEL = frozenset({"invalid", "example", "test", "localhost"})
 RESERVED_DOMAINS = ("example.com", "example.org", "example.net")
 RESERVED_REASON = "reserved name, never meant to resolve (RFC 2606, RFC 6761)"
 
-# Prints "<source>\t<endpoint>" for every preset, the results storage list and
-# every AI review provider row. Any failing function aborts the script.
-_COLLECT_SCRIPT = r"""
-set -euo pipefail
-source "$1"
-source "$2"
-emit() {
-	local line
-	while IFS= read -r line; do
-		[[ -z "$line" ]] || printf '%s\t%s\n' "$1" "$line"
-	done <<<"$2"
-}
-# Each list is a standalone assignment: a command substitution used as an
-# argument would hide the function's failure from `set -e`.
-names="$(egress_preset_names)"
-for name in $names; do
-	list="$(egress_preset_endpoints "$name")"
-	emit "preset $name" "$list"
-done
-list="$(egress_github_results_storage_endpoints)"
-emit egress_github_results_storage_endpoints "$list"
-rows="$(ai_review_matrix_rows | cut -d '|' -f 1-3)"
-while IFS='|' read -r provider transport auth; do
-	list="$(egress_ai_review_provider_endpoints "$provider" "$transport" "$auth")"
-	emit "egress_ai_review_provider_endpoints $provider/$transport/$auth" "$list"
-done <<<"$rows"
-"""
+# Prints the AI review matrix rows, one per line, fields separated by "|".
+_MATRIX_SCRIPT = 'set -euo pipefail\nsource "$1"\nai_review_matrix_rows\n'
 
 EXIT_CLEAN = 0
 EXIT_FAILED = 1
@@ -283,32 +270,22 @@ def ignore_reason(host: str) -> str:
     return ""
 
 
-def preset_endpoints(
-    presets: Path = PRESETS,
-    matrix: Path = AI_REVIEW_MATRIX,
-) -> list[tuple[str, str]]:
-    """Read every preset entry by sourcing ``presets.sh``.
+def ai_review_endpoints(matrix: Path = AI_REVIEW_MATRIX) -> list[tuple[str, str]]:
+    """Read the egress column of every AI review matrix row.
 
     Args:
-        presets: Path to ``scripts/ci/lib/egress/presets.sh``.
         matrix: Path to ``scripts/ci/lib/ai_review_matrix.sh``.
 
     Returns:
-        ``(source, endpoint)`` pairs, in the order the functions print them.
+        ``(source, endpoint)`` pairs, one source per
+        ``provider/transport/auth`` row, in row order.
 
     Raises:
-        DnsCheckError: When bash fails or prints an unexpected line.
+        DnsCheckError: When bash fails or a row has no egress column.
     """
     try:
         completed = subprocess.run(
-            [
-                "bash",
-                "-c",
-                _COLLECT_SCRIPT,
-                "check-egress-dns",
-                str(presets),
-                str(matrix),
-            ],
+            ["bash", "-c", _MATRIX_SCRIPT, "check-egress-dns", str(matrix)],
             capture_output=True,
             text=True,
             check=False,
@@ -321,17 +298,47 @@ def preset_endpoints(
     if completed.returncode != 0:
         stderr = completed.stderr.strip()
         raise DnsCheckError(
-            f"reading the presets failed ({completed.returncode}): {stderr}",
+            f"reading the AI review matrix failed ({completed.returncode}): {stderr}",
         )
     pairs: list[tuple[str, str]] = []
     for line in completed.stdout.splitlines():
-        source, separator, endpoint = line.partition("\t")
-        if not separator or not source or not endpoint:
-            raise DnsCheckError(f"unexpected preset line {line!r}")
-        pairs.append((source, endpoint))
+        fields = line.split("|")
+        endpoints = fields[7].split() if len(fields) == AI_REVIEW_FIELDS else []
+        if len(fields) != AI_REVIEW_FIELDS or not all(fields[:3]) or not endpoints:
+            raise DnsCheckError(f"unexpected AI review matrix row {line!r}")
+        source = f"{AI_REVIEW_SOURCE} {'/'.join(fields[:3])}"
+        pairs += [(source, endpoint) for endpoint in endpoints]
     if not pairs:
-        raise DnsCheckError("the presets printed no endpoint")
+        raise DnsCheckError("the AI review matrix has no row")
     return pairs
+
+
+def preset_endpoints(
+    presets: Path = PRESETS,
+    matrix: Path = AI_REVIEW_MATRIX,
+) -> list[tuple[str, str]]:
+    """Read every preset entry from ``presets.json`` and the AI review matrix.
+
+    Args:
+        presets: Path to ``scripts/ci/egress/presets.json``.
+        matrix: Path to ``scripts/ci/lib/ai_review_matrix.sh``.
+
+    Returns:
+        ``(source, endpoint)`` pairs: every preset in file order, then the
+        results storage list, then every AI review matrix row.
+
+    Raises:
+        DnsCheckError: When a list cannot be read or is empty.
+    """
+    pairs: list[tuple[str, str]] = []
+    try:
+        for name in preset_names(presets):
+            pairs += [(f"preset {name}", host) for host in preset_hosts(name, presets)]
+        storage = results_storage_hosts(presets)
+    except PresetReadError as error:
+        raise DnsCheckError(f"reading the presets failed: {error}") from error
+    pairs += [(STORAGE_SOURCE, host) for host in storage]
+    return pairs + ai_review_endpoints(matrix)
 
 
 def build_inventory(
@@ -696,16 +703,17 @@ whose allow-list carries one of these hosts runs **unhardened** (#1203,
 
 ## What to change
 
-1. Remove or correct each host where it is listed. A preset source is
-   `egress_preset_endpoints <name>` (or the named function) in
-   `scripts/ci/lib/egress/presets.sh`; an AI review provider source is a row
-   of `scripts/ci/lib/ai_review_matrix.sh`; a `path:line` source is a document
+1. Remove or correct each host where it is listed. A `preset <name>` or
+   `{STORAGE_SOURCE}` source is in `{SOURCE}`; an `{AI_REVIEW_SOURCE}`
+   source is the egress column of a row of
+   `scripts/ci/lib/ai_review_matrix.sh`; a `path:line` source is a document
    or example. There it may be any `host:port` in a file or code block that
    mentions `allowed-endpoints`: if it is not a real host, reword it, use a
    reserved name such as `registry.example.com`, or add it to `IGNORED_HOSTS`
    in `scripts/ci/maintenance/check-egress-dns.py` with a reason.
-2. After a preset change, run `bash scripts/ci/egress/sync-workflow-presets.sh`
-   and commit the regenerated workflows.
+2. After a preset change, run `{REFRESH}` and
+   `bash scripts/ci/egress/sync-workflow-presets.sh`, and commit the
+   refreshed `scripts/ci/egress/presets.json` and the regenerated workflows.
 
 This issue is updated by the scheduled
 `.github/workflows/egress-dns-check.yml` run and closed by it once every host

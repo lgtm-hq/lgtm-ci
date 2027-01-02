@@ -4,8 +4,8 @@
 """Check that GitHub still serves attestation bundles from the allowed host.
 
 The ``release-recover`` egress preset allows GitHub's artifact attestation
-store by exact host (``egress_github_attestation_store_endpoints`` in
-``scripts/ci/lib/egress/presets.sh``). The host sits on
+store by exact host (the ``attestation-store`` group in
+``scripts/ci/egress/presets.yml``). The host sits on
 ``blob.core.windows.net``, where anyone can create a storage account, and it
 is not in ``GET /meta``, so its owner is shown by GitHub's own API instead:
 ``GET /repos/{owner}/{repo}/attestations/{digest}`` answers each attestation
@@ -23,8 +23,8 @@ Inputs:
   used only to name the subjects that were checked;
 - ``--attestations``: one or more ``GET .../attestations/{digest}``
   documents;
-- the expected host, read by sourcing ``presets.sh`` and calling
-  ``egress_github_attestation_store_endpoints`` (never a second copy here).
+- the expected host, the ``attestation-store`` group of the snapshot
+  ``scripts/ci/egress/presets.json`` (never a second copy here).
 
 Fails closed: an unreadable or unrecognised document, an attestation with
 neither a ``bundle_url`` nor a Sigstore ``bundle``, a host that is not a plain
@@ -63,12 +63,15 @@ from attestation_bundles import (  # noqa: E402  # pylint: disable=wrong-import-
     bundle_hosts,
 )
 from egress_preset_reader import (  # noqa: E402  # pylint: disable=wrong-import-position
+    ATTESTATION_STORE_GROUP,
     PRESETS,
+    REFRESH,
+    SOURCE,
     PresetReadError,
-    preset_function_lines,
+    group_hosts,
 )
 
-PRESET_FUNCTION = "egress_github_attestation_store_endpoints"
+PRESET_GROUP = ATTESTATION_STORE_GROUP
 ISSUE_MARKER = "<!-- lgtm-ci:attestation-store-host -->"
 PRESET_ENTRY = re.compile(r"^(.+):443$")
 # Shown in the issue body when no attestation carries a bundle_url any more.
@@ -102,31 +105,31 @@ class Observation:
 
 
 def expected_host(presets: Path = PRESETS) -> str:
-    """Read the allowed attestation store host from ``presets.sh``.
+    """Read the allowed attestation store host from ``presets.json``.
 
     Args:
-        presets: Path to ``scripts/ci/lib/egress/presets.sh``.
+        presets: Path to ``scripts/ci/egress/presets.json``.
 
     Returns:
         The host, without the ``:443`` port suffix.
 
     Raises:
-        StoreCheckError: When the function fails or does not print exactly
-            one ``host:443`` line.
+        StoreCheckError: When the group cannot be read or does not hold
+            exactly one ``host:443`` entry.
     """
     try:
-        lines = preset_function_lines(
-            PRESET_FUNCTION,
-            presets,
-            "check-attestation-store-host",
-        )
+        entries = group_hosts(PRESET_GROUP, presets)
     except PresetReadError as error:
-        raise StoreCheckError(str(error)) from error
-    if len(lines) != 1:
-        raise StoreCheckError(f"{PRESET_FUNCTION} printed {len(lines)} lines, not 1")
-    match = PRESET_ENTRY.match(lines[0])
+        raise StoreCheckError(f"reading the presets failed: {error}") from error
+    if len(entries) != 1:
+        raise StoreCheckError(
+            f"group {PRESET_GROUP} in {presets.name} lists {len(entries)} hosts, not 1",
+        )
+    match = PRESET_ENTRY.match(entries[0])
     if match is None or not HOSTNAME.match(match.group(1)):
-        raise StoreCheckError(f"{PRESET_FUNCTION} printed {lines[0]!r}")
+        raise StoreCheckError(
+            f"group {PRESET_GROUP} in {presets.name} lists {entries[0]!r}",
+        )
     return match.group(1)
 
 
@@ -212,8 +215,8 @@ def render_issue_body(observation: Observation, subject_repo: str) -> str:
 `bundle_url` that `GET /repos/{{owner}}/{{repo}}/attestations/{{digest}}`
 returns. For the latest release of `{subject_repo}` those URLs no longer
 point only at `{observation.expected}`, the one host the `release-recover`
-egress preset allows for them (`egress_github_attestation_store_endpoints` in
-`scripts/ci/lib/egress/presets.sh`, #1644).
+egress preset allows for them (the `{PRESET_GROUP}` group in
+`{SOURCE}`, #1644).
 
 ## Hosts in bundle_url
 
@@ -222,13 +225,14 @@ egress preset allows for them (`egress_github_attestation_store_endpoints` in
 ## What to change
 
 - A new host: confirm from GitHub's documentation or API that GitHub owns
-  it, then replace the exact host in
-  `egress_github_attestation_store_endpoints` with its evidence (this is an
-  egress change and needs the owner's approval). Never allow a wildcard on
-  `blob.core.windows.net`.
+  it, then replace the exact host in the `{PRESET_GROUP}` group of
+  `{SOURCE}` with its evidence (this is an egress change and needs the
+  owner's approval). Never allow a wildcard on `blob.core.windows.net`.
 - No bundle_url any more: `gh` reads the inline bundle, so remove the host.
 
-Then run `bash scripts/ci/egress/sync-workflow-presets.sh` and update the
+Then mirror the change in `scripts/ci/lib/egress/presets.sh` (until #2278
+retires it), run `{REFRESH}` and
+`bash scripts/ci/egress/sync-workflow-presets.sh`, and update the
 host lists in `docs/workflow-contract.md`, `docs/python-release-publish.md`,
 `docs/reusable-workflows.md` and `examples/publish-python-release.yml`.
 This issue is updated by the scheduled
@@ -302,7 +306,7 @@ def _run(argv: list[str] | None) -> int:
 
     seen = ", ".join(observation.hosts) or INLINE_ONLY
     print(
-        f"[ERROR] bundle_url hosts differ from {PRESET_FUNCTION} "
+        f"[ERROR] bundle_url hosts differ from the {PRESET_GROUP} group "
         f"({observation.expected}): {seen} ({checked})",
         file=sys.stderr,
     )

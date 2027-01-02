@@ -17,7 +17,7 @@
  *   built file (decoded), and its #fragment names an id on the target page;
  * - catalog.json validates against src/schemas/catalog.schema.json and its
  *   counts equal catalog/catalog.yml, the catalog page rows and the egress
- *   presets in scripts/ci/lib/egress/presets.sh.
+ *   presets in scripts/ci/egress/presets.json.
  *
  * Usage: node scripts/verify-agent-artifacts.mjs [dist-dir]
  */

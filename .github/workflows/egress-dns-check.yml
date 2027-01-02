@@ -2,8 +2,9 @@
 # For license details, see the repository root LICENSE file.
 ---
 # Resolves every egress allow-listed host (every preset in
-# scripts/ci/lib/egress/presets.sh plus the allow-lists in docs/ and
-# examples/) over DNS over HTTPS, as the harden-runner agent does at start-up.
+# scripts/ci/egress/presets.yml, through its presets.json snapshot, plus the
+# allow-lists in docs/ and examples/) over DNS over HTTPS, as the
+# harden-runner agent does at start-up.
 # Under egress-policy: block the agent reverts when one allowed host does not
 # resolve, and the job then runs unhardened (#1203, #1547). A failing host
 # opens or updates one tracking issue and fails the run; a clean run closes
@@ -36,7 +37,7 @@ env:
   # Dedicated preset: checkout over github.com, the tracking issue over
   # api.github.com, and the dns.google resolver. None of the hosts it
   # checks: one that fails to resolve would unharden this job.
-  # Generated from scripts/ci/lib/egress/presets.sh.
+  # Generated from scripts/ci/egress/presets.yml.
   # lgtm-ci-egress-accepts: egress-dns-check
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-

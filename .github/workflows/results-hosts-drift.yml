@@ -2,8 +2,8 @@
 # For license details, see the repository root LICENSE file.
 ---
 # Compares GitHub's Actions results storage hosts in GET /meta
-# (.domains.actions) with egress_github_results_storage_endpoints in
-# scripts/ci/lib/egress/presets.sh, which the github-results, npm-publish and
+# (.domains.actions) with the results-storage shard ranges in
+# scripts/ci/egress/presets.yml, which the github-results, npm-publish and
 # release-recover presets allow by exact host (#1495). A difference opens or
 # updates one tracking issue and fails the run; a match closes that issue.
 # The logic lives in scripts/ci/maintenance/results-hosts-drift.sh (#1498).
@@ -29,7 +29,7 @@ concurrency:
 env:
   # Dedicated preset: checkout over github.com, /meta and the tracking issue
   # over api.github.com. None of the results storage hosts it compares.
-  # Generated from scripts/ci/lib/egress/presets.sh.
+  # Generated from scripts/ci/egress/presets.yml.
   # lgtm-ci-egress-accepts: results-hosts-drift
   # lgtm-ci-egress-presets:begin
   LGTM_CI_EGRESS_PRESETS: >-

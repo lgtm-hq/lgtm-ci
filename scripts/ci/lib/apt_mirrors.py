@@ -64,7 +64,7 @@ AGENT_CONFIG = Path("/home/agent/agent.json")
 MAX_CONFIG_BYTES = 1 << 20
 # The only hosts a URI is ever rewritten to, and only those of them the
 # job's own allow list holds. Every apt-using egress preset in
-# scripts/ci/lib/egress/presets.sh (playwright, shell-test, rust-release)
+# scripts/ci/egress/presets.yml (playwright, shell-test, rust-release)
 # carries all of them, checked by tests/python/test_apt_mirrors.py.
 TARGET_HOSTS = frozenset(
     {

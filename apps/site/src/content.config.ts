@@ -32,7 +32,7 @@ function catalogLoader(): Loader {
   };
 }
 
-/** Named egress presets from scripts/ci/lib/egress/presets.sh. */
+/** Named egress presets from scripts/ci/egress/presets.json, in presets.yml order. */
 function egressLoader(): Loader {
   return {
     name: "lgtm-ci-egress-presets",

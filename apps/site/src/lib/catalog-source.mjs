@@ -3,11 +3,11 @@
  * repository: catalog/catalog.yml for the entries, each entry's workflow or
  * action file for its display name, description and accepted egress presets,
  * catalog/enterprise-server-gaps.yml for what a server lacks,
- * and scripts/ci/lib/egress/presets.sh (through bash, the only reader the
- * presets have) for the preset host lists. Nothing here is copied into the
- * site; the content loader and scripts/verify-agent-artifacts.mjs both call it.
+ * and scripts/ci/egress/presets.json (the snapshot that
+ * scripts/ci/egress/presets.py renders from presets.yml and CI keeps in
+ * step) for the preset host lists. Nothing here is copied into the site;
+ * the content loader and scripts/verify-agent-artifacts.mjs both call it.
  */
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -15,6 +15,9 @@ import { CATALOG_FILE, REPO_ROOT } from "./contract.mjs";
 
 export const TIERS = Object.freeze(["stable", "preview", "internal", "deprecated"]);
 export const KINDS = Object.freeze(["reusable-workflow", "composite-action"]);
+
+/** Repository path of the egress presets snapshot the site reads. */
+export const EGRESS_PRESETS_PATH = "scripts/ci/egress/presets.json";
 
 /** Keys of an entry's `platforms` line, with the name a reader knows. */
 export const PLATFORMS = Object.freeze({
@@ -175,49 +178,39 @@ export function readDeprecations(file = CATALOG_FILE) {
 }
 
 /**
- * Every named egress preset and its hosts, read by sourcing presets.sh in
- * bash and calling its own functions, so the list cannot drift from it.
+ * Every named egress preset and its effective hosts, in render order, read
+ * from the presets.json snapshot. Every step is checked: a snapshot that is
+ * missing or not JSON, no preset at all, or a preset that lists no host or
+ * something other than host strings throws instead of returning a short or
+ * empty list.
  * @returns {EgressPreset[]}
  */
 export function readEgressPresets(root = REPO_ROOT) {
-  const library = join(root, "scripts", "ci", "lib", "egress", "presets.sh");
-  // Every step is checked: a library that does not load, an empty preset
-  // list, or a preset whose lookup fails or lists no host exits nonzero, so
-  // execFileSync throws instead of returning a short or empty list.
-  const script = [
-    "set -euo pipefail",
-    'source "$1" || { echo "cannot load $1" >&2; exit 1; }',
-    'names="$(egress_preset_names)" || { echo "egress_preset_names failed" >&2; exit 1; }',
-    '[[ -n "$names" ]] || { echo "egress_preset_names listed no preset" >&2; exit 1; }',
-    "while IFS= read -r name; do",
-    '  hosts="$(egress_preset_endpoints "$name")" || { echo "preset $name: lookup failed" >&2; exit 1; }',
-    '  [[ -n "$hosts" ]] || { echo "preset $name: no hosts" >&2; exit 1; }',
-    '  printf "%s\\t%s\\n" "$name" "${hosts//$\'\\n\'/ }"',
-    'done <<<"$names"',
-  ].join("\n");
-  let output;
+  const snapshot = join(root, ...EGRESS_PRESETS_PATH.split("/"));
+  let document;
   try {
-    output = execFileSync("bash", ["-c", script, "presets", library], {
-      encoding: "utf8",
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    document = JSON.parse(readFileSync(snapshot, "utf8"));
   } catch (error) {
-    const detail = /** @type {{ stderr?: string }} */ (error).stderr?.trim() ?? String(error);
-    throw new Error(`cannot read egress presets from ${library}: ${detail}`);
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot read egress presets from ${snapshot}: ${detail}`);
   }
-  const presets = output
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [name = "", hosts = ""] = line.split("\t");
-      return { name, endpoints: [...new Set(hosts.trim().split(/\s+/).filter(Boolean))] };
-    });
-  const bad = presets.filter((preset) => !preset.name || preset.endpoints.length === 0);
-  if (presets.length === 0 || bad.length > 0) {
-    throw new Error(
-      `incomplete egress presets from ${library}: ${bad.map((p) => p.name).join(", ")}`,
-    );
+  const map = document?.presets;
+  if (!map || typeof map !== "object" || Array.isArray(map)) {
+    throw new Error(`cannot read egress presets from ${snapshot}: no presets object`);
+  }
+  const presets = Object.entries(map).map(([name, hosts]) => {
+    if (!name || !Array.isArray(hosts) || hosts.length === 0) {
+      throw new Error(
+        `incomplete egress presets from ${snapshot}: preset ${name || "(unnamed)"}: no hosts`,
+      );
+    }
+    if (hosts.some((host) => typeof host !== "string" || !host.trim())) {
+      throw new Error(`incomplete egress presets from ${snapshot}: preset ${name}: invalid host`);
+    }
+    return { name, endpoints: [...new Set(hosts)] };
+  });
+  if (presets.length === 0) {
+    throw new Error(`incomplete egress presets from ${snapshot}: listed no preset`);
   }
   return presets;
 }

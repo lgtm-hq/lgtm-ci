@@ -86,11 +86,22 @@ describe("catalog source", () => {
     }
   });
 
-  it("reads the presets from presets.sh", () => {
+  it("reads the presets from presets.json in render order", () => {
     expect(presets.map((preset) => preset.name)).toContain("github-pages");
+    expect(presets[0]?.name).toBe("github-minimal");
     expect(presets.every((preset) => preset.endpoints.every((host) => /:\d+$/.test(host)))).toBe(
       true,
     );
+  });
+
+  it("rejects mixed malformed host lists instead of dropping bad entries", () => {
+    const root = mkdtempSync(join(tmpdir(), "bad-presets-"));
+    mkdirSync(join(root, "scripts", "ci", "egress"), { recursive: true });
+    writeFileSync(
+      join(root, "scripts", "ci", "egress", "presets.json"),
+      JSON.stringify({ presets: { broken: ["a.example:443", 7, ""] } }),
+    );
+    expect(() => readEgressPresets(root)).toThrow(/preset broken: invalid host/);
   });
 });
 
@@ -289,32 +300,33 @@ describe("provenance against the checkout", () => {
 describe("egress preset failures", () => {
   const fakeRoot = (body: string) => {
     const root = mkdtempSync(join(tmpdir(), "presets-"));
-    mkdirSync(join(root, "scripts", "ci", "lib", "egress"), { recursive: true });
-    writeFileSync(join(root, "scripts", "ci", "lib", "egress", "presets.sh"), body);
+    mkdirSync(join(root, "scripts", "ci", "egress"), { recursive: true });
+    writeFileSync(join(root, "scripts", "ci", "egress", "presets.json"), body);
     return root;
   };
 
-  it("throws when the library is missing", () => {
+  it("throws when the snapshot is missing or not JSON", () => {
     expect(() => readEgressPresets(mkdtempSync(join(tmpdir(), "nopresets-")))).toThrow(
       /cannot read egress presets/,
     );
+    expect(() => readEgressPresets(fakeRoot("{not json"))).toThrow(/cannot read egress presets/);
+    expect(() => readEgressPresets(fakeRoot('{"presets": []}'))).toThrow(/no presets object/);
   });
 
-  it("throws when one preset lookup fails", () => {
-    const root = fakeRoot(
-      'egress_preset_names() { printf "%s\\n" good bad; }\n' +
-        "egress_preset_endpoints() { if [[ $1 == good ]]; then echo a.example:443; else return 3; fi; }\n",
-    );
-    expect(() => readEgressPresets(root)).toThrow(/preset bad: lookup failed/);
+  it("throws when a preset lists no host or something other than hosts", () => {
+    const empty = fakeRoot('{"presets": {"good": ["a.example:443"], "bad": []}}');
+    expect(() => readEgressPresets(empty)).toThrow(/preset bad: no hosts/);
+    const junk = fakeRoot('{"presets": {"good": ["a.example:443"], "bad": [1, ""]}}');
+    expect(() => readEgressPresets(junk)).toThrow(/preset bad: invalid host/);
   });
 
-  it("throws when a preset lists no host or no preset is named", () => {
-    const empty = fakeRoot(
-      "egress_preset_names() { echo good; }\negress_preset_endpoints() { return 0; }\n",
-    );
-    expect(() => readEgressPresets(empty)).toThrow(/preset good: no hosts/);
-    const none = fakeRoot("egress_preset_names() { :; }\negress_preset_endpoints() { :; }\n");
-    expect(() => readEgressPresets(none)).toThrow(/listed no preset/);
+  it("throws when no preset is named, and reads a good snapshot in file order", () => {
+    expect(() => readEgressPresets(fakeRoot('{"presets": {}}'))).toThrow(/listed no preset/);
+    const good = fakeRoot('{"presets": {"b": ["b.example:443"], "a": ["a.example:443"]}}');
+    expect(readEgressPresets(good)).toEqual([
+      { name: "b", endpoints: ["b.example:443"] },
+      { name: "a", endpoints: ["a.example:443"] },
+    ]);
   });
 });
 

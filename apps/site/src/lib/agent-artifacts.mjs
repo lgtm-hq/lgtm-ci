@@ -5,6 +5,7 @@
  * render the same text. Budgets: contract.mjs TOKEN_BUDGETS, checked after the
  * build by scripts/verify-agent-artifacts.mjs.
  */
+import { EGRESS_PRESETS_PATH } from "./catalog-source.mjs";
 import { REPO_URL, SITE_URL } from "./contract.mjs";
 
 /** Absolute URL of a base-prefixed site path. */
@@ -337,7 +338,7 @@ export function buildCatalogJson({ prov, entries, presets, deprecations, docs, c
   return {
     $schema: absolute("schemas/catalog.schema.json"),
     ...prov,
-    source: { catalog: "catalog/catalog.yml", egress_presets: "scripts/ci/lib/egress/presets.sh" },
+    source: { catalog: "catalog/catalog.yml", egress_presets: EGRESS_PRESETS_PATH },
     counts: {
       total: counts.total,
       workflows: counts.workflows,
